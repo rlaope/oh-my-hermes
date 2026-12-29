@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import datetime
 from pathlib import Path
 import re
@@ -11,9 +12,7 @@ import tempfile
 import unicodedata
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.skills import render
 from omh.skills.catalog import builtin_definitions
@@ -144,18 +143,14 @@ class ScanPatternTests(unittest.TestCase):
 class WordingTests(unittest.TestCase):
     def test_deviation_rule_uses_the_upper_limit_and_does_not_excuse_an_explained_deviation(self) -> None:
         text = _reference("internal-audit", "references/control-audit-method.md")
-        self.assertIn("any deviation, explained or not", text)
-        self.assertIn("upper deviation limit", text)
+        assert_contains(self, text, "any deviation, explained or not", "upper deviation limit")
         self.assertNotIn("one unexplained deviation", text)
 
     def test_morning_brief_never_calls_a_send_capable_credential_draft_only(self) -> None:
         morning = next(d for d in builtin_definitions() if d.name == "morning-brief")
         rules = " ".join(morning.safety_rules)
-        self.assertIn("never enable Send permission", rules)
-        self.assertIn("mcp_servers.<name>.tools.include", rules)
-        self.assertIn("credential can send", rules)
-        self.assertIn("not `hermes mcp test`", rules)
-        self.assertIn("Mail.Send.Shared", rules)
+        assert_contains(self, rules, "never enable Send permission", "mcp_servers.<name>.tools.include")
+        assert_contains(self, rules, "credential can send", "not `hermes mcp test`", "Mail.Send.Shared")
         checklist = " ".join(morning.final_checklist)
         self.assertIn("whether the credential itself can send", checklist)
 

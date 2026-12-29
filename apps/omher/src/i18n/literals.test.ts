@@ -94,6 +94,11 @@ export function hardCoded(name: string, source: string): string[] {
       const lits: string[] = [];
       rendered(node.expression, lits);
       lits.forEach((l) => hit(node, l));
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && /^(?:actionButton|guardedButton)$/.test(node.expression.text)) {
+      const label = node.arguments.at(-1);
+      const lits: string[] = [];
+      if (label) rendered(label, lits);
+      lits.forEach((l) => hit(node, l));
     } else if (ts.isPropertyAssignment(node) && UI_PROPS.has(node.name.getText(sf).replace(/["']/g, ""))) {
       const lits: string[] = [];
       rendered(node.initializer, lits);
@@ -112,6 +117,8 @@ describe("no hard-coded UI English", () => {
       "export const X = ({ on }: { on: boolean }) => (",
       "  <div title=\"Open chat\" aria-label={`Close ${'x'}`}>",
       "    Settings",
+      "    {actionButton('style', click, 'id', 'Copy')}",
+      "    {guardedButton('style', off, click, 'id', on ? 'Open' : t('set.general'))}",
       "    {on ? 'Working' : t('bot.offline')}",
       "    <code>/plan</code> <b>omher</b> {t('set.general')}",
       "  </div>",
@@ -122,6 +129,8 @@ describe("no hard-coded UI English", () => {
       '"Open chat"',
       '"Close"',
       '"Settings"',
+      '"Copy"',
+      '"Open"',
       '"Working"',
     ]);
   });

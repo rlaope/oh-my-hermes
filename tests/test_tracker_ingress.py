@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import build_coding_delegation_event_payload  # noqa: E402
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call  # noqa: E402

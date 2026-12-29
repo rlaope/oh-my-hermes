@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..plugin_observations import (
     PLUGIN_HOST_OBSERVATION_EVENTS,
     PLUGIN_HOST_OBSERVATION_STATUSES,
     read_plugin_host_observations,
     record_plugin_host_observation,
 )
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_plugin_observe_host(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         observation = record_plugin_host_observation(
             _paths(args),
             host=args.host,
@@ -26,10 +26,7 @@ def cmd_plugin_observe_host(args: argparse.Namespace) -> int:
             tool=args.tool or "",
             hook=args.hook or "",
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"observation": observation})
-    return 0
+    return _json_ok({"observation": observation})
 
 
 def cmd_plugin_observations(args: argparse.Namespace) -> int:
@@ -37,7 +34,7 @@ def cmd_plugin_observations(args: argparse.Namespace) -> int:
     if limit < 1:
         raise OmhError("--limit must be at least 1")
     observations, errors = read_plugin_host_observations(_paths(args), limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_plugin_host_observations/v1",
             "observations": observations,
@@ -49,19 +46,14 @@ def cmd_plugin_observations(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def _add_plugin_commands(sub) -> None:
-    plugin = sub.add_parser(
-        "plugin",
-        help="Record host-observed OMH plugin load/use evidence without claiming execution.",
-    )
-    plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
+    plugin_sub = add_group(sub, "plugin", help="Record host-observed OMH plugin load/use evidence without claiming execution.")
 
-    observe_host = plugin_sub.add_parser(
-        "observe-host",
-        help="Record Hermes host or wrapper evidence that the OMH plugin was loaded or used.",
+    observe_host = add_command(
+        plugin_sub, "observe-host", cmd_plugin_observe_host,
+        "Record Hermes host or wrapper evidence that the OMH plugin was loaded or used.",
     )
     observe_host.add_argument("--host", required=True, help="Hermes host or wrapper name that observed the plugin.")
     observe_host.add_argument("--session", dest="session_id", required=True, help="Host session id or stable session reference.")
@@ -72,9 +64,7 @@ def _add_plugin_commands(sub) -> None:
     observe_host.add_argument("--hook", default="", help="Hook name for hook_call observations.")
     observe_host.add_argument("--evidence-ref", action="append", help="Required for observed records; use host log/session/tool refs.")
     observe_host.add_argument("--message", default="", help="Short metadata-only summary. Do not pass raw prompts.")
-    observe_host.set_defaults(func=cmd_plugin_observe_host)
 
-    observations = plugin_sub.add_parser("observations", help="List recent plugin host observation records.")
+    observations = add_command(plugin_sub, "observations", cmd_plugin_observations, "List recent plugin host observation records.")
     observations.add_argument("--limit", type=int, default=20)
-    observations.add_argument("--json", action="store_true", help="Accepted for consistency; observations are always JSON.")
-    observations.set_defaults(func=cmd_plugin_observations)
+    add_flag(observations, "--json", "Accepted for consistency; observations are always JSON.")

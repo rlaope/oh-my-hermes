@@ -27,6 +27,7 @@ from omh.plugin_bundle.omh import awareness
 from omh.routing import chat as routing_chat
 from omh.routing import recommend as routing_recommend
 from omh.wrapper.route_hints import build_chat_route_hint_payload
+from _assertions import assert_excludes_at, assert_fields
 from _module_patch import patch_modules
 from _standalone_bundle import bundle_dir
 
@@ -187,8 +188,7 @@ class RouteHintTriggerPackTests(TestCase):
         with _omh_home(_PACK_DOCUMENT):
             payload = build_chat_route_hint_payload(UNRELATED_SPANISH)
 
-        self.assertEqual(payload["route_hint"]["status"], "no_hint")
-        self.assertEqual(payload["route_hint"]["hints"], [])
+        assert_fields(self, payload, "route_hint", status="no_hint", hints=[])
         self.assertNotEqual(payload["route_decision"]["action"], "dispatch")
 
     def test_same_message_without_a_user_pack_keeps_todays_silence(self) -> None:
@@ -197,8 +197,7 @@ class RouteHintTriggerPackTests(TestCase):
         with _omh_home(None):
             payload = build_chat_route_hint_payload(PACK_PHRASE)
 
-        self.assertEqual(payload["route_hint"]["status"], "no_hint")
-        self.assertEqual(payload["route_hint"]["hints"], [])
+        assert_fields(self, payload, "route_hint", status="no_hint", hints=[])
 
     def test_shipped_cue_message_is_unchanged_by_an_installed_pack(self) -> None:
         message = "do a code review"
@@ -289,8 +288,7 @@ class RouteHintTriggerPackTests(TestCase):
             awareness._awareness_route_hint_cached.cache_clear()
             restored = awareness.awareness_route_hint(PACK_PHRASE)
 
-        self.assertEqual(degraded["status"], "no_hint")
-        self.assertEqual(degraded["hints"], [])
+        assert_fields(self, degraded, status="no_hint", hints=[])
         self.assertEqual(restored["status"], "hinted")
 
     def test_bridge_survives_importing_the_cli_first(self) -> None:
@@ -365,8 +363,7 @@ class LaterTurnUserPackTests(TestCase):
 
         self.assertIsNotNone(payload)
         assert payload is not None
-        self.assertNotIn("[OMH Route Hint]", payload["context"])
-        self.assertNotIn("selected=", payload["context"])
+        assert_excludes_at(self, payload, ("context",), "[OMH Route Hint]", "selected=")
         # F7: computed, not injected; the pack phrase still selects code-review.
         self.assertEqual(payload["omh_context_brief"]["route_hint"]["selected_workflow"], "code-review")
 
@@ -521,10 +518,7 @@ class HermesDirectoryPluginLayoutTests(TestCase):
         with _omh_home(_HOST_PACK_DOCUMENT) as root:
             observed = self._probe(root, block_omh=True)
 
-        self.assertEqual(observed["package"], "hermes_plugins.omh")
-        self.assertEqual(observed["decision"], {})
-        self.assertEqual(observed["status"], "no_hint")
-        self.assertEqual(observed["hints"], [])
+        assert_fields(self, observed, package="hermes_plugins.omh", decision={}, status="no_hint", hints=[])
 
 
 class UserTriggerPackRouteDecisionTests(TestCase):
@@ -564,8 +558,7 @@ class UserTriggerPackRouteDecisionTests(TestCase):
                 f"{NEUTRAL_PACK_PHRASE} use the wiki skill"
             )
 
-        self.assertEqual(decision["workflow"], "wiki")
-        self.assertEqual(decision["matched_phrase"], "")
+        assert_fields(self, decision, workflow="wiki", matched_phrase="")
 
     def test_command_pack_phrases_match_on_a_word_boundary(self) -> None:
         # `_prepare_definition` sorts `/omh` into `command_trigger_phrases` and

@@ -15,10 +15,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
+from _cli_harness import cli_homes, run_cli
 
 from omh.commands.permission_rehearsal import _permission_rehearsal_exit_code
 from omh.plugin_bundle.omh.toolcall_rules import (
@@ -93,8 +91,7 @@ class RefusalTierTest(RehearsalTestCase):
         self.write_rules([BOX_LEAK_RULE])
         payload = self.rehearse(LEAKING_CALL)
         row = payload["calls"][0]
-        self.assertEqual(row["verdict"], "refused")
-        self.assertEqual(row["rule"], "no-box-leak")
+        assert_fields(self, row, verdict="refused", rule="no-box-leak")
         self.assertEqual(row["reason"], REASON_REFUSED_BY_RULE)
         self.assertEqual(payload["summary"]["refused"], 1)
 
@@ -143,9 +140,7 @@ class UnknownTierTest(RehearsalTestCase):
         self.write_rules([BOX_LEAK_RULE])
         summary = self.rehearse(LEAKING_CALL, PLAIN_CALL, PLAIN_CALL)["summary"]
         self.assertNotIn("allowed", summary)
-        self.assertEqual(summary["planned"], 3)
-        self.assertEqual(summary["refused"], 1)
-        self.assertEqual(summary["unknown"], 2)
+        assert_fields(self, summary, planned=3, refused=1, unknown=2)
         self.assertEqual(summary["refused"] + summary["unknown"], summary["planned"])
 
     def test_every_verdict_comes_from_the_closed_vocabulary(self) -> None:
@@ -160,8 +155,7 @@ class UnknownTierTest(RehearsalTestCase):
     def test_with_no_rules_file_every_call_is_unknown(self) -> None:
         payload = self.rehearse(LEAKING_CALL, PLAIN_CALL)
         self.assertEqual([row["verdict"] for row in payload["calls"]], ["unknown", "unknown"])
-        self.assertFalse(payload["rules"]["present"])
-        self.assertEqual(payload["rules"]["defect_count"], 0)
+        assert_field_checks(self, payload, "rules", present=FALSY, defect_count=0)
 
 
 class ApprovalBypassTest(RehearsalTestCase):
@@ -169,8 +163,7 @@ class ApprovalBypassTest(RehearsalTestCase):
         self.write_config("approvals:\n  mode: off\n")
         payload = self.rehearse(PLAIN_CALL)
         self.assertTrue(payload["summary"]["approval_bypass_active"])
-        self.assertTrue(payload["approval_bypass"]["enabled"])
-        self.assertEqual(payload["approval_bypass"]["status"], "observed")
+        assert_field_checks(self, payload, "approval_bypass", enabled=TRUTHY, status="observed")
 
     def test_a_manual_approvals_mode_is_not_a_bypass(self) -> None:
         self.write_config("approvals:\n  mode: manual\n")
@@ -195,8 +188,7 @@ class DefectiveRulesTest(RehearsalTestCase):
     def test_a_present_file_with_a_defect_reports_the_defect_count(self) -> None:
         self.write_rules([BOX_LEAK_RULE, {"name": "broken", "pattern": "(", "message": "m"}])
         payload = self.rehearse(LEAKING_CALL)
-        self.assertTrue(payload["rules"]["present"])
-        self.assertEqual(payload["rules"]["loaded"], 1)
+        assert_field_checks(self, payload, "rules", present=TRUTHY, loaded=1)
         self.assertGreater(payload["rules"]["defect_count"], 0)
 
     def test_a_file_the_loader_drops_whole_counts_as_a_defect(self) -> None:
@@ -210,8 +202,7 @@ class DefectiveRulesTest(RehearsalTestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{not json", encoding="utf-8")
         payload = self.rehearse(LEAKING_CALL)
-        self.assertEqual(payload["rules"]["loaded"], 0)
-        self.assertEqual(payload["rules"]["defect_count"], 1)
+        assert_fields(self, payload, "rules", loaded=0, defect_count=1)
 
 
 class NoEffectsTest(RehearsalTestCase):
@@ -298,10 +289,7 @@ class RehearsalCliTest(RehearsalTestCase):
     def _run(self, plan: Path) -> tuple[int, dict]:
         status, stdout, stderr = run_cli(
             [
-                "--omh-home",
-                str(self.omh_home),
-                "--hermes-home",
-                str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "ops",
                 "permission-rehearse",
                 "--plan",

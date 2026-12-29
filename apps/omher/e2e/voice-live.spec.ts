@@ -3,31 +3,12 @@
 // no container header and Hermes could not read it alone. No device is opened: getUserMedia answers with a tone made in
 // the page (Web Audio), a second of sound and a second of silence in turn, so the pause detection cuts the slices.
 import { expect, test } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each live slice from the real recorder is a whole file the browser decodes", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "the fake microphone is Chromium's");

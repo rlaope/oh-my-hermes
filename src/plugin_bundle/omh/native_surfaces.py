@@ -93,9 +93,7 @@ def maybe_run_warm_reviewer(
 ) -> bool:
     """Start a single read-only warm-cache review fork when opted in (`warm_reviewer: on`)."""
     in_child = getattr(ctx, "in_delegated_child", None)
-    if is_subagent or (callable(in_child) and bool(in_child())):
-        return False
-    if side_question_token is None:
+    if (is_subagent or (callable(in_child) and bool(in_child()))) or side_question_token is None:
         return False
     resolved_home = hermes_home if hermes_home is not None else _safe_default_hermes_home()
     if configured_warm_reviewer_mode(resolved_home) != "on":

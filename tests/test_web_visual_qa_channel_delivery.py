@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes_at, assert_fields
 import json
 import unittest
 from pathlib import Path
@@ -25,13 +26,10 @@ class WebVisualQaChannelDeliveryTests(unittest.TestCase):
         card = build_web_visual_qa_channel_delivery_card(package, renderer_target="slack")
 
         self.assertEqual(card["schema_version"], "web_visual_qa_channel_delivery/v1")
-        self.assertEqual(card["renderer_target"], "slack")
-        self.assertEqual(card["source"], "hermes")
-        self.assertEqual(card["status"], "prepared_not_observed")
+        assert_fields(self, card, renderer_target="slack", source="hermes", status="prepared_not_observed")
         self.assertFalse(card["delivery_observed"])
         self.assertEqual(card["attachments"][0]["capture_id"], "desktop")
-        self.assertNotIn("path_or_uri", card["blocked_captures"][0])
-        self.assertNotIn("evidence_summary", card["blocked_captures"][0])
+        assert_excludes_at(self, card, ("blocked_captures", 0), "path_or_uri", "evidence_summary")
         self.assertIn("platform_delivery", card["does_not_prove"])
 
     def test_channel_card_rejects_unknown_renderer(self) -> None:
@@ -69,8 +67,7 @@ class WebVisualQaChannelDeliveryTests(unittest.TestCase):
 
         self.assertNotIn("sk-live-example", str(card))
         self.assertEqual(card["attachments"][0]["alt_text"], "Web QA screenshot")
-        self.assertNotIn("caption", card["attachments"][0])
-        self.assertNotIn("role", card["attachments"][0])
+        assert_excludes_at(self, card, ("attachments", 0), "caption", "role")
 
     def test_show_renders_prepared_channel_card_without_delivery_claim(self) -> None:
         with TemporaryDirectory() as tmp:

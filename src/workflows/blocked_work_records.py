@@ -158,6 +158,7 @@ from ..quality.safety_preflight import (
 )
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
@@ -952,23 +953,12 @@ def validate_blocked_work_record(record: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(record, dict):
         return ["blocked_work_record must be an object"]
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"blocked_work_record must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(BLOCKED_WORK_RECORD_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"blocked_work_record has unsupported keys: {extra_keys}")
-    missing = sorted(set(BLOCKED_WORK_RECORD_KEYS) - set(record))
-    if missing:
-        errors.append(f"blocked_work_record is missing keys: {missing}")
-    if record.get("schema_version") != BLOCKED_WORK_RECORD_SCHEMA_VERSION:
-        errors.append(f"blocked_work_record schema_version must be {BLOCKED_WORK_RECORD_SCHEMA_VERSION}")
-    for key in _RECORD_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"blocked_work_record {key} must be a string")
-    for key, vocabulary in _RECORD_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"blocked_work_record {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, BLOCKED_WORK_RECORD_KEYS, BLOCKED_WORK_RECORD_SCHEMA_VERSION,
+        label="blocked_work_record", raw_keys=RAW_OR_HIDDEN_KEYS,
+        string_fields=_RECORD_STRING_FIELDS,
+        vocabularies=_RECORD_VOCABULARIES,
+    )
     for key, vocabulary in _OPTIONAL_RECORD_VOCABULARIES:
         value = record.get(key)
         if value and value not in vocabulary:
@@ -1194,22 +1184,11 @@ def mint_blocked_work_record_at(
             run_id=run_id,
             now=now,
         )
-    except BlockedWorkRecordError as exc:
+    except (BlockedWorkRecordError, OSError) as exc:
+        # A lock timeout is an OSError, so it reports a write failure.
         return _mint_failure(
             store_path,
-            outcome="refused",
-            error=str(exc),
-            decision_id_value=identity,
-            source=source,
-            decision=outcome,
-            run_id=run_id,
-        )
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written.
-        return _mint_failure(
-            store_path,
-            outcome="not_written",
+            outcome="refused" if isinstance(exc, BlockedWorkRecordError) else "not_written",
             error=str(exc),
             decision_id_value=identity,
             source=source,
@@ -1448,15 +1427,10 @@ def project_decision_history(
         for record in scoped
         if heads.get(str(record.get("decision_id", ""))) == str(record.get("record_id", ""))
     ]
+    # Count all heads before the display limit, including any tied record IDs.
+    superseded = len(scoped) - len(entries)
     if limit is not None:
         entries = [] if limit < 1 else entries[-limit:]
-    superseded = len(scoped) - len(
-        [
-            record
-            for record in scoped
-            if heads.get(str(record.get("decision_id", ""))) == str(record.get("record_id", ""))
-        ]
-    )
     return {
         "schema_version": DECISION_HISTORY_SCHEMA_VERSION,
         "run_id": run_id or "",

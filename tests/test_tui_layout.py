@@ -552,6 +552,13 @@ class SlotCaretTests(unittest.TestCase):
                                       slot=slot).cursor)
 
 
+def _compose_layout(case, parts, *, tail, slot, composer):
+    return compose(
+        parts, tail=tail, slot=slot, rule=case.rule, composer=composer,
+        bottom_rule=case.bottom, info=case.info,
+    )
+
+
 class ComposeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.rule = (Span("──"),)
@@ -560,14 +567,9 @@ class ComposeTests(unittest.TestCase):
 
     def test_rows_stack_in_order_and_the_tail_keeps_its_last_rows(self) -> None:
         parts = budget(tail=2, slot=2, rule=1, composer=2, bottom_rule=1, info=1)
-        region = compose(
-            parts,
-            tail=plain("t1", "t2", "t3", "t4"),
-            slot=plain("s1", "s2", "s3"),
-            rule=self.rule,
+        region = _compose_layout(
+            self, parts, tail=plain("t1", "t2", "t3", "t4"), slot=plain("s1", "s2", "s3"),
             composer=plain("> a", "  b"),
-            bottom_rule=self.bottom,
-            info=self.info,
         )
         self.assertEqual(
             lines_text(region),
@@ -577,15 +579,7 @@ class ComposeTests(unittest.TestCase):
 
     def test_short_parts_are_filled_with_blank_rows_to_the_exact_count(self) -> None:
         parts = budget(tail=3, slot=2, rule=1, composer=2, bottom_rule=1, info=1)
-        region = compose(
-            parts,
-            tail=plain("t1"),
-            slot=plain("s1"),
-            rule=self.rule,
-            composer=plain("> a"),
-            bottom_rule=self.bottom,
-            info=self.info,
-        )
+        region = _compose_layout(self, parts, tail=plain("t1"), slot=plain("s1"), composer=plain("> a"))
         self.assertEqual(lines_text(region), ["", "", "t1", "", "s1", "──", "> a", "", "__", "info"])
         self.assertEqual(region[0], BLANK)
 
@@ -593,14 +587,8 @@ class ComposeTests(unittest.TestCase):
         # Pad rows at the region's top left a band between the transcript and the live block it continues (the
         # owner's report, 2026-10-25); the working row and its tip stay on the composer.
         parts = Budget(tail=4, slot=0, rule=1, composer=1, bottom_rule=1, info=1, pad=3, floor=2)
-        region = compose(
-            parts,
-            tail=plain("call", "output", "working", "tip"),
-            slot=[],
-            rule=self.rule,
-            composer=plain("> a"),
-            bottom_rule=self.bottom,
-            info=self.info,
+        region = _compose_layout(
+            self, parts, tail=plain("call", "output", "working", "tip"), slot=[], composer=plain("> a"),
         )
         self.assertEqual(
             lines_text(region),
@@ -613,14 +601,8 @@ class ComposeTests(unittest.TestCase):
                          1)  # never more rows than the tail shows
 
     def test_nothing_budgeted_draws_nothing(self) -> None:
-        region = compose(
-            budget(composer=1, info=1),
-            tail=plain("t1"),
-            slot=plain("s1"),
-            rule=self.rule,
-            composer=plain("> a"),
-            bottom_rule=self.bottom,
-            info=self.info,
+        region = _compose_layout(
+            self, budget(composer=1, info=1), tail=plain("t1"), slot=plain("s1"), composer=plain("> a"),
         )
         self.assertEqual(lines_text(region), ["> a", "info"])
 

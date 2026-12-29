@@ -2,26 +2,9 @@
 // switching rooms or leaving Rooms for another chat and coming back leaves the draft where it was typed,
 // and one room's draft never shows up in another room's box.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "rd1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "rd1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "rd1", "checked-result");
 
 async function openRoom(page: Page, roomId: string) {
   await page.getByTestId(`side-room-${roomId}`).click();

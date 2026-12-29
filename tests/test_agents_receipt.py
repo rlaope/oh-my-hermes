@@ -5,9 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.maintenance import kanban_board  # noqa: E402
 from omh.plugin_bundle.omh.kanban_readback import KANBAN_READBACK_KEY, transform_kanban_readback  # noqa: E402

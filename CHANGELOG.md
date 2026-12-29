@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **See and change a session’s project in `/sessions` and `/resume`.** On a shared
+  Hermes gateway, press Ctrl+E on an editable row to assign or remove a project
+  without switching sessions. Tab also moves the working folder between turns.
+  Hermes can repair a missing folder when assigning a project. (#4334 by @DanRioDev)
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

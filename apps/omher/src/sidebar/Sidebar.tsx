@@ -22,7 +22,7 @@ import { useThreadPrs } from "../threads/ThreadPrs";
 import { UpdateButton } from "./UpdateButton";
 import { FirstRunHint } from "../onboarding/FirstRun";
 import { OmhNotice } from "./OmhNotice";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { hiddenThreadUnread, ThreadsFailed, ThreadTree } from "../threads/ThreadTree";
 import { Dock } from "./Dock";
 import { useBotsAbove } from "./dockState";
@@ -69,6 +69,21 @@ function useRevealBot(bot: string | null, thread: string | null, inChat: boolean
     });
     return () => cancelAnimationFrame(raf);
   }, [bot, thread, inChat]);
+}
+
+function modeTab(testId: string, label: Key, selected: boolean, onClick: () => void) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      className={selected ? "side-mode-btn active" : "side-mode-btn"}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {t(label)}
+    </button>
+  );
 }
 
 export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = {}) {
@@ -282,46 +297,10 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       </div>
       {SESSIONS_ENTRY && !focusTerminals && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "classic"}
-            className={`side-mode-btn${mode === "classic" ? " active" : ""}`}
-            onClick={() => switchMode("classic")}
-            data-testid="sidebar-mode-all"
-          >
-            {t("space.tabAll")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "spaces"}
-            className={`side-mode-btn${mode === "spaces" ? " active" : ""}`}
-            onClick={() => switchMode("spaces")}
-            data-testid="sidebar-mode-spaces"
-          >
-            {t("space.tabSpaces")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "bots"}
-            className={`side-mode-btn${mode === "bots" ? " active" : ""}`}
-            onClick={() => switchMode("bots")}
-            data-testid="sidebar-mode-bots"
-          >
-            {t("space.tabBots")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "agents"}
-            className={`side-mode-btn${mode === "agents" ? " active" : ""}`}
-            onClick={() => switchMode("agents")}
-            data-testid="sidebar-mode-agents"
-          >
-            {t("space.tabAgents")}
-          </button>
+          {modeTab("sidebar-mode-all", "space.tabAll", mode === "classic", () => switchMode("classic"))}
+          {modeTab("sidebar-mode-spaces", "space.tabSpaces", mode === "spaces", () => switchMode("spaces"))}
+          {modeTab("sidebar-mode-bots", "space.tabBots", mode === "bots", () => switchMode("bots"))}
+          {modeTab("sidebar-mode-agents", "space.tabAgents", mode === "agents", () => switchMode("agents"))}
           <button
             type="button"
             className={`side-rail-btn${layout.config.sidebar.rail ? " active" : ""}`}

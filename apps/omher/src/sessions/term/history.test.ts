@@ -62,9 +62,7 @@ describe("terminal history", () => {
     for (let i = 0; i < HISTORY_LINES + 300; i++) out += `row ${i}\r\n`;
     await write(t, out + "\x1b[?2004h\x1b[?1049h\x1b[Hfull screen app");
     const kept = serializeTail(t, SerializeAddon);
-    expect(kept).not.toContain("full screen app");
-    expect(kept).not.toContain("\x1b[?2004h");
-    expect(kept).not.toContain("\x1b[?1049h");
+    for (const fragment of ["full screen app", "\x1b[?2004h", "\x1b[?1049h"]) expect(kept).not.toContain(fragment);
     const back = new Terminal({ cols: 30, rows: 10, scrollback: 5000, allowProposedApi: true });
     await write(back, kept);
     const got = lines(back);

@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 
@@ -93,15 +94,23 @@ def _row(payload: dict[str, object], owner: str) -> dict[str, object]:
     return rows[0]
 
 
+def _check_guidance(text: str):
+    return build_executor_guidance_compatibility(
+        guidance_ref=GUIDANCE_REF, guidance_text=text, required_sections=DECLARED_SECTIONS,
+    )
+
+
+def _guidance_compatibility(guidance_text, **requirements):
+    return build_executor_guidance_compatibility(
+        guidance_ref=GUIDANCE_REF, guidance_text=guidance_text, **requirements,
+    )
+
+
 class HostSpecificLeakageTests(unittest.TestCase):
     """AC1: host-specific leakage is detected before handoff."""
 
     def test_leaked_host_mechanics_are_named_with_the_host_they_belong_to(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(LEAKY_GUIDANCE)
 
         self.assertEqual(payload["leakage"]["status"], "detected")
         findings = {finding["token"]: finding for finding in payload["leakage"]["findings"]}
@@ -126,30 +135,19 @@ class HostSpecificLeakageTests(unittest.TestCase):
     def test_leakage_flags_the_owning_host_even_when_that_host_is_the_audited_owner(self) -> None:
         claude_only = "Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n"
 
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=claude_only,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(claude_only)
 
         claude_axis = _row(payload, "claude-code")["axes"]["semantic_equivalence"]
         codex_axis = _row(payload, "codex")["axes"]["semantic_equivalence"]
         # Claude Code resolves its own tool name, so the instruction still means
         # what OMH meant there -- but the guidance is no longer neutral.
-        self.assertEqual(claude_axis["state"], "partial")
-        self.assertEqual(claude_axis["checked"], ["TodoWrite"])
-        self.assertEqual(claude_axis["unmet"], [])
-        self.assertEqual(codex_axis["state"], "unsupported")
-        self.assertEqual(codex_axis["unmet"], ["TodoWrite"])
+        assert_fields(self, claude_axis, state="partial", checked=["TodoWrite"], unmet=[])
+        assert_fields(self, codex_axis, state="unsupported", unmet=["TodoWrite"])
 
     def test_executor_neutral_guidance_is_not_flagged(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=_rendered_executor_guidance(),
-        )
+        payload = _guidance_compatibility(_rendered_executor_guidance())
 
-        self.assertEqual(payload["leakage"]["status"], "clean")
-        self.assertEqual(payload["leakage"]["findings"], [])
+        assert_fields(self, payload, "leakage", status="clean", findings=[])
         self.assertEqual(payload["summary"]["leakage_finding_count"], 0)
         for owner in SUPPORTED_GUIDANCE_OWNERS:
             with self.subTest(owner=owner):
@@ -173,11 +171,7 @@ class HostSpecificLeakageTests(unittest.TestCase):
         )
 
         self.assertEqual(guidance_leakage_findings(near_miss), ())
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=near_miss,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(near_miss)
         self.assertEqual(payload["leakage"]["status"], "clean")
 
     def test_declared_vocabulary_is_the_only_detector(self) -> None:
@@ -200,10 +194,8 @@ class OwnerCoverageTests(unittest.TestCase):
         self.assertEqual(list(SUPPORTED_GUIDANCE_OWNERS), published)
 
     def test_every_supported_owner_receives_a_state_and_a_fallback(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            LEAKY_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("parallel_agents",),
             required_observations=("worker_dispatch", "review"),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
@@ -242,11 +234,7 @@ class OwnerCoverageTests(unittest.TestCase):
         self.assertEqual(validate_executor_guidance_compatibility(payload), [])
 
     def test_a_record_missing_an_owner_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
 
         truncated = deepcopy(payload)
         truncated["owners"] = [row for row in truncated["owners"] if row["owner"] != "hermes"]
@@ -265,11 +253,7 @@ class OwnerCoverageTests(unittest.TestCase):
         )
 
     def test_a_row_without_a_fallback_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
 
         stripped = deepcopy(payload)
         del _row(stripped, "codex")["fallback"]
@@ -291,10 +275,8 @@ class UnknownCapabilityTests(unittest.TestCase):
                     self.assertFalse(reads_as_observed_availability(state))
 
     def test_unknown_capability_never_yields_an_available_state(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("parallel_agents", "background_work"),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -302,8 +284,7 @@ class UnknownCapabilityTests(unittest.TestCase):
         # `parallel_agents` is host_observed and `background_work` is unknown,
         # so the axis -- and therefore the row -- cannot read as available.
         claude = _row(payload, "claude-code")
-        self.assertEqual(claude["axes"]["capability"]["state"], "unknown")
-        self.assertEqual(claude["axes"]["capability"]["unmet"], ["background_work"])
+        assert_fields(self, claude, "axes", "capability", state="unknown", unmet=["background_work"])
         self.assertFalse(reads_as_observed_availability(claude["state"]))
         self.assertTrue(claude["fallback"]["required"])
 
@@ -318,10 +299,8 @@ class UnknownCapabilityTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["state_counts"]["available"], 0)
 
     def test_a_record_claiming_availability_over_an_unknown_axis_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("background_work",),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -345,10 +324,8 @@ class UnknownCapabilityTests(unittest.TestCase):
         )
 
     def test_unobservable_lifecycle_evidence_is_unknown_not_supported(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_observations=("worker_dispatch",),
         )
 
@@ -367,11 +344,9 @@ class UnknownCapabilityTests(unittest.TestCase):
 
 class OwnerDifferentialTests(unittest.TestCase):
     def test_the_same_guidance_differs_only_in_owner_specific_fields(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text="Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n",
-            required_sections=DECLARED_SECTIONS,
-            required_capabilities=("parallel_agents",),
+        payload = _guidance_compatibility(
+            "Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n",
+            required_sections=DECLARED_SECTIONS, required_capabilities=("parallel_agents",),
             required_observations=("worker_dispatch",),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -401,11 +376,7 @@ class OwnerDifferentialTests(unittest.TestCase):
 
 class RecordContractTests(unittest.TestCase):
     def test_the_key_set_is_closed_in_both_directions(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
         self.assertEqual(validate_executor_guidance_compatibility(payload), [])
 
         widened = deepcopy(payload)
@@ -427,21 +398,12 @@ class RecordContractTests(unittest.TestCase):
         )
 
     def test_the_payload_is_deterministic_and_carries_no_guidance_body(self) -> None:
-        first = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
-        second = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        first = _check_guidance(LEAKY_GUIDANCE)
+        second = _check_guidance(LEAKY_GUIDANCE)
         self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
 
         serialized = json.dumps(first, sort_keys=True)
-        self.assertNotIn("Deliver the requested bounded change", serialized)
-        self.assertNotIn("reviewer/SKILL.md", serialized)
+        assert_excludes(self, serialized, "Deliver the requested bounded change", "reviewer/SKILL.md")
         for forbidden in ("observed_at", "recorded_at", "generated_at", "guidance_text"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(f'"{forbidden}"', serialized)
@@ -457,17 +419,12 @@ class RecordContractTests(unittest.TestCase):
         )
 
     def test_a_missing_declared_section_is_a_syntax_failure_for_every_owner(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text="Goal\n- Deliver the change.\n\nTask:\n{message}\n",
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance("Goal\n- Deliver the change.\n\nTask:\n{message}\n")
 
         for owner in SUPPORTED_GUIDANCE_OWNERS:
             with self.subTest(owner=owner):
                 axis = _row(payload, owner)["axes"]["syntax"]
-                self.assertEqual(axis["state"], "unsupported")
-                self.assertEqual(axis["unmet"], ["Test"])
+                assert_fields(self, axis, state="unsupported", unmet=["Test"])
         self.assertEqual(payload["summary"]["fallback_required_count"], len(SUPPORTED_GUIDANCE_OWNERS))
 
     def test_unsafe_or_unbounded_inputs_are_rejected(self) -> None:
@@ -478,23 +435,11 @@ class RecordContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds 131072 bytes"):
             build_executor_guidance_compatibility(guidance_ref=GUIDANCE_REF, guidance_text="x" * 131_073)
         with self.assertRaisesRegex(ValueError, "unsupported required capability name"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                required_capabilities=("teleportation",),
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, required_capabilities=("teleportation",))
         with self.assertRaisesRegex(ValueError, "unsupported required observation"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                required_observations=("vibes",),
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, required_observations=("vibes",))
         with self.assertRaisesRegex(ExecutorGuidanceCompatibilityError, "unsupported capability snapshot owner"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                capability_snapshots={"cursor": _claude_code_snapshot()},
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, capability_snapshots={"cursor": _claude_code_snapshot()})
 
 
 if __name__ == "__main__":

@@ -34,9 +34,7 @@ import tempfile
 import unittest
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.workflows.plugin_risk_audit import (  # noqa: E402
     PLUGIN_RISK_AUDIT_SCHEMA_VERSION,
@@ -77,8 +75,9 @@ from omh.workflows.skill_pattern_risk_review import (  # noqa: E402
     validate_skill_pattern_risk_review,
 )
 
+from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_secure_dir_io  # noqa: E402
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli  # noqa: E402
 
 
 def audit_payload(*, categories: tuple[str, ...] = ("network_request", "process_execution")) -> dict[str, Any]:
@@ -95,6 +94,14 @@ def audit_payload(*, categories: tuple[str, ...] = ("network_request", "process_
         "not_observed": {"plugin_execution": {"status": "not_observed"}},
         "claim_boundary": "The audit statically reads bounded text and proves nothing about safety.",
     }
+
+
+def _native_constraint(category: str, constraint: str) -> dict[str, str]:
+    return {"category": category, "resolution": "native_constraint", "native_constraint": constraint}
+
+
+def _rejected_behavior(category: str, behavior: str) -> dict[str, str]:
+    return {"category": category, "resolution": "rejected", "prohibited_behavior": behavior}
 
 
 def review_kwargs(**overrides: Any) -> dict[str, Any]:
@@ -115,16 +122,8 @@ def review_kwargs(**overrides: Any) -> dict[str, Any]:
         "required_data": ["repository_source"],
         "side_effects": ["sends_network_requests", "spawns_processes"],
         "risk_resolutions": [
-            {
-                "category": "network_request",
-                "resolution": "rejected",
-                "prohibited_behavior": "reach_a_remote_endpoint",
-            },
-            {
-                "category": "process_execution",
-                "resolution": "native_constraint",
-                "native_constraint": "no_subprocess_execution",
-            },
+            _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+            _native_constraint("process_execution", "no_subprocess_execution"),
         ],
         "confidence_level": "medium",
         "confidence_basis": ["cited_static_scan"],
@@ -227,8 +226,7 @@ class SkillPatternRiskReviewUsefulnessAndRiskTests(unittest.TestCase):
     def test_confidence_states_a_level_a_basis_and_what_the_evidence_cannot_show(self) -> None:
         review = build_skill_pattern_risk_review(**review_kwargs())
 
-        self.assertEqual(review["confidence"]["level"], "medium")
-        self.assertEqual(review["confidence"]["basis"], ["cited_static_scan"])
+        assert_fields(self, review, "confidence", level="medium", basis=["cited_static_scan"])
         self.assertIn("static_scan_only_no_execution_observed", review["confidence"]["evidence_limits"])
         with self.assertRaisesRegex(SkillPatternRiskReviewError, "confidence.level is unsupported"):
             build_skill_pattern_risk_review(**review_kwargs(confidence_level="certain"))
@@ -291,8 +289,7 @@ class SkillPatternRiskReviewApprovalBoundaryTests(unittest.TestCase):
         """The structural half of AC2: there is nothing to pass."""
         parameters = set(inspect.signature(build_skill_pattern_risk_review).parameters)
 
-        self.assertNotIn("review_status", parameters)
-        self.assertNotIn("status", parameters)
+        assert_excludes(self, parameters, "review_status", "status")
         self.assertIn("reviewer_decision", parameters)
         self.assertEqual(
             inspect.signature(build_skill_pattern_risk_review).parameters["reviewer_decision"].default, None
@@ -399,59 +396,23 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
                 audit=audit_payload(categories=AUDITED_RISK_CATEGORIES),
                 side_effects=["sends_network_requests", "spawns_processes", "installs_dependencies"],
                 risk_resolutions=[
-                    {
-                        "category": "declared_dependency",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_runtime_dependencies",
-                    },
-                    {
-                        "category": "dynamic_code_execution",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "execute_evaluated_source",
-                    },
-                    {
-                        "category": "hermes_hook_capability",
-                        "resolution": "native_constraint",
-                        "native_constraint": "explicit_user_invocation_only",
-                    },
-                    {
-                        "category": "network_request",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "reach_a_remote_endpoint",
-                    },
-                    {
-                        "category": "potential_committed_secret",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_credential_material_retained",
-                    },
-                    {
-                        "category": "process_execution",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "spawn_a_host_process",
-                    },
-                    {
-                        # The composed self-update finding resolves through the
-                        # leg the native version cannot have: with no network
-                        # access there is no replacement code to install.
-                        "category": "self_update_or_code_replacement",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_network_access",
-                    },
-                    {
-                        # Whatever the audit failed to establish about the
-                        # plugin's hooks, the native version registers none.
-                        "category": "undetermined_hook_contract",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_host_hook_registration",
-                    },
-                    {
-                        # The unsettled half is retrieval beside dynamic
-                        # execution; the native version evaluates no source at
-                        # all, so the ambiguity cannot be inherited.
-                        "category": "undetermined_self_update_path",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_dynamic_code_execution",
-                    },
+                    _native_constraint("declared_dependency", "no_runtime_dependencies"),
+                    _rejected_behavior("dynamic_code_execution", "execute_evaluated_source"),
+                    _native_constraint("hermes_hook_capability", "explicit_user_invocation_only"),
+                    _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+                    _native_constraint("potential_committed_secret", "no_credential_material_retained"),
+                    _rejected_behavior("process_execution", "spawn_a_host_process"),
+                    # The composed self-update finding resolves through the
+                    # leg the native version cannot have: with no network
+                    # access there is no replacement code to install.
+                    _native_constraint("self_update_or_code_replacement", "no_network_access"),
+                    # Whatever the audit failed to establish about the
+                    # plugin's hooks, the native version registers none.
+                    _native_constraint("undetermined_hook_contract", "no_host_hook_registration"),
+                    # The unsettled half is retrieval beside dynamic
+                    # execution; the native version evaluates no source at
+                    # all, so the ambiguity cannot be inherited.
+                    _native_constraint("undetermined_self_update_path", "no_dynamic_code_execution"),
                 ],
                 native_constraints=[
                     "no_runtime_dependencies",
@@ -486,11 +447,7 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
             build_skill_pattern_risk_review(
                 **review_kwargs(
                     risk_resolutions=[
-                        {
-                            "category": "network_request",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "reach_a_remote_endpoint",
-                        }
+                        _rejected_behavior("network_request", "reach_a_remote_endpoint")
                     ],
                     native_constraints=["no_network_access"],
                 )
@@ -523,11 +480,7 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
                 **review_kwargs(
                     risk_resolutions=[
                         *review_kwargs()["risk_resolutions"],
-                        {
-                            "category": "dynamic_code_execution",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "execute_evaluated_source",
-                        },
+                        _rejected_behavior("dynamic_code_execution", "execute_evaluated_source"),
                     ],
                     prohibited_behaviors=["reach_a_remote_endpoint", "execute_evaluated_source"],
                 )
@@ -635,8 +588,7 @@ class SkillPatternRiskReviewCitationTests(unittest.TestCase):
 
         self.assertEqual(len(cited["audit_digest"]), 64)
         self.assertNotEqual(cited["audit_digest"], other["audit_digest"])
-        self.assertEqual(cited["scanned_file_count"], 3)
-        self.assertEqual(cited["manifest_status"], "present")
+        assert_fields(self, cited, scanned_file_count=3, manifest_status="present")
 
     @requires_secure_dir_io
     def test_a_review_cites_a_real_scan_without_reading_the_skill_itself(self) -> None:
@@ -660,18 +612,10 @@ class SkillPatternRiskReviewCitationTests(unittest.TestCase):
                     audit=audit,
                     side_effects=["sends_network_requests"],
                     risk_resolutions=[
-                        {
-                            "category": "network_request",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "reach_a_remote_endpoint",
-                        },
-                        {
-                            # This fixture ships no plugin.yaml, so the audit
-                            # reports the hook contract as never established.
-                            "category": "undetermined_hook_contract",
-                            "resolution": "native_constraint",
-                            "native_constraint": "no_host_hook_registration",
-                        },
+                        _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+                        # This fixture ships no plugin.yaml, so the audit
+                        # reports the hook contract as never established.
+                        _native_constraint("undetermined_hook_contract", "no_host_hook_registration"),
                     ],
                     native_constraints=["no_network_access", "no_host_hook_registration"],
                 )
@@ -817,11 +761,7 @@ class SkillPatternRiskReviewDeterminismTests(unittest.TestCase):
                         audit=audit_payload(categories=(category,)),
                         side_effects=["side_effects_unclear"],
                         risk_resolutions=[
-                            {
-                                "category": category,
-                                "resolution": "native_constraint",
-                                "native_constraint": "deterministic_offline_behavior",
-                            }
+                            _native_constraint(category, "deterministic_offline_behavior")
                         ],
                         native_constraints=["deterministic_offline_behavior"],
                         prohibited_behaviors=[],
@@ -848,7 +788,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             # the audit and the count lands inside review_digest.
             atomic_write_text(root / "collect.py", "import subprocess\n\n\ndef collect():\n    return subprocess.run(['ls'])\n")
 
-            status, stdout, stderr = run_cli([
+            review = assert_cli_json(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -868,10 +808,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--native-constraint", "no_host_hook_registration",
                 "--prohibited", "spawn_a_host_process",
                 "--prepared-at", "2026-09-15T00:00:00Z",
-            ])
-
-            self.assertEqual(status, 0, stderr)
-            review = json.loads(stdout)
+            ]))
             self.assertEqual(review["schema_version"], SKILL_PATTERN_RISK_REVIEW_SCHEMA_VERSION)
             self.assertEqual(validate_skill_pattern_risk_review(review), [])
             # The command cited a scan and decided nothing, which is the
@@ -892,7 +829,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             root.mkdir()
             atomic_write_text(root / "collect.py", "import subprocess\n\n\ndef collect():\n    return subprocess.run(['ls'])\n")
 
-            status, _, stderr = run_cli([
+            stderr = assert_cli_error(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -908,9 +845,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--safe-pattern", "List the directory with a bounded local read and no subprocess.",
                 "--native-constraint", "no_subprocess_execution",
                 "--prohibited", "spawn_a_host_process",
-            ])
-
-            self.assertNotEqual(status, 0)
+            ]))
             self.assertIn("undetermined_hook_contract", stderr)
 
     def test_a_malformed_resolution_flag_names_the_shape_it_wanted(self) -> None:
@@ -927,7 +862,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             root = Path(directory).resolve() / "third-party-skill"
             root.mkdir()
 
-            status, _, stderr = run_cli([
+            stderr = assert_cli_error(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -942,9 +877,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--evidence-limit", "static_scan_only_no_execution_observed",
                 "--safe-pattern", "List the directory with a bounded local read.",
                 "--native-constraint", "no_host_hook_registration",
-            ])
-
-            self.assertNotEqual(status, 0)
+            ]))
             self.assertIn("category=resolution:target", stderr)
 
 

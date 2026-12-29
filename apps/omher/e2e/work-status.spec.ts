@@ -3,34 +3,17 @@
 // a still ring, and the "● N working · M quiet" line above Needs you opens the next working bot. The page's clock is
 // held by the test, so minutes pass without waiting.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "l1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "l1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
 async function open(page: Page, clock = true) {
   if (clock) await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
   // kami's mock profile reports a running turn at start: settle it, so the counts below are friren's and default's
   await emit(ev("kami", "bot.status", { status: "online", running: false }));
@@ -76,8 +59,7 @@ test("a failed turn reads as a red ! and failed; a quick reply leaves no mark", 
   await emit(ev("friren", "turn.start"));
   await page.clock.fastForward(1_000);
   await emit(ev("friren", "message", { id: "m2", text: "ok" }), ev("friren", "turn.end", { outcome: "done" }));
-  await expect(row.getByTestId("live-ring")).toHaveCount(0);
-  await expect(row.getByTestId("bot-done")).toHaveCount(0);
+  for (const id of ["live-ring", "bot-done"]) await expect(row.getByTestId(id)).toHaveCount(0);
 });
 
 test("no news for 3 minutes: quiet 3m, the ring stands still; a new event makes it busy again", async ({ page }) => {
@@ -226,8 +208,7 @@ test("NowLine: the same in a thread chat", async ({ page }) => {
 test("NowLine and the pinned own message both show: stacked, never on top of each other", async ({ page }) => {
   await open(page);
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("Walk me through the retry design");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Walk me through the retry design");
   await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "t1", name: "read_file", detail: "retry.md" }), ...filler("kami"));
   await expect(tl(page).getByText("Note 30:")).toBeVisible();
   // reading the notes below the question: the question is pinned and the live line is out of view

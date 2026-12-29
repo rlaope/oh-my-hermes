@@ -5901,9 +5901,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _write_progress(self, working: bool) -> None:
         """OSC 9;4 working or done, written only when it changes and only on a terminal that reads it as progress
         (`PROGRESS_TERMINALS`, `PROGRESS_ENV_MARKS`). It is state, not a ring: OMH_TUI_BELL=0 keeps it."""
-        if working == self.progress_shown:
-            return
-        if not progress_understood(self.environ):
+        if working == self.progress_shown or not progress_understood(self.environ):
             return
         self.progress_shown = working
         self.terminal.write(PROGRESS_WORKING if working else PROGRESS_DONE)
@@ -6564,9 +6562,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return
         if self.slot is None and isinstance(event, Key) and (self._menu_moves(event) or self._menu_enter(event)):
             return
-        if self._chart_range_key(event):
-            return
-        if self.slot is None and self._recall_queue(event):
+        if self._chart_range_key(event) or (self.slot is None and self._recall_queue(event)):
             return
         # The send-now key, as Claude Code's: while a turn runs, on an empty composer with a prompt queued that can be
         # sent, Ctrl+Enter (or Ctrl+J, where Ctrl+Enter may arrive as Enter) sends the oldest queued prompt into the
@@ -6645,9 +6641,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     self.colon_menu_index = min(max(self.colon_menu_index + delta, 0), len(rows) - 1)
                 return
             if event.name == ENTER:
-                if event.alt or event.shift:
-                    return
-                if self._colon_menu_enter():
+                if (event.alt or event.shift) or self._colon_menu_enter():
                     return
                 self._colon_dispatch()
                 return
@@ -8356,9 +8350,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """The list came: it opens unless the session was left or a picker is open, during a turn too, as Claude
         Code's `/model` does: a pick then is Hermes' deferred switch, from the next turn (`MODEL_DEFERRED_NOTICE`).
         `query` is what was typed into the picker while it loaded."""
-        if sid != self.sid or self.model_picker is not None:
-            return
-        if self._picker_taken("/model"):
+        if (sid != self.sid or self.model_picker is not None) or self._picker_taken("/model"):
             return
         home = self._omh_home()
         speed = read_speed_stats(home) if home is not None else {}
@@ -11329,7 +11321,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return
         profile = self.launch_profile  # only the gateway's session info names its effective profile
         picker = SessionPicker([], current=self.stored_id, profiles=(), gateway_profile=profile, gateway_loading=True,
-                               projects=Projects(self.environ),
+                               projects=Projects(self.environ, gateway_profile=profile), project_editable=self.shared_gateway,
                                inventory_status="Reading local profiles…", gateway_status="Waiting for Hermes…")
         self._session_picker_from_colon = from_colon
         self.picker = picker
@@ -11492,7 +11484,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.list_asked_draft = None
         self._session_picker_from_colon = from_colon
         self.picker = SessionPicker(rows, current=self.stored_id, query=query, waiting=typed, next_page=next_page,
-                                    projects=Projects(self.environ))
+                                    projects=Projects(self.environ, gateway_profile=self.launch_profile),
+                                    project_editable=self.shared_gateway)
         self._settle_list()
 
     def _picker_arms(self, event: Key | Paste) -> bool:
@@ -11946,10 +11939,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._edit_refused(picker, target, PROJECT_NEEDS_SHARED)
             return
         current = target in (self.sid, self.stored_id) or self.stored_id in row.lineage
-        if action.folder and (self.viewing.running or self.viewing.turn_running if current else row.running):
+        if action.folder and (self._busy() if current else row.running):
             self._edit_refused(picker, target, FOLDER_BUSY)
             return
-        params = {"session_id": self.sid if target == self.stored_id and self.sid else target,
+        params = {"session_id": self.sid if current and self.sid else target,
                   "project_id": action.project_id}
         if action.folder:
             params["cwd"] = action.folder
@@ -11961,7 +11954,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             picker.project_answered(target)
             message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
             if not self._edit_refused(picker, target, message):
-                self.transcript.add_aside(NoticeBlock(f"Project not changed: {message}.", NOTICE_WARN))
+                self.transcript.add_aside(NoticeBlock(f"Project update: {message}.", NOTICE_WARN))
             return True
 
         def unanswered(seconds: float) -> None:

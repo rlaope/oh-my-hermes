@@ -3,25 +3,9 @@
 // `auth add` (the argv shown), Remove behind a confirm, an env row with no Remove, the Hermes < 0.23.5 note, and on a
 // server no Add, Reset or Remove. A plain browser has no desktop shell: `window.__omherPoolHost` records the calls.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "p1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "p1", "result");
 
 function installHost() {
   const w = window as any;
@@ -55,9 +39,7 @@ async function openAccounts(page: Page) {
 const rowOf = (page: Page, bot: string, provider: string, label: string) =>
   page.getByTestId(`pool-${bot}`).locator(`[data-testid=pool-row][data-provider="${provider}"]`).filter({ hasText: label });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each bot's pool: rows, in-use mark, priority and source in words; the route says which path Claude takes", async ({ page }) => {
   await openAccounts(page);
@@ -178,8 +160,7 @@ test("Add opens Hermes' own auth add: OAuth for a sign-in provider (with the Cla
   await expect(note).toHaveAttribute("data-kind", "opened");
   await expect(note).toContainText("Hermes' own Claude sign-in works only on a Claude Max plan with extra usage.");
   await expect(note.getByTestId("pool-cmd")).toHaveText("hermes -p kami auth add anthropic --type oauth");
-  await page.getByTestId("pool-add-kami").click();
-  await page.getByTestId("pool-add-kami-openrouter").click();
+  for (const id of ["pool-add-kami", "pool-add-kami-openrouter"]) await page.getByTestId(id).click();
   await expect(note.getByTestId("pool-cmd")).toHaveText("hermes -p kami auth add openrouter --type api-key");
   await expect(note).not.toContainText("Claude Max");
   expect(await calls(page)).toEqual([["add", "kami", "anthropic", true], ["add", "kami", "openrouter", false]]);

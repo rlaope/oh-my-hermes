@@ -11,30 +11,13 @@
 // - maximised Plans: the graph starts at the plan title's x
 // Shots (first): OMHER_SHOTS=<dir> -> integrate-{sidebar-dark,sidebar-light,thread-with-harness,terminal}.png
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "ig1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ig1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ig1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 async function setup(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
@@ -82,12 +65,8 @@ async function seed(page: Page) {
   return { notes, nightly, slack, docs, og };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.beforeEach(mockResetHook(mock));
+test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2 });
@@ -200,15 +179,13 @@ test("a restored thread listed without a folder: opening it gives the row its fo
 
 test("SESSIONS is back as TERMINALS only (2026-11-16): ⌘N opens its + menu with no chat choice; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
   await setup(page);
-  await expect(page.getByTestId("side-bots")).toBeVisible();
-  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  for (const id of ["side-bots", "side-sessions"]) await expect(page.getByTestId(id)).toBeVisible();
   const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
   await page.keyboard.press(`${mod}+Shift+BracketRight`);
   await page.waitForTimeout(200);
   await expect(page.getByTestId("session-view")).toHaveCount(0);
   await page.keyboard.press(`${mod}+n`);
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("session-menu").getByText(/^Chat$/)).toHaveCount(0);
 });
 
@@ -382,8 +359,7 @@ test("maximised Plans: the graph starts at the plan title's x", async ({ page })
   await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
-  await page.getByTestId("panel-tab-runs").click();
-  await page.getByTestId("graph-expand").click();
+  for (const id of ["panel-tab-runs", "graph-expand"]) await page.getByTestId(id).click();
   const graph = page.getByTestId("run-graph-box");
   await expect(graph).toHaveClass(/max/);
   await page.waitForTimeout(400);

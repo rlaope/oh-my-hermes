@@ -6,9 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.commands import setup
 from omh.commands.language import LANGUAGE_CODES, tr
 

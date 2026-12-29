@@ -5,14 +5,15 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..ingress import extract_message_text, extract_source_metadata
 from ..core.errors import OmhError
 from ..system.tracker_content import loads_tracker_event_json
 from ..routing.action_copy import next_action_label, next_action_label_with_id
-from ..setup_profiles import read_setup_profile
-from ..targets import TARGET_METADATA_KEYS
+from ..system.ingress import _TARGET_METADATA_KEYS as TARGET_METADATA_KEYS
 from .bare_launch import _paths as _paths  # one definition, shared with the bare launch
 
 
@@ -26,6 +27,65 @@ def _command_hermes_session_id() -> str:
     to whichever agent was built or compressed last.
     """
     return os.environ.get("HERMES_SESSION_ID", "").strip()
+
+
+def add_group(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    dest: str | None = None,
+    **options: str,
+) -> argparse._SubParsersAction[argparse.ArgumentParser]:
+    """Register a command group that requires a subcommand."""
+    group = sub.add_parser(name, **options)
+    if dest is None:
+        dest = name.replace("-", "_") + "_command"
+    return group.add_subparsers(dest=dest, required=True)
+
+
+def add_command(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    handler: Callable[[argparse.Namespace], int],
+    help: str | None = None,
+) -> argparse.ArgumentParser:
+    """Register a leaf command and bind its handler before adding its options."""
+    # Passing help=None would still add a row in the parent parser's help.
+    parser = sub.add_parser(name) if help is None else sub.add_parser(name, help=help)
+    parser.set_defaults(func=handler)
+    return parser
+
+
+def add_flag(parser: argparse._ActionsContainer, option: str, help: str | None = None) -> None:
+    parser.add_argument(option, action="store_true", help=help)
+
+
+def add_json_flag(parser: argparse.ArgumentParser) -> None:
+    add_flag(parser, "--json", "Emit the machine payload instead of plain text.")
+
+
+@contextmanager
+def command_errors(*errors: type[Exception]) -> Iterator[None]:
+    """Present only the named input or service exceptions as command errors."""
+    try:
+        yield
+    except errors as exc:
+        raise OmhError(str(exc)) from exc
+
+
+def add_event_input(parser: argparse.ArgumentParser, stdin_help: str) -> None:
+    add_flag(parser, "--stdin", stdin_help)
+    parser.add_argument("--event-json", help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.")
+
+
+def add_event_metadata(parser: argparse.ArgumentParser, *, verb: str = "") -> None:
+    """Keep the event identifiers in their original CLI order, including help-free variants."""
+    for option, label in (
+        ("--source-event-id", "source message/event id"),
+        ("--channel-ref", "channel reference"),
+        ("--user-ref", "user reference"),
+    ):
+        parser.add_argument(option, default="", help=f"Optional {label} to {verb} as metadata." if verb else None)
 
 
 def add_revision_guard_arguments(parser: argparse.ArgumentParser) -> None:
@@ -78,9 +138,23 @@ def _print_json(data: object) -> None:
     print(json.dumps(data, sort_keys=True, separators=(",", ":")))
 
 
+def _json_ok(payload: object) -> int:
+    """Finish a successful command only after its JSON output has been written."""
+    _print_json(payload)
+    return 0
+
+
 def _wants_json(args: argparse.Namespace) -> bool:
     output = os.environ.get("OMH_OUTPUT", "").strip().lower()
     return bool(getattr(args, "json", False)) or output == "json"
+
+
+def _print_requested_json(args: argparse.Namespace, payload: object) -> bool:
+    """Write the machine payload when requested and tell the caller to omit its text view."""
+    if not _wants_json(args):
+        return False
+    _print_json(payload)
+    return True
 
 
 def _has_generic_failure_signal(payload: object) -> tuple[dict[str, object], bool]:
@@ -215,13 +289,8 @@ def _action_label(action: str, label: str = "") -> str:
 
 
 def _explicit_source_metadata(args: argparse.Namespace) -> dict[str, str]:
-    values = {
-        "source_event_id": getattr(args, "source_event_id", ""),
-        "channel_ref": getattr(args, "channel_ref", ""),
-        "user_ref": getattr(args, "user_ref", ""),
-        "render_profile": getattr(args, "render_profile", ""),
-    }
-    values.update({key: getattr(args, key, "") for key in TARGET_METADATA_KEYS if key != "hermes_home"})
+    keys = ("source_event_id", "channel_ref", "user_ref", "render_profile") + TARGET_METADATA_KEYS
+    values = {key: getattr(args, key, "") for key in keys if key != "hermes_home"}
     return {key: str(value) for key, value in values.items() if value}
 
 
@@ -229,6 +298,8 @@ def _resolved_executor(args: argparse.Namespace, *, default: str) -> str:
     explicit = getattr(args, "executor", None)
     if explicit:
         return str(explicit)
+    from ..setup_profiles import read_setup_profile
+
     try:
         profile = read_setup_profile(_paths(args))
     except (OSError, json.JSONDecodeError, ValueError):

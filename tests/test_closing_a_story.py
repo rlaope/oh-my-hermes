@@ -15,6 +15,7 @@ the same words must not gain the checklist's direct match.
 
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 import re
 import time
 import unittest
@@ -346,15 +347,12 @@ class ClosingVerdictMapTest(unittest.TestCase):
     def test_the_prose_around_the_table_holds(self) -> None:
         # No verification row: the item is missing, whatever review says.
         completion = _completion([_row("review", "PASS", [])])
-        self.assertEqual(completion["missing"], [1])
-        self.assertFalse(completion["declarations_complete"])
+        assert_field_checks(self, completion, missing=[1], declarations_complete=FALSY)
         # A later row for the same item and kind replaces the earlier one.
         completion = _completion(
             [_row("verification", "PASS", []), _row("review", "BLOCK", ["finding"]), _row("review", "PASS", [])]
         )
-        self.assertEqual(completion["blockers"], [])
-        self.assertTrue(completion["declarations_complete"])
-        self.assertEqual(completion["status"], "not_verified")
+        assert_field_checks(self, completion, blockers=[], declarations_complete=TRUTHY, status="not_verified")
 
 
 class ClosingReferenceReachabilityTest(unittest.TestCase):

@@ -4,13 +4,10 @@
 // Escape, nothing changes. A folder with no other row offers nothing. In a split the header is the focused pane's
 // grip. The header's x closes the focused pane (the session stays listed), or the lone session as ⌘W does.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
-import { dragRowOnto, type Side } from "./split-drag-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
+import { dragRowOnto, type Side, sessions, term } from "./split-drag-helpers";
 
-type Sessions = { startTerminal(a: string, cwd: string): string };
 type Call = { op: string };
-const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
-const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const textarea = (page: Page, id: string) => term(page, id).locator(".xterm-helper-textarea");
 const pane = (page: Page, id: string) => page.locator(`[data-testid="split-pane"][data-session="${id}"]`);
 const header = (page: Page) => page.getByTestId("header");
@@ -27,16 +24,6 @@ const calls = (page: Page) =>
   page.evaluate(() => [...((window as unknown as { __omherShellCalls?: Call[] }).__omherShellCalls ?? []), ...((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? [])].filter((c) => c.op === "write" || c.op === "close"));
 const windowCloses = (page: Page) => page.evaluate(() => (window as unknown as { __omherWindowCloses?: number }).__omherWindowCloses ?? 0);
 const graceMs = (page: Page, ms: number) => page.evaluate((m) => void ((window as unknown as { __omherCloseGraceMs: number }).__omherCloseGraceMs = m), ms);
-
-async function sessions(page: Page, folders: string[]): Promise<string[]> {
-  const ids: string[] = [];
-  for (const f of folders) {
-    const id = await start(page, f);
-    await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
-    ids.push(id);
-  }
-  return ids;
-}
 
 /** A point of the header that is the header itself (not its title, path or buttons). */
 async function headerPoint(page: Page) {
@@ -68,9 +55,7 @@ async function pressHeaderOnto(page: Page, host: Locator, side: Side) {
 
 const OTHER: Record<Side, Side> = { left: "right", right: "left", up: "down", down: "up" };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a lone session's header dragged onto its terminal merges it with the next row of its folder, on every side", async ({ page }) => {
   await openApp(page);
@@ -233,8 +218,7 @@ test("the header's x on a lone terminal closes it as ⌘W does: undoable while i
   const [a, b] = await sessions(page, ["/w/a", "/w/a"]);
   // named for the session it closes, as the split's x is
   const title = (await page.getByTestId("session-title").textContent())!;
-  await expect(headX(page)).toHaveAttribute("aria-label", `Close ${title}`);
-  await expect(headX(page)).toHaveAttribute("title", `Close ${title}`);
+  for (const attr of ["aria-label", "title"]) await expect(headX(page)).toHaveAttribute(attr, `Close ${title}`);
   // a press on the x carried onto the terminal is no drag, and letting go there closes nothing
   const xb = (await headX(page).boundingBox())!;
   await page.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2);

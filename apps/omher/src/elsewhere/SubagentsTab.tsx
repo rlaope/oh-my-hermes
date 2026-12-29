@@ -5,6 +5,7 @@ import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 import { Refresh } from "./PanelTabs";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 type SubagentRow = OpMap["subagents.list"]["result"]["subagents"][number];
 type DelegationStatus = OpMap["delegation.status"]["result"];
@@ -176,15 +177,11 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
         <span className="pn-h">{t("sa.title")}</span>
         <div className="pn-actions">
           {delegation && (
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={pausing}
-              onClick={() => void toggleDelegationPause()}
-              data-testid="delegation-pause-btn"
-            >
-              {delegation.paused ? t("sa.resumeSpawns") : t("sa.pauseSpawns")}
-            </button>
+            guardedButton(
+              "pn-btn", pausing,
+              () => void toggleDelegationPause(),
+              "delegation-pause-btn", delegation.paused ? t("sa.resumeSpawns") : t("sa.pauseSpawns"),
+            )
           )}
           <Refresh onClick={() => void load()} disabled={loading} testId="subagents-refresh" label={t("sa.refresh")} />
         </div>
@@ -223,14 +220,11 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
                 <button type="button" className="pn-btn" onClick={() => void toggleTail(sa.subagent_id)}>
                   {openTailId === sa.subagent_id ? t("sa.hideTail") : t("sa.tail")}
                 </button>
-                <button
-                  type="button"
-                  className="pn-btn pn-btn-danger"
-                  onClick={() => void stop(sa.subagent_id)}
-                  data-testid={`subagent-stop-${sa.subagent_id}`}
-                >
-                  {t("sa.stop")}
-                </button>
+                {actionButton(
+                  "pn-btn pn-btn-danger",
+                  () => void stop(sa.subagent_id),
+                  `subagent-stop-${sa.subagent_id}`, t("sa.stop"),
+                )}
               </div>
               <div className="pn-steer-row">
                 <input

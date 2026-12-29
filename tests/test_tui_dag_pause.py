@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains
 from _delegation_state import PARENT, homes, start, stop
 from test_dag_pause import GRAPH, RUN as REAL_RUN, at, attempts, child, record_of, stopped
 from test_dag_tool import handoff, slots_table
@@ -107,9 +108,7 @@ class EscTests(unittest.TestCase):
         self.assertEqual([name for name, _params in client.calls], ["session.interrupt"])
         self.assertEqual(control.calls, [])
         said = notices(app)[-1]
-        self.assertIn("3 children of dag run sweep keep running", said)
-        self.assertIn("x twice", said)
-        self.assertIn("run row", said)
+        assert_contains(self, said, "3 children of dag run sweep keep running", "x twice", "run row")
 
     def test_esc_counts_a_child_hermes_still_has_queued(self) -> None:
         """A node the graph does not read as running yet, whose child the roster holds unfinished, goes on too."""
@@ -170,8 +169,7 @@ class RunRowTests(unittest.TestCase):
             answer_call(app, client, "subagent.interrupt", which, {"found": True})
         said = notices(app)[-1]
         self.assertIn("Paused dag run sweep", said)
-        self.assertIn("Hermes took the interrupt for 3 children", said)
-        self.assertIn("r on the run row resumes", said)
+        assert_contains(self, said, "Hermes took the interrupt for 3 children", "r on the run row resumes")
         self.assertNotIn("stopped 3", said)
         self.assertEqual([text for text in notices(app) if "keep running" in text], [], "the Esc line is not said")
 
@@ -232,11 +230,10 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual([text for text in notices(app) if "Paused dag run" in text], [], "one answer is still out")
         answer_call(app, client, "subagent.interrupt", 2, error={"code": 4003, "message": "not this session's child."})
         said = notices(app, NOTICE_WARN)[-1]
-        self.assertIn("Hermes took the interrupt for 1 child", said)
-        self.assertIn("1 had already finished", said)
-        self.assertIn("1 was not interrupted (not this session's child)", said)
-        self.assertIn("keeps running", said)
-        self.assertIn("x on the run row asks again", said)
+        assert_contains(self, said,
+            "Hermes took the interrupt for 1 child", "1 had already finished",
+            "1 was not interrupted (not this session's child)", "keeps running", "x on the run row asks again",
+        )
 
     def test_a_gateway_that_goes_away_mid_pause_still_gets_the_pause_said(self) -> None:
         """Interrupts the exited gateway never answered are said as not interrupted; the pause is never left unsaid."""
@@ -248,8 +245,7 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual([text for text in notices(app) if "Paused dag run" in text], [])
         app._settle_lost_calls()
         said = notices(app, NOTICE_WARN)[-1]
-        self.assertIn("Paused dag run sweep", said)
-        self.assertIn("Hermes took the interrupt for 1 child", said)
+        assert_contains(self, said, "Paused dag run sweep", "Hermes took the interrupt for 1 child")
         self.assertIn("2 were not interrupted (Hermes went away before it answered)", said)
         self.assertEqual(app.pause_tallies, [])
         app._settle_lost_calls()
@@ -265,8 +261,7 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual(control.calls, [])
         self.assertEqual(client.calls, [])
         said = notices(app, NOTICE_WARN)[-1]
-        self.assertIn("Run sweep was not paused", said)
-        self.assertIn("no live Hermes session", said)
+        assert_contains(self, said, "Run sweep was not paused", "no live Hermes session")
 
     def test_x_again_on_a_paused_run_reaches_its_children_and_leaves_the_turn_alone(self) -> None:
         """The turn running then is one the person started after the pause; the confirmation names children only."""
@@ -292,9 +287,7 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
         self.assertFalse(app.interrupting)
         said = notices(app, NOTICE_WARN)[-1]
-        self.assertIn("Run sweep was not paused", said)
-        self.assertIn("could not be reached", said)
-        self.assertIn("Nothing was interrupted", said)
+        assert_contains(self, said, "Run sweep was not paused", "could not be reached", "Nothing was interrupted")
 
     def test_with_the_parent_idle_the_run_is_paused_all_the_same(self) -> None:
         app, client, control = run_app(busy=False)
@@ -361,8 +354,7 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(control.calls, [("resume", "stored-1", RUN)])
         self.assertEqual([params["text"] for params in client.named("prompt.submit")], ["continue"])
         said = notices(app)[-1]
-        self.assertIn("Resumed dag run sweep", said)
-        self.assertIn("2 stopped nodes run again", said)
+        assert_contains(self, said, "Resumed dag run sweep", "2 stopped nodes run again")
         self.assertIsNone(app.tree_selected)
 
     def test_children_that_have_not_reported_their_stop_are_named(self) -> None:
@@ -371,9 +363,7 @@ class ResumeTests(unittest.TestCase):
         app._on_input(Key(DOWN))
         app._on_input(Key(CHAR, "r"))
         said = notices(app)[-1]
-        self.assertIn("1 stopped node runs again", said)
-        self.assertIn("1 child has not reported its stop yet", said)
-        self.assertIn("r again", said)
+        assert_contains(self, said, "1 stopped node runs again", "1 child has not reported its stop yet", "r again")
 
     def test_a_refused_resume_sends_nothing(self) -> None:
         app, client, control = run_app(busy=False, paused=True)
@@ -430,8 +420,7 @@ class SingleNodeTests(unittest.TestCase):
                                                                "subagent_id": subagent_id("group-1")})])
         answer(app, client, {"found": True})
         said = notices(app)[-1]
-        self.assertIn("Interrupted PR group 1.", said)
-        self.assertIn("r on the run row", said)
+        assert_contains(self, said, "Interrupted PR group 1.", "r on the run row")
 
     def test_an_ask_that_cannot_be_recorded_is_said_and_the_child_is_still_interrupted(self) -> None:
         app, client, control = self.focused()

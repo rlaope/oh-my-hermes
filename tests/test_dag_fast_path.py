@@ -18,17 +18,16 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains_at, assert_excludes, assert_fields
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_criteria import record_bytes, record_of, token_of  # noqa: E402
 from test_dag_criteria import handoff as criteria_handoff  # noqa: E402
-from test_dag_tool import call, child_started, handoff, node, oneshot_config, slots_table  # noqa: E402
+from test_dag_tool import accept_handoff, call, child_started, handoff, node, oneshot_config, slots_table  # noqa: E402
 
 # Three build nodes, one verify node: the widest graph the fast path takes.
 FEATURE = [
@@ -77,8 +76,7 @@ def put_out_on_parent(home, run: str, node_id: str) -> None:
 class DefineTests(unittest.TestCase):
     def test_an_eligible_define_is_stored_fast_and_drops_three_findings(self) -> None:
         """Mutation: recompute eligibility per call, or keep the review/judgement advice on a fast run."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             result = call(action="define", run="feat", goal="Ship the feature", nodes=FEATURE, fast=True)
             record = record_of(home)
         self.assertEqual(result["status"], "ok", result)
@@ -152,8 +150,7 @@ class DefineTests(unittest.TestCase):
                 self.assertIn(reason, fast_reasons(record), record["lint"])
 
     def test_an_ineligible_define_says_which_condition_failed(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             result = call(action="define", run="feat", nodes=[
                 node("a", scope=("a.py",)), node("b", scope=("b.py",)), node("c", scope=("c.py",)),
                 node("d", scope=("d.py",)), node("check", depends_on=("a", "b", "c", "d"), role="verify")], fast=True)
@@ -167,8 +164,7 @@ class DefineTests(unittest.TestCase):
 
     def test_a_graph_that_could_run_fast_is_told_so_once(self) -> None:
         """Mutation: drop the advice, or repeat it on every later reply."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             defined = call(action="define", run="feat", nodes=PAIR)
             later = call(action="ready", run="feat")
         self.assertIn("fast_eligible", defined["lint"])
@@ -179,18 +175,14 @@ class DefineTests(unittest.TestCase):
 class ParentVerifyTests(unittest.TestCase):
     def test_the_verify_node_of_a_fast_run_is_the_parents_and_no_call_carries_it(self) -> None:
         """Mutation: let `calls_for` hand the verify node out, or forget `for_parent`."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(action="define", run="feat", nodes=PAIR, fast=True)
-            handoff(home, "feat", "build")
-            after_build = call(action="settle", run="feat", node="build", outcome="accepted")
+            after_build = accept_handoff(home, "build")
             handed = record_of(home)
             again = call(action="ready", run="feat")
-            handoff(home, "feat", "check")
-            done = call(action="settle", run="feat", node="check", outcome="accepted")
+            done = accept_handoff(home, "check")
         self.assertEqual(call_nodes(defined), ["build"])
-        self.assertEqual(after_build["calls"], [])
-        self.assertEqual(after_build["for_parent"], ["check"])
+        assert_fields(self, after_build, calls=[], for_parent=["check"])
         self.assertEqual(again["for_parent"], ["check"])  # still the parent's while it waits
         # The parent lane's attempt carries the run's criteria token like a verify child's would, and a later `ready`
         # names it again without offering it a second time.
@@ -206,15 +198,12 @@ class ParentVerifyTests(unittest.TestCase):
 
     def test_a_repaired_verify_node_stays_with_the_parent(self) -> None:
         """Mutation: repair hands the re-run of a fast run's verify node to delegate_task."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, fast=True)
-            handoff(home, "feat", "build")
-            first = call(action="settle", run="feat", node="build", outcome="accepted")
+            first = accept_handoff(home, "build")
             call(action="settle", run="feat", node="check", outcome="failed", reason="the check failed")
             repaired = call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("src/api.py",))])
-            handoff(home, "feat", "fix")
-            after_fix = call(action="settle", run="feat", node="fix", outcome="accepted")
+            after_fix = accept_handoff(home, "fix")
         self.assertEqual(first["for_parent"], ["check"])
         self.assertEqual(call_nodes(repaired), ["fix"])
         self.assertNotIn("check", call_nodes(repaired))
@@ -226,18 +215,14 @@ class ParentVerifyTests(unittest.TestCase):
 
     def test_an_extend_round_keeps_a_new_verify_node_with_the_parent(self) -> None:
         """Mutation: read the fast mark from the calls instead of the record, so an added check goes to a child."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
-            handoff(home, "feat", "check")
-            done = call(action="settle", run="feat", node="check", outcome="accepted")
+            accept_handoff(home, "build")
+            done = accept_handoff(home, "check")
             extended = call(action="extend", run="feat", nodes=[
                 node("more", category="writing", scope=("docs/x.md",)),
                 node("check2", depends_on=("more",), role="verify")])
-            handoff(home, "feat", "more")
-            after_more = call(action="settle", run="feat", node="more", outcome="accepted")
+            after_more = accept_handoff(home, "more")
         self.assertEqual(done["state"], "done", done)
         self.assertEqual(call_nodes(extended), ["more"])
         self.assertEqual(after_more["for_parent"], ["check2"])
@@ -245,11 +230,9 @@ class ParentVerifyTests(unittest.TestCase):
 
     def test_the_parent_writes_the_criterion_lines_and_the_verdict_is_verified(self) -> None:
         """Mutation: hand a fast run's verify node no token, so its handoff lines count for nothing."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, criteria=CRITERIA, fast=True)
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
             token = token_of(record_of(home), "check")
             criteria_handoff(home, "feat", "check", MET)
             done = call(action="settle", run="feat", node="check", outcome="accepted")
@@ -262,11 +245,9 @@ class ParentVerifyTests(unittest.TestCase):
 
     def test_a_batch_settle_of_the_parents_check_still_reads_its_criteria(self) -> None:
         """Mutation: let the batch path skip the criteria read a single settle does first."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, criteria=CRITERIA, fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             token = token_of(record_of(home), "check")
             criteria_handoff(home, "feat", "check", f"CRITERION api #{token}: unmet - the export returned 500\n")
             refused = call(action="settle", run="feat", settles=[{"node": "check", "outcome": "accepted"}])
@@ -274,11 +255,9 @@ class ParentVerifyTests(unittest.TestCase):
         self.assertIn("settle item 1 (check)", refused["say"])
 
     def test_an_accepted_verify_without_a_handoff_is_still_refused(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             before = record_bytes(home)
             refused = call(action="settle", run="feat", node="check", outcome="accepted")
             after = record_bytes(home)
@@ -286,8 +265,7 @@ class ParentVerifyTests(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_two_runnable_nodes_sharing_a_write_scope_are_still_refused_at_define(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             refused = call(action="define", run="feat", nodes=[node("api", scope=("src/x.py",)),
                                                               node("ui", scope=("src/x.py",)),
                                                               node("check", role="verify")], fast=True)
@@ -296,8 +274,7 @@ class ParentVerifyTests(unittest.TestCase):
         self.assertFalse(stored)
 
     def test_a_fast_run_says_so_in_the_status_line_and_the_payload(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             result = call(action="define", run="feat", name="Feature", nodes=PAIR, fast=True)
         self.assertTrue(result["status_line"].startswith("DAG Feature · fast · "), result["status_line"])
         self.assertIs(result["fast"], True)
@@ -306,8 +283,7 @@ class ParentVerifyTests(unittest.TestCase):
 class BatchSettleTests(unittest.TestCase):
     def test_a_batch_settle_closes_every_item_in_one_call(self) -> None:
         """Mutation: settle the first item and stop, or report one `settled` object for a batch."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)),
                                                      node("ui", category="unspecified-low", scope=("src/ui.py",))])
             handoff(home, "feat", "api")
@@ -324,8 +300,7 @@ class BatchSettleTests(unittest.TestCase):
 
     def test_a_batch_with_one_refused_item_records_nothing(self) -> None:
         """Mutation: apply the items one by one to the record, so a later refusal keeps the earlier ones."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)),
                                                      node("ui", category="unspecified-low", scope=("src/ui.py",))])
             handoff(home, "feat", "api")
@@ -336,16 +311,14 @@ class BatchSettleTests(unittest.TestCase):
             unhanded = call(action="settle", run="feat", settles=[{"node": "api", "outcome": "accepted"},
                                                                  {"node": "ui", "outcome": "accepted"}])
         self.assertEqual((refused["status"], refused["reason"]), ("refused", "unknown_node"), refused)
-        self.assertIn("settle item 2 (ghost)", refused["say"])
-        self.assertIn("apply together or not at all", refused["say"])
+        assert_contains_at(self, refused, ("say",), "settle item 2 (ghost)", "apply together or not at all")
         self.assertEqual(before, after)
         # The same batch, refused for a missing handoff of its second item, records nothing either.
         self.assertEqual((unhanded["status"], unhanded["reason"]), ("refused", "handoff_missing"), unhanded)
         self.assertIn("settle item 2 (ui)", unhanded["say"])
 
     def test_a_batch_takes_accepted_failed_and_blocked_only(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)),
                                                      node("ui", category="unspecified-low", scope=("src/ui.py",))])
             before = record_bytes(home)
@@ -368,8 +341,7 @@ class BatchSettleTests(unittest.TestCase):
 
     def test_a_malformed_item_names_where_it_is(self) -> None:
         """Mutation: refuse provider_error before its item's index and id are known, so the say names no item."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",)), node("b", scope=("src/b.py",))])
             handoff(home, "feat", "a")
             before = record_bytes(home)
@@ -381,8 +353,7 @@ class BatchSettleTests(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_a_batch_fails_and_blocks_nodes_too(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)),
                                                      node("ui", category="unspecified-low", scope=("src/ui.py",))])
             result = call(action="settle", run="feat", settles=[
@@ -400,8 +371,7 @@ class BatchRefusalTruthTests(unittest.TestCase):
     def test_a_batch_that_committed_reports_settled_and_the_next_refusal(self) -> None:
         """Mutation: let `_ready`'s refusal answer the whole call, so a written batch reads as refused."""
         late = {**node("next", depends_on=("a", "b")), "identity": "custom:absent-review-probe"}
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",)), node("b", scope=("src/b.py",)),
                                                     late])
             handoff(home, "feat", "a")
@@ -418,19 +388,16 @@ class BatchRefusalTruthTests(unittest.TestCase):
         self.assertEqual(result["calls"], [])
         self.assertEqual(result["next_refused"]["reason"], "identity_unavailable")
         self.assertEqual(states, {"a": "accepted", "b": "accepted", "next": "ready"})
-        self.assertIn("Recorded a as accepted, b as accepted", result["say"])
-        self.assertIn("are on disk", result["say"])
+        assert_contains_at(self, result, ("say",), "Recorded a as accepted, b as accepted", "are on disk")
         # The truth costs no retry: settling the batch again is refused, because it did close.
         self.assertEqual((retry["status"], retry["reason"]), ("refused", "node_not_out"), retry)
 
     def test_a_single_settle_that_committed_reports_settled_and_the_next_refusal(self) -> None:
         """Mutation: the single-node settle path answers the next-wave refusal as a refused settle."""
         late = {**node("next", depends_on=("a",)), "identity": "custom:absent-review-probe"}
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",)), late])
-            handoff(home, "feat", "a")
-            result = call(action="settle", run="feat", node="a", outcome="accepted")
+            result = accept_handoff(home, "a")
             states = {row["id"]: row["state"] for row in result["nodes"]}
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["settled"], {"node": "a", "outcome": "accepted"})
@@ -453,8 +420,7 @@ class ParentScopeGuardTests(unittest.TestCase):
                     os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
                 slots_table(home)
                 call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], **restriction}], fast=True)
-                handoff(home, "feat", "build")
-                out = call(action="settle", run="feat", node="build", outcome="accepted")
+                out = accept_handoff(home, "build")
                 self.assertEqual(out["for_parent"], ["check"], out)
                 blocked = self.write(home, "src/api.py")
                 self.assertIsNotNone(blocked, "a fast verifier's parent wrote outside its node's guard")
@@ -478,8 +444,7 @@ class ParentScopeGuardTests(unittest.TestCase):
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
             slots_table(home)
             call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], "read_only": True}], fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             self.assertIsNotNone(self.write(home, "src/api.py"), "the check is the parent's: its guard applies")
             self.assertEqual(dag_pause.pause_run(home.omh, home.hermes, PARENT, "feat")["status"], "paused")
             refused = call(action="settle", run="feat", node="check", outcome="blocked", reason="paused")
@@ -493,8 +458,7 @@ class ParentScopeGuardTests(unittest.TestCase):
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
             slots_table(home)
             call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], "read_only": True}])
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
             self.assertEqual(call_nodes(out), ["check"])
             self.assertNotIn("for_parent", out)
             self.assertIsNone(self.write(home, "src/api.py"))
@@ -516,17 +480,14 @@ class FastVerifyAdmissionTests(unittest.TestCase):
 
     def finished(self, home) -> None:
         call(action="define", run="feat", nodes=PAIR, fast=True)
-        handoff(home, "feat", "build")
-        call(action="settle", run="feat", node="build", outcome="accepted")
-        handoff(home, "feat", "check")
-        call(action="settle", run="feat", node="check", outcome="accepted")
+        accept_handoff(home, "build")
+        accept_handoff(home, "check")
 
     def test_extend_refuses_a_local_or_identity_verifier_before_it_is_written(self) -> None:
         """Mutation: admit any verify node into a fast run, then hand it to the parent's cloud model."""
         for extra, reason in (({"local": True}, "fast_verify_local"),
                               ({"identity": "builtin:builder"}, "fast_verify_identity")):
-            with self.subTest(extra=extra), homes() as home:
-                slots_table(home)
+            with self.subTest(extra=extra), homes(with_slots=True) as home:
                 self.finished(home)
                 before = record_bytes(home)
                 refused = call(action="extend", run="feat", nodes=[{**node("private", role="verify"), **extra}])
@@ -539,11 +500,9 @@ class FastVerifyAdmissionTests(unittest.TestCase):
         """Mutation: repair admission checks the group's size and graph, not what a fast run can run."""
         for extra, reason in (({"local": True}, "fast_verify_local"),
                               ({"identity": "builtin:builder"}, "fast_verify_identity")):
-            with self.subTest(extra=extra), homes() as home:
-                slots_table(home)
+            with self.subTest(extra=extra), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=PAIR, fast=True)
-                handoff(home, "feat", "build")
-                call(action="settle", run="feat", node="build", outcome="accepted")
+                accept_handoff(home, "build")
                 call(action="settle", run="feat", node="check", outcome="failed", reason="the check failed")
                 before = record_bytes(home)
                 refused = call(action="repair", run="feat", node="check",
@@ -556,14 +515,12 @@ class FastVerifyAdmissionTests(unittest.TestCase):
         """Mutation: hand every verify node of a fast record to the parent lane, whatever it carries."""
         for field, value, said in (("identity", "builtin:builder", "names identity builtin:builder"),
                                    ("local", True, "is local")):
-            with self.subTest(field=field), homes() as home:
-                slots_table(home)
+            with self.subTest(field=field), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=PAIR, fast=True)
                 record = record_of(home)
                 next(item for item in record["nodes"] if item["id"] == "check")[field] = value
                 dag_run.write_run(dag_run.record_path(home.omh, PARENT, "feat"), record)
-                handoff(home, "feat", "build")
-                out = call(action="settle", run="feat", node="build", outcome="accepted")
+                out = accept_handoff(home, "build")
                 self.assertNotIn("for_parent", out)
                 self.assertEqual(out["calls"], [])
                 self.assertEqual(next(row for row in out["nodes"] if row["id"] == "check")["state"], "ready")
@@ -593,10 +550,8 @@ class OneShotFastBudgetTests(unittest.TestCase):
             oneshot_config(home, 2)
             call(action="define", run="feat", nodes=PAIR, fast=True)
             start(home, "child-other", "sa-other", "Look something up", now=time.time())  # one child left
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
-            handoff(home, "feat", "check")
-            call(action="settle", run="feat", node="check", outcome="accepted")
+            accept_handoff(home, "build")
+            accept_handoff(home, "check")
             extended = call(action="extend", run="feat", nodes=[
                 node("more", category="writing", scope=("docs/x.md",)),
                 node("check2", role="verify", depends_on=("more",))])
@@ -614,8 +569,7 @@ class OneShotFastBudgetTests(unittest.TestCase):
             oneshot_config(home, 2)
             call(action="define", run="feat", nodes=PAIR, fast=True)
             start(home, "child-other", "sa-other", "Look something up", now=time.time())  # one child left
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             call(action="settle", run="feat", node="check", outcome="failed", reason="the check failed")
             repaired = call(action="repair", run="feat", node="check", nodes=[
                 node("fix", scope=("src/api.py",)),
@@ -629,12 +583,10 @@ class IsolationAfterDefineTests(unittest.TestCase):
 
     def test_a_parent_only_verify_node_is_not_held_by_isolation(self) -> None:
         """Mutation: count every offered node, so a parent-only check waits for a worktree no child would get."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=PAIR, fast=True)
             (home.hermes / "config.yaml").write_text("delegation:\n  worktree_isolation: true\n", encoding="utf-8")
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
             status = call(action="status", run="feat")
         self.assertEqual(out["for_parent"], ["check"], out)
         self.assertEqual(out["calls"], [])
@@ -643,15 +595,13 @@ class IsolationAfterDefineTests(unittest.TestCase):
 
     def test_isolation_still_holds_a_child_task(self) -> None:
         """The parent-only exemption is not a lift of isolation on children."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", fast=True, nodes=[
                 node("api", scope=("src/api.py",)),
                 node("ui", category="unspecified-low", depends_on=("api",), scope=("src/ui.py",)),
                 node("check", role="verify", depends_on=("ui",))])
             (home.hermes / "config.yaml").write_text("delegation:\n  worktree_isolation: true\n", encoding="utf-8")
-            handoff(home, "feat", "api")
-            out = call(action="settle", run="feat", node="api", outcome="accepted")
+            out = accept_handoff(home, "api")
         self.assertEqual(out["calls"], [])
         self.assertNotIn("for_parent", out)
         self.assertIn("worktree_isolation", out["say"])
@@ -680,8 +630,7 @@ class RetryUnbindsParentTests(unittest.TestCase):
                 IdentityNodeTests._identities(home, IdentityNodeTests.DOCUMENT)
                 slots_table(home)
                 call(action="define", run="feat", nodes=graph, fast=True)
-                handoff(home, "feat", "build")
-                out = call(action="settle", run="feat", node="build", outcome="accepted")
+                out = accept_handoff(home, "build")
                 self.assertEqual(out["for_parent"], ["check"], out)
                 self.assertIsNotNone(write(home, "src/unrelated.py"))
                 # The unstarted review child goes stale and its identity goes away: the next wave is refused.
@@ -703,8 +652,7 @@ class RetryUnbindsParentTests(unittest.TestCase):
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
             slots_table(home)
             call(action="define", run="feat", nodes=PAIR, fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             call(action="settle", run="feat", node="check", outcome="failed", reason="the check failed")
             out = call(action="repair", run="feat", node="check", nodes=[
                 node("fix", scope=("src/api.py",)), {**node("check2", role="verify"), "read_only": True}])
@@ -718,8 +666,7 @@ class RetryUnbindsParentTests(unittest.TestCase):
             self.assertEqual(dag_run.parent_lane_open(record_of(home)), [])
             self.assertIsNone(write(home, "src/unrelated.py"))
             # And it holds no later check: the root check runs again once the new group is accepted.
-            handoff(home, "feat", "fix2")
-            rerun = call(action="settle", run="feat", node="fix2", outcome="accepted")
+            rerun = accept_handoff(home, "fix2")
             self.assertEqual(rerun["for_parent"], ["check"], rerun)
             self.assertNotIn("held_for_parent", rerun)
 
@@ -728,8 +675,7 @@ class RetryUnbindsParentTests(unittest.TestCase):
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
             slots_table(home)
             call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], "read_only": True}])
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             child_started(home, "feat", "check")
             self.assertIsNotNone(write(home, "src/api.py", session="child-check"))
             record = record_of(home)
@@ -743,8 +689,7 @@ class RetryUnbindsParentTests(unittest.TestCase):
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
             slots_table(home)
             call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], "read_only": True}], fast=True)
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
             out = call(action="settle", run="feat", node="check", outcome="failed", provider_error=True)
             self.assertEqual(out["for_parent"], ["check"], out)
             self.assertEqual(len(record_of(home)["nodes"][1]["attempts"]), 2)
@@ -826,8 +771,7 @@ class OneParentCheckAtATimeTests(unittest.TestCase):
             slots_table(home)
             call(action="define", run="feat", nodes=PAIR, fast=True)
             for name in ("build", "check"):
-                handoff(home, "feat", name)
-                call(action="settle", run="feat", node=name, outcome="accepted")
+                accept_handoff(home, name)
             out = call(action="extend", run="feat", nodes=[
                 node("a-scoped", role="verify", scope=(self.TARGET,)),
                 {**node("z-read-only", role="verify"), "read_only": True}])
@@ -837,8 +781,7 @@ class OneParentCheckAtATimeTests(unittest.TestCase):
             self.assertIn("z-read-only stays ready until a-scoped is settled", out["say"])
             self.assertNotIn("z-read-only:", out["say"])  # no handoff path, no instruction to run it yet
             self.assertIsNone(write(home, self.TARGET))
-            handoff(home, "feat", "a-scoped")
-            nxt = call(action="settle", run="feat", node="a-scoped", outcome="accepted")
+            nxt = accept_handoff(home, "a-scoped")
             self.assertEqual(nxt["for_parent"], ["z-read-only"], nxt)
             self.assertNotIn("held_for_parent", nxt)
             self.assertIn("node z-read-only in run feat", write(home, self.TARGET)["message"])
@@ -895,8 +838,7 @@ class OneParentCheckAtATimeTests(unittest.TestCase):
 
     def test_a_plain_run_never_lists_held_for_parent(self) -> None:
         """Runs without `fast` are untouched: an open fast check elsewhere holds none of their nodes."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="a-fast", nodes=PAIR, fast=True)
             handoff(home, "a-fast", "build")
             call(action="settle", run="a-fast", node="build", outcome="accepted")
@@ -904,8 +846,7 @@ class OneParentCheckAtATimeTests(unittest.TestCase):
             handoff(home, "plain", "build")
             out = call(action="settle", run="plain", node="build", outcome="accepted")
         self.assertEqual(call_nodes(out), ["check"])
-        self.assertNotIn("held_for_parent", out)
-        self.assertNotIn("for_parent", out)
+        assert_excludes(self, out, "held_for_parent", "for_parent")
 
 
 class MixedWaveIsolationTests(unittest.TestCase):
@@ -915,16 +856,13 @@ class MixedWaveIsolationTests(unittest.TestCase):
 
     def test_a_mixed_wave_hands_the_parent_its_check_and_holds_the_child(self) -> None:
         """Mutation: let the child's isolation hold gate the parent-lane handout too."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=self.GRAPH, fast=True)
             (home.hermes / "config.yaml").write_text("delegation:\n  worktree_isolation: true\n", encoding="utf-8")
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
             again = call(action="ready", run="feat")
             status = call(action="status", run="feat")
-            handoff(home, "feat", "check")
-            closed = call(action="settle", run="feat", node="check", outcome="accepted")
+            closed = accept_handoff(home, "check")
         self.assertEqual(status["say"], dag_tool.WORKTREE_ISOLATION_CHILDREN_HELD)
         for reply in (out, again):
             self.assertEqual(reply["for_parent"], ["check"], reply)
@@ -939,22 +877,18 @@ class MixedWaveIsolationTests(unittest.TestCase):
         self.assertTrue(closed["say"].endswith(dag_tool.WORKTREE_ISOLATION_HELD), closed["say"])
 
     def test_without_isolation_the_same_wave_dispatches_the_child(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=self.GRAPH, fast=True)
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
         self.assertEqual(out["for_parent"], ["check"], out)
         self.assertEqual(call_nodes(out), ["review"])
 
     def test_a_plain_run_under_isolation_hands_out_nothing(self) -> None:
         """Runs without `fast` are unchanged: the verify node is a child's and is held with the rest."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=self.GRAPH)
             (home.hermes / "config.yaml").write_text("delegation:\n  worktree_isolation: true\n", encoding="utf-8")
-            handoff(home, "feat", "build")
-            out = call(action="settle", run="feat", node="build", outcome="accepted")
+            out = accept_handoff(home, "build")
         self.assertEqual(out["calls"], [])
         self.assertNotIn("for_parent", out)
         self.assertTrue(out["say"].endswith(dag_tool.WORKTREE_ISOLATION_HELD), out["say"])

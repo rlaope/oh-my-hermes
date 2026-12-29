@@ -21,9 +21,7 @@ from __future__ import annotations
 import unittest
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.awareness import awareness_route_hint, awareness_route_hint_context_from_payload
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
 from omh.plugin_bundle.omh.kanban_board_reader import _WORKER_PROMPT_TITLE_PREFIX

@@ -8,6 +8,7 @@ import { useRef, type KeyboardEvent } from "react";
 import type { VoiceChatMode, VoiceLiveStatus } from "../../lib/protocol";
 import { t } from "../../i18n";
 import { STT_WHERE, TTS_WHERE } from "./voice";
+import { actionButton, guardedButton } from "../../ui/actionButton";
 
 export function VoiceCallCard({
   botName,
@@ -125,17 +126,14 @@ export function VoiceCallCard({
             <button type="button" className="voice-btn" onClick={onRecheck} disabled={checking} data-testid="voice-recheck">
               {checking ? t("voice.rechecking") : t("voice.recheck")}
             </button>
-            <button
-              type="button"
-              className="voice-btn"
-              onClick={() => {
+            {actionButton(
+              "voice-btn",
+              () => {
                 onSelect("chained");
                 onStart("chained");
-              }}
-              data-testid="voice-fallback-chained"
-            >
-              {t("voice.startChainedNow")}
-            </button>
+              },
+              "voice-fallback-chained", t("voice.startChainedNow"),
+            )}
           </div>
         </div>
       )}
@@ -149,15 +147,11 @@ export function VoiceCallCard({
         <button type="button" className="voice-btn" onClick={onCancel} data-testid="voice-call-cancel">
           {t("voice.cancel")}
         </button>
-        <button
-          type="button"
-          className="voice-btn primary"
-          disabled={!canStartSelected}
-          onClick={() => onStart(selected)}
-          data-testid="voice-call-start"
-        >
-          {selected === "gpt-live" ? t("voice.startLive") : t("voice.startChained")}
-        </button>
+        {guardedButton(
+          "voice-btn primary", !canStartSelected,
+          () => onStart(selected),
+          "voice-call-start", selected === "gpt-live" ? t("voice.startLive") : t("voice.startChained"),
+        )}
       </div>
     </div>
   );

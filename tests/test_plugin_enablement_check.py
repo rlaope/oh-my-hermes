@@ -6,10 +6,8 @@ from pathlib import Path
 from unittest import mock
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_clean, assert_cli_error, assert_cli_ok, cli_homes, run_cli
 from omh.config_adapter import (
     config_is_readable,
     ensure_plugin_enabled,
@@ -353,9 +351,7 @@ class PluginsNodeDoctorTests(unittest.TestCase):
         return doctor_module._plugin_enabled_check(paths)
 
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes_home = self.root / ".hermes"
 
     def test_doctor_reports_the_answer_the_node_carries(self) -> None:
@@ -377,12 +373,10 @@ class PluginsNodeDoctorTests(unittest.TestCase):
                 self.assertNotIn("will not load it", check.message)
 
     def test_the_report_carries_both_answers_end_to_end(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(hermes_home)]
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            base = cli_homes(root / ".omh", hermes_home)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
             config_path = hermes_home / "config.yaml"
             paths = resolve_paths(root / ".omh", hermes_home)
 
@@ -482,8 +476,7 @@ class DoctorPluginEnabledCheckTests(unittest.TestCase):
 
     def test_a_missing_config_does_not_block(self) -> None:
         """Before setup runs there is nothing to enable, and that is not a fault."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes" / "plugins" / PLUGIN_NAME).mkdir(parents=True)
             paths = resolve_paths(root / ".omh", root / ".hermes")
             check = self._check(run_doctor(paths), "plugin_enabled_in_hermes")
@@ -492,8 +485,7 @@ class DoctorPluginEnabledCheckTests(unittest.TestCase):
 
     def test_the_check_only_runs_when_a_bundle_is_installed(self) -> None:
         """No installed bridge means nothing to enable; doctor must not invent a fault."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir(parents=True)
             (root / ".hermes" / "config.yaml").write_text(DISABLED_CONFIG, encoding="utf-8")
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -504,13 +496,10 @@ class SetupEnablesThePluginTests(unittest.TestCase):
     """Installing the bridge without switching it on is the same as not shipping it."""
 
     def test_setup_leaves_the_plugin_enabled_and_doctor_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            assert_cli_clean(self, run_cli(base + ["setup"]))
 
             config_text = (root / ".hermes" / "config.yaml").read_text(encoding="utf-8")
             self.assertTrue(
@@ -524,11 +513,9 @@ class SetupEnablesThePluginTests(unittest.TestCase):
             self.assertTrue(check.ok, check.message)
 
     def test_setup_does_not_re_enable_a_deliberate_opt_out(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_path = root / ".hermes" / "config.yaml"
             opted_out = config_path.read_text(encoding="utf-8").replace(
@@ -536,8 +523,7 @@ class SetupEnablesThePluginTests(unittest.TestCase):
             )
             config_path.write_text(opted_out, encoding="utf-8")
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
             self.assertFalse(
                 plugin_is_enabled(config_path.read_text(encoding="utf-8"), PLUGIN_NAME),
                 "setup must not override an explicit opt-out",
@@ -672,16 +658,14 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
     """The #1825 reproduction, end to end through `omh setup` and `omh doctor`."""
 
     def test_setup_normalizes_a_quoted_empty_list_and_doctor_stays_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             hermes_home.mkdir()
             config_path = hermes_home / "config.yaml"
             config_path.write_text("plugins:\n  enabled: '[]'\n", encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(hermes_home)]
+            base = cli_homes(root / ".omh", hermes_home)
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_text = config_path.read_text(encoding="utf-8")
             self.assertNotIn("'[]'", config_text)
@@ -695,17 +679,15 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
             self.assertTrue(by_name["hermes_config_plugins_enabled"].ok, by_name["hermes_config_plugins_enabled"].message)
 
     def test_setup_fails_closed_on_a_scalar_it_cannot_extend(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             hermes_home.mkdir()
             config_path = hermes_home / "config.yaml"
             before = "plugins:\n  enabled: browser\n"
             config_path.write_text(before, encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(hermes_home)]
+            base = cli_homes(root / ".omh", hermes_home)
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["setup"]))
             self.assertIn("unsupported plugins.enabled shape", stderr)
             self.assertEqual(config_path.read_text(encoding="utf-8"), before)
 
@@ -720,12 +702,10 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
             self.assertIn("YAML block list", check.next_action)
 
     def test_doctor_reports_the_file_setup_used_to_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(hermes_home)]
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            base = cli_homes(root / ".omh", hermes_home)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_path = hermes_home / "config.yaml"
             config_path.write_text(BROKEN_CONFIG, encoding="utf-8")

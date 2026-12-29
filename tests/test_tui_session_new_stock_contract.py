@@ -11,12 +11,12 @@ Pins the exact unmodified stock Hermes contracts:
    `MIN(id)` symmetry, and offscreen/store-mutation ack races.
 """
 
+from _test_temp_root import temporary_root
 from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 from typing import Any
 import unittest
 import uuid
@@ -24,6 +24,7 @@ import uuid
 from test_tui_modes import make_app
 
 from omh.tui.profile_sessions import Inventory, RenderedRowProof, ack_rendered_rows
+from _tui_session_receipts import ack_default_rows
 from omh.tui.session_seen_store import (
     SeenScope,
     SeenWatermark,
@@ -318,10 +319,23 @@ def make_stock_env(tmp: Path, *, active_profile: str = "default") -> dict[str, s
     }
 
 
+def _append_user_message(db, session_id, content, timestamp, **options):
+    return stock_append_message(db, session_id, role="user", content=content, timestamp=timestamp, **options)
+
+
+def _append_user_image(db, session, text, url, timestamp):
+    return stock_append_message(
+        db,
+        session,
+        role="user",
+        content=[{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}],
+        timestamp=timestamp,
+    )
+
+
 class StockContractRedTests(unittest.TestCase):
     def test_f1_ack_rendered_rows_accepts_stock_blob_display_identity(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -331,21 +345,15 @@ class StockContractRedTests(unittest.TestCase):
                 self.assertIsInstance(di1, bytes)
                 self.assertEqual(len(di2), 32)
 
-            acked = ack_rendered_rows(
-                env,
-                profile="default",
-                session_id="sess-default-1",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Hello default"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Hi from default"),
-                ],
+            acked = ack_default_rows(
+                env, "sess-default-1", [id1, id2],
+                (id1, "user", "Hello default"),
+                (id2, "assistant", "Hi from default"),
             )
             self.assertTrue(acked, "F1: ack_rendered_rows must accept stock 32-byte BLOB display_identity")
 
     def test_f1_mark_unseen_rows_reads_stock_blob_display_identity(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="work")
             default_db_path = tmp / "hermes_root" / "state.db"
             with closing(create_stock_db(default_db_path)) as db:
@@ -387,8 +395,7 @@ class StockContractRedTests(unittest.TestCase):
         ]
         for profile, requested_sid, expected_stored_sid, payload in cases:
             with self.subTest(profile=profile, requested_sid=requested_sid):
-                with TemporaryDirectory() as td:
-                    tmp = Path(td)
+                with temporary_root() as tmp:
                     env = make_stock_env(tmp, active_profile=profile)
                     app, _client = make_app(environ=env)
                     app.launch_profile = profile
@@ -405,8 +412,7 @@ class StockContractRedTests(unittest.TestCase):
                     )
 
     def test_f3_system_marker_hidden_in_transcript_and_does_not_mark_new(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="work")
             default_env = make_stock_env(tmp, active_profile="default")
             default_db_path = tmp / "hermes_root" / "state.db"
@@ -418,15 +424,10 @@ class StockContractRedTests(unittest.TestCase):
                 stock_append_message(db, "sess-default-1", role="user", content="[System: Model switched to gpt-5]", timestamp=1002.0)
 
             # Ack visible rows 1..2 using default active env
-            acked = ack_rendered_rows(
-                default_env,
-                profile="default",
-                session_id="sess-default-1",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Hello"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Hi"),
-                ],
+            acked = ack_default_rows(
+                default_env, "sess-default-1", [id1, id2],
+                (id1, "user", "Hello"),
+                (id2, "assistant", "Hi"),
             )
             self.assertTrue(acked)
 
@@ -438,8 +439,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertNotIn("[System: Model switched to gpt-5]", texts, "F3: transcript must hide [System: ...] markers")
 
     def test_f4_rewound_removed_rows_excluded_from_transcript_and_ack(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -465,39 +465,23 @@ class StockContractRedTests(unittest.TestCase):
             self.assertFalse(acked_rewound, "F4: ack_rendered_rows must reject rewound (active=0, compacted=0) rows")
 
     def test_f5_ack_rendered_rows_matches_multimodal_stock_json(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
                 stock_create_session(db, "sess-mm", title="Multimodal Chat")
-                id1, _, _ = stock_append_message(
-                    db,
-                    "sess-mm",
-                    role="user",
-                    content=[
-                        {"type": "text", "text": "Inspect this"},
-                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-                    ],
-                    timestamp=1000.0,
-                )
+                id1, _, _ = _append_user_image(db, "sess-mm", "Inspect this", "data:image/png;base64,AAAA", 1000.0)
                 id2, _, _ = stock_append_message(db, "sess-mm", role="assistant", content="Looks good", timestamp=1001.0)
 
-            acked = ack_rendered_rows(
-                env,
-                profile="default",
-                session_id="sess-mm",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Inspect this"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Looks good"),
-                ],
+            acked = ack_default_rows(
+                env, "sess-mm", [id1, id2],
+                (id1, "user", "Inspect this"),
+                (id2, "assistant", "Looks good"),
             )
             self.assertTrue(acked, "F5: ack_rendered_rows must decode \\x00json: multimodal content")
 
     def test_hazard_tip_probe_does_not_starve_beyond_64_nonvisible_rows(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             default_env = make_stock_env(tmp, active_profile="default")
             work_env = make_stock_env(tmp, active_profile="work")
             db_path = Path(default_env["HERMES_HOME"]) / "state.db"
@@ -506,38 +490,24 @@ class StockContractRedTests(unittest.TestCase):
                 id1, _, _ = stock_append_message(db, "sess-starve", role="user", content="Hello", timestamp=1000.0)
                 id2, _, _ = stock_append_message(db, "sess-starve", role="assistant", content="Acked reply", timestamp=1001.0)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    default_env,
-                    profile="default",
-                    session_id="sess-starve",
-                    row_ids=[id1, id2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=id1, role="user", text="Hello"),
-                        RenderedRowProof(row_id=id2, role="assistant", text="Acked reply"),
-                    ],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                default_env, "sess-starve", [id1, id2],
+                (id1, "user", "Hello"),
+                (id2, "assistant", "Acked reply"),
+            ))
 
             with closing(sqlite3.connect(db_path)) as db:
                 # Append 1 genuine visible assistant reply, then >64 model_only / [System: rows
                 stock_append_message(db, "sess-starve", role="assistant", content="Unread visible reply", timestamp=1002.0)
                 for i in range(70):
-                    stock_append_message(
-                        db,
-                        "sess-starve",
-                        role="user",
-                        content=f"[System: Noise {i}]",
-                        timestamp=1003.0 + i,
-                    )
+                    _append_user_message(db, "sess-starve", f"[System: Noise {i}]", 1003.0 + i)
 
             inv = Inventory.read(work_env)
             row = next(r for r in inv.rows if r.profile == "default")
             self.assertTrue(row.unseen, "Hazard: >64 trailing hidden/model_only rows must not starve New detection")
 
     def test_hazard_compaction_min_id_does_not_retrigger_new_after_ack(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             default_env = make_stock_env(tmp, active_profile="default")
             work_env = make_stock_env(tmp, active_profile="work")
             db_path = Path(default_env["HERMES_HOME"]) / "state.db"
@@ -547,39 +517,22 @@ class StockContractRedTests(unittest.TestCase):
                 # Compaction marks id1 compacted=1, active=0 and inserts copy at id2 with SAME display_identity
                 db.execute("UPDATE messages SET active = 0, compacted = 1 WHERE id = ?", (id1,))
                 db.commit()
-                id2, di2, uid2 = stock_append_message(
-                    db,
-                    "sess-compact",
-                    role="user",
-                    content="Protected tail",
-                    timestamp=1000.0,
-                    display_identity=di1,
-                    message_uid=uid1,
+                id2, di2, uid2 = _append_user_message(
+                    db, "sess-compact", "Protected tail", 1000.0, display_identity=di1, message_uid=uid1,
                 )
                 self.assertEqual(di1, di2)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    default_env,
-                    profile="default",
-                    session_id="sess-compact",
-                    row_ids=[id2],
-                    row_proofs=[RenderedRowProof(row_id=id2, role="user", text="Protected tail")],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                default_env, "sess-compact", [id2],
+                (id2, "user", "Protected tail"),
+            ))
 
             # A second compaction copies the same protected tail again without any new visible message
             with closing(sqlite3.connect(db_path)) as db:
                 db.execute("UPDATE messages SET active = 0, compacted = 1 WHERE id = ?", (id2,))
                 db.commit()
-                stock_append_message(
-                    db,
-                    "sess-compact",
-                    role="user",
-                    content="Protected tail",
-                    timestamp=1000.0,
-                    display_identity=di1,
-                    message_uid=uid1,
+                _append_user_message(
+                    db, "sess-compact", "Protected tail", 1000.0, display_identity=di1, message_uid=uid1,
                 )
 
             inv = Inventory.read(work_env)
@@ -587,8 +540,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertFalse(row.unseen, "Hazard: compaction copy sharing MIN(id) must not retrigger New")
 
     def test_hazard_offscreen_block_not_acked_and_store_mutation_rejected(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -622,8 +574,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertEqual(len(app._pending_transcript_acks), 1)
 
     def test_f5_resume_render_receipt_stock_multimodal_and_literal_prefixes(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -635,43 +586,22 @@ class StockContractRedTests(unittest.TestCase):
                 lit_init_u, _, _ = stock_append_message(db, "sess-lit-prefix", role="user", content="Init L", timestamp=1000.0)
                 lit_init_a, _, _ = stock_append_message(db, "sess-lit-prefix", role="assistant", content="Init LA", timestamp=1001.0)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-mm-resume",
-                    row_ids=[id1, id2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=id1, role="user", text="Init Q"),
-                        RenderedRowProof(row_id=id2, role="assistant", text="Init A"),
-                    ],
-                )
-            )
-            self.assertTrue(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-lit-prefix",
-                    row_ids=[lit_init_u, lit_init_a],
-                    row_proofs=[
-                        RenderedRowProof(row_id=lit_init_u, role="user", text="Init L"),
-                        RenderedRowProof(row_id=lit_init_a, role="assistant", text="Init LA"),
-                    ],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                env, "sess-mm-resume", [id1, id2],
+                (id1, "user", "Init Q"),
+                (id2, "assistant", "Init A"),
+            ))
+            self.assertTrue(ack_default_rows(
+                env, "sess-lit-prefix", [lit_init_u, lit_init_a],
+                (lit_init_u, "user", "Init L"),
+                (lit_init_a, "assistant", "Init LA"),
+            ))
 
             lit_json_str = "\x00json:[{\"type\": \"text\", \"text\": \"spoof\"}]"
             lit_nonstock_str = "\x00hermes_content_v1:[{\"type\": \"text\", \"text\": \"literal\"}]"
             with closing(sqlite3.connect(db_path)) as db:
-                id3, _, _ = stock_append_message(
-                    db,
-                    "sess-mm-resume",
-                    role="user",
-                    content=[
-                        {"type": "text", "text": "Look at this"},
-                        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
-                    ],
-                    timestamp=2000.0,
+                id3, _, _ = _append_user_image(
+                    db, "sess-mm-resume", "Look at this", "https://example.com/a.png", 2000.0,
                 )
                 id4, _, _ = stock_append_message(db, "sess-mm-resume", role="assistant", content="Saw your image", timestamp=2001.0)
 
@@ -754,18 +684,11 @@ class StockContractRedTests(unittest.TestCase):
                     app_lit.seen_store.close(wait=True)
 
             # 3. Corrupt/unsupported \x00json: rows stay conservative (not ackable)
-            self.assertFalse(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-corrupt",
-                    row_ids=[bad1, bad2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=bad1, role="assistant", text="\x00json:{bad json"),
-                        RenderedRowProof(row_id=bad2, role="assistant", text="\x00json:[{\"type\": \"unknown_future_part\"}]"),
-                    ],
-                )
-            )
+            self.assertFalse(ack_default_rows(
+                env, "sess-corrupt", [bad1, bad2],
+                (bad1, "assistant", "\x00json:{bad json"),
+                (bad2, "assistant", "\x00json:[{\"type\": \"unknown_future_part\"}]"),
+            ))
 
 
 if __name__ == "__main__":

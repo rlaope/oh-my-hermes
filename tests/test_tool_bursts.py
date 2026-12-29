@@ -7,6 +7,7 @@ window are the concurrent batch, and the HUD brands the latest fresh one
 as a parallel shot.
 """
 
+from _assertions import assert_fields
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,9 +45,7 @@ class ToolBurstLedgerTest(unittest.TestCase):
         for offset, tool in ((0.0, "read_file"), (0.1, "read_file"), (0.2, "terminal"), (0.3, "search_files")):
             record_tool_call(tool, omh_home=self.home, now=NOW + offset)
         shot = latest_parallel_shot(self.home, now=NOW + 5)
-        self.assertEqual(shot["status"], "observed")
-        self.assertEqual(shot["size"], 4)
-        self.assertEqual(shot["distinct_tools"], 3)
+        assert_fields(self, shot, status="observed", size=4, distinct_tools=3)
         self.assertIn("not proof", shot["claim_boundary"])
 
     def test_sequential_calls_separated_by_round_trips_never_form_a_shot(self):
@@ -79,16 +78,14 @@ class ToolBurstLedgerTest(unittest.TestCase):
         activity = tool_call_activity(self.home, now=NOW + 5)
 
         self.assertTrue(activity["live"])
-        self.assertEqual(activity["open_call_count"], 1)
-        self.assertEqual(activity["oldest_open_elapsed_seconds"], 5)
+        assert_fields(self, activity, open_call_count=1, oldest_open_elapsed_seconds=5)
         self.assertTrue(activity["oldest_open_started_at"])
 
         record_tool_call_close("call-1", omh_home=self.home, now=NOW + 5.5)
         closed = tool_call_activity(self.home, now=NOW + 6)
 
         self.assertFalse(closed["live"])
-        self.assertEqual(closed["open_call_count"], 0)
-        self.assertEqual(closed["oldest_open_elapsed_seconds"], None)
+        assert_fields(self, closed, open_call_count=0, oldest_open_elapsed_seconds=None)
 
     def test_a_call_with_no_tool_call_id_never_opens(self):
         record_tool_call("terminal", omh_home=self.home, now=NOW)
@@ -166,8 +163,7 @@ class ToolBurstLedgerTest(unittest.TestCase):
         shot = latest_parallel_shot(self.home, now=NOW + 1)
         activity = tool_call_activity(self.home, now=NOW + 1)
 
-        self.assertEqual(shot["status"], "observed")
-        self.assertEqual(shot["open_count"], 1)
+        assert_fields(self, shot, status="observed", open_count=1)
         # Not "completed" -- an entry with no tool_call_id or an expired
         # entry lands here too, and neither was observed finishing (P3-1).
         self.assertEqual(shot["closed_or_unobserved_count"], 1)
@@ -186,9 +182,7 @@ class ToolBurstLedgerTest(unittest.TestCase):
 
         shot = latest_parallel_shot(self.home, now=NOW + 1)
 
-        self.assertEqual(shot["status"], "observed")
-        self.assertEqual(shot["size"], 4)
-        self.assertEqual(shot["peak_open_count"], 1)
+        assert_fields(self, shot, status="observed", size=4, peak_open_count=1)
 
     def test_the_latest_shot_reports_true_overlap_when_calls_genuinely_stack(self):
         # call-1 opens and is still open when call-2 and call-3 open too --
@@ -215,9 +209,7 @@ class ToolBurstLedgerTest(unittest.TestCase):
         hermes = str(Path(self._tmp.name) / "hermes")
         payload = read_omh_hud(self.home, hermes)
         shot = payload["parallel_shot"]
-        self.assertEqual(shot["status"], "observed")
-        self.assertEqual(shot["size"], 2)
-        self.assertEqual(shot["distinct_tools"], 2)
+        assert_fields(self, shot, status="observed", size=2, distinct_tools=2)
         self.assertIn("activity", payload)
         self.assertFalse(payload["activity"]["live"])
         self.assertEqual(payload["activity"]["open_call_count"], 0)
@@ -248,9 +240,7 @@ class SwallowedLedgerWriteTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = str(Path(self._tmp.name) / "omh")
+        self.home = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh")
         # Process-global, because a failed write cannot record itself where
         # it happens. Reset around every case so one test's drop is never
         # another test's count.
@@ -299,8 +289,7 @@ class SwallowedLedgerWriteTest(unittest.TestCase):
         activity = tool_call_activity(self.home, now=NOW + 2)
         # Exactly the ambiguity the counter exists to bound: the call reads
         # as open, and only the count says its close was dropped.
-        self.assertEqual(activity["open_call_count"], 1)
-        self.assertEqual(activity["write_failures"], {"lock_timeout": 1, "other": 0})
+        assert_fields(self, activity, open_call_count=1, write_failures={"lock_timeout": 1, "other": 0})
 
     def test_a_non_timeout_write_failure_is_counted_apart(self):
         from omh.plugin_bundle.omh import tool_bursts

@@ -36,9 +36,7 @@ from omh.plugin_bundle.omh.live_session import (
 
 class LineageAgreementTest(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.hermes = Path(temporary.name) / "hermes"
+        self.hermes = Path(self.enterContext(tempfile.TemporaryDirectory())) / "hermes"
         self.hermes.mkdir()
 
     def identity(self, session: str) -> set[str]:

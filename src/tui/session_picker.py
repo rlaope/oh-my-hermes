@@ -488,6 +488,7 @@ class SessionPicker:
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
     waiting_by_profile: dict[str, frozenset[str]] = field(default_factory=dict)
     projects: Projects | None = None  # None draws no project column
+    project_editable: bool = True  # the shared gateway child alone implements session.project
     choosing: str = ""  # the id Ctrl+E is picking a project for; "" while it lists sessions
     choice: int = 0
     choice_query: str = ""
@@ -705,16 +706,20 @@ class SessionPicker:
             self._restore_selection(selected)
             return None
         shown = self.visible()
-        if _ctrl(event, "e") and self.projects is not None:
+        if _ctrl(event, "e") and not (event.shift or event.reported_shift) and self.projects is not None:
             self._focus_on_arrival = False
             if shown:
                 row = shown[min(self.index, len(shown) - 1)]
-                if row.local is None:
-                    if row.id in self.out:
+                if not row.read_only:
+                    if not self.project_editable:
+                        self.notes[row.id] = PROJECT_NEEDS_SHARED
+                    elif row.id in self.out:
                         self.notes[row.id] = self.out[row.id]
                     else:
                         self.projects.forget()
-                        self.choosing, self.choice, self.choice_query, self.move_folder = row.id, 0, "", False
+                        self.choosing, self.choice_query, self.move_folder = row.id, "", False
+                        project = self.projects.project((row.id, *sorted(row.lineage)), row.profile)
+                        self.choice = next((i for i, p in enumerate(self.choices()) if p and p == project), 0)
             return None
         renaming = _ctrl(event, "r")
         if renaming or deleting:
@@ -783,7 +788,7 @@ class SessionPicker:
         return None
 
     def project_name(self, row: SessionRow) -> str:
-        return self.projects.name((row.id, *sorted(row.lineage))) if self.projects is not None else ""
+        return self.projects.name((row.id, *sorted(row.lineage)), row.profile) if self.projects is not None else ""
 
     def choices(self) -> list[Project | None]:
         """What Ctrl+E offers, filtered as typed: the live projects, then None (remove) for a row that has one."""
@@ -791,9 +796,11 @@ class SessionPicker:
             return []
         needle = self.choice_query.casefold()
         row = next((row for row in self.rows if row.id == self.choosing), None)
-        ids = (self.choosing, *sorted(row.lineage if row else ()))
+        if not row or row.read_only or (row.profile and row.profile != self.projects.profile):
+            return []
+        ids = (self.choosing, *sorted(row.lineage))
         found: list[Project | None] = [p for p in self.projects.offered(ids) if needle in p.name.casefold()]
-        if row is not None and self.project_name(row) and needle in REMOVE_PROJECT.casefold():
+        if self.project_name(row) and needle in REMOVE_PROJECT.casefold():
             found.append(None)
         return found
 
@@ -810,8 +817,9 @@ class SessionPicker:
             self.choice_query, self.choice = self.choice_query + event.text.split("\n", 1)[0], 0
         elif event.name == ESCAPE or _ctrl(event, "c"):
             self.choosing = ""
-        elif event.name == TAB:
-            self.move_folder = not self.move_folder
+        elif event.name == TAB and not (event.shift or event.alt or event.ctrl):
+            if picked and picked.primary and not self._folder_gone(picked):
+                self.move_folder = not self.move_folder
         elif event.name == ENTER:
             if options:
                 moves = picked is not None and (self.move_folder or self._folder_gone(picked))
@@ -835,9 +843,14 @@ class SessionPicker:
                   else FOLDER_GONE if self._folder_gone(picked)
                   else FOLDER_MOVES if self.move_folder else FOLDER_STAYS)
 
+        if max_rows < 3:
+            folder = ""  # never displace the selection or its filter on a tiny terminal
+        assigned = (self.projects.project((row.id, *sorted(row.lineage)), row.profile)
+                    if row and self.projects else None)
+
         def line(number: int) -> Line:
             option, on = options[number], number == self.choice
-            current = row is not None and option is not None and option.name == self.project_name(row)
+            current = option is not None and option == assigned
             lead = f"{CURRENT_MARK if current else ' '} "
             if option is None:
                 return picker_row(on, lead, REMOVE_PROJECT, "", width, theme)
@@ -871,8 +884,9 @@ class SessionPicker:
         if self.choosing:
             return CHOOSE_KEYS
         hint = self._older_hint()
+        row = self.selected()
+        project_key = self.project_editable and self.projects is not None and row and not row.read_only
         if self.profiles is not None:
-            row = self.selected()
             action = ""
             if row is not None:
                 action = ("Enter checks for resume" if self.can_check_resume(row)
@@ -883,14 +897,15 @@ class SessionPicker:
             partial = "Partial" if self.partial else ""
             short = " · ".join(part for part in (activity, action, "Tab/Shift+Tab profiles", paging, partial, "Esc closes") if part)
             edits = "Ctrl+R rename · Ctrl+D delete" if row and not row.read_only else ""
-            if edits and self.projects is not None:
+            if project_key:
                 edits = f"Ctrl+E project · {edits}"
             long = " · ".join(part for part in (activity, action, "Tab/Shift+Tab profiles", hint, edits, partial, "Esc closes") if part)
             compact = " · ".join(part for part in (activity, action, paging, partial) if part)
             condensed = "Enter reads history · Partial" if row and row.read_only and partial else compact
-            return long, short, compact, condensed, partial or action or "Esc closes"
+            variants = long, short, compact, condensed, partial or action or "Esc closes"
+            return (long, f"{short} · Ctrl+E project", *variants[1:]) if project_key else variants
         keys = (f"{KEYS[0]} · {hint}", f"↑↓ move · {hint} · esc closes", hint, *KEYS) if hint else KEYS
-        return (f"Ctrl+E project · {keys[0]}", *keys) if self.projects is not None else keys
+        return (f"Ctrl+E project · {keys[0]}", f"Ctrl+E project · {keys[1]}", *keys) if project_key else keys
 
     def asked(self, action: PickerAction) -> None:
         """`action`'s call went out: its row says so until the answer (`renamed`, `deleted`, `refused`)."""
@@ -1148,7 +1163,7 @@ class SessionPicker:
         """Whether the card layout (`card_lines`) has room: `CARDS_MIN_COLS` columns, its head, two cards and its
         wrapped keys in `max_rows`, and the picker taking the keys (one waiting for typing to stop sits over the
         composer, so it stays a list)."""
-        if self.profiles is not None or self.waiting or width < CARDS_MIN_COLS:
+        if self.profiles is not None or self.choosing or self.waiting or width < CARDS_MIN_COLS:
             return False
         return max_rows >= CARDS_HEAD_ROWS + CARDS_TWO_ROWS + 1 + len(self._key_rows(width))
 
@@ -1158,7 +1173,9 @@ class SessionPicker:
         room = _card_room(width)
         rows: list[str] = []
         hint = self._older_hint()
-        keys = CARD_RENAME_KEYS if self.renaming else (*CARD_KEYS, *((hint,) if hint else ()))
+        row = self.selected()
+        project = ("Ctrl+E project",) if self.project_editable and self.projects and row and not row.read_only else ()
+        keys = CARD_RENAME_KEYS if self.renaming else (*CARD_KEYS, *project, *((hint,) if hint else ()))
         for key in keys:
             joined = f"{rows[-1]}{META_SEPARATOR}{key}" if rows else key
             if rows and cell_width(joined) <= room:
@@ -1171,7 +1188,7 @@ class SessionPicker:
         """Claude Code's resume picker: an inset rule, `Resume session (n of m)`, the filter in a rounded search box
         with the caret in it, then a card per session under its day heading, scrolled so the highlighted card
         shows; as tall as what it holds, never past `max_rows`. The list (`lines`) where it does not fit."""
-        if self.choosing or not self.fits_cards(width, max_rows):
+        if not self.fits_cards(width, max_rows):
             return self.lines(width, theme, max_rows, now)
         self.now = now
         shown = self.visible()

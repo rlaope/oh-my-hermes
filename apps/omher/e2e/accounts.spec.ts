@@ -6,26 +6,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "a1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "a1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "a1", "result");
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
@@ -81,9 +67,7 @@ async function openAccounts(page: Page, theme: "dark" | "light" = "dark", expire
 
 const row = (page: Page, cli: string, id: string) => page.getByTestId(`accounts-${cli}`).locator(`[data-testid=account-row][data-id="${id}"]`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the user row opens Accounts: one plain header line, CLIs on this computer only", async ({ page }) => {
   await openAccounts(page);
@@ -128,8 +112,7 @@ test("This computer: Claude's own login from its status: email, then source · p
   await expect(page.getByTestId("autoswitch-row-codex")).toContainText("When this account reaches the level below, new sessions use the next one with room.");
   await expect(page.getByTestId("autoswitch-claude")).toHaveCount(0);
   // + Add account only where omher can run the CLI's own sign-in
-  await expect(page.getByTestId("add-account-claude")).toBeVisible();
-  await expect(page.getByTestId("add-account-codex")).toBeVisible();
+  for (const id of ["add-account-claude", "add-account-codex"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("add-account-pi")).toBeDisabled();
   await expect(page.getByTestId("add-account-pi")).toContainText("Soon");
   const html = await page.content();
@@ -144,8 +127,7 @@ test("all five Claude logins: CLIProxyAPI's other four as read-only rows, no men
   const cpa = g.locator('[data-testid=account-row][data-source="cpa"]');
   await expect(cpa).toHaveCount(4);
   await expect(cpa.first().locator(".acc-sub")).toHaveText("CLIProxyAPI · No usage record on this computer");
-  await expect(cpa.getByTestId("account-menu")).toHaveCount(0);
-  await expect(cpa.getByTestId("account-pill")).toHaveCount(0);
+  for (const id of ["account-menu", "account-pill"]) await expect(cpa.getByTestId(id)).toHaveCount(0);
   await expect(cpa.locator(".usage-ring")).toHaveCount(0);
   await expect(cpa.first()).toHaveAttribute("data-in-use", "false");
   // only one login omher can start a session with: still no In use and no auto-switch for Claude
@@ -222,8 +204,7 @@ test("cancelling the sign-in stops it and removes the empty folder", async ({ pa
   await openAccounts(page);
   const g = page.getByTestId("accounts-claude");
   const own = g.locator('[data-testid=account-row]:not([data-source="cpa"])');
-  await g.getByTestId("add-account-claude").click();
-  await g.getByTestId("add-confirm-claude").click();
+  for (const id of ["add-account-claude", "add-confirm-claude"]) await g.getByTestId(id).click();
   await expect(g.getByTestId("signin-panel")).toBeVisible();
   await expect(own).toHaveCount(2);
   await g.getByTestId("signin-cancel").click();
@@ -233,8 +214,7 @@ test("cancelling the sign-in stops it and removes the empty folder", async ({ pa
   expect(await page.evaluate(() => (window as any).__acct.cancels)).toEqual([1]);
   expect((await callsOf("accounts.discard")).map((c) => c.params)).toEqual([{ cli: "claude", account: "account-2" }]);
   // a sign-in the CLI ends without a login (browser closed) cleans up the same way
-  await g.getByTestId("add-account-claude").click();
-  await g.getByTestId("add-confirm-claude").click();
+  for (const id of ["add-account-claude", "add-confirm-claude"]) await g.getByTestId(id).click();
   await expect(g.getByTestId("signin-panel")).toBeVisible();
   await page.evaluate(() => (window as any).__finishSignIn(2, null));
   await expect(g.getByTestId("signin-panel")).toHaveCount(0);

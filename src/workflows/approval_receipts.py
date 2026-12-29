@@ -98,6 +98,7 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
@@ -114,6 +115,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths
+from . import _execution_claim_keys
 
 
 APPROVAL_RECEIPT_SCHEMA_VERSION: Final[str] = "approval_receipt/v1"
@@ -321,32 +323,7 @@ REFUSAL_REASONS: Final[dict[str, str]] = {
 # point of this family is that an approval is not an outcome -- so the shape is
 # named and refused by name first. Enforcing E of #800: a record asserting that
 # something ran is not constructible here.
-_EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+_EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # The store label every error line and every reference fault is reported under.
 _LABEL: Final[str] = "approval_receipt"
@@ -389,6 +366,16 @@ def approval_id(
         sort_keys=True,
     )
     return f"approval-{hashlib.sha256(base.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _request_approval_id(run_id: str, owner: str, approved_action: str, scope_class: str, scope_ref: str) -> str:
+    return approval_id(
+        run_id=str(run_id),
+        owner=str(owner),
+        approved_action=str(approved_action),
+        scope_class=str(scope_class),
+        scope_ref=str(scope_ref),
+    )
 
 
 def build_approval_receipt(
@@ -470,23 +457,13 @@ def validate_approval_receipt(record: dict[str, Any]) -> list[str]:
             "approval_receipt must not carry execution-claim keys: "
             f"{claims_execution}; consent is not an attempt and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"approval_receipt must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(APPROVAL_RECEIPT_KEYS) - set(claims_execution) - set(forbidden))
-    if extra_keys:
-        errors.append(f"approval_receipt has unsupported keys: {extra_keys}")
-    missing = sorted(set(APPROVAL_RECEIPT_KEYS) - set(record))
-    if missing:
-        errors.append(f"approval_receipt is missing keys: {missing}")
-    if record.get("schema_version") != APPROVAL_RECEIPT_SCHEMA_VERSION:
-        errors.append(f"approval_receipt schema_version must be {APPROVAL_RECEIPT_SCHEMA_VERSION}")
-    for key in _APPROVAL_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"approval_receipt {key} must be a string")
-    for key, vocabulary in _APPROVAL_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"approval_receipt {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, APPROVAL_RECEIPT_KEYS, APPROVAL_RECEIPT_SCHEMA_VERSION,
+        label="approval_receipt", raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_APPROVAL_STRING_FIELDS,
+        vocabularies=_APPROVAL_VOCABULARIES,
+    )
     if record.get("privacy") != RECEIPT_PRIVACY:
         errors.append("approval_receipt privacy must be metadata_only")
     if record.get("claim_boundary") != CLAIM_BOUNDARY:
@@ -641,13 +618,7 @@ def mint_approval_receipt_at(
     every path they touch is derived from the directory they were given and none
     is reconstructed from an environment they are not running in.
     """
-    identity = approval_id(
-        run_id=str(run_id),
-        owner=str(owner),
-        approved_action=str(approved_action),
-        scope_class=str(scope_class),
-        scope_ref=str(scope_ref),
-    )
+    identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
     try:
         record, minted = _record_approval(
             store_path,
@@ -661,22 +632,11 @@ def mint_approval_receipt_at(
             decision=decision,
             now=now,
         )
-    except ApprovalReceiptError as exc:
+    except (ApprovalReceiptError, OSError) as exc:
+        # A lock timeout is an OSError, so it reports a write failure.
         return _mint_failure(
             store_path,
-            outcome="refused",
-            error=str(exc),
-            approval_id=identity,
-            approved_action=approved_action,
-            decision=decision,
-            run_id=run_id,
-        )
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written.
-        return _mint_failure(
-            store_path,
-            outcome="not_written",
+            outcome="refused" if isinstance(exc, ApprovalReceiptError) else "not_written",
             error=str(exc),
             approval_id=identity,
             approved_action=approved_action,
@@ -795,13 +755,7 @@ def approval_satisfies_request_in(
     dimension in `SCOPE_REFUSAL_CODES` order. There is no containment rule
     anywhere in that walk, so nothing widens.
     """
-    identity = approval_id(
-        run_id=str(run_id),
-        owner=str(owner),
-        approved_action=str(approved_action),
-        scope_class=str(scope_class),
-        scope_ref=str(scope_ref),
-    )
+    identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
     request = (
         str(run_id),
         str(owner),
@@ -814,19 +768,10 @@ def approval_satisfies_request_in(
     if exact:
         return _lifecycle_verdict(known, exact[-1], identity, request, now)
     candidate, mismatches = _nearest_live_grant(known, request, now)
-    if candidate is None:
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_ABSENT,
-            receipt={},
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
     return _decision_payload(
         satisfied=False,
-        reason_code=mismatches[0],
-        receipt=candidate,
+        reason_code=REFUSAL_ABSENT if candidate is None else mismatches[0],
+        receipt={} if candidate is None else candidate,
         approval_id_value=identity,
         request=request,
         now=now,
@@ -915,13 +860,7 @@ def _record_approval(
 ) -> tuple[dict[str, Any], bool]:
     """The receipt now on record, and whether this call is what put it there."""
     with file_lock(path, private=True):
-        identity = approval_id(
-            run_id=str(run_id),
-            owner=str(owner),
-            approved_action=str(approved_action),
-            scope_class=str(scope_class),
-            scope_ref=str(scope_ref),
-        )
+        identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
         receipts, _ = read_jsonl_objects(path)
         prior = latest_receipt_in(receipts, identity)
         record = build_approval_receipt(
@@ -1004,45 +943,20 @@ def _lifecycle_verdict(
     """
     head = latest_receipt_in(receipts, str(exact.get("approval_id", "")))
     if str(head.get("receipt_id", "")) != str(exact.get("receipt_id", "")):
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_SUPERSEDED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    decision = str(exact.get("decision", ""))
-    if decision == "revoked":
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_REVOKED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    if decision != "granted":
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_DENIED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    if approval_is_expired(exact, now):
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_EXPIRED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
+        satisfied, reason_code = False, REFUSAL_SUPERSEDED
+    else:
+        decision = str(exact.get("decision", ""))
+        if decision == "revoked":
+            satisfied, reason_code = False, REFUSAL_REVOKED
+        elif decision != "granted":
+            satisfied, reason_code = False, REFUSAL_DENIED
+        elif approval_is_expired(exact, now):
+            satisfied, reason_code = False, REFUSAL_EXPIRED
+        else:
+            satisfied, reason_code = True, ""
     return _decision_payload(
-        satisfied=True,
-        reason_code="",
+        satisfied=satisfied,
+        reason_code=reason_code,
         receipt=exact,
         approval_id_value=identity,
         request=request,

@@ -296,9 +296,7 @@ def is_credential_like_token(token: str) -> bool:
     raw = str(token or "").strip()
     if not raw:
         return False
-    if contains_credential_like_material(raw):
-        return True
-    if _SECRET_TOKEN_RE.match(raw):
+    if contains_credential_like_material(raw) or _SECRET_TOKEN_RE.match(raw):
         return True
     lowered = raw.lower()
     if lowered in _CREDENTIAL_KEY_WORDS:
@@ -310,20 +308,14 @@ def normalize_entity_name(raw: str) -> str:
     """Normalize an entity mention to a canonical lowercase identifier."""
     text = str(raw or "").strip()
     text = text.lstrip(" \t\r\n`'\"([{<,;:!?").rstrip(" \t\r\n`'\"()[]{}<>,;:.!?")
-    if not text:
-        return ""
-    if is_credential_like_token(text):
+    if not text or is_credential_like_token(text):
         return ""
     text = _strip_korean_particle(text)
     text = text.lstrip(" \t\r\n`'\"([{<,;:!?").rstrip(" \t\r\n`'\"()[]{}<>,;:.!?")
-    if not text or len(text) < 2 or len(text) > 80:
-        return ""
-    if is_credential_like_token(text):
+    if (not text or len(text) < 2 or len(text) > 80) or is_credential_like_token(text):
         return ""
     lowered = text.lower()
-    if lowered in _ENGLISH_STOPWORDS or lowered in _KOREAN_STOPWORDS:
-        return ""
-    if lowered.isdigit():
+    if (lowered in _ENGLISH_STOPWORDS or lowered in _KOREAN_STOPWORDS) or lowered.isdigit():
         return ""
     return lowered
 
@@ -949,9 +941,7 @@ def is_graph_eligible_record(record: Mapping[str, Any]) -> bool:
     if not isinstance(record, Mapping):
         return False
     record_id = str(record.get("record_id", "") or "").strip()
-    if not record_id or not scope_key_for_record(record):
-        return False
-    if _record_valid_from(record) is None:
+    if (not record_id or not scope_key_for_record(record)) or _record_valid_from(record) is None:
         return False
     admission = record.get("admission")
     state = str(admission.get("state", "") or "") if isinstance(admission, Mapping) else ""

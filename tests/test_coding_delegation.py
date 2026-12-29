@@ -4,15 +4,18 @@ import os
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import TRUTHY, assert_excludes, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import (  # noqa: E402
     _coding_status_request_applies,
     build_coding_delegation_payload,
 )
 from omh.coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_HOME, RUNTIME_USER_PHRASE
+
+
+def _explicit_owner(message: str, *, executor_target: str) -> dict:
+    return build_coding_delegation_payload(message, executor_target=executor_target, explicit_owner_choice=True)
 
 
 class CodingStatusAgentTermTests(unittest.TestCase):
@@ -87,14 +90,12 @@ class NamedCodingAgentDelegationTests(unittest.TestCase):
         # Claude Code alone always has.
         payload = build_coding_delegation_payload("Codex로 바로 열어줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
+        assert_fields(self, delegation, action="delegate", intent="coding")
 
     def test_naming_codex_with_a_coding_verb_now_delegates(self) -> None:
         payload = build_coding_delegation_payload("codex로 구현해줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
+        assert_fields(self, delegation, action="delegate", intent="coding")
 
     def test_naming_two_owners_still_clarifies(self) -> None:
         payload = build_coding_delegation_payload("claude code랑 codex 중에 골라서 열어줘")
@@ -127,22 +128,17 @@ class NamedCodingAgentDelegationTests(unittest.TestCase):
     def test_naming_claude_code_without_a_code_reference_still_delegates(self) -> None:
         payload = build_coding_delegation_payload("Claude Code로 바로 열어줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["recommended_workflow"], "plan")
+        assert_fields(self, delegation, action="delegate", intent="coding", recommended_workflow="plan")
 
     def test_naming_claude_code_with_a_coding_verb_still_delegates(self) -> None:
         payload = build_coding_delegation_payload("claude code로 구현해줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["recommended_workflow"], "plan")
+        assert_fields(self, delegation, action="delegate", intent="coding", recommended_workflow="plan")
 
     def test_advisor_phrase_triggers_still_reach_ask(self) -> None:
         payload = build_coding_delegation_payload("ask claude about this design")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["recommended_workflow"], "ask")
+        assert_fields(self, delegation, action="delegate", recommended_workflow="ask")
 
     def test_claude_code_hyphenated_folder_name_never_delegates(self) -> None:
         # #1163 review P3-6: plain containment on "claude-code"/"claudecode"
@@ -196,17 +192,12 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
     )
 
     def test_explicit_owner_choice_delegates_a_research_brief(self) -> None:
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="claude-code",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="claude-code")
         delegation = payload["delegation"]
         # Confirms the fixture actually exercises the genre-mismatch branch:
         # a coding-term collision would silently intent="coding" this and
         # route through a different (unrelated) branch instead.
-        self.assertEqual(delegation["intent"], "planning")
-        self.assertEqual(delegation["action"], "delegate")
+        assert_fields(self, delegation, intent="planning", action="delegate")
         self.assertEqual(payload["work_owner_mode"], "prompt_only_handoff")
         # The prepared RECORD stays exactly as honest as before: still
         # non-dispatchable. The override changes classification, never the
@@ -214,15 +205,10 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         self.assertFalse(payload["dispatchable"])
 
     def test_explicit_owner_choice_delegates_a_research_brief_to_codex(self) -> None:
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="codex",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="codex")
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(payload["work_owner_mode"], "external_executor")
-        self.assertTrue(payload["dispatchable"])
+        assert_field_checks(self, payload, work_owner_mode="external_executor", dispatchable=TRUTHY)
 
     def test_implicit_research_brief_still_clarifies(self) -> None:
         """Negative control: no owner named, same brief -- unchanged refusal."""
@@ -239,11 +225,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
 
     def test_a_resolved_default_never_bypasses_the_veto(self) -> None:
         """Negative control: `executor_target="choose"` is never a choice for this run."""
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="choose",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="choose")
         self.assertEqual(payload["delegation"]["action"], "clarify")
 
     def test_a_thin_coding_shaped_message_still_clarifies_even_with_an_explicit_owner(self) -> None:
@@ -254,14 +236,9 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         explicit owner -- the override is scoped to the genre mismatch
         (`intent != "coding"`), not to every retained-workflow clarify.
         """
-        payload = build_coding_delegation_payload(
-            "fix maybe",
-            executor_target="codex",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner("fix maybe", executor_target="codex")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["action"], "clarify")
+        assert_fields(self, delegation, intent="coding", action="clarify")
 
 
 class VerificationPathEscalationTests(unittest.TestCase):
@@ -272,10 +249,9 @@ class VerificationPathEscalationTests(unittest.TestCase):
     """
 
     def test_a_named_auth_path_escalates_verification(self) -> None:
-        payload = build_coding_delegation_payload(
+        payload = _explicit_owner(
             "fix src/auth/login.py to validate tokens correctly",
             executor_target="claude-code",
-            explicit_owner_choice=True,
         )
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
@@ -287,11 +263,7 @@ class VerificationPathEscalationTests(unittest.TestCase):
         self.assertTrue(any("src/auth/login.py" in line for line in verification), verification)
 
     def test_an_ordinary_path_does_not_escalate_verification(self) -> None:
-        payload = build_coding_delegation_payload(
-            "fix src/foo.py to log the response body",
-            executor_target="claude-code",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
         verification = delegation["verification"]
@@ -307,21 +279,13 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
     def test_default_posture_leaves_an_ordinary_path_unescalated(self) -> None:
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OMH_SECURITY", None)
-            payload = build_coding_delegation_payload(
-                "fix src/foo.py to log the response body",
-                executor_target="claude-code",
-                explicit_owner_choice=True,
-            )
+            payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         verification = payload["delegation"]["verification"]
         self.assertFalse(any("thorough verification lane" in line for line in verification), verification)
 
     def test_strict_posture_escalates_an_ordinary_path_too(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "strict"}):
-            payload = build_coding_delegation_payload(
-                "fix src/foo.py to log the response body",
-                executor_target="claude-code",
-                explicit_owner_choice=True,
-            )
+            payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         verification = payload["delegation"]["verification"]
         self.assertTrue(
             any("thorough verification lane" in line for line in verification),
@@ -330,10 +294,9 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
 
     def test_strict_posture_does_not_duplicate_an_already_escalated_path(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "strict"}):
-            payload = build_coding_delegation_payload(
+            payload = _explicit_owner(
                 "fix src/auth/login.py to validate tokens correctly",
                 executor_target="claude-code",
-                explicit_owner_choice=True,
             )
         verification = payload["delegation"]["verification"]
         escalations = [line for line in verification if "thorough verification lane" in line]
@@ -343,11 +306,7 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
     def test_an_unrecognized_posture_value_is_rejected_loudly(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "paranoid"}):
             with self.assertRaises(ValueError) as ctx:
-                build_coding_delegation_payload(
-                    "fix src/foo.py to log the response body",
-                    executor_target="claude-code",
-                    explicit_owner_choice=True,
-                )
+                _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         self.assertIn("OMH_SECURITY", str(ctx.exception))
         self.assertIn("default", str(ctx.exception))
         self.assertIn("strict", str(ctx.exception))
@@ -376,43 +335,52 @@ class CategoryPropagationTests(unittest.TestCase):
         self.assertEqual(payload["executor_handoff"]["model_route_category"], "writing")
 
 
-class HermesNativeModelBindingTests(unittest.TestCase):
-    def test_resolved_recommendation_binds_native_alias_kanban_and_delegate_metadata(self) -> None:
-        recommendation = {
-            "schema_version": "model_recommendation_resolution/v2",
-            "owner": "hermes",
-            "status": "resolved",
-            "source": "recommendation_chain",
-            "selected": {
-                "model_alias": "qwen3-coder",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "recommendation_source": "shipped_catalog",
-            },
-            "projection": {
-                "kind": "hermes_native_binding",
-                "alias": "deep",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "binding": "qwen-oauth/qwen3-coder",
-                "apply_state": "approval_required",
-            },
-        }
+def _hermes_resolution(*, schema, source, model, provider, recommendation, alias, binding):
+    return {
+        "schema_version": schema,
+        "owner": "hermes",
+        "status": "resolved",
+        "source": source,
+        "selected": {
+            "model_alias": model,
+            "provider": provider,
+            "model_id": model,
+            "recommendation_source": recommendation,
+        },
+        "projection": {
+            "kind": "hermes_native_binding",
+            "alias": alias,
+            "provider": provider,
+            "model_id": model,
+            "binding": binding,
+            "apply_state": "approval_required",
+        },
+    }
 
-        payload = build_coding_delegation_payload(
+
+class HermesNativeModelBindingTests(unittest.TestCase):
+    def _hermes_payload(self, recommendation: dict) -> dict:
+        return build_coding_delegation_payload(
             "implement a risky refactor with Hermes",
             executor_target="hermes",
             model_recommendation=recommendation,
         )
 
+    def test_resolved_recommendation_binds_native_alias_kanban_and_delegate_metadata(self) -> None:
+        recommendation = _hermes_resolution(
+            schema="model_recommendation_resolution/v2", source="recommendation_chain",
+            model="qwen3-coder", provider="qwen-oauth", recommendation="shipped_catalog", alias="deep",
+            binding="qwen-oauth/qwen3-coder",
+        )
+
+        payload = self._hermes_payload(recommendation)
+
         handoff = payload["runtime_handoff"]
         binding = handoff["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "prepared_not_observed")
-        self.assertEqual(binding["alias"], "deep")
-        self.assertEqual(binding["provider"], "qwen-oauth")
-        self.assertEqual(binding["model_id"], "qwen3-coder")
-        self.assertEqual(binding["binding"], "qwen-oauth/qwen3-coder")
-        self.assertEqual(binding["provenance"], "shipped_catalog")
+        assert_fields(self, binding,
+            status="prepared_not_observed", alias="deep", provider="qwen-oauth", model_id="qwen3-coder",
+            binding="qwen-oauth/qwen3-coder", provenance="shipped_catalog",
+        )
         self.assertEqual(binding["kanban_task_override"]["command"], "set-model qwen-oauth/qwen3-coder")
         self.assertEqual(
             binding["delegate_task_override"],
@@ -425,32 +393,13 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         self.assertIn("runtime observation", binding["claim_boundary"].casefold())
 
     def test_last_resort_resolution_provenance_reaches_native_handoff(self) -> None:
-        recommendation = {
-            "schema_version": "model_recommendation_resolution/v3",
-            "owner": "hermes",
-            "status": "resolved",
-            "source": "last_resort_chain",
-            "selected": {
-                "model_alias": "claude-opus-5",
-                "provider": "ccapi",
-                "model_id": "claude-opus-5",
-                "recommendation_source": "shipped_editorial",
-            },
-            "projection": {
-                "kind": "hermes_native_binding",
-                "alias": "quick",
-                "provider": "ccapi",
-                "model_id": "claude-opus-5",
-                "binding": "ccapi/claude-opus-5",
-                "apply_state": "approval_required",
-            },
-        }
-
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
+        recommendation = _hermes_resolution(
+            schema="model_recommendation_resolution/v3", source="last_resort_chain",
+            model="claude-opus-5", provider="ccapi", recommendation="shipped_editorial", alias="quick",
+            binding="ccapi/claude-opus-5",
         )
+
+        payload = self._hermes_payload(recommendation)
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
         self.assertEqual(binding["provenance"], "last_resort_chain")
 
@@ -465,18 +414,12 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             "inactive_candidates": ["gemini-3.1-pro"],
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "owner_default")
-        self.assertEqual(binding["next_action"], "use_hermes_default_model")
+        assert_fields(self, binding, status="owner_default", next_action="use_hermes_default_model")
         self.assertEqual(binding["inactive_candidates"], ["gemini-3.1-pro"])
-        self.assertNotIn("kanban_task_override", binding)
-        self.assertNotIn("delegate_task_override", binding)
+        assert_excludes(self, binding, "kanban_task_override", "delegate_task_override")
 
     def test_explicit_unavailable_recommendation_still_requires_native_setup(self) -> None:
         recommendation = {
@@ -489,15 +432,10 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             "inactive_candidates": ["gpt-5.6-sol"],
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "choice_required")
-        self.assertEqual(binding["next_action"], "configure_hermes_native_alias")
+        assert_fields(self, binding, status="choice_required", next_action="configure_hermes_native_alias")
 
 
 class DelegationContinuityBlockTests(unittest.TestCase):
@@ -517,11 +455,9 @@ class DelegationContinuityBlockTests(unittest.TestCase):
         )
         block = payload["delegation_continuity"]
         self.assertEqual(block["schema_version"], "omh_delegation_continuity/v1")
-        self.assertEqual(block["obligation"], "merge")
-        self.assertEqual(block["overall_outcome_state"], "open")
+        assert_fields(self, block, obligation="merge", overall_outcome_state="open")
         self.assertIs(block["subtask_is_not_goal"], True)
-        self.assertEqual(block["durable_record"]["kind"], "goal_ledger")
-        self.assertTrue(block["durable_record"]["goal_id"])
+        assert_field_checks(self, block, "durable_record", kind="goal_ledger", goal_id=TRUTHY)
         self.assertIn(RUNTIME_HOME, block["write_location_policy"]["forbidden_targets"])
         self.assertIn(".omx", block["write_location_policy"]["forbidden_targets"])
 

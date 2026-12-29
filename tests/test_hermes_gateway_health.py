@@ -21,6 +21,7 @@ The record and log shapes are the owner machine's on 2026-11-02 (Hermes
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_project, temporary_root
 from datetime import UTC, datetime
 import json
 import os
@@ -177,8 +178,7 @@ class RecordEvidenceTests(unittest.TestCase):
             self.assertIsNone(gateway_session_store_status(Path(tmp) / "absent", now=NOW))
 
     def test_missing_keys_and_odd_shapes_say_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             cases: dict[str, object] = {
                 "no-store-key": {"pid": PID, "gateway_state": "running", "updated_at": iso(NOW)},
                 "store-not-object": state_record(root, session_store="unavailable"),
@@ -201,14 +201,12 @@ class RecordEvidenceTests(unittest.TestCase):
                     self.assertEqual(kinds(home), [])
 
     def test_an_oversized_record_is_not_one_hermes_wrote(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_home(home, state=state_record(home, "unavailable", padding="x" * GATEWAY_STATE_BYTES))
             self.assertIsNone(gateway_session_store_status(home, now=NOW))
 
     def test_a_record_of_another_home_another_pid_or_a_gone_gateway_says_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             elsewhere = write_home(root / "a", state=state_record(root / "other", "unavailable"))
             self.assertIsNone(gateway_session_store_status(elsewhere, now=NOW))
             other_pid = write_home(root / "b", state=state_record(root / "b", "unavailable", pid=PID + 1))
@@ -237,8 +235,7 @@ class RecordEvidenceTests(unittest.TestCase):
             self.assertIsNone(gateway_session_store_status(foreign, now=NOW))
 
     def test_a_record_without_a_home_or_pid_is_read_as_this_homes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             record = state_record(home, "unavailable")
             del record["hermes_home"], record["pid"]
             write_home(home, state=record)
@@ -246,8 +243,7 @@ class RecordEvidenceTests(unittest.TestCase):
 
     def test_a_record_no_one_re_stamped_is_no_evidence(self) -> None:
         # Hermes' `_RUNTIME_STATUS_STALE_TTL_S`: a gateway killed by OOM or SIGKILL leaves its record behind.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             cases: dict[str, object] = {
                 "stale": iso(NOW - RUNTIME_STATUS_STALE_SECONDS - 1),
                 "far-future": iso(NOW + RUNTIME_STATUS_STALE_SECONDS + 1),
@@ -320,8 +316,7 @@ class StoreFailureTests(unittest.TestCase):
             self.assertEqual(kinds(no_ledger), [])
 
     def test_a_deleted_profile_still_referenced_is_named_without_restart_advice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_home(home, state=state_record(home, "unavailable"), starts=[STARTED],
                        errors=[(STARTED - 30, REPLACED), (NOW - 600, missing_profile(home)), (NOW - 60, MCP_NOISE)])
             notice = only(home)
@@ -355,8 +350,7 @@ class StoreFailureTests(unittest.TestCase):
         self.assertNotIn("unaffected", notice.text)
 
     def test_a_parked_profile_and_an_unnamed_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             kami = root / "p" / "profiles" / "kami"
             parked = (f"[MULTIPLEX] Profile 'kami' not served: its session store is unusable ({kami}): "
                       f"{kami / 'state.db'} did not open: database disk image is malformed")
@@ -396,8 +390,7 @@ class StaleBundleTests(unittest.TestCase):
         )
 
     def test_a_gateway_started_after_the_install_or_without_evidence_says_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
 
             def home(name: str, **files: object) -> Path:
                 return write_home(root / name, state=state_record(root / name), **files)  # type: ignore[arg-type]
@@ -431,8 +424,7 @@ class DrainingTests(unittest.TestCase):
                           installed_at=INSTALLED_AT, errors=[(NOW - 5, REPLACED)])
 
     def test_a_restart_wait_names_the_turns_the_time_left_and_the_knob_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 40, wait_line(719)), (NOW - 10, wait_line(689)), (NOW - 5, "unrelated line"))
             notice = only(home)
         self.assertEqual(notice.kind, NOTICE_DRAINING)
@@ -448,8 +440,7 @@ class DrainingTests(unittest.TestCase):
 
     def test_the_newest_wait_line_wins_over_an_earlier_drains(self) -> None:
         # Two drains: the earlier one's line counts down on another deadline, so the oldest line gives other numbers.
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 50, wait_line(1500, units=3)), (NOW - 10, wait_line(200, units=2)))
             drain = gateway_drain(home, now=NOW)
             self.assertEqual((drain.seconds_left, drain.turns), (190, 2))  # type: ignore[union-attr]
@@ -461,8 +452,7 @@ class DrainingTests(unittest.TestCase):
             self.assertIn("waits for 1 running turn to finish", only(home).text)
 
     def test_without_a_fresh_wait_line_the_time_left_is_not_said(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             cases = {
                 "no-log": (),
                 "stale": ((NOW - DRAIN_LOG_FRESH_SECONDS - 1, wait_line(689)),),
@@ -487,16 +477,14 @@ class DrainingTests(unittest.TestCase):
             self.assertIsNone(gateway_drain(garbled, now=NOW).seconds_left)  # type: ignore[union-attr]
 
     def test_a_wait_line_before_the_tail_window_is_not_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 10, wait_line(689)))
             with (home / "logs" / "gateway.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"{stamp(NOW - 5)} INFO gateway.run: {'x' * DRAIN_LOG_TAIL_BYTES}\n")
             self.assertIsNone(gateway_drain(home, now=NOW).seconds_left)  # type: ignore[union-attr]
 
     def test_the_turn_count_skips_what_the_wait_excludes_then_falls_back(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             excluded = [UNIT, {**UNIT, "kind": "cron", "wedged": True}, {**UNIT, "kind": "cron", "restart_safe": True}]
             mixed = self.draining(root / "mixed", active_work=excluded, active_agents=3)
             self.assertEqual(gateway_drain(mixed, now=NOW).turns, 1)  # type: ignore[union-attr]
@@ -530,14 +518,12 @@ class DrainingTests(unittest.TestCase):
         self.assertEqual(notice.next_action, "wait for it to stop; OMH does not stop or restart it")
 
     def test_a_restart_requested_wins_over_a_drain_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             (home / ".drain_request.json").write_text("{}", encoding="utf-8")
             self.assertEqual(gateway_drain(home, now=NOW).reason, DRAIN_RESTART)  # type: ignore[union-attr]
 
     def test_a_draining_record_of_a_gone_or_foreign_gateway_says_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             no_pid = write_home(root / "no-pid", state=state_record(root / "no-pid", gateway_state="draining"), pid=None)
             self.assertIsNone(gateway_drain(no_pid, now=NOW))
             other = write_home(root / "other", state=state_record(root / "other", gateway_state="draining", pid=PID + 1))
@@ -556,8 +542,7 @@ class DoctorRowTests(unittest.TestCase):
         return state_record(home, status, updated_at=iso(time.time()), **overrides)
 
     def test_a_replaced_store_and_a_stale_bundle_warn_and_name_the_command(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_home(root / ".hermes", state=self.state(root / ".hermes", "unavailable"), starts=[STARTED],
                        installed_at=INSTALLED_AT, errors=[(time.time() - 5, REPLACED)])
             [check] = _hermes_gateway_checks(self.paths(root))
@@ -572,8 +557,7 @@ class DoctorRowTests(unittest.TestCase):
                                         "restart_command": "hermes gateway restart"})
 
     def test_a_deleted_profile_reference_says_what_to_remove_and_no_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes = root / ".hermes"
             write_home(hermes, state=self.state(hermes, "unavailable"), starts=[STARTED],
                        errors=[(time.time() - 60, missing_profile(hermes))])
@@ -605,8 +589,7 @@ class DoctorRowTests(unittest.TestCase):
                     self.assertNotIn("restart_after_turn_timeout", check.message + check.next_action)
 
     def test_a_healthy_gateway_is_ok(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_home(root / ".hermes", state=self.state(root / ".hermes"), starts=[STARTED + 120],
                        installed_at=INSTALLED_AT)
             [check] = _hermes_gateway_checks(self.paths(root))
@@ -614,16 +597,14 @@ class DoctorRowTests(unittest.TestCase):
         self.assertIn("no restart needed", check.message)
 
     def test_no_gateway_recorded_is_ok_and_not_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             [check] = _hermes_gateway_checks(self.paths(root))
         self.assertEqual((check.ok, check.severity, check.observed), (True, "ok", False))
         self.assertIn("no running Hermes gateway recorded", check.message)
 
     def test_a_profile_gateway_gets_its_own_row_only_when_it_has_something_to_say(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes = root / ".hermes"
             hermes.mkdir()
             for name, status in (("kami", "unavailable"), ("quiet", "ok")):
@@ -685,8 +666,7 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
     def test_warns_when_all_local_claude_proxy_tokens_are_expired(self) -> None:
         from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home, auth_dir = root / "home", root / "auth"
             self._write_cfg(home, fallback=False)
             self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 3600))
@@ -706,8 +686,7 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
             local_proxy_auth_notice,
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home, auth_dir = root / "home", root / "auth"
             self._write_cfg(home, fallback=True)
             self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
@@ -731,8 +710,7 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
     def test_ignores_non_loopback_provider_and_disabled_or_symlink_auth_files(self) -> None:
         from omh.maintenance.hermes_gateway import local_proxy_auth_notice
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home, auth_dir = root / "home", root / "auth"
             self._write_cfg(home, base_url="https://api.example.com/v1")
             self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
@@ -745,8 +723,7 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
     def test_parses_inline_comments_quoted_keys_model_base_url_block_fallback_and_ipv6(self) -> None:
         from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             auth_dir = root / "auth"
             self._write_auth(auth_dir, "claude-a.json", expired=self._iso(NOW - 60))
 
@@ -804,8 +781,7 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
     def test_ignores_symlinked_auth_files_and_dirs_and_fails_open_past_file_cap(self) -> None:
         from omh.maintenance.hermes_gateway import LOCAL_PROXY_AUTH_MAX_FILES, local_proxy_auth_notice
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / "home"
             self._write_cfg(home)
 

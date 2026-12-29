@@ -8,96 +8,13 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timezone
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance
 from omh.workflows.hermes_planning import build_plan_handoff_context_pack
-
-
-NOW = datetime(2026, 7, 30, 12, 0, 0, tzinfo=timezone.utc)
-SAFE_SUMMARY = "Run deterministic release checks before deployment."
-
-
-def _iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def _approved_artifact(
-    *,
-    schema_version: str = governance.PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
-    retention_class: str = "standard",
-    record_type: str = "procedure",
-    summary: str = SAFE_SUMMARY,
-    admission_state: str = "approved_manual",
-    revalidation: dict[str, object] | None = None,
-) -> tuple[dict[str, object], dict[str, object]]:
-    id_key = {
-        governance.PROJECT_MEMORY_RECORD_SCHEMA_VERSION: "record_id",
-        governance.MEMORY_SCOPE_SCHEMA_VERSION: "item_id",
-        governance.MEMORY_BLOCK_SCHEMA_VERSION: "block_id",
-    }[schema_version]
-    artifact: dict[str, object] = {
-        "schema_version": schema_version,
-        id_key: "mem_fixture",
-        "revision": 1,
-        "record_type": record_type,
-        "summary": summary,
-        "scope": {"kind": "project", "ref": "default"},
-        "source_class": "omh_local",
-        "retention": governance.build_retention(
-            retention_class,
-            record_type=record_type,
-            admitted_at=NOW,
-        ),
-    }
-    if schema_version == governance.MEMORY_SCOPE_SCHEMA_VERSION:
-        artifact["value"] = "release-check-policy"
-    if schema_version == governance.MEMORY_BLOCK_SCHEMA_VERSION:
-        artifact["value"] = "release-check-policy"
-        artifact["label"] = "release-policy"
-    if revalidation is not None:
-        artifact["revalidation"] = revalidation
-    identity = governance.stable_artifact_identity(artifact)
-    payload_digest = governance.canonical_payload_digest(artifact)
-    review = {
-        "schema_version": governance.PROJECT_MEMORY_REVIEW_RECORD_SCHEMA_VERSION,
-        "review_id": "review_fixture",
-        "artifact_identity": identity,
-        "decision": admission_state,
-        "payload_digest": payload_digest,
-        "policy_version": governance.MEMORY_GOVERNANCE_POLICY_VERSION,
-        "classifier_version": governance.MEMORY_CLASSIFIER_VERSION,
-    }
-    artifact["admission"] = {
-        "state": admission_state,
-        "admitted_at": _iso(NOW),
-        "review_id": "review_fixture",
-        "artifact_identity": identity,
-        "payload_digest": payload_digest,
-        "policy_version": governance.MEMORY_GOVERNANCE_POLICY_VERSION,
-        "classifier_version": governance.MEMORY_CLASSIFIER_VERSION,
-    }
-    return artifact, review
-
-
-def _evaluate(
-    artifact: dict[str, object],
-    review: dict[str, object],
-    *,
-    now: datetime = NOW,
-    **kwargs: object,
-) -> dict[str, object]:
-    return governance.evaluate_memory_replay(
-        artifact,
-        now=now,
-        requested_scope={"kind": "project", "ref": "default"},
-        review_resolver={"review_fixture": review},
-        **kwargs,
-    )
+from _assertions import FALSY, assert_field_checks
+from _memory_governance_fixtures import NOW, SAFE_SUMMARY, _approved_artifact, _evaluate
 
 
 class SafetyAndEvaluationTests(unittest.TestCase):
@@ -106,8 +23,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["summary"] = "Modified after review."
         result = _evaluate(artifact, review)
 
-        self.assertFalse(result["eligible"])
-        self.assertEqual(result["reason_code"], "payload_digest_mismatch")
+        assert_field_checks(self, result, eligible=FALSY, reason_code="payload_digest_mismatch")
 
         artifact, review = _approved_artifact()
         review["artifact_identity"] = {**review["artifact_identity"], "revision": 2}
@@ -201,8 +117,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
 
                 result = _evaluate(artifact, review)
 
-                self.assertFalse(result["eligible"])
-                self.assertEqual(result["reason_code"], "admission_state_invalid")
+                assert_field_checks(self, result, eligible=FALSY, reason_code="admission_state_invalid")
                 self.assertIsNone(result["admission_state"])
                 self.assertNotIn(unsafe_state, json.dumps(result, sort_keys=True))
 
@@ -785,8 +700,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
             now=NOW,
         )
 
-        self.assertFalse(result["eligible"])
-        self.assertEqual(result["reason_code"], "unsupported_schema")
+        assert_field_checks(self, result, eligible=FALSY, reason_code="unsupported_schema")
         self.assertNotIn(credential, json.dumps(result, sort_keys=True))
 
     def test_b1_safety_rescan_blocks_secrets_in_value_and_label(self) -> None:
@@ -797,8 +711,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_blocked_in_value")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_blocked_in_value", eligible=FALSY)
 
         artifact, review = _approved_artifact()
         artifact["label"] = "password=hunter2"
@@ -806,8 +719,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_blocked_in_label")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_blocked_in_label", eligible=FALSY)
 
     def test_b1_safety_rescan_gates_injection_in_value(self) -> None:
         """B1: Prompt injection in value field requires review."""
@@ -817,8 +729,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_needs_review_in_value")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_needs_review_in_value", eligible=FALSY)
 
 
 if __name__ == "__main__":

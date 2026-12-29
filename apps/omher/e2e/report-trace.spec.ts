@@ -8,30 +8,12 @@
 // 5. the input trace is off by default; on, typing a known secret into a terminal leaves lines that name the row, the
 //    writer, the byte count and the kinds of the bytes, never the text; it turns itself off after 30 minutes and says so.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, openBotList, newShell } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "r1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type MockReport = { version?: string; system?: { os?: string; version?: string; arch?: string } };
 const PLAIN: MockReport = { version: "1.2.4", system: { os: "macOS", version: "15.6", arch: "aarch64" } };
@@ -51,8 +33,7 @@ async function open(page: Page, report: MockReport = PLAIN): Promise<string[]> {
     w.__omherMockAgents = ["claude", "codex"];
     w.__omherPickFolder = "/w/report-check";
   }, report);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   return opened;
 }
 
@@ -63,15 +44,6 @@ async function general(page: Page) {
 
 /** The body an address carries, decoded. */
 const bodyOf = (url: string) => decodeURIComponent(new URL(url).search.split("&body=")[1]!.split("&labels=")[0]!);
-
-async function newShell(page: Page): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
 
 test("the dialog shows the exact text; unticking a line takes it out of the address the opener gets", async ({ page }) => {
   const opened = await open(page);
@@ -256,9 +228,7 @@ test("the input trace: off by default; on, a secret typed into a terminal leaves
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByTestId("terminal").click();
   await page.keyboard.type(SECRET);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Escape");
+  for (const key of ["Enter", "ArrowUp", "Escape"]) await page.keyboard.press(key);
   await general(page);
   await page.getByTestId("trace-copy").click();
   await expect(page.getByTestId("trace-copy")).toHaveText(/Lines copied: \d+/);
@@ -323,8 +293,7 @@ test("a refused copy says so in a sentence; leaving Settings closes the dialog f
     const m = await import(/* @vite-ignore */ "/src/state/store.ts");
     m.getStore().actions.closeSettings();
   });
-  await expect(page.getByTestId("settings-view")).toHaveCount(0);
-  await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+  for (const id of ["settings-view", "report-dialog"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await general(page);
   await expect(page.getByTestId("report-dialog")).toHaveCount(0);
 });
@@ -348,8 +317,7 @@ test("over the restore card only the topmost dialog takes Esc, and each keeps it
     w.__omherMockAgents = ["claude", "codex"];
     w.__OMHER_LAST_END__ = { unclean: true, loop: false, from: null, launch: 1_900_000_000_000 };
   }, at);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   const card = page.getByTestId("restore-picker");
   await expect(card).toBeVisible();
   await page.evaluate(() => (window as unknown as { __omherMenuReport: () => void }).__omherMenuReport());
@@ -395,8 +363,7 @@ test("over the update confirm the report dialog keeps the keyboard, and Enter th
     };
   });
   await open(page);
-  await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-download").click();
+  for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
   await page.getByTestId("update-btn").click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();

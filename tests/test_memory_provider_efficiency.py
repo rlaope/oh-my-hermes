@@ -10,9 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import GLOBAL, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory, memory_provider, memory_records  # noqa: E402
 from test_memory_prefetch_canonical import provider  # noqa: E402

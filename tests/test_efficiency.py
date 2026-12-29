@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 
@@ -78,7 +79,25 @@ def _ledger_limit(name: str) -> int:
     return limits()[name].value + metric.reviewed_exception
 
 
+def _forbid_call(module, method: str, message: str):
+    return patch.object(module, method, side_effect=AssertionError(message))
+
+
+def _discord_refactor(**options):
+    return contract_module.build_chat_interaction_payload(
+        "risky refactor with implementation and review", source="discord", **options,
+    )
+
+
+def _forbid_route_plan(chat_module, reason):
+    return _forbid_call(chat_module, "build_workflow_route_plan", reason)
+
+
 class EfficiencyContractTests(unittest.TestCase):
+    def _assert_cache_reused(self, cache_info) -> None:
+        self.assertEqual(cache_info.misses, 1)
+        self.assertGreaterEqual(cache_info.hits, 1)
+
     def test_quality_leakage_checks_avoid_full_payload_json_serialization(self) -> None:
         with (
             patch.object(
@@ -115,9 +134,7 @@ class EfficiencyContractTests(unittest.TestCase):
         expected_explicit = set(explicit_memory_context_skill_names())
 
         self.assertEqual(explicit_schema_skills, expected_explicit)
-        self.assertIn("loop", explicit_schema_skills)
-        self.assertIn("plan", explicit_schema_skills)
-        self.assertIn("code-review", explicit_schema_skills)
+        assert_contains(self, explicit_schema_skills, "loop", "plan", "code-review")
 
         retained_low_handoff_skills = {
             name
@@ -423,10 +440,9 @@ class EfficiencyContractTests(unittest.TestCase):
                 self.assertIn("prepared", content.lower())
 
                 # Fallback behavior stays inline, plus the pointer to the moved policy.
-                self.assertIn("`not_available` or `not_observed`", content)
-                self.assertIn(
+                assert_contains(self, content,
+                    "`not_available` or `not_observed`",
                     "native subagents -> Hermes delegation when available, otherwise sequential lanes",
-                    content,
                 )
                 self.assertIn(SHARED_RAIL_SKILL_VIEW, content)
 
@@ -467,14 +483,10 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("otherwise native skills and tools are correct", primer_context)
         self.assertNotIn("consider OMH before generic tools", primer_context)
         self.assertIn("The first skill the per-message skill line names", primer_context)
-        self.assertIn("not observed execution", primer_context)
-        self.assertIn("the omh-routing skill", primer_context)
-        self.assertIn("omh_status", primer_context)
+        assert_contains(self, primer_context, "not observed execution", "the omh-routing skill", "omh_status")
         for gone in ("omh_context", "omh_capabilities", "omh_hud"):
             self.assertNotIn(gone, primer_context)
-        self.assertNotIn("Common cues:", primer_context)
-        self.assertNotIn("Pattern cards:", primer_context)
-        self.assertNotIn("Tools:", primer_context)
+        assert_excludes(self, primer_context, "Common cues:", "Pattern cards:", "Tools:")
         self.assertIn("Workflow context cards", awareness_primer_markdown())
         self.assertIn("Common cues before generic tools", awareness_primer_markdown())
         self.assertIn("check OMH prep/status/learning", awareness_primer_markdown())
@@ -542,19 +554,14 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("wiki", retained_lane["skills"])
         self.assertNotIn("wiki", materials_lane["skills"])
         self.assertIn("wiki", cards["retained_knowledge"]["representative_workflows"])
-        self.assertIn("img-summary", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("frontend", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("accessibility-audit", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("visual-qa", cards["materials_and_visuals"]["representative_workflows"])
+        assert_contains_at(self, cards, ("materials_and_visuals", "representative_workflows"),
+            "img-summary", "frontend", "accessibility-audit", "visual-qa",
+        )
         self.assertNotIn("wiki", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("workspace-audit", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("production-audit", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("agent-evaluation", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("rules-distill", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("agent-debug", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("instinct-ledger", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("skill-scout", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("skill-health", cards["automation_and_status"]["representative_workflows"])
+        assert_contains_at(self, cards, ("automation_and_status", "representative_workflows"),
+            "workspace-audit", "production-audit", "agent-evaluation", "rules-distill", "agent-debug",
+            "instinct-ledger", "skill-scout", "skill-health",
+        )
         # The primer's raw context cards are the internal catalog table, not the
         # route-hint projection, so they keep the catalog key here.
         self.assertIn("ultrawork", cards["coding_handoff"]["representative_workflows"])
@@ -580,8 +587,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(checkpoint_routes["coding_tools"]["fallback_action"], "choose_coding_agent_or_runtime")
         self.assertIn("executor dispatch", checkpoint_routes["coding_tools"]["not_evidence_yet"])
         for card in cards.values():
-            self.assertTrue(card["label"])
-            self.assertTrue(card["user_examples"])
+            assert_each_field(self.assertTrue, card, "label", "user_examples")
             self.assertIn("evidence", card["first_response_shape"])
 
     def test_workflow_context_cards_cover_installable_workflow_families(self) -> None:
@@ -632,8 +638,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertFalse(awareness_context_matches_message(""))
 
         doctor_hint = awareness_route_hint("update 했는데 잘 된거야?")
-        self.assertEqual(doctor_hint["primary_workflow"], "doctor")
-        self.assertEqual(doctor_hint["primary_next_action"], "run_local_operator_check")
+        assert_fields(self, doctor_hint, primary_workflow="doctor", primary_next_action="run_local_operator_check")
 
         source_finder_messages = (
             "논문 pdf 링크 찾아줘",
@@ -732,8 +737,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertTrue(awareness_context_matches_message(message))
         cache_info = awareness_module._awareness_context_matches_message_cached.cache_info()
 
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_mid_session_awareness_detector_covers_route_hint_alignment_corpus(self) -> None:
         misses = [
@@ -756,16 +760,14 @@ class EfficiencyContractTests(unittest.TestCase):
         second = awareness_route_hint("show token cost latency run history for this automation loop")
         cache_info = awareness_module._awareness_route_hint_cached.cache_info()
 
-        self.assertEqual(second["status"], "hinted")
-        self.assertEqual(second["primary_workflow"], "ops-observability-card")
+        assert_fields(self, second, status="hinted", primary_workflow="ops-observability-card")
         self.assertEqual(second["hints"][0]["workflow"], "ops-observability-card")
         self.assertNotEqual(
             second["hints"][0]["workflow_context_card"]["representative_workflows"][0],
             "mutated",
         )
         self.assertNotEqual(second["privacy"]["stored_fields"][0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_context_brief_prompt_context_reuses_route_hint_payload(self) -> None:
         awareness_module._awareness_route_hint_cached.cache_clear()
@@ -780,8 +782,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(payload["route_hint"]["primary_workflow"], "ulw-work")
         self.assertEqual(payload["route_hint"]["primary_next_action"], "show_coding_handoff_status")
         self.assertIn("next_action=show_coding_handoff_status", payload["prompt_context"])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertEqual(cache_info.hits, 0)
+        assert_attributes(self, cache_info, misses=1, hits=0)
 
     def test_chat_route_hint_prompt_context_reuses_route_hint_payload(self) -> None:
         awareness_module._awareness_route_hint_cached.cache_clear()
@@ -796,8 +797,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(payload["route_hint"]["primary_workflow"], "ulw-work")
         self.assertEqual(payload["route_hint"]["primary_next_action"], "show_coding_handoff_status")
         self.assertIn("next_action=show_coding_handoff_status", payload["prompt_context"])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertEqual(cache_info.hits, 0)
+        assert_attributes(self, cache_info, misses=1, hits=0)
 
     def test_pre_llm_call_reuses_route_hint_payload_for_context_brief(self) -> None:
         awareness_module._awareness_route_hint_cached.cache_clear()
@@ -819,8 +819,7 @@ class EfficiencyContractTests(unittest.TestCase):
             "show_coding_handoff_status",
         )
         self.assertNotIn("next_action=show_coding_handoff_status", payload["context"])  # F7: not injected
-        self.assertEqual(cache_info.misses, 1)
-        self.assertEqual(cache_info.hits, 0)
+        assert_attributes(self, cache_info, misses=1, hits=0)
 
     def test_pre_llm_call_suppressed_awareness_skips_route_hint_cache(self) -> None:
         awareness_module._awareness_route_hint_cached.cache_clear()
@@ -836,8 +835,7 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = awareness_module._awareness_route_hint_cached.cache_info()
 
         self.assertIsNone(payload)
-        self.assertEqual(cache_info.misses, 0)
-        self.assertEqual(cache_info.hits, 0)
+        assert_attributes(self, cache_info, misses=0, hits=0)
 
     def test_pre_llm_call_generic_mid_session_skips_route_hint_cache(self) -> None:
         awareness_module._awareness_context_matches_message_cached.cache_clear()
@@ -855,8 +853,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIsNone(payload)
         self.assertEqual(matcher_cache.misses, 1)
-        self.assertEqual(route_hint_cache.misses, 0)
-        self.assertEqual(route_hint_cache.hits, 0)
+        assert_attributes(self, route_hint_cache, misses=0, hits=0)
 
     def test_quality_demos_reuse_interaction_route(self) -> None:
         alignment_case = RouteHintAlignmentCase(
@@ -972,10 +969,9 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with (
             patch.object(route_hint_alignment_module, "route_hint_alignment_cases", return_value=(alignment_case,)),
-            patch.object(
-                route_hint_alignment_module,
-                "build_chat_interaction_payload",
-                side_effect=AssertionError("precomputed routes should avoid rebuilding interaction payloads"),
+            _forbid_call(
+                route_hint_alignment_module, "build_chat_interaction_payload",
+                "precomputed routes should avoid rebuilding interaction payloads",
             ),
             patch.object(route_hint_alignment_module, "awareness_route_hint", return_value=fake_route_hint),
         ):
@@ -1001,8 +997,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertNotEqual(second["summary"]["case_count"], "mutated")
         self.assertNotEqual(second["cases"][0]["observed"]["locale"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_hermes_ux_quality_reuses_precomputed_gate_payloads(self) -> None:
         grounded_payload = {
@@ -1136,50 +1131,41 @@ class EfficiencyContractTests(unittest.TestCase):
         native_competition_payload = build_native_skill_competition_report()
 
         with (
-            patch.object(
-                hermes_ux_quality_module,
-                "build_grounded_score_demo",
-                side_effect=AssertionError("precomputed grounded payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_grounded_score_demo",
+                "precomputed grounded payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_chat_card_coverage_demo",
-                side_effect=AssertionError("precomputed chat-card payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_chat_card_coverage_demo",
+                "precomputed chat-card payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_route_hint_alignment_demo",
-                side_effect=AssertionError("precomputed route-hint payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_route_hint_alignment_demo",
+                "precomputed route-hint payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_context_brief_coverage_demo",
-                side_effect=AssertionError("precomputed context payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_context_brief_coverage_demo",
+                "precomputed context payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_routing_precision_demo",
-                side_effect=AssertionError("precomputed precision payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_routing_precision_demo",
+                "precomputed precision payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_native_skill_competition_report",
-                side_effect=AssertionError("precomputed native competition payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_native_skill_competition_report",
+                "precomputed native competition payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_localized_chat_copy_demo",
-                side_effect=AssertionError("precomputed localized payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_localized_chat_copy_demo",
+                "precomputed localized payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_router_fast_path_demo",
-                side_effect=AssertionError("precomputed router fast-path payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_router_fast_path_demo",
+                "precomputed router fast-path payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_common_request_coverage_demo",
-                side_effect=AssertionError("precomputed common request payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_common_request_coverage_demo",
+                "precomputed common request payload should be reused",
             ),
         ):
             payload = hermes_ux_quality_module.build_hermes_ux_quality_demo(
@@ -1196,10 +1182,8 @@ class EfficiencyContractTests(unittest.TestCase):
             )
 
         self.assertEqual(payload["status"], "passed")
-        self.assertEqual(payload["summary"]["passing_gate_count"], 9)
-        self.assertEqual(payload["summary"]["localized_chat_copy_passing_count"], 1)
-        self.assertEqual(payload["summary"]["router_fast_path_passing_count"], 1)
-        self.assertEqual(payload["summary"]["common_request_passing_count"], 1)
+        assert_fields(self, payload, "summary", passing_gate_count=9, localized_chat_copy_passing_count=1)
+        assert_fields(self, payload, "summary", router_fast_path_passing_count=1, common_request_passing_count=1)
 
     def test_capability_context_is_strong_but_bounded(self) -> None:
         full_items = skill_capabilities()
@@ -1233,8 +1217,7 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = render_module._workflow_reference_markdown_cached.cache_info()
 
         self.assertIs(first, second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
         self.assertIn("# Workflow Reference", first)
         self.assertIn("## Representative Harnesses", first)
 
@@ -1249,8 +1232,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIsNot(first, second)
         self.assertNotEqual(second["skills"][0]["name"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_catalog_derived_views_are_reusable_without_list_poisoning(self) -> None:
         definitions = builtin_definitions()
@@ -1276,8 +1258,7 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = recommend_module._prepared_routable_definitions.cache_info()
 
         self.assertNotEqual(second[0]["skill"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_recommendation_result_cache_is_reused_without_payload_poisoning(self) -> None:
         recommend_module._recommend_skills_cached.cache_clear()
@@ -1290,8 +1271,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertNotEqual(second[0]["skill"], "mutated")
         self.assertNotIn("mutated", second[0]["matched"])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_recommendation_ranking_cache_is_reused_across_limits(self) -> None:
         recommend_module._recommend_skills_cached.cache_clear()
@@ -1301,8 +1281,7 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = recommend_module._recommend_skills_cached.cache_info()
 
         self.assertEqual([item["skill"] for item in first], [item["skill"] for item in second[:2]])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_routing_guard_cache_is_reused_for_repeated_recommendations(self) -> None:
         policy_module._active_routing_guard_rules_cached.cache_clear()
@@ -1314,8 +1293,7 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = policy_module._active_routing_guard_rules_cached.cache_info()
 
         self.assertEqual(first, second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_routing_phrase_presence_cache_reuses_guard_checks(self) -> None:
         policy_module._contains_phrase.cache_clear()
@@ -1332,8 +1310,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertTrue(first)
         self.assertEqual(first, second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_missed_route_phrase_cache_reuses_feedback_checks(self) -> None:
         missed_route_module._contains_phrase.cache_clear()
@@ -1345,8 +1322,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertTrue(first)
         self.assertEqual(first, second)
-        self.assertEqual(phrase_cache.misses, 1)
-        self.assertGreaterEqual(phrase_cache.hits, 1)
+        self._assert_cache_reused(phrase_cache)
 
         missed_route_module._contains_compact_phrase.cache_clear()
         first_compact = missed_route_module.is_missed_route_feedback("라우팅 누락 기록해줘")
@@ -1355,8 +1331,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertTrue(first_compact)
         self.assertEqual(first_compact, second_compact)
-        self.assertEqual(compact_cache.misses, 1)
-        self.assertGreaterEqual(compact_cache.hits, 1)
+        self._assert_cache_reused(compact_cache)
 
     def test_intent_classifier_cache_reuses_repeated_workflow_checks(self) -> None:
         intent_module.classify_workflow_intent.cache_clear()
@@ -1368,8 +1343,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIs(first, second)
         self.assertEqual(first.intent_class, "meta_discussion")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_omh_quality_classifier_cache_reuses_repeated_quality_checks(self) -> None:
         intent_module.classify_omh_quality_intent.cache_clear()
@@ -1380,8 +1354,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIs(first, second)
         self.assertTrue(second.applies)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_diagnostic_status_scrub_cache_reuses_repeated_status_text(self) -> None:
         intent_module.scrub_diagnostic_status_text.cache_clear()
@@ -1393,8 +1366,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertEqual(first, second)
         self.assertIn("why did omh route this wrong", second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_normalized_phrase_cache_reuses_folded_text(self) -> None:
         localization_module._fold_for_match.cache_clear()
@@ -1405,8 +1377,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertEqual(first, "cafe risky refactor")
         self.assertEqual(first, second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_prepare_routing_text_cache_reuses_locale_alias_scan(self) -> None:
         localization_module._prepare_routing_text_cached.cache_clear()
@@ -1418,8 +1389,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIs(first, second)
         self.assertIn("visual summary", second.scoring_text)
         self.assertIn("zh:visual_summary", second.locale_matches)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_routing_token_cache_reuses_terms_without_payload_poisoning(self) -> None:
         # The caches live with the tokenizer in the bundle's `text_fold`;
@@ -1431,23 +1401,19 @@ class EfficiencyContractTests(unittest.TestCase):
         first_terms.add("mutated")
         second_terms = localization_module.routing_terms("Risky refactor with code-review")
 
-        self.assertIn("risky", second_terms)
-        self.assertIn("code-review", second_terms)
+        assert_contains(self, second_terms, "risky", "code-review")
         self.assertNotIn("mutated", second_terms)
         terms_cache = text_fold_module._routing_terms_cached.cache_info()
-        self.assertEqual(terms_cache.misses, 1)
-        self.assertGreaterEqual(terms_cache.hits, 1)
+        self._assert_cache_reused(terms_cache)
 
         first_tokens = localization_module.routing_tokens("Risky refactor with code-review", stopwords=set())
         first_tokens.add("mutated")
         second_tokens = localization_module.routing_tokens("Risky refactor with code-review", stopwords=set())
         tokens_cache = text_fold_module._routing_tokens_cached.cache_info()
 
-        self.assertIn("risky", second_tokens)
-        self.assertIn("code-review", second_tokens)
+        assert_contains(self, second_tokens, "risky", "code-review")
         self.assertNotIn("mutated", second_tokens)
-        self.assertEqual(tokens_cache.misses, 1)
-        self.assertGreaterEqual(tokens_cache.hits, 1)
+        self._assert_cache_reused(tokens_cache)
 
     def test_playbook_token_cache_reuses_static_terms_without_payload_poisoning(self) -> None:
         playbooks_module._playbook_scoring_profiles.cache_clear()
@@ -1459,23 +1425,19 @@ class EfficiencyContractTests(unittest.TestCase):
         first_terms.add("mutated")
         second_terms = playbooks_module._terms("Risky refactor with code-review")
 
-        self.assertIn("risky", second_terms)
-        self.assertIn("code-review", second_terms)
+        assert_contains(self, second_terms, "risky", "code-review")
         self.assertNotIn("mutated", second_terms)
         terms_cache = playbooks_module._terms_cached.cache_info()
-        self.assertEqual(terms_cache.misses, 1)
-        self.assertGreaterEqual(terms_cache.hits, 1)
+        self._assert_cache_reused(terms_cache)
 
         first_tokens = playbooks_module._tokens("Risky refactor with code-review")
         first_tokens.add("mutated")
         second_tokens = playbooks_module._tokens("Risky refactor with code-review")
         tokens_cache = playbooks_module._tokens_cached.cache_info()
 
-        self.assertIn("risky", second_tokens)
-        self.assertIn("code-review", second_tokens)
+        assert_contains(self, second_tokens, "risky", "code-review")
         self.assertNotIn("mutated", second_tokens)
-        self.assertEqual(tokens_cache.misses, 1)
-        self.assertGreaterEqual(tokens_cache.hits, 1)
+        self._assert_cache_reused(tokens_cache)
 
     def test_playbook_recommendation_cache_is_reused_without_payload_poisoning(self) -> None:
         playbooks_module._recommend_playbooks_cached.cache_clear()
@@ -1496,8 +1458,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second["recommendations"][0]["id"], "mutated")
         self.assertNotIn("mutated", second["recommendations"][0]["matched"])
         self.assertNotEqual(second["recommendations"][0]["pipeline"][0], "mutated")
-        self.assertEqual(result_cache.misses, 1)
-        self.assertGreaterEqual(result_cache.hits, 1)
+        self._assert_cache_reused(result_cache)
         self.assertEqual(profile_cache.misses, 1)
         self.assertGreater(term_cache.misses, 0)
 
@@ -1526,8 +1487,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertTrue(first)
         self.assertEqual(first, second)
-        self.assertEqual(question_cache.misses, 1)
-        self.assertGreaterEqual(question_cache.hits, 1)
+        self._assert_cache_reused(question_cache)
         self.assertEqual(search_cache.misses, 1)
         self.assertGreater(token_cache.misses, 0)
 
@@ -1554,10 +1514,8 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(first_broad, second_broad)
         self.assertEqual(hits_cache.misses, 2)
         self.assertGreaterEqual(hits_cache.hits, 1)
-        self.assertEqual(exact_cache.misses, 1)
-        self.assertGreaterEqual(exact_cache.hits, 1)
-        self.assertEqual(broad_cache.misses, 1)
-        self.assertGreaterEqual(broad_cache.hits, 1)
+        self._assert_cache_reused(exact_cache)
+        self._assert_cache_reused(broad_cache)
 
     def test_file_lookup_question_cache_reuses_repeated_lookup_checks(self) -> None:
         catalog_questions_module.is_file_or_text_lookup_question.cache_clear()
@@ -1570,8 +1528,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertTrue(first)
         self.assertEqual(first, second)
-        self.assertEqual(lookup_cache.misses, 1)
-        self.assertGreaterEqual(lookup_cache.hits, 1)
+        self._assert_cache_reused(lookup_cache)
         self.assertEqual(search_cache.misses, 1)
 
     def test_chat_route_decision_cache_is_reused_without_payload_poisoning(self) -> None:
@@ -1588,8 +1545,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second["selected_skill"], "mutated")
         self.assertNotEqual(second["recommendations"][0]["skill"], "mutated")
         self.assertNotEqual(second["workflow_route_plan"]["steps"][0]["skill"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_operator_surface_fast_paths_skip_full_recommendation_scan(self) -> None:
         chat_module._route_chat_message_cached.cache_clear()
@@ -1613,8 +1569,7 @@ class EfficiencyContractTests(unittest.TestCase):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertTrue(
                         any(
                             str(marker).startswith("operator_surface_fast_path")
@@ -1630,23 +1585,16 @@ class EfficiencyContractTests(unittest.TestCase):
             "Users say checkout is broken.",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("feedback-triage fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("feedback-triage fast path should not build route plans"),
-        ):
+        with _forbid_call(
+            chat_module, "recommend_skills", "feedback-triage fast path should skip scoring",
+        ), _forbid_route_plan(chat_module, "feedback-triage fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], "feedback-triage")
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn("feedback_triage_fast_path", decision["recommendations"][0]["matched"])
                     self.assertIsNone(decision["workflow_route_plan"])
 
@@ -1658,23 +1606,16 @@ class EfficiencyContractTests(unittest.TestCase):
             "온보딩을 더 부드럽게 만들고 싶어",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("product-shaping fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("product-shaping fast path should not build route plans"),
-        ):
+        with _forbid_call(
+            chat_module, "recommend_skills", "product-shaping fast path should skip scoring",
+        ), _forbid_route_plan(chat_module, "product-shaping fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], "deep-interview")
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn("product_shaping_fast_path", decision["recommendations"][0]["matched"])
                     self.assertIsNone(decision["workflow_route_plan"])
 
@@ -1746,11 +1687,7 @@ class EfficiencyContractTests(unittest.TestCase):
             ("project-scoped instincts with promotion review", "instinct-ledger"),
         )
 
-        with patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("single-workflow fast paths should not build route plans"),
-        ):
+        with _forbid_route_plan(chat_module, "single-workflow fast paths should not build route plans"):
             for message, expected_skill in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1783,18 +1720,13 @@ class EfficiencyContractTests(unittest.TestCase):
             "스킬들은 뭐있어?",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("catalog fast path should skip scoring"),
-        ):
+        with _forbid_call(chat_module, "recommend_skills", "catalog fast path should skip scoring"):
             for message in cases:
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], "oh-my-hermes")
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertEqual(decision["recommendations"][0]["matched"], ["catalog_question"])
                     self.assertEqual(decision["recommendations"][0]["next_action"], "choose_skill")
 
@@ -1816,23 +1748,16 @@ class EfficiencyContractTests(unittest.TestCase):
             ("setup 다시 해야 하는지 알려줘", "doctor", "guard:doctor_health"),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("guarded operator fast paths should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("guarded operator fast paths should not build route plans"),
-        ):
+        with _forbid_call(
+            chat_module, "recommend_skills", "guarded operator fast paths should skip scoring",
+        ), _forbid_route_plan(chat_module, "guarded operator fast paths should not build route plans"):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn(expected_marker, decision["recommendations"][0]["matched"])
                     self.assertTrue(
                         any(
@@ -1857,23 +1782,16 @@ class EfficiencyContractTests(unittest.TestCase):
             "what are you working on?",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("agent-ops status fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("agent-ops status fast path should not build route plans"),
-        ):
+        with _forbid_call(
+            chat_module, "recommend_skills", "agent-ops status fast path should skip scoring",
+        ), _forbid_route_plan(chat_module, "agent-ops status fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], "agent-ops-review")
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertEqual(decision["recommendations"][0]["matched"][0], "agent_ops_status_fast_path")
                     self.assertIsNone(decision["workflow_route_plan"])
 
@@ -1918,23 +1836,16 @@ class EfficiencyContractTests(unittest.TestCase):
             ),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("natural single-workflow fast paths should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("natural single-workflow fast paths should not build route plans"),
-        ):
+        with _forbid_call(
+            chat_module, "recommend_skills", "natural single-workflow fast paths should skip scoring",
+        ), _forbid_route_plan(chat_module, "natural single-workflow fast paths should not build route plans"):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn(expected_marker, decision["recommendations"][0]["matched"])
 
     def test_specific_capability_catalog_fast_paths_skip_full_recommendation_scan(self) -> None:
@@ -1950,18 +1861,13 @@ class EfficiencyContractTests(unittest.TestCase):
             ("what can OMH do for image generation?", "img-summary"),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("specific catalog fast path should skip scoring"),
-        ):
+        with _forbid_call(chat_module, "recommend_skills", "specific catalog fast path should skip scoring"):
             for message, expected_skill in cases:
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn("catalog_question", decision["recommendations"][0]["matched"])
                     self.assertTrue(
                         any(
@@ -1997,8 +1903,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second["route_explanation"]["selected_workflow"], "mutated")
         self.assertNotIn("mutated", second["route_explanation"]["not_evidence_yet"])
         self.assertNotEqual(second["workflow_route_plan"]["steps"][0]["skill"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_route_boundary_gap_labels_reuse_static_extractors(self) -> None:
         self.assertIsInstance(chat_module._BOUNDARY_MARKER_LABELS, tuple)
@@ -2019,8 +1924,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIsNone(first)
         self.assertIsNone(second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_learning_candidate_detection_cache_is_reused_without_payload_poisoning(self) -> None:
         learning_candidate_module._detect_learning_signal_cached.cache_clear()
@@ -2036,52 +1940,35 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIsNotNone(second)
         assert second is not None
         self.assertEqual(second["matched"], "learn this")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_chat_interaction_uses_public_route_projection_cache(self) -> None:
         chat_module._route_chat_message_cached.cache_clear()
         chat_module._public_chat_route_payload_cached.cache_clear()
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        first = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-1"},
-        )
-        second = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-1"},
-        )
+        first = _discord_refactor(source_metadata={"source_event_id": "evt-1"})
+        second = _discord_refactor(source_metadata={"source_event_id": "evt-1"})
         cache_info = chat_module._public_chat_route_payload_cached.cache_info()
 
         self.assertEqual(first["route"]["selected_skill"], second["route"]["selected_skill"])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_chat_interaction_cache_is_reused_without_payload_poisoning(self) -> None:
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        first = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-        )
+        first = _discord_refactor()
         first["route"]["selected_skill"] = "mutated"
         first["chat_response"]["state"]["workflow_explanation"]["why_this_workflow"] = "mutated"
         first["chat_response"]["actions"][0]["label"] = "mutated"
 
-        second = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-        )
+        second = _discord_refactor()
         cache_info = contract_module._build_chat_interaction_payload_cached.cache_info()
 
         self.assertNotEqual(second["route"]["selected_skill"], "mutated")
         self.assertNotEqual(second["chat_response"]["state"]["workflow_explanation"]["why_this_workflow"], "mutated")
         self.assertNotEqual(second["chat_response"]["actions"][0]["label"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_chat_interaction_catalog_cache_is_reused_without_large_payload_poisoning(self) -> None:
         contract_module._build_chat_interaction_payload_cached.cache_clear()
@@ -2114,22 +2001,16 @@ class EfficiencyContractTests(unittest.TestCase):
         )
         self.assertNotEqual(second["chat_response"]["actions"][0]["payload"]["options"][0]["payload"]["skill"], "mutated")
         self.assertNotEqual(second["chat_response"]["messenger_rendering"]["body_blocks"][0]["text"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_chat_interaction_cache_skips_event_metadata_calls(self) -> None:
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        payload = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-123", "channel_ref": "chan-1"},
-        )
+        payload = _discord_refactor(source_metadata={"source_event_id": "evt-123", "channel_ref": "chan-1"})
         cache_info = contract_module._build_chat_interaction_payload_cached.cache_info()
 
         self.assertIn("evt-123", payload["thread_key"])
-        self.assertEqual(cache_info.misses, 0)
-        self.assertEqual(cache_info.hits, 0)
+        assert_attributes(self, cache_info, misses=0, hits=0)
 
     def test_wrapper_intent_classifiers_cache_repeated_messages(self) -> None:
         classifier_cases = (
@@ -2149,8 +2030,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
                 self.assertTrue(first)
                 self.assertEqual(first, second)
-                self.assertEqual(cache_info.misses, 1)
-                self.assertGreaterEqual(cache_info.hits, 1)
+                self._assert_cache_reused(cache_info)
 
     def test_omh_status_probe_cache_reuses_probe_without_payload_poisoning(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2163,8 +2043,7 @@ class EfficiencyContractTests(unittest.TestCase):
             cache_info = contract_module._omh_status_probe_cached.cache_info()
 
             self.assertFalse(second["state"]["probe_summary"]["plugin_distribution_ready"])
-            self.assertEqual(cache_info.misses, 1)
-            self.assertGreaterEqual(cache_info.hits, 1)
+            self._assert_cache_reused(cache_info)
 
             paths.hermes_home.mkdir(parents=True, exist_ok=True)
             paths.hermes_config_path.write_text("skills:\n  external_dirs: []\n", encoding="utf-8")
@@ -2215,8 +2094,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(second, "codex")
         self.assertEqual(first_resolution["source"], "message_mention")
         self.assertEqual(second_resolution["resolved_executor_target"], "codex")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_executor_label_map_cache_is_reused(self) -> None:
         executors_module._executor_label_map.cache_clear()
@@ -2227,8 +2105,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertEqual(first, "Codex")
         self.assertEqual(first, second)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_executor_readiness_contract_cache_is_reused_without_payload_poisoning(self) -> None:
         executor_readiness_module._executor_readiness_contract_cached.cache_clear()
@@ -2247,8 +2124,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(second["probe"]["captures"][0], "available")
         self.assertEqual(second["fallback_policy"]["suggested_actions"][0], "choose_executor")
         self.assertEqual(second["not_evidence"][0], "executor dispatch")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_executor_readiness_selection_cache_is_reused_without_profile_poisoning(self) -> None:
         executor_readiness_module._executor_readiness_contract_cached.cache_clear()
@@ -2279,8 +2155,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertEqual(first_body, second_body)
         self.assertIn("markdown_table_to_bullets", second_transforms)
         self.assertNotIn("mutated", second_transforms)
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_messenger_body_blocks_cache_is_reused_without_payload_poisoning(self) -> None:
         contract_module._messenger_body_blocks_cached.cache_clear()
@@ -2294,8 +2169,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second[0]["text"], "mutated")
         self.assertEqual(second[1]["type"], "bullet")
         self.assertEqual(second[2]["type"], "numbered")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_hermes_plan_payload_cache_is_reused_without_payload_poisoning(self) -> None:
         hermes_planning_module._build_hermes_plan_payload_cached.cache_clear()
@@ -2319,8 +2193,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second["plan"]["recommended_workflow"], "mutated")
         self.assertNotEqual(second["wrapper_contract"]["coding_delegate"]["selected_executor_profile"], "mutated")
         self.assertNotEqual(second["recommendations"][0]["skill"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_workflow_route_plan_cache_is_reused_without_payload_poisoning(self) -> None:
         route_plan_module._build_workflow_route_plan_cached.cache_clear()
@@ -2352,8 +2225,7 @@ class EfficiencyContractTests(unittest.TestCase):
         assert second is not None
         self.assertNotEqual(second["steps"][0]["skill"], "mutated")
         self.assertNotIn("mutated", second["steps"][0]["matched"])
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
         self.assertEqual(definition_names_cache.misses, 1)
         self.assertGreaterEqual(definition_names_cache.hits, 0)
 
@@ -2385,8 +2257,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIsNot(first, second)
         self.assertNotEqual(second["lanes"][0]["id"], "mutated")
         self.assertNotEqual(second["workflow_context_cards"][0]["user_examples"][0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_context_primer_cache_is_reused_without_payload_poisoning(self) -> None:
         contract_module._context_primer_state_cached.cache_clear()
@@ -2400,8 +2271,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIsNot(first, second)
         self.assertNotEqual(second["workflow_groups"][0]["id"], "mutated")
         self.assertNotEqual(second["workflow_context_cards"][0]["user_examples"][0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_capability_family_projection_cache_is_reused_without_payload_poisoning(self) -> None:
         families_module._capability_family_projection_cached.cache_clear()
@@ -2421,8 +2291,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotEqual(second["families"][0]["primary_workflows"][0], "mutated")
         self.assertNotEqual(second["workflow_to_family"][workflow_key], "mutated")
         self.assertNotEqual(second["family_order"][0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_capability_family_cards_cache_is_reused_without_payload_poisoning(self) -> None:
         families_module._capability_family_projection_cached.cache_clear()
@@ -2434,8 +2303,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIsNot(first, second)
         self.assertNotEqual(second[0]["primary_workflows"][0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_skill_picker_static_state_cache_preserves_dynamic_fields_without_payload_poisoning(self) -> None:
         contract_module._skill_picker_static_state_cached.cache_clear()
@@ -2446,13 +2314,10 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = contract_module._skill_picker_static_state_cached.cache_info()
 
         self.assertIsNot(first, second)
-        self.assertEqual(first["trigger"], "./omh")
-        self.assertEqual(first["source"], "discord")
-        self.assertEqual(second["trigger"], "/omh")
-        self.assertEqual(second["source"], "slack")
+        assert_fields(self, first, trigger="./omh", source="discord")
+        assert_fields(self, second, trigger="/omh", source="slack")
         self.assertNotEqual(second["options"][0]["id"], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
     def test_skill_picker_family_body_lines_cache_is_reused_without_list_poisoning(self) -> None:
         contract_module._skill_picker_family_body_lines_cached.cache_clear()
@@ -2464,8 +2329,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         self.assertIsNot(first, second)
         self.assertNotEqual(second[0], "mutated")
-        self.assertEqual(cache_info.misses, 1)
-        self.assertGreaterEqual(cache_info.hits, 1)
+        self._assert_cache_reused(cache_info)
 
 
 if __name__ == "__main__":

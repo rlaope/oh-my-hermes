@@ -2,11 +2,10 @@
 // panel opens or closes): the rows rewrap to new heights, and the message at the top of the view must stay the one
 // the person was reading, not jump to the bottom or to another message.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, usePlatform } from "./term-find-helpers";
+import { openKamiWithHistory, sendComposer } from "./chat-actions";
+import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 
@@ -15,9 +14,7 @@ async function longChat(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const words = "the retry layer keeps one budget per upstream and backs off with jitter so a burst never piles up";
   const events = Array.from({ length: 60 }, (_, i) => ({
     event: "message",
@@ -135,8 +132,7 @@ test("opening the bottom terminal keeps a chat at its end there, and leaves a re
 /** Kami's last turn with its work log under the answer, and `after` short messages below it. */
 async function chatWithLog(page: Page, ask: string, after: number) {
   await longChat(page);
-  await page.getByTestId("composer").fill(ask);
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, ask);
   await expect(page.getByTestId("stop")).toBeVisible();
   await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
   await mock("mock.emit", { events: Array.from({ length: after }, (_, i) => ({ event: "message", bot: "kami", id: `after-${i}`, text: `Short note ${i + 1}.` })) });

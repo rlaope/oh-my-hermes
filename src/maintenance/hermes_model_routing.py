@@ -196,9 +196,7 @@ def model_routing_disagreements(preflight: dict[str, Any]) -> list[str]:
     base_url = preflight.get("base_url", {})
     family = str(default_model.get("family") or "")
     host = str(base_url.get("host") or "")
-    if not family or not host or provider.get("pinned"):
-        return []
-    if _host_names_family(host, family):
+    if (not family or not host or provider.get("pinned")) or _host_names_family(host, family):
         return []
 
     provider_value = str(provider.get("value") or "")

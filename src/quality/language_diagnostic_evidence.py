@@ -351,9 +351,7 @@ def language_diagnostic_claim_support(record: Any) -> dict[str, Any]:
 
 
 def _derive_freshness(check_state: str, end_revision: str, diagnostics_revision: str) -> str:
-    if check_state != "observed":
-        return "unknown"
-    if not end_revision or not diagnostics_revision:
+    if check_state != "observed" or (not end_revision or not diagnostics_revision):
         return "unknown"
     return "fresh" if diagnostics_revision == end_revision else "stale"
 

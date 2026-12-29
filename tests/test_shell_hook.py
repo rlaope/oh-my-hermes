@@ -21,6 +21,7 @@ from collections.abc import Callable
 from unittest import mock
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 
 load_local_package()
@@ -245,9 +246,7 @@ class BlockSyntaxTests(unittest.TestCase):
         for shell in shell_hook.SHELLS:
             text = "\n".join(render_block(shell, "/tmp/omh home"))
             self.assertIn("resume-pending", text)
-            self.assertIn("live-pids", text)
-            self.assertIn("auto-resume shell-start", text)
-            self.assertIn("OMH_AUTO_RESUME_DONE", text)
+            assert_contains(self, text, "live-pids", "auto-resume shell-start", "OMH_AUTO_RESUME_DONE")
             for guard in ("HERMES_SESSION_ID", "OMH_TUI_SESSION_FILE", "CI"):
                 self.assertIn(guard, text)
         for shell in ("zsh", "bash"):
@@ -575,8 +574,7 @@ class InteractiveShellTests(unittest.TestCase):
             with self.subTest(shell=shell):
                 lines, output = self._shell(shell, marker=True, crlf=True, before="export MINE=1\n")
                 self.assertEqual(len(lines), 1, output)
-                self.assertNotIn("parse error", output)
-                self.assertNotIn("syntax error", output)
+                assert_excludes(self, output, "parse error", "syntax error")
 
     def test_zsh_keeps_the_injected_line_out_of_history_and_the_persons_lines_in(self) -> None:
         history = "HISTFILE=$HOME/history\nSAVEHIST=50\nHISTSIZE=50\n"

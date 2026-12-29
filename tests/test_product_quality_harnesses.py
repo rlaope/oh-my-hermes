@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.coding.product_quality_harnesses import (
     PRODUCT_QUALITY_HARNESS_SCHEMA_VERSION,

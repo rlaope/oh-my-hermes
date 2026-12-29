@@ -115,11 +115,13 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
     closed_vocabulary_value,
     digest_ref,
+    filter_store_records,
     latest_record_in,
     mint_record_id,
     opaque_ref,
@@ -131,6 +133,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths, expand_path
+from . import _execution_claim_keys
 
 
 WORKSPACE_BINDING_SCHEMA_VERSION: Final[str] = "workspace_binding_guard/v1"
@@ -416,32 +419,7 @@ RECOVERY_GUIDANCE: Final[dict[str, str]] = {
 # is named and refused by name first. Mirrors
 # `approval_receipts._EXECUTION_CLAIM_KEYS` rather than importing a private name
 # across modules; `tests/test_workspace_binding_guard.py` pins the two equal.
-EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # The store label every error line and every reference fault is reported under.
 _LABEL: Final[str] = "workspace_binding"
@@ -590,23 +568,13 @@ def validate_workspace_binding(record: dict[str, Any]) -> list[str]:
             "workspace_binding must not carry execution-claim keys: "
             f"{claims_execution}; a reservation is not a dispatch and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"workspace_binding must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(WORKSPACE_BINDING_KEYS) - set(claims_execution) - set(forbidden))
-    if extra_keys:
-        errors.append(f"workspace_binding has unsupported keys: {extra_keys}")
-    missing = sorted(set(WORKSPACE_BINDING_KEYS) - set(record))
-    if missing:
-        errors.append(f"workspace_binding is missing keys: {missing}")
-    if record.get("schema_version") != WORKSPACE_BINDING_SCHEMA_VERSION:
-        errors.append(f"workspace_binding schema_version must be {WORKSPACE_BINDING_SCHEMA_VERSION}")
-    for key in _BINDING_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"workspace_binding {key} must be a string")
-    for key, vocabulary in _BINDING_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"workspace_binding {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, WORKSPACE_BINDING_KEYS, WORKSPACE_BINDING_SCHEMA_VERSION,
+        label="workspace_binding", raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_BINDING_STRING_FIELDS,
+        vocabularies=_BINDING_VOCABULARIES,
+    )
     for key, vocabulary in _OPTIONAL_BINDING_VOCABULARIES:
         value = record.get(key)
         if value and value not in vocabulary:
@@ -749,7 +717,7 @@ def acquire_workspace_binding_at(
             owner=owner,
         )
     except WorkspaceBindingError as exc:
-        return _malformed(store_path, error=str(exc), request={}, action="acquire")
+        return _binding_failure(store_path, exc=exc, request={}, action="acquire")
     try:
         with file_lock(store_path, private=True):
             bindings, _ = read_jsonl_objects(store_path)
@@ -761,7 +729,7 @@ def acquire_workspace_binding_at(
                 # second identical record would make "when was this taken"
                 # ambiguous -- which is the question staleness is measured from.
                 return verdict
-            head = _head_for(bindings, str(request["binding_id"]))
+            head = latest_binding_in(bindings, str(request["binding_id"]))
             record = build_workspace_binding(
                 repository_ref=repository_ref,
                 workspace_path=workspace_path,
@@ -782,13 +750,8 @@ def acquire_workspace_binding_at(
                 supersedes_binding_ref=str(head.get("record_id", "")) if head else "",
             )
             append_store_line(store_path, record)
-    except WorkspaceBindingError as exc:
-        return _malformed(store_path, error=str(exc), request=request, action="acquire")
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written, and
-        # a workspace that could not be reserved is never reported as reserved.
-        return _not_written(store_path, error=str(exc), request=request, action="acquire")
+    except (WorkspaceBindingError, OSError) as exc:
+        return _binding_failure(store_path, exc=exc, request=request, action="acquire")
     return _decision(
         outcome=OUTCOME_ACQUIRED,
         bound=True,
@@ -897,11 +860,11 @@ def release_workspace_binding_at(
         if release_reason not in RELEASE_REASONS:
             raise WorkspaceBindingError(f"workspace_binding release_reason is unsupported: {release_reason!r}")
     except WorkspaceBindingError as exc:
-        return _malformed(store_path, error=str(exc), request={}, action="release")
+        return _binding_failure(store_path, exc=exc, request={}, action="release")
     try:
         with file_lock(store_path, private=True):
             bindings, _ = read_jsonl_objects(store_path)
-            head = _head_for(bindings, str(request["binding_id"]))
+            head = latest_binding_in(bindings, str(request["binding_id"]))
             if not head:
                 return _decision(
                     outcome=OUTCOME_REFUSED,
@@ -951,10 +914,8 @@ def release_workspace_binding_at(
                 supersedes_binding_ref=str(head.get("record_id", "")),
             )
             append_store_line(store_path, record)
-    except WorkspaceBindingError as exc:
-        return _malformed(store_path, error=str(exc), request=request, action="release")
-    except OSError as exc:
-        return _not_written(store_path, error=str(exc), request=request, action="release")
+    except (WorkspaceBindingError, OSError) as exc:
+        return _binding_failure(store_path, exc=exc, request=request, action="release")
     return _decision(
         outcome=OUTCOME_RELEASED,
         bound=False,
@@ -989,8 +950,7 @@ def workspace_binding_conflict_in(
     reclaims. It gets its own reason code on both axes because the recovery
     differs: a fresh conflict is waited out, a stale one is released by a person.
     """
-    known = [binding for binding in bindings if isinstance(binding, Mapping)]
-    active = active_workspace_bindings(known)
+    active = active_workspace_bindings(bindings)
     identity = str(request.get("binding_id", ""))
     for binding in active:
         if str(binding.get("binding_id", "")) != identity:
@@ -1051,15 +1011,9 @@ def read_workspace_bindings(
 ) -> list[dict[str, Any]]:
     """The store, in append order, optionally scoped to one run or one binding."""
     bindings, _ = read_workspace_bindings_result(paths)
-    if run_id is not None:
-        bindings = [binding for binding in bindings if str(binding.get("run_id", "")) == run_id]
-    if binding_id_value is not None:
-        bindings = [binding for binding in bindings if str(binding.get("binding_id", "")) == binding_id_value]
-    if limit is None:
-        return bindings
-    if limit < 1:
-        return []
-    return bindings[-limit:]
+    return filter_store_records(
+        bindings, run_id=run_id, id_key="binding_id", id_value=binding_id_value, limit=limit,
+    )
 
 
 def latest_binding_in(bindings: Sequence[Mapping[str, Any]], binding_id_value: str) -> dict[str, Any]:
@@ -1232,10 +1186,6 @@ def _release_request(
     }
 
 
-def _head_for(bindings: Sequence[Mapping[str, Any]], binding_id_value: str) -> dict[str, Any]:
-    return latest_binding_in(bindings, binding_id_value)
-
-
 def _is_same_holder(binding: Mapping[str, Any], request: Mapping[str, Any]) -> bool:
     """Whether one binding is held by the handoff and owner now asking for it.
 
@@ -1325,37 +1275,24 @@ def _decision(
     }
 
 
-def _malformed(
+def _binding_failure(
     store_path: Path,
     *,
-    error: str,
+    exc: WorkspaceBindingError | OSError,
     request: Mapping[str, Any],
     action: str,
 ) -> dict[str, Any]:
-    _append_mint_failure(store_path, outcome=OUTCOME_REFUSED, error=error, request=request, action=action)
+    # A lock timeout is an OSError. An unwritten reservation never binds.
+    if isinstance(exc, WorkspaceBindingError):
+        outcome, reason = OUTCOME_REFUSED, REFUSAL_MALFORMED
+    else:
+        outcome, reason = OUTCOME_NOT_WRITTEN, REFUSAL_NOT_WRITTEN
+    error = str(exc)
+    _append_mint_failure(store_path, outcome=outcome, error=error, request=request, action=action)
     return _decision(
-        outcome=OUTCOME_REFUSED,
+        outcome=outcome,
         bound=False,
-        reason_code=REFUSAL_MALFORMED,
-        request=request,
-        holder={},
-        now="",
-        error=error,
-    )
-
-
-def _not_written(
-    store_path: Path,
-    *,
-    error: str,
-    request: Mapping[str, Any],
-    action: str,
-) -> dict[str, Any]:
-    _append_mint_failure(store_path, outcome=OUTCOME_NOT_WRITTEN, error=error, request=request, action=action)
-    return _decision(
-        outcome=OUTCOME_NOT_WRITTEN,
-        bound=False,
-        reason_code=REFUSAL_NOT_WRITTEN,
+        reason_code=reason,
         request=request,
         holder={},
         now="",

@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import (  # noqa: E402
     DELEGATION_POLICY_SCHEMA_VERSION,

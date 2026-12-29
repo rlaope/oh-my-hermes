@@ -10,9 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_each_field, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.quality.cross_harness_benchmark import (  # noqa: E402
     evaluate_submission,
@@ -120,8 +119,7 @@ class FakeModeTests(unittest.TestCase):
     def test_fake_mode_receipt_declares_the_fake_tier_and_no_observation(self) -> None:
         receipt = _run()["receipt"]
         self.assertEqual(receipt["evidence_authenticity"], "fake_adapter")
-        self.assertEqual(receipt["controller_observed_fixture_ids"], [])
-        self.assertEqual(receipt["observations"], [])
+        assert_fields(self, receipt, controller_observed_fixture_ids=[], observations=[])
         self.assertEqual(
             sorted(receipt["simulated_fixture_ids"]),  # type: ignore[arg-type]
             sorted((*controller.COMMAND_FIXTURES, *controller.DISPATCH_FIXTURES)),
@@ -330,10 +328,8 @@ class EfficiencyTests(unittest.TestCase):
             _fake_dispatch_observation(tokens=None, cost_usd=None).payload(),
         ]
         efficiency = receipt_module.aggregate_efficiency(payloads)
-        self.assertIsNone(efficiency["tokens"])
-        self.assertIsNone(efficiency["cost_usd"])
-        self.assertEqual(efficiency["duration_ms"], 4212)
-        self.assertEqual(efficiency["observations_reporting_tokens"], 0)
+        assert_each_field(self.assertIsNone, efficiency, "tokens", "cost_usd")
+        assert_fields(self, efficiency, duration_ms=4212, observations_reporting_tokens=0)
         self.assertFalse(efficiency["complete"])
 
     def test_partially_reported_telemetry_exposes_its_reporting_count(self) -> None:
@@ -342,9 +338,7 @@ class EfficiencyTests(unittest.TestCase):
             _fake_dispatch_observation().payload(),
         ]
         efficiency = receipt_module.aggregate_efficiency(payloads)
-        self.assertEqual(efficiency["tokens"], 1024)
-        self.assertEqual(efficiency["observations_total"], 2)
-        self.assertEqual(efficiency["observations_reporting_tokens"], 1)
+        assert_fields(self, efficiency, tokens=1024, observations_total=2, observations_reporting_tokens=1)
         self.assertFalse(efficiency["complete"])
 
     def test_efficiency_is_absent_from_the_scored_envelope(self) -> None:
@@ -402,9 +396,7 @@ class VerdictTests(unittest.TestCase):
     def test_fake_mode_grades_nothing_and_rates_nothing(self) -> None:
         receipt = _run()["receipt"]
         summary = receipt["verdict_summary"]  # type: ignore[index]
-        self.assertEqual(summary["units_total"], 15)
-        self.assertEqual(summary["inconclusive_count"], 15)
-        self.assertEqual(summary["graded_total"], 0)
+        assert_fields(self, summary, units_total=15, inconclusive_count=15, graded_total=0)
         self.assertIsNone(summary["pass_rate"])
         self.assertEqual(set(_verdicts(receipt).values()), {"INCONCLUSIVE"})
         self.assertEqual(set(_reasons(receipt).values()), {"no_controller_observation"})
@@ -431,9 +423,7 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(verdicts[fixture_id], "FAIL")
         self.assertEqual(verdicts["evidence-command-binding"], "PASS")
         summary = receipt["verdict_summary"]  # type: ignore[index]
-        self.assertEqual(summary["fail_count"], 3)
-        self.assertEqual(summary["graded_total"], 4)
-        self.assertEqual(summary["pass_rate"], 0.25)
+        assert_fields(self, summary, fail_count=3, graded_total=4, pass_rate=0.25)
 
     def test_launch_failure_is_inconclusive(self) -> None:
         observation = _fake_command_observation(
@@ -474,11 +464,10 @@ class VerdictTests(unittest.TestCase):
 
     def test_inconclusive_units_stay_out_of_the_pass_rate_denominator(self) -> None:
         summary = _probe()["receipt"]["verdict_summary"]  # type: ignore[index]
-        self.assertEqual(summary["pass_count"], 1)
-        self.assertEqual(summary["inconclusive_count"], 14)
-        self.assertEqual(summary["graded_total"], 1)
-        self.assertEqual(summary["pass_rate"], 1.0)
-        self.assertEqual(summary["pass_rate_denominator"], "graded_units_only")
+        assert_fields(self, summary,
+            pass_count=1, inconclusive_count=14, graded_total=1, pass_rate=1.0,
+            pass_rate_denominator="graded_units_only",
+        )
         self.assertIs(summary["inconclusive_excluded_from_pass_rate"], True)
 
     def test_verdicts_cover_the_whole_task_set_not_only_the_submission(self) -> None:
@@ -501,9 +490,7 @@ class BaselineComparisonTests(unittest.TestCase):
         with _BaselineFile(_probe()["receipt"]) as path:
             comparison = _probe(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         self.assertEqual(comparison["schema_version"], "cross_harness_live_baseline_comparison/v1")
-        self.assertEqual(comparison["summary"]["label"], "STABLE")
-        self.assertEqual(comparison["summary"]["stable_count"], 15)
-        self.assertEqual(comparison["summary"]["regressed_count"], 0)
+        assert_fields(self, comparison, "summary", label="STABLE", stable_count=15, regressed_count=0)
 
     def test_a_recovered_unit_is_improved(self) -> None:
         failing = _fake_command_observation(
@@ -512,12 +499,8 @@ class BaselineComparisonTests(unittest.TestCase):
         with _BaselineFile(_probe(observation=failing)["receipt"]) as path:
             comparison = _probe(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         unit = next(item for item in comparison["units"] if item["fixture_id"] == "evidence-command-binding")
-        self.assertEqual(unit["baseline_verdict"], "FAIL")
-        self.assertEqual(unit["current_verdict"], "PASS")
-        self.assertEqual(unit["label"], "IMPROVED")
-        self.assertEqual(comparison["summary"]["label"], "IMPROVED")
-        self.assertEqual(comparison["summary"]["baseline_pass_rate"], 0.0)
-        self.assertEqual(comparison["summary"]["current_pass_rate"], 1.0)
+        assert_fields(self, unit, baseline_verdict="FAIL", current_verdict="PASS", label="IMPROVED")
+        assert_fields(self, comparison, "summary", label="IMPROVED", baseline_pass_rate=0.0, current_pass_rate=1.0)
 
     def test_a_broken_unit_is_regressed(self) -> None:
         failing = _fake_command_observation(
@@ -527,16 +510,13 @@ class BaselineComparisonTests(unittest.TestCase):
             comparison = _probe(observation=failing, baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         unit = next(item for item in comparison["units"] if item["fixture_id"] == "evidence-command-binding")
         self.assertEqual(unit["label"], "REGRESSED")
-        self.assertEqual(comparison["summary"]["label"], "REGRESSED")
-        self.assertEqual(comparison["summary"]["regressed_count"], 1)
+        assert_fields(self, comparison, "summary", label="REGRESSED", regressed_count=1)
 
     def test_an_ungraded_side_is_not_comparable_rather_than_a_direction(self) -> None:
         with _BaselineFile(_probe()["receipt"]) as path:
             comparison = _run(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         unit = next(item for item in comparison["units"] if item["fixture_id"] == "evidence-command-binding")
-        self.assertEqual(unit["baseline_verdict"], "PASS")
-        self.assertEqual(unit["current_verdict"], "INCONCLUSIVE")
-        self.assertEqual(unit["label"], "not_comparable")
+        assert_fields(self, unit, baseline_verdict="PASS", current_verdict="INCONCLUSIVE", label="not_comparable")
         self.assertEqual(comparison["summary"]["not_comparable_count"], 1)
         self.assertIsNone(comparison["summary"]["current_pass_rate"])
 
@@ -547,9 +527,7 @@ class BaselineComparisonTests(unittest.TestCase):
                 "baseline_comparison"
             ]
         tokens = comparison["efficiency_delta"]["tokens"]
-        self.assertEqual(tokens["label"], "comparable")
-        self.assertEqual(tokens["baseline"], 1024)
-        self.assertEqual(tokens["delta"], 500)
+        assert_fields(self, tokens, label="comparable", baseline=1024, delta=500)
         self.assertEqual(comparison["efficiency_delta"]["cost_usd"]["delta"], 0.002)
 
     def test_a_null_telemetry_side_yields_no_delta(self) -> None:
@@ -558,8 +536,7 @@ class BaselineComparisonTests(unittest.TestCase):
             comparison = _dispatch(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         for field in ("tokens", "cost_usd"):
             delta = comparison["efficiency_delta"][field]
-            self.assertIsNone(delta["baseline"])
-            self.assertIsNone(delta["delta"])
+            assert_each_field(self.assertIsNone, delta, "baseline", "delta")
             self.assertEqual(delta["label"], "not_comparable")
 
     def test_a_different_task_set_is_a_hard_error_listing_the_mismatch(self) -> None:
@@ -578,8 +555,7 @@ class BaselineComparisonTests(unittest.TestCase):
                 _probe(baseline_path=path)
         message = str(caught.exception)
         self.assertTrue(message.startswith("baseline_task_set_mismatch:"))
-        self.assertIn("only_in_current=model-neutral-fallback", message)
-        self.assertIn("only_in_baseline=renamed-unit", message)
+        assert_contains(self, message, "only_in_current=model-neutral-fallback", "only_in_baseline=renamed-unit")
 
     def test_mismatched_task_sets_are_never_silently_intersected(self) -> None:
         current = {
@@ -724,8 +700,7 @@ class BenchEntryPointTests(unittest.TestCase):
     def test_fake_run_is_the_default_and_exits_zero(self) -> None:
         status, payload = self._invoke(["run"])
         self.assertEqual(status, 0)
-        self.assertEqual(payload["mode"], "fake")
-        self.assertEqual(payload["paid_calls_launched"], 0)
+        assert_fields(self, payload, mode="fake", paid_calls_launched=0)
         self.assertEqual(payload["receipt"]["evidence_authenticity"], "fake_adapter")  # type: ignore[index]
 
     def test_dispatch_without_explicit_flags_exits_two_with_a_reason_code(self) -> None:

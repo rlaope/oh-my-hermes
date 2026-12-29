@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.design_contrast import prepare_design_contrast
 
@@ -16,11 +17,9 @@ class DesignContrastTests(unittest.TestCase):
         status, stdout, stderr = run_cli([*args, "--json"], output_json=False)
         self.assertEqual((status, stderr), (0, ""))
         result = json.loads(stdout)
-        self.assertEqual(result["schema_version"], "design_contrast/v1")
-        self.assertEqual(result["status"], "prepared_not_observed")
+        assert_fields(self, result, schema_version="design_contrast/v1", status="prepared_not_observed")
         self.assertEqual(result["ink"], "#143250CC")
-        self.assertEqual(result["role"], "text")
-        self.assertEqual(result["threshold"], 4.5)
+        assert_fields(self, result, role="text", threshold=4.5)
         first, second, last = result["samples"]
         self.assertEqual(first, last)
         self.assertEqual(first["against"], "#FAF5EB")
@@ -33,8 +32,7 @@ class DesignContrastTests(unittest.TestCase):
         self.assertEqual(result["worst"], second)
         status, summary, stderr = run_cli(args, output_json=False)
         self.assertEqual((status, stderr), (0, ""))
-        self.assertIn("6.686661:1  meets threshold", summary)
-        self.assertIn("3.700468:1  below threshold", summary)
+        assert_contains(self, summary, "6.686661:1  meets threshold", "3.700468:1  below threshold")
         self.assertIn("Lowest contrast on #96A5B4", summary)
         self.assertIn(result["status"], summary)
         self.assertIn("WCAG conformance remains unverified", summary)

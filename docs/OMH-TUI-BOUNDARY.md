@@ -191,10 +191,12 @@ asks to discard a lost turn and any counted queued inputs; never the current ses
 that writes nothing) and `session.project` (Ctrl+E, then Enter on a project; shared
 gateway only). `session.project` is the gateway child's own call, never
 Hermes': the child sends `session.mutate sidebar` with the project membership,
-and only when the person pressed Tab to move the folder too, `session.mutate
-workspace` to the project's primary folder, refused while a turn runs. One
-exception is stock Hermes': a session whose folder no longer exists is moved by
-the membership change itself, and the chooser says so before the Enter. The
+then requests `session.mutate workspace` only for a folder move (Tab or a
+missing folder announced by the chooser). The owner may already have repaired
+a missing folder on assignment. Before moving, the child checks the same
+resolved session is idle and still at the assignment's revision and generation.
+A refused move does not roll back the membership change. Local history and
+read-only rows cannot be edited. The
 Project column itself is read from the profile's `state.db` and the host's
 `projects.db`, read-only, with Hermes' own rule: an explicit project first,
 an empty one is none, otherwise the deepest folder match, among the projects

@@ -3,49 +3,14 @@
 // and "All" shows every plan with an origin chip. A helper whose log went quiet reads grey "Last log 23m ago", never
 // failed. The CLI agents' list is read again while one of its runs is live, and not while none is.
 import { expect, test, type Page } from "@playwright/test";
-import { dockPanel } from "./panel-dock";
+import { mockReply, mockPort, mockResetHook, trackRequests, rewriteReply as rewrite } from "./bridge-client";
+import { dockPanel, showRunList as showList } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "o1", "result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
 const DEDUP = "dag:20261028_093610_1b12a114/route-hint-dedup";
 const DAP = "dag:20261026_134438_3ae70257/omh-dap";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "o1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "o1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
-
-/** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
-async function rewrite(page: Page, fix: (op: string, result: any) => void) {
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
-    server.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      const op = ops.get(msg.id);
-      if (msg.ok && op) fix(op, msg.result);
-      ws.send(JSON.stringify(msg));
-    });
-  });
-}
 
 const ORIGINS: Record<string, unknown> = {
   [LIVE]: { session: "main-1", kind: "main" },
@@ -72,16 +37,7 @@ async function openRuns(page: Page) {
   await page.getByTestId("panel-tab-runs").click();
 }
 
-async function showList(page: Page) {
-  const t = page.getByTestId("run-list-toggle");
-  await expect(t).toBeVisible();
-  if ((await t.getAttribute("aria-expanded")) === "false") await t.click();
-  await expect(page.getByTestId("run-list")).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("This chat shows the main chat's plans; All shows every plan with where it started", async ({ page }) => {
   await rewrite(page, withOrigins);
@@ -93,8 +49,7 @@ test("This chat shows the main chat's plans; All shows every plan with where it 
   // This chat: only the run started from the main chat, no chip (every row would say the same), no CLI list
   await expect(page.getByTestId("run-row")).toHaveCount(1);
   await expect(page.getByTestId("run-row").first()).toHaveAttribute("title", /Codex coexistence \(live\)/);
-  await expect(page.getByTestId("run-origin")).toHaveCount(0);
-  await expect(page.getByTestId("cli-run-list")).toHaveCount(0);
+  for (const id of ["run-origin", "cli-run-list"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // All: every plan, each with its origin
   await scope.getByTestId("run-scope-all").click();
   await expect(scope.getByTestId("run-scope-all")).toHaveAttribute("aria-checked", "true");
@@ -165,13 +120,7 @@ test("a CLI list answer slower than the poll still lands, and a finished run end
   // runs.cli answers 4 s late (a cold read of every transcript); from the second read on, the live run has finished
   let reads = 0;
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) !== "runs.cli" || !msg.ok) return ws.send(JSON.stringify(msg));

@@ -9,7 +9,7 @@ import { useNarrow } from "../app/narrow";
 import { useRestoreAsk } from "../app/restoreAsk";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
-import { isTopDialog } from "../lib/topDialog";
+import { isTopDialog, trapDialogTab } from "../lib/topDialog";
 import { releaseUrl } from "./updateFlow";
 import { dismissWhatsNew, useWhatsNew, whatsNewItems } from "./whatsNew";
 
@@ -108,20 +108,7 @@ function WhatsNewCard({ version, onClose }: { version: string; onClose: () => vo
         closeRef.current();
         return;
       }
-      if (!box.current) return;
-      const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
-      const first = els[0];
-      const last = els[els.length - 1];
-      const at = document.activeElement;
-      const inside = !!at && box.current.contains(at);
-      if (e.shiftKey && (at === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (at === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
+      trapDialogTab(e, box, FOCUSABLE);
     };
     document.addEventListener("focusin", onFocus);
     // Capture on window ahead of the app's own Escape handler (which aborts a running chat turn).

@@ -14,7 +14,7 @@ import type { BotCreate, BotTemplate, BotTemplates } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t, tx, type Key } from "../i18n";
 import { CloseIcon, Spinner } from "../ui";
-import { isTopDialog } from "../lib/topDialog";
+import { captureBotDialogKeys } from "../lib/topDialog";
 import { useReturnFocus } from "../lib/returnFocus";
 import { faceSrc, POOL, type FaceId } from "../ui/Avatar";
 import { squarePicture } from "../settings/BotIdentity";
@@ -88,8 +88,6 @@ export function refusalLine(e: { code?: string; message?: string }, name: string
   return e.message || t("ab.createFailed");
 }
 
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
-
 /** The sidebar `+`: New bot as a centred dialog over a dimmed app (the update dialog's veil), never inside the sidebar
  *  popover. Esc and a click on the veil close it; Tab stays inside it. Its footer links to the two other ways of adding
  *  a bot: one already on this computer, and one over SSH. */
@@ -98,29 +96,7 @@ export function NewBotDialog({ onClose, onHere, onSsh }: { onClose: () => void; 
   const close = useRef(onClose);
   close.current = onClose;
   useReturnFocus(box, () => document.querySelector<HTMLElement>(".side-add-bot"));
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "Escape" && e.key !== "Tab") || !isTopDialog(box.current)) return;
-      e.stopImmediatePropagation();
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close.current();
-        return;
-      }
-      const els = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-      if (!els.length) return;
-      const at = document.activeElement;
-      if (e.shiftKey && at === els[0]) {
-        e.preventDefault();
-        els[els.length - 1]!.focus();
-      } else if (!e.shiftKey && at === els[els.length - 1]) {
-        e.preventDefault();
-        els[0]!.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  useEffect(() => captureBotDialogKeys(box, close), []);
   const links = (
     <span className="nb-links">
       {onHere && (

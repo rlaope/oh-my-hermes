@@ -8,9 +8,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
@@ -238,8 +237,7 @@ class ExtendedProducerRepairTests(unittest.TestCase):
                 path = self._two_repairs(home, evidence=evidence)
                 before = path.read_bytes()
                 result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "repair_evidence_missing")
+                assert_fields(self, result, status="refused", reason="repair_evidence_missing")
                 self.assertIn("two", result["say"])
                 self.assertEqual(path.read_bytes(), before)
 
@@ -282,8 +280,7 @@ class ExtendedProducerRepairTests(unittest.TestCase):
                 self.assertEqual(len(saved["repairs"]["api"]), 3)
                 writer, reader = saved["nodes"][-2:]
                 self.assertEqual(writer["write_scope"], ["api.py"])
-                self.assertTrue(reader["read_only"])
-                self.assertEqual(reader["write_scope"], [])
+                assert_field_checks(self, reader, read_only=TRUTHY, write_scope=[])
 
     def test_synchronous_exit_without_stop_is_observed(self):
         with homes() as home:
@@ -309,8 +306,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.addCleanup(reset_open_run_nudge)
 
     def test_legacy_default_stops_at_two_repairs_and_keeps_digest_unchanged(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             nodes = [node("api", scope=("src/api.py",))]
             defined_default = call(action="define", run="legacy", nodes=nodes)
             defined_explicit_two = call(action="define", run="explicit2", max_repair_cycles=2, nodes=nodes)
@@ -333,8 +329,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.assertEqual((third["status"], third["reason"]), ("refused", "repair_limit_reached"))
 
     def test_invalid_max_repair_cycles_rejected_and_digest_differs_on_opt_in(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             nodes = [node("api", scope=("src/api.py",))]
             for bad in (0, 1, 11, True, False, 2.5, "7"):
                 refused = call(action="define", run="bad", max_repair_cycles=bad, nodes=nodes)
@@ -344,8 +339,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.assertEqual((mismatch["status"], mismatch["reason"]), ("refused", "run_exists"))
 
     def test_explicit_seven_survives_reload_keeps_early_replan_and_refuses_eighth(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(
                 action="define",
                 run="longjob",
@@ -402,8 +396,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
             self.assertIsNotNone(reloaded_after)
             self.assertEqual(reloaded_after["max_repair_cycles"], 7)
             status = call(action="status", run="longjob")
-            self.assertEqual(status["state"], "stopped")
-            self.assertEqual(status["max_repair_cycles"], 7)
+            assert_fields(self, status, state="stopped", max_repair_cycles=7)
             eighth = call(
                 action="repair",
                 run="longjob",
@@ -416,22 +409,19 @@ class BoundedRepairBudgetTests(unittest.TestCase):
 
     def test_inline_repair_cap_never_silently_becomes_two(self) -> None:
         for value in (7, 99):
-            with self.subTest(value=value), homes() as home:
-                slots_table(home)
+            with self.subTest(value=value), homes(with_slots=True) as home:
                 (home.hermes / "config.yaml").write_text(
                     "plugins:\n  entries:\n    omh:\n"
                     f"      settings: {{dag_default_max_repair_cycles: {value}}}\n", encoding="utf-8")
                 refused = call(action="define", run="bad", nodes=[node("api")])
-                self.assertEqual(refused["status"], "refused")
-                self.assertEqual(refused["reason"], "invalid_max_repair_cycles")
+                assert_fields(self, refused, status="refused", reason="invalid_max_repair_cycles")
                 self.assertIn("block", refused["say"])
                 self.assertFalse(dag_run.record_path(home.omh, PARENT, "bad").exists())
                 explicit = call(action="define", run="good", nodes=[node("api")], max_repair_cycles=6)
                 self.assertEqual(explicit["max_repair_cycles"], 6)
 
     def test_profile_default_repair_cap_applies_when_define_omits_parameter(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             nodes = [node("api", scope=("src/api.py",))]
             call(action="define", run="unset", nodes=nodes)
             _write_settings(home, dag_default_max_repair_cycles=2)
@@ -482,18 +472,15 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
         self.assertEqual(stopped["state"], "stopped")
         stall = status["stall"]
         self.assertEqual(stall["exhausted_roots"], ["verify"])
-        self.assertEqual(stall["open_roots"], [])
-        self.assertEqual(stall["unresolved_criteria"], [{"id": "c2", "status": "unmet"}])
+        assert_fields(self, stall, open_roots=[], unresolved_criteria=[{"id": "c2", "status": "unmet"}])
         self.assertIn("api", stall["producer_dependencies"])
         self.assertEqual(stall["repair_budget"], {"cap": 2, "roots": {"verify": {"used": 2, "left": 0}}})
         # Privacy check: never expose raw prompts or private handoff contents in status.
         self.assertNotIn("SECRET_PROMPT_TOKEN_991", raw_json)
-        self.assertNotIn("PRIVATE_HANDOFF_SECRET_774", raw_json)
-        self.assertNotIn("PRIVATE_VERIFY_HANDOFF_SECRET_882", raw_json)
+        assert_excludes(self, raw_json, "PRIVATE_HANDOFF_SECRET_774", "PRIVATE_VERIFY_HANDOFF_SECRET_882")
 
     def test_unchanged_strategy_without_progress_refused_and_changed_strategy_preserves_evidence(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="strat",
@@ -553,8 +540,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(fix1_node["attempts"][-1]["outcome"], "failed")
 
     def test_invalid_repair_edges_are_refused_before_strategy_comparison(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="edges", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="edges", node="api", outcome="failed")
             before = record_of(home, "edges")
@@ -567,8 +553,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             return [node(first, depends_on=(parent,), prompt=_prompt("prepare input")),
                     node(second, depends_on=(first,), prompt=_prompt("transform input"))]
 
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="chain", max_repair_cycles=5,
                  nodes=[node("left"), node("right"), node("api", depends_on=("left", "right"))])
             for parent in ("left", "right"):
@@ -589,8 +574,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertIn("a2", calls_by_node(changed))
 
     def test_reworded_failure_cannot_substitute_for_progress(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="words", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="words", node="api", outcome="failed", reason="timeout")
             call(action="repair", run="words", node="api", nodes=[node("fix1")])
@@ -601,8 +585,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(record_of(home, "words")["repairs"]["api"], [["fix1"]])
 
     def test_newly_met_criterion_counts_as_progress_at_the_first_replan(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="progress", max_repair_cycles=5,
                  nodes=[node("verify", role="verify")],
                  criteria=[{"id": "one", "text": "alpha"}, {"id": "two", "text": "beta"}])
@@ -619,8 +602,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
                     call(action="settle", run="progress", node="fix1", outcome="accepted")
 
     def test_observed_interruption_permits_retrying_same_approach(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="cut", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="cut", node="api", outcome="failed")
             call(action="repair", run="cut", node="api", nodes=[node("fix1")])
@@ -631,8 +613,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertIn("fix2", calls_by_node(second), second)
 
     def test_provider_cut_does_not_mask_a_failed_peer_in_the_same_group(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="mixed", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="mixed", node="api", outcome="failed")
             call(action="repair", run="mixed", node="api", nodes=[node("a"), node("b")])
@@ -643,8 +624,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result.get("reason"), "unchanged_repair_strategy", result)
 
     def test_provider_error_infrastructure_cut_still_permits_retrying_same_approach(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="infra", max_repair_cycles=5, nodes=[node("api", prompt=_prompt("build api"))])
             call(action="settle", run="infra", node="api", outcome="failed", provider_error=True, reason="HTTP 400")
             call(action="settle", run="infra", node="api", outcome="failed", provider_error=True, reason="HTTP 400 again")
@@ -654,6 +634,10 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             call(action="settle", run="infra", node="fix1", outcome="failed", provider_error=True, reason="HTTP 503 again")
             retry_same = call(action="repair", run="infra", node="fix1", nodes=[node("fix2", prompt=same_prompt)])
         self.assertEqual(retry_same["status"], "ok")
+
+
+def _extend_one_node(run, node_id, scope, prompt):
+    return call(action="extend", run=run, nodes=[node(node_id, scope=(scope,), prompt=_prompt(prompt))])
 
 
 class PostExhaustionContinuationTests(unittest.TestCase):
@@ -698,10 +682,8 @@ class PostExhaustionContinuationTests(unittest.TestCase):
     def test_independent_unattempted_work_proceeds_once_and_failed_verdict_persists(self) -> None:
         with homes() as home:
             stopped = _exhaust_verifier(home, run="cont", with_criteria=True, with_independent_sibling=True)
-            self.assertEqual(stopped["state"], "stopped")
-            self.assertEqual(stopped["verdict"], "verify_failed")
-            self.assertTrue(stopped["continuation"]["available"])
-            self.assertEqual(stopped["continuation"]["remaining"], 1)
+            assert_fields(self, stopped, state="stopped", verdict="verify_failed")
+            assert_field_checks(self, stopped, "continuation", available=TRUTHY, remaining=1)
 
             # Exhausted root remains terminal (#3241): repair refused and ready never re-offers verify.
             reopen = call(action="repair", run="cont", node="verify", nodes=[node("vfix", prompt=_prompt("try again"))])
@@ -718,11 +700,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual((dep_refused["status"], dep_refused["reason"]), ("refused", "extend_depends_on_open_node"))
 
             # Scope overlap with blocked sibling or exhausted repair is refused.
-            scope_refused = call(
-                action="extend",
-                run="cont",
-                nodes=[node("clash", scope=("src/after.py",), prompt=_prompt("touches blocked sibling scope"))],
-            )
+            scope_refused = _extend_one_node("cont", "clash", "src/after.py", "touches blocked sibling scope")
             self.assertEqual((scope_refused["status"], scope_refused["reason"]), ("refused", "write_scope_overlap"))
 
             # A distinct scope is genuinely new work, even with a similar prompt.
@@ -747,11 +725,9 @@ class PostExhaustionContinuationTests(unittest.TestCase):
                 run="cont2",
                 nodes=[node("indep-docs", scope=("docs/notes.md",), depends_on=("api",), prompt=_prompt("write independent release notes"))],
             )
-            self.assertEqual(cont_res["status"], "ok")
-            self.assertEqual(cont_res["state"], "running")
+            assert_fields(self, cont_res, status="ok", state="running")
             self.assertIn("indep-docs", calls_by_node(cont_res))
-            self.assertEqual(cont_res["settled"]["continuation_round"], 1)
-            self.assertEqual(cont_res["settled"]["extend_nodes"], ["indep-docs"])
+            assert_fields(self, cont_res, "settled", continuation_round=1, extend_nodes=["indep-docs"])
             # TUI dag_block renders the continuation extend moment seamlessly.
             moment = dag_block.moment({"name": "omh_dag", "result": json.dumps(cont_res)}, set())
             self.assertEqual(moment, ("extend · +1 node", "cont2", ["indep-docs"]))
@@ -766,15 +742,10 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual(node_states["verify"], "failed")
             self.assertEqual(node_states["blocked-after"], "held")
             self.assertEqual(node_states["indep-docs"], "accepted")
-            self.assertFalse(after["continuation"]["available"])
-            self.assertEqual(after["continuation"]["reason"], "continuation_limit_reached")
+            assert_field_checks(self, after, "continuation", available=FALSY, reason="continuation_limit_reached")
 
             # A second continuation round is refused with an actionable reason.
-            second = call(
-                action="extend",
-                run="cont2",
-                nodes=[node("indep-2", scope=("docs/more.md",), prompt=_prompt("second independent task"))],
-            )
+            second = _extend_one_node("cont2", "indep-2", "docs/more.md", "second independent task")
             self.assertEqual((second["status"], second["reason"]), ("refused", "continuation_limit_reached"))
             self.assertIn("continuation round", second["say"])
 
@@ -797,11 +768,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual(len(record_of(home, "avail")["nodes"]), before_count)
 
             # Only an explicit parent `extend` call dispatches the continuation node.
-            dispatched = call(
-                action="extend",
-                run="avail",
-                nodes=[node("indep", scope=("docs/out.md",), prompt=_prompt("independent doc update"))],
-            )
+            dispatched = _extend_one_node("avail", "indep", "docs/out.md", "independent doc update")
             self.assertEqual(dispatched["status"], "ok")
             self.assertIn("indep", calls_by_node(dispatched))
             self.assertEqual(len(record_of(home, "avail")["nodes"]), before_count + 1)
@@ -819,15 +786,13 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             reset_open_run_nudge()
             status = call(action="status", run="paused-run")
             self.assertEqual(status["state"], "paused")
-            self.assertFalse(status["continuation"]["available"])
-            self.assertEqual(status["continuation"]["reason"], "run_paused")
+            assert_field_checks(self, status, "continuation", available=FALSY, reason="run_paused")
             refused = call(action="extend", run="paused-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "run_paused"))
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes)))
 
         # 2. Pause via real dag_pause.pause_run while active blocks later extend across restart.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="p2", nodes=[node("a", scope=("src/a.py",))])
             paused = dag_pause.pause_run(home.omh, home.hermes, PARENT, "p2", now=time.time())
             self.assertEqual(paused["status"], "paused")
@@ -842,8 +807,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             reset_open_run_nudge()
             status = call(action="status", run="cancelled-run")
             self.assertEqual(status["state"], "cancelled")
-            self.assertFalse(status["continuation"]["available"])
-            self.assertEqual(status["continuation"]["reason"], "run_cancelled")
+            assert_field_checks(self, status, "continuation", available=FALSY, reason="run_cancelled")
             refused = call(action="extend", run="cancelled-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "run_cancelled"))
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes)))
@@ -855,8 +819,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             exhausted_budget = {"limit": 4, "spent": 4, "remaining": 0}
             with patch.object(dag_tool, "oneshot_budget", return_value=exhausted_budget):
                 status = call(action="status", run="oneshot-run")
-                self.assertFalse(status["continuation"]["available"])
-                self.assertEqual(status["continuation"]["reason"], "oneshot_budget_exhausted")
+                assert_field_checks(self, status, "continuation", available=FALSY, reason="oneshot_budget_exhausted")
                 refused = call(action="extend", run="oneshot-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
                 self.assertEqual((refused["status"], refused["reason"]), ("refused", "oneshot_budget_exhausted"))
 
@@ -869,8 +832,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
                           "cache_read": 0, "cache_write": 0, "cost_usd": 0.75}
             with patch.object(dag_tool, "closing_usage", return_value=fake_usage):
                 status = call(action="status", run="usd-run")
-                self.assertFalse(status["continuation"]["available"])
-                self.assertEqual(status["continuation"]["reason"], "spend_limit_reached")
+                assert_field_checks(self, status, "continuation", available=FALSY, reason="spend_limit_reached")
                 self.assertIn("spend_limit_reached", status["say"])
                 refused = call(action="extend", run="usd-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
                 self.assertEqual((refused["status"], refused["reason"]), ("refused", "spend_limit_reached"))

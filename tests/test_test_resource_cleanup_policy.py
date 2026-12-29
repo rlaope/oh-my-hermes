@@ -51,9 +51,15 @@ Policy owner: issue #1731.
 from __future__ import annotations
 
 import ast
+from functools import cache
 import unittest
 from pathlib import Path
 from typing import NamedTuple
+
+if __package__:
+    from ._policy_ast import parse_source, policy_nodes
+else:
+    from _policy_ast import parse_source, policy_nodes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS_ROOT = REPO_ROOT / "tests"
@@ -102,15 +108,13 @@ POPEN_EXEMPTIONS: tuple[ExemptSite, ...] = (
 # ---------------------------------------------------------------------------
 
 
-def _is_temporary_directory_call(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id == "TemporaryDirectory"
-    if isinstance(func, ast.Attribute):
-        return func.attr == "TemporaryDirectory"
-    return False
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name):
+            return node.func.id
+        if isinstance(node.func, ast.Attribute):
+            return node.func.attr
+    return ""
 
 
 def _class_method(cls: ast.ClassDef, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
@@ -118,10 +122,6 @@ def _class_method(cls: ast.ClassDef, name: str) -> ast.FunctionDef | ast.AsyncFu
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
             return node
     return None
-
-
-def _class_defines(cls: ast.ClassDef, name: str) -> bool:
-    return _class_method(cls, name) is not None
 
 
 def _calls_cleanup_on_self_attr(fn: ast.AST, attr: str) -> bool:
@@ -164,17 +164,6 @@ def _class_registers_addcleanup_for(cls: ast.ClassDef, attr: str) -> bool:
     return False
 
 
-def _class_wraps_with_enter_context(node: ast.Assign) -> bool:
-    # self.X = self.enterContext(TemporaryDirectory(...)) self-registers.
-    value = node.value
-    if not isinstance(value, ast.Call):
-        return False
-    func = value.func
-    if not (isinstance(func, ast.Attribute) and func.attr == "enterContext"):
-        return False
-    return len(value.args) == 1 and _is_temporary_directory_call(value.args[0])
-
-
 class TempDirSite(NamedTuple):
     path: str
     cls: str
@@ -182,31 +171,22 @@ class TempDirSite(NamedTuple):
     lineno: int
 
 
-def _temp_dir_gap_sites() -> list[TempDirSite]:
-    """Every `self.X = TemporaryDirectory(...)` not covered by an accepted pattern."""
-    sites: list[TempDirSite] = []
-    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for cls in ast.walk(tree):
-            if not isinstance(cls, ast.ClassDef):
+def _temp_dir_gaps(path: str, cls: ast.ClassDef) -> list[TempDirSite]:
+    # self.enterContext(TemporaryDirectory(...)) is already covered. Only a
+    # direct assignment of the directory itself needs a separate cleanup.
+    sites = []
+    exit_fn = _class_method(cls, "__exit__") if _class_method(cls, "__enter__") else None
+    for node in ast.walk(cls):
+        if not isinstance(node, ast.Assign) or _call_name(node.value) != "TemporaryDirectory":
+            continue
+        for target in node.targets:
+            if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self"):
                 continue
-            for node in ast.walk(cls):
-                if not (isinstance(node, ast.Assign) and _is_temporary_directory_call(node.value)):
-                    continue
-                if _class_wraps_with_enter_context(node):
-                    continue
-                for target in node.targets:
-                    if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self"):
-                        continue
-                    attr = target.attr
-                    if _class_registers_addcleanup_for(cls, attr):
-                        continue
-                    if _class_defines(cls, "__enter__") and _class_defines(cls, "__exit__"):
-                        exit_fn = _class_method(cls, "__exit__")
-                        assert exit_fn is not None
-                        if _calls_cleanup_on_self_attr(exit_fn, attr):
-                            continue
-                    sites.append(TempDirSite(path.relative_to(REPO_ROOT).as_posix(), cls.name, attr, node.lineno))
+            if _class_registers_addcleanup_for(cls, target.attr):
+                continue
+            if exit_fn and _calls_cleanup_on_self_attr(exit_fn, target.attr):
+                continue
+            sites.append(TempDirSite(path, cls.name, target.attr, node.lineno))
     return sites
 
 
@@ -215,26 +195,9 @@ def _temp_dir_gap_sites() -> list[TempDirSite]:
 # ---------------------------------------------------------------------------
 
 
-def _is_popen_call(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id == "Popen"
-    if isinstance(func, ast.Attribute):
-        return func.attr == "Popen"
-    return False
-
-
 def _is_kill_like_call(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Attribute):
-        return func.attr in ("kill", "terminate") or "kill" in func.attr.lower() or "terminate" in func.attr.lower()
-    if isinstance(func, ast.Name):
-        return "kill" in func.id.lower() or "terminate" in func.id.lower()
-    return False
+    name = _call_name(node).lower()
+    return "kill" in name or "terminate" in name
 
 
 def _enclosing_functions(tree: ast.Module, lineno: int) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -253,7 +216,7 @@ def _function_has_with_popen_at(fn: ast.AST, target_lineno: int) -> bool:
         if not isinstance(node, (ast.With, ast.AsyncWith)):
             continue
         for item in node.items:
-            if _is_popen_call(item.context_expr) and item.context_expr.lineno == target_lineno:
+            if _call_name(item.context_expr) == "Popen" and item.context_expr.lineno == target_lineno:
                 return True
     return False
 
@@ -287,31 +250,43 @@ class PopenSite(NamedTuple):
     lineno: int
 
 
-def _popen_gap_sites() -> list[PopenSite]:
-    """Every `subprocess.Popen(...)` call not covered by an accepted pattern."""
-    sites: list[PopenSite] = []
-    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not _is_popen_call(node):
-                continue
+def _resource_gaps(path: str, tree: ast.Module) -> tuple[list[TempDirSite], list[PopenSite]]:
+    """Scan each module once. Revisit a class or function only for a candidate site."""
+    classes = []
+    has_directory = False
+    processes = []
+    for node in policy_nodes(tree):
+        if isinstance(node, ast.ClassDef):
+            classes.append(node)
+        elif isinstance(node, ast.Assign) and _call_name(node.value) == "TemporaryDirectory":
+            has_directory = True
+        elif isinstance(node, ast.Call) and _call_name(node) == "Popen":
             functions = _enclosing_functions(tree, node.lineno)
-            if not functions:
-                sites.append(PopenSite(path.relative_to(REPO_ROOT).as_posix(), "<module>", node.lineno))
-                continue
-            covered = any(
+            if not any(
                 _function_has_with_popen_at(fn, node.lineno) or _function_has_finally_kill(fn) or _function_has_addcleanup_kill(fn)
                 for fn in functions
-            )
-            if covered:
-                continue
-            sites.append(PopenSite(path.relative_to(REPO_ROOT).as_posix(), functions[-1].name, node.lineno))
-    return sites
+            ):
+                processes.append(PopenSite(path, functions[-1].name if functions else "<module>", node.lineno))
+    directories = [site for cls in classes for site in _temp_dir_gaps(path, cls)] if has_directory else []
+    return directories, processes
+
+
+@cache
+def _inventory() -> tuple[list[TempDirSite], list[PopenSite]]:
+    unittest.addModuleCleanup(_inventory.cache_clear)
+    directories = []
+    processes = []
+    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
+        tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
+        temps, children = _resource_gaps(path.relative_to(REPO_ROOT).as_posix(), tree)
+        directories.extend(temps)
+        processes.extend(children)
+    return directories, processes
 
 
 class TestResourceCleanupPolicyTests(unittest.TestCase):
     def test_no_unregistered_temporary_directory_sites(self) -> None:
-        sites = _temp_dir_gap_sites()
+        sites, _ = _inventory()
         self.assertEqual(
             sites,
             [],
@@ -321,7 +296,7 @@ class TestResourceCleanupPolicyTests(unittest.TestCase):
         )
 
     def test_popen_gap_inventory_matches_the_recorded_exemptions(self) -> None:
-        derived = {(site.path, site.function) for site in _popen_gap_sites()}
+        derived = {(site.path, site.function) for site in _inventory()[1]}
         exempted = {(site.path, site.function) for site in POPEN_EXEMPTIONS}
 
         unclassified = sorted(derived - exempted)
@@ -362,13 +337,14 @@ class TestResourceCleanupPolicyTests(unittest.TestCase):
             "        self.tmp = TemporaryDirectory()\n"
         )
         tree = ast.parse(temp_dir_source)
+        self.assertEqual(_resource_gaps("probe", tree), ([TempDirSite("probe", "Uncovered", "tmp", 9)], []))
         covered_gaps = []
         uncovered_gaps = []
         for cls in ast.walk(tree):
             if not isinstance(cls, ast.ClassDef):
                 continue
             for node in ast.walk(cls):
-                if isinstance(node, ast.Assign) and _is_temporary_directory_call(node.value):
+                if isinstance(node, ast.Assign) and _call_name(node.value) == "TemporaryDirectory":
                     for target in node.targets:
                         if isinstance(target, ast.Attribute) and target.attr == "tmp":
                             gap = not _class_registers_addcleanup_for(cls, "tmp")
@@ -390,9 +366,10 @@ class TestResourceCleanupPolicyTests(unittest.TestCase):
             "        process.wait()\n"
         )
         tree = ast.parse(popen_source)
+        self.assertEqual(_resource_gaps("probe", tree), ([], [PopenSite("probe", "uncovered", 10)]))
         results: dict[str, bool] = {}
         for node in ast.walk(tree):
-            if _is_popen_call(node):
+            if _call_name(node) == "Popen":
                 functions = _enclosing_functions(tree, node.lineno)
                 covered = any(_function_has_finally_kill(fn) for fn in functions)
                 results[functions[-1].name] = covered

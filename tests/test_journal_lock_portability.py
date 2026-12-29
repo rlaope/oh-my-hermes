@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path, temporary_root
 from _platform_support import HAS_FCNTL, HAS_SECURE_DIR_IO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -53,19 +54,12 @@ FCNTL_FLOCK_ALLOWED = {
 }
 
 
-def _code_lines(path: Path) -> list[str]:
-    """Source lines with whole-line comments dropped.
-
-    The two receipt modules mention `fcntl.flock` in prose explaining why they
-    use `file_lock` instead; a text scan that counted those would flag the
-    modules that got this right.
-    """
-    lines = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        lines.append(line)
-    return lines
+def _uses_flock(path: Path) -> bool:
+    """The receipt modules also mention the call in whole-line comments."""
+    source = path.read_text(encoding="utf-8")
+    return "fcntl.flock" in source and any(
+        "fcntl.flock" in line and not line.lstrip().startswith("#") for line in source.splitlines()
+    )
 
 
 class SharedAppendHelperTests(unittest.TestCase):
@@ -99,8 +93,7 @@ class SharedAppendHelperTests(unittest.TestCase):
         # exists to prevent.
         from omh.local_store import append_jsonl_locked
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "journal.jsonl"
+        with temporary_path("journal.jsonl") as path:
             append_jsonl_locked(path, {"b": 2, "a": 1})
 
             self.assertEqual(path.read_bytes(), b'{"a": 1, "b": 2}\n')
@@ -108,8 +101,7 @@ class SharedAppendHelperTests(unittest.TestCase):
     def test_the_lock_sidecar_is_not_mistaken_for_journal_content(self) -> None:
         from omh.local_store import append_jsonl_locked
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "journal.jsonl"
+        with temporary_path("journal.jsonl") as path:
             append_jsonl_locked(path, {"n": 1})
 
             self.assertEqual(path.read_bytes().count(b"\n"), 1)
@@ -125,7 +117,7 @@ class NoSingleBackendLockOnAppendPathsTests(unittest.TestCase):
             rel = path.relative_to(REPO_ROOT).as_posix()
             if rel in FCNTL_FLOCK_ALLOWED:
                 continue
-            if any("fcntl.flock" in line for line in _code_lines(path)):
+            if _uses_flock(path):
                 offenders.append(rel)
 
         self.assertEqual(
@@ -159,16 +151,14 @@ class AwarenessDeliveryLockTests(unittest.TestCase):
     def test_the_lock_yields_a_real_mechanism_on_this_host(self) -> None:
         from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "awareness_delivery.json"
+        with temporary_path("awareness_delivery.json") as path:
             with _awareness_delivery_lock(path) as mechanism:
                 self.assertIn(mechanism, {"fcntl", "msvcrt"})
 
     def test_a_host_with_neither_backend_reports_none_rather_than_pretending(self) -> None:
         from omh.plugin_bundle.omh import awareness_delivery
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "awareness_delivery.json"
+        with temporary_path("awareness_delivery.json") as path:
             with (
                 patch.object(awareness_delivery, "fcntl", None),
                 patch.object(awareness_delivery, "msvcrt", None),
@@ -184,8 +174,7 @@ class AwarenessDeliveryLockTests(unittest.TestCase):
             record_awareness_delivery,
         )
 
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             record_awareness_delivery(
                 delivered=True, route_hint=True, context_chars=12, observed_at="2026-01-01T00:00:00Z",
                 omh_home=str(omh_home),
@@ -235,8 +224,7 @@ class DomainIntelligenceCapabilityTests(unittest.TestCase):
         from omh.paths import OmhPaths
         from omh.probe import probe_capabilities
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             payload = probe_capabilities(OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes"))
 
         names = [item["name"] for item in payload["capabilities"]]
@@ -257,9 +245,8 @@ class SanctionedModuleListTests(unittest.TestCase):
 
     def test_every_allowed_path_actually_uses_fcntl_flock(self) -> None:
         for rel in sorted(FCNTL_FLOCK_ALLOWED):
-            lines = _code_lines(REPO_ROOT / rel)
             self.assertTrue(
-                any("fcntl.flock" in line for line in lines),
+                _uses_flock(REPO_ROOT / rel),
                 f"{rel} no longer needs its allowlist entry",
             )
 

@@ -8,22 +8,19 @@ import sys
 
 from ..core.errors import OmhError
 from ..system.metadata_safety import require_opaque_metadata_ref
+from .common import command_errors
 
 
 def validate_metadata_args(args: argparse.Namespace) -> None:
     for field in ("model", "provider", "reasoning", "parent_run_id", "run_id"):
-        try:
+        with command_errors(ValueError):
             require_opaque_metadata_ref(getattr(args, field), field=field)
-        except ValueError as exc:
-            raise OmhError(str(exc)) from exc
     validate_run_id(args.run_id)
 
 
 def validate_run_id(run_id: str) -> None:
-    try:
+    with command_errors(ValueError):
         safe_run_id = require_opaque_metadata_ref(run_id, field="run_id")
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if safe_run_id in {".", ".."} or "/" in safe_run_id or "\\" in safe_run_id:
         raise OmhError("run_id must be a single safe opaque metadata reference")
 

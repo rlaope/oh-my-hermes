@@ -8,6 +8,7 @@ a prompt with control characters.
 
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 import json
 import os
 import shutil
@@ -18,9 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS, TOOL_FILE_STEMS  # noqa: E402
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES  # noqa: E402
 from omh.plugin_bundle.omh.tools.omher_terminal_tool import (  # noqa: E402
@@ -82,9 +81,7 @@ class RegistrationTests(unittest.TestCase):
     def test_the_bundle_never_imports_omher(self) -> None:
         src = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py"
         text = src.read_text(encoding="utf-8")
-        self.assertNotIn("import omher", text)
-        self.assertNotIn("subprocess", text)
-        self.assertNotIn("socket", text)
+        assert_excludes(self, text, "import omher", "subprocess", "socket")
 
 
 class LinkTests(unittest.TestCase):
@@ -175,8 +172,7 @@ class SendTests(_Home):
         self.assertTrue(files[0].endswith(".json"))
         self.assertEqual(got["request_id"], files[0].removesuffix(".json"))
         body = json.loads((inbox / files[0]).read_text(encoding="utf-8"))
-        self.assertEqual(body["prompt"], "run the tests[2J\nthen stop")
-        self.assertEqual(body["session"], "sess-1")
+        assert_fields(self, body, prompt="run the tests[2J\nthen stop", session="sess-1")
         self.assertEqual(sorted(body), ["from", "prompt", "session"])
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE((inbox / files[0]).stat().st_mode), 0o600)

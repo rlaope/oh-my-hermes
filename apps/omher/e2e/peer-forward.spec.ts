@@ -9,40 +9,12 @@
 // 6. a bot on this computer: its localhost link opens as written, with no question.
 // A real peer cannot be reached from a test: the shell's forward is covered by forward.rs's tests against a stand-in.
 import { expect, test, type Page } from "@playwright/test";
+import { catchOpens, openSshCard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { modKey } from "./term-find-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "fw1", "envelope");
 const KEY = "mac-mini:mini";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "fw1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "fw1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
-
-/** What the app asked the opener to open (window.open in the browser build). */
-async function catchOpens(page: Page): Promise<string[]> {
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
-  return opened;
-}
 
 async function open(page: Page) {
   await page.goto("/");
@@ -54,9 +26,7 @@ async function open(page: Page) {
 
 /** Connect the Mac mini through the sidebar `+`; its bot is then the one shown. */
 async function attachMini(page: Page) {
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
   await card.getByTestId("peer-check").click();
@@ -77,11 +47,10 @@ async function reply(page: Page, bot: string, text = LINKS) {
 
 const link = (bubble: ReturnType<Page["getByTestId"]>, href: string) => bubble.locator(`a[href="${href}"]`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a peer bot's localhost link asks first; Cancel opens nothing, Open here instead opens it as written", async ({ page }) => {
+  /** What the app asked the opener to open (window.open in the browser build). */
   const opened = await catchOpens(page);
   await open(page);
   await attachMini(page);

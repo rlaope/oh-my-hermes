@@ -333,15 +333,11 @@ def session_followup_question(message: str) -> bool:
     text = unicodedata.normalize("NFC", message).strip()
     if not text or len(text) > _MAX_FOLLOWUP_CHARS:
         return False
-    if _WORK_SHAPE_RE.search(text) or _SENTENCE_BREAK_RE.search(text):
-        return False
-    if text.startswith("/"):
+    if (_WORK_SHAPE_RE.search(text) or _SENTENCE_BREAK_RE.search(text)) or text.startswith("/"):
         return False
     lowered = text.lower().replace("\u2019", "'")
     words = set(_WORD_RE.findall(lowered))
-    if words & _AGENT_VOCABULARY:
-        return False
-    if _FOLLOWUP_WORK_ACTION_RE.search(text):
+    if words & _AGENT_VOCABULARY or _FOLLOWUP_WORK_ACTION_RE.search(text):
         return False
     latin_words = set(_LATIN_WORD_RE.findall(lowered))
     if latin_words & (_LATIN_MULTI_WORK_WORDS - {"ce", "este", "esta", "ese", "esa", "diese", "dieser", "dieses", "questo", "questa", "esse", "essa"}):

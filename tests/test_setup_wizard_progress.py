@@ -14,10 +14,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import tr  # noqa: E402
@@ -45,21 +42,18 @@ class NonInteractiveRunTests(unittest.TestCase):
 
     def test_yes_run_prints_the_apply_phase_only(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(self._base(Path(tmp)) + ["setup", "--yes"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(Path(tmp)) + ["setup", "--yes"], output_json=False))
             self.assertIn(tr("en", "step_install_skills"), stdout)
             self._assert_no_update_check_answer(Path(tmp))
 
     def test_json_run_prints_no_headings(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(self._base(Path(tmp)) + ["setup", "--json"], output_json=True)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(self._base(Path(tmp)) + ["setup", "--json"], output_json=True))
             self._assert_no_update_check_answer(Path(tmp))
 
     def test_plain_run_without_a_terminal_prints_no_headings(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(self._base(Path(tmp)) + ["setup"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(self._base(Path(tmp)) + ["setup"], output_json=False))
             self._assert_no_update_check_answer(Path(tmp))
 
     def _run_with_stdin(self, stdin, args: list[str]) -> tuple[int, str, str]:

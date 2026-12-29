@@ -616,9 +616,7 @@ class FallbackAdvancesPastTheChildsWalkTest(FallbackChainTestCase):
 
 class BlockWriterTest(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.hermes_home = Path(temporary.name)
+        self.hermes_home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.hermes_home / "config.yaml"
         self.config.write_text("delegation:\n  max_iterations: 5\n", encoding="utf-8")
 
@@ -776,9 +774,7 @@ class DoctorTest(unittest.TestCase):
     """`omh doctor` says whether the chain is written and, when it is not, why."""
 
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes")
         self.paths.hermes_home.mkdir()
         install = self.paths.hermes_home / "hermes-agent"

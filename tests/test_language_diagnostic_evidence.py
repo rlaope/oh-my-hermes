@@ -15,7 +15,8 @@ import json
 from pathlib import Path
 import unittest
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.quality import language_diagnostic_evidence as module
 from omh.quality.language_diagnostic_evidence import (
     LANGUAGE_DIAGNOSTIC_CHECK_STATES,
@@ -181,20 +182,17 @@ class IntroducedDiagnosticsAreAttributableTests(unittest.TestCase):
     def test_an_introduced_diagnostic_carries_its_workspace_and_revision_interval(self) -> None:
         record = _record(introduced=[_diagnostic()], changed_paths=["src/quality/example.py"])
 
-        self.assertEqual(record["verdict"], "new_diagnostics_observed")
-        self.assertEqual(record["attribution"], "attributable")
-        self.assertEqual(record["workspace_id"], "local/omh")
-        self.assertEqual(record["baseline_revision"], "rev-baseline")
-        self.assertEqual(record["end_revision"], "rev-end")
-        self.assertEqual(record["introduced_count"], 1)
+        assert_fields(self, record,
+            verdict="new_diagnostics_observed", attribution="attributable", workspace_id="local/omh",
+            baseline_revision="rev-baseline", end_revision="rev-end", introduced_count=1,
+        )
         self.assertIn("workspace local/omh between rev-baseline and rev-end", record["summary_label"])
 
     def test_a_missing_interval_endpoint_marks_attribution_unavailable(self) -> None:
         for missing in ("workspace_id", "baseline_revision", "end_revision"):
             record = _record(**{missing: "", "introduced": [_diagnostic()]})
             with self.subTest(missing=missing):
-                self.assertEqual(record["attribution"], "unavailable")
-                self.assertEqual(record["verdict"], "attribution_unavailable")
+                assert_fields(self, record, attribution="unavailable", verdict="attribution_unavailable")
                 self.assertFalse(language_diagnostic_supports_claim(record, "fresh_language_diagnostic_check"))
                 self.assertIn("cannot be attributed", record["summary_label"])
 
@@ -204,8 +202,7 @@ class IntroducedDiagnosticsAreAttributableTests(unittest.TestCase):
             resolved=[_diagnostic(line=20), _diagnostic(line=30)],
         )
 
-        self.assertEqual(record["introduced_count"], 1)
-        self.assertEqual(record["resolved_count"], 2)
+        assert_fields(self, record, introduced_count=1, resolved_count=2)
         self.assertEqual([item["line"] for item in record["resolved"]], [20, 30])
 
     def test_a_diagnostic_is_normalized_to_severity_code_path_and_location(self) -> None:
@@ -213,10 +210,7 @@ class IntroducedDiagnosticsAreAttributableTests(unittest.TestCase):
         item = record["introduced"][0]
 
         self.assertEqual(sorted(item), sorted(LANGUAGE_DIAGNOSTIC_ITEM_KEYS))
-        self.assertEqual(item["severity"], "warning")
-        self.assertEqual(item["path"], "src/quality/example.py")
-        self.assertEqual(item["line"], 41)
-        self.assertEqual(item["character"], 8)
+        assert_fields(self, item, severity="warning", path="src/quality/example.py", line=41, character=8)
 
     def test_a_diagnostic_carrying_a_source_body_is_refused_by_key_name(self) -> None:
         for body_key in ("message", "snippet", "source_text", "fix"):
@@ -260,8 +254,7 @@ class MissingOrStaleCannotSatisfyVerificationTests(unittest.TestCase):
     def test_diagnostics_observed_off_the_interval_end_are_stale(self) -> None:
         record = _record(diagnostics_revision="rev-baseline")
 
-        self.assertEqual(record["freshness"], "stale")
-        self.assertEqual(record["verdict"], "stale_diagnostics")
+        assert_fields(self, record, freshness="stale", verdict="stale_diagnostics")
         self.assertFalse(language_diagnostic_supports_claim(record, "fresh_language_diagnostic_check"))
         self.assertIn("stale", record["summary_label"])
 
@@ -278,8 +271,7 @@ class MissingOrStaleCannotSatisfyVerificationTests(unittest.TestCase):
     def test_diagnostics_without_a_stated_revision_have_unknown_freshness(self) -> None:
         record = _record(diagnostics_revision="")
 
-        self.assertEqual(record["freshness"], "unknown")
-        self.assertEqual(record["verdict"], "freshness_unknown")
+        assert_fields(self, record, freshness="unknown", verdict="freshness_unknown")
         self.assertFalse(language_diagnostic_supports_claim(record, "fresh_language_diagnostic_check"))
 
     def test_unsupported_failed_and_not_observed_states_are_preserved_not_collapsed(self) -> None:
@@ -293,8 +285,7 @@ class MissingOrStaleCannotSatisfyVerificationTests(unittest.TestCase):
             with self.subTest(state=state):
                 self.assertEqual(record["check_state"], state)
                 self.assertEqual(record["verdict"], verdict)
-                self.assertEqual(record["freshness"], "unknown")
-                self.assertEqual(record["attribution"], "unavailable")
+                assert_fields(self, record, freshness="unknown", attribution="unavailable")
                 self.assertFalse(language_diagnostic_supports_claim(record, "fresh_language_diagnostic_check"))
         self.assertEqual(sorted([*expected, "observed"]), sorted(LANGUAGE_DIAGNOSTIC_CHECK_STATES))
 
@@ -398,47 +389,36 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
     ]
 
     def test_json_output_carries_the_record_and_its_claim_support(self) -> None:
-        status, stdout, stderr = run_cli([
+        stdout = assert_cli_ok(self, run_cli([
             *self._ARGS, "--diagnostics-revision", "rev-end",
             "--changed-paths", '["src/quality/example.py"]',
             "--introduced", '[{"severity":"error","code":"E1","path":"src/quality/example.py","line":4,"character":1,"source":"pyright"}]',
-        ])
-
-        self.assertEqual(status, 0, stderr)
+        ]))
         payload = json.loads(stdout)
-        self.assertEqual(payload["record"]["verdict"], "new_diagnostics_observed")
-        self.assertEqual(payload["record"]["introduced_count"], 1)
+        assert_fields(self, payload, "record", verdict="new_diagnostics_observed", introduced_count=1)
         self.assertEqual(payload["claim_support"]["supported_claims"], ["fresh_language_diagnostic_check"])
         self.assertIn("verification", payload["claim_support"]["unsupported_claims"])
 
     def test_plain_text_is_the_default_and_states_what_the_check_does_not_support(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self._ARGS, "--diagnostics-revision", "rev-end"], output_json=False
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertFalse(stdout.lstrip().startswith("{"))
         self.assertIn("Verdict: no_new_diagnostics_observed", stdout)
-        self.assertIn("No new diagnostics were observed", stdout)
-        self.assertIn("Does not support: verification", stdout)
+        assert_contains(self, stdout, "No new diagnostics were observed", "Does not support: verification")
         self.assertNotIn("Verified", stdout)
 
     def test_a_stale_check_reports_stale_on_the_cli(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self._ARGS, "--diagnostics-revision", "rev-baseline"], output_json=False
-        )
-
-        self.assertEqual(status, 0, stderr)
-        self.assertIn("Verdict: stale_diagnostics", stdout)
-        self.assertIn("Supports: nothing", stdout)
+        ))
+        assert_contains(self, stdout, "Verdict: stale_diagnostics", "Supports: nothing")
 
     def test_a_refused_observation_exits_non_zero_with_the_reason(self) -> None:
-        status, _, stderr = run_cli([
+        stderr = assert_cli_error(self, run_cli([
             *self._ARGS, "--diagnostics-revision", "rev-end",
             "--introduced", '[{"severity":"error","path":"src/a.py","message":"undefined name"}]',
-        ])
-
-        self.assertNotEqual(status, 0)
+        ]))
         self.assertIn("metadata only", stderr)
 
 

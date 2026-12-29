@@ -3,7 +3,8 @@
 // drawing at full size, pan and zoom, when the panel is maximised in place (⌘⇧G). Below the bot's own, the CLI agents' on this machine (Claude Code subagents,
 // Codex sub-agents) in the same list style. A plan is a run in the code and the protocol (`runs.list`); only the
 // words on screen say "plan". Nothing here retries, settles or cancels.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWidth } from "../lib/useWidth";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
 import { cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
 import { getStore, useBridgeConnection, useStore } from "../state/store";
@@ -46,20 +47,6 @@ export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, s
 export function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
   const all = [...own, ...cli];
   return all.find((r) => r.id === runId) ?? all.find((r) => runId !== null && runName(r.id) === runId) ?? own[0] ?? null;
-}
-
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
 }
 
 /** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the

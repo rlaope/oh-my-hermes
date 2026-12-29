@@ -2,28 +2,12 @@
 // (every bot row jumped up a row at once), and the Plans panel closing (the graph vanished, then an empty panel shrank).
 // Each test samples every animation frame and pins that the change is spread over several frames.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN } from "./blob-plan";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "m1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const mod = async (page: Page) => ((await page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control");
 
 test.beforeEach(async ({ page }) => {
@@ -56,8 +40,7 @@ const sampleRows = (page: Page, ms: number) =>
   );
 
 async function askAndFocus(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   await expect(page.getByTestId("needs-strip")).toBeVisible();
@@ -95,8 +78,7 @@ test("with reduced motion the line goes at once and leaves nothing behind", asyn
 
 test("closing the Plans panel: the graph stays in the panel while it narrows, and fades with it", async ({ page }) => {
   await mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan([]) });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   await page.keyboard.press(`${await mod(page)}+Period`);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);

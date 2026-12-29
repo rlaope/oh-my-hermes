@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains_at, assert_excludes, assert_fields
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
 from omh.plugin_bundle.omh import toolcall_rule_faults
 from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
@@ -41,10 +43,7 @@ from omh.plugin_bundle.omh.toolcall_rules import (
 def _write_rules(home: Path, rules: list[dict]) -> Path:
     path = toolcall_rules_path(str(home))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"schema_version": TOOLCALL_RULES_SCHEMA_VERSION, "rules": rules}),
-        encoding="utf-8",
-    )
+    write_json_fixture(path, {"schema_version": TOOLCALL_RULES_SCHEMA_VERSION, "rules": rules})
     return path
 
 
@@ -55,16 +54,24 @@ BOX_LEAK_RULE = {
 }
 
 
-class LoadAndValidateTest(unittest.TestCase):
+class _RuleHomeTestCase(unittest.TestCase):
+    def _invoke(self, hook, tool_name, tool_input, *, session_id="session-a"):
+        return hook(
+            tool_name=tool_name,
+            tool_input=tool_input,
+            session_id=session_id,
+            omh_home=str(self.home),
+        )
+
     def setUp(self):
         _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
+        # Register cleanup even if a subclass's setup fails (#1731).
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
 
+
+class LoadAndValidateTest(_RuleHomeTestCase):
     def test_missing_file_yields_no_rules(self):
         self.assertEqual(load_toolcall_rules(toolcall_rules_path(str(self.home))), ())
 
@@ -77,7 +84,7 @@ class LoadAndValidateTest(unittest.TestCase):
     def test_wrong_schema_version_yields_no_rules(self):
         path = toolcall_rules_path(str(self.home))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schema_version": "other/v9", "rules": [BOX_LEAK_RULE]}), encoding="utf-8")
+        write_json_fixture(path, {"schema_version": "other/v9", "rules": [BOX_LEAK_RULE]})
         self.assertEqual(load_toolcall_rules(path), ())
 
     def test_invalid_entries_are_skipped_and_valid_ones_kept(self):
@@ -180,58 +187,31 @@ class LoadAndValidateTest(unittest.TestCase):
         self.assertEqual(len(load_toolcall_rules(path)), MAX_RULES)
 
 
-class DirectiveTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class DirectiveTest(_RuleHomeTestCase):
     def test_matching_call_is_blocked_with_rule_text(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        directive = toolcall_rule_directive(
-            tool_name="write_file",
-            tool_input={"path": "src/lib.rs", "content": "let s = Box::leak(name);"},
-            session_id="session-a",
-            omh_home=str(self.home),
+        directive = self._invoke(
+            toolcall_rule_directive, "write_file", {"path": "src/lib.rs", "content": "let s = Box::leak(name);"},
         )
         self.assertIsNotNone(directive)
         self.assertEqual(directive["action"], "block")
-        self.assertIn("[OMH Rule] no-box-leak", directive["message"])
-        self.assertIn("Box::leak", directive["message"])
-        self.assertIn("did not run", directive["message"])
+        assert_contains_at(self, directive, ("message",), "[OMH Rule] no-box-leak", "Box::leak", "did not run")
 
     def test_non_matching_call_proceeds(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="write_file",
-                tool_input={"path": "src/lib.rs", "content": "Arc::new(name)"},
-                session_id="session-a",
-                omh_home=str(self.home),
+            self._invoke(
+                toolcall_rule_directive, "write_file", {"path": "src/lib.rs", "content": "Arc::new(name)"},
             )
         )
 
     def test_tool_scope_filters(self):
         _write_rules(self.home, [{**BOX_LEAK_RULE, "tools": ["patch"]}])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "write_file", {"content": "Box::leak"})
         )
         self.assertIsNotNone(
-            toolcall_rule_directive(
-                tool_name="patch",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "patch", {"content": "Box::leak"})
         )
 
     def test_repeat_once_fires_once_per_session(self):
@@ -251,72 +231,38 @@ class DirectiveTest(unittest.TestCase):
     def test_string_tool_input_is_matched_directly(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNotNone(
-            toolcall_rule_directive(
-                tool_name="execute_code",
-                tool_input='{"code": "Box::leak(x)"}',
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "execute_code", '{"code": "Box::leak(x)"}')
         )
 
     def test_empty_tool_name_proceeds(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "", {"content": "Box::leak"})
         )
 
 
-class HookWiringTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class HookWiringTest(_RuleHomeTestCase):
     def test_pre_tool_call_returns_block_directive_for_matching_rule(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        result = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertIsNotNone(result)
         self.assertEqual(result["action"], "block")
         self.assertIn("[OMH Rule] no-box-leak", str(result["message"]))
 
     def test_pre_tool_call_stays_quiet_without_a_rules_file(self):
-        result = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertIsNone(result)
 
     def test_rule_block_applies_to_a_delegate_goal_with_a_role_marker(self):
         _write_rules(self.home, [{"name": "goal-guard", "pattern": "forbidden", "message": "m"}])
-        result = pre_tool_call(
-            tool_name="delegate_task",
-            tool_input={"goal": "[omh-role:not-a-role] forbidden work"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "delegate_task", {"goal": "[omh-role:not-a-role] forbidden work"})
         self.assertEqual(result.get("action"), "block")
 
 
 ASK_RULE = {**BOX_LEAK_RULE, "name": "ask-box-leak", "effect": "ask"}
 
 
-class AskEffectTest(unittest.TestCase):
+class AskEffectTest(_RuleHomeTestCase):
     """An `"effect": "ask"` rule sends the call to the person, or blocks.
 
     Driven through the served `pre_tool_call`, the hook Hermes calls. The
@@ -325,10 +271,7 @@ class AskEffectTest(unittest.TestCase):
     """
 
     def setUp(self):
-        _reset_state()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        super().setUp()
         session_attendance.reset_session_attendance()
         nudge_budget.reset_nudge_budget()
         self.addCleanup(session_attendance.reset_session_attendance)
@@ -339,19 +282,13 @@ class AskEffectTest(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def _call(self, session_id="session-a", content="Box::leak(x)"):
-        return pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": content},
-            session_id=session_id,
-            omh_home=str(self.home),
-        )
+        return self._invoke(pre_tool_call, "write_file", {"content": content}, session_id=session_id)
 
     def test_attended_ask_rule_escalates_with_a_per_rule_key(self):
         _write_rules(self.home, [ASK_RULE])
         session_attendance.note_session_platform("session-a", "cli")
         result = self._call()
-        self.assertEqual(result["action"], "approve")
-        self.assertEqual(result["rule_key"], "omh-toolcall-rule:ask-box-leak")
+        assert_fields(self, result, action="approve", rule_key="omh-toolcall-rule:ask-box-leak")
         self.assertIn(BOX_LEAK_RULE["message"], result["message"])
         self.assertIn("ask-box-leak", result["message"])
 
@@ -479,16 +416,7 @@ class AskEffectTest(unittest.TestCase):
         self.assertTrue(all("effect must be one of block, ask" in error for error in errors))
 
 
-class ValidateCliTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class ValidateCliTest(_RuleHomeTestCase):
     def _run(self, *argv):
         return subprocess.run(
             [sys.executable, "-m", "omh.cli", "ops", "toolcall-rules-validate", *argv],
@@ -539,7 +467,7 @@ class ValidateCliTest(unittest.TestCase):
         document = json.loads(path.read_text(encoding="utf-8"))
         document["rules"][0]["message"] = "x" * 900
         document["padding"] = "y" * 300_000
-        path.write_text(json.dumps(document), encoding="utf-8")
+        write_json_fixture(path, document)
         result = self._run("--path", str(path))
         self.assertEqual(result.returncode, 1)
         payload = json.loads(result.stdout)
@@ -547,36 +475,17 @@ class ValidateCliTest(unittest.TestCase):
         self.assertTrue(any("no rule is loaded" in error for error in payload["errors"]))
 
 
-class BurstLedgerOrderingTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class BurstLedgerOrderingTest(_RuleHomeTestCase):
     def test_blocked_calls_do_not_tick_the_burst_ledger(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertFalse((self.home / "runtime" / "tool-bursts.json").exists())
         # An allowed call ticks it.
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Arc::new(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Arc::new(x)"})
         self.assertTrue((self.home / "runtime" / "tool-bursts.json").exists())
 
 
-class RuleGateFaultTest(unittest.TestCase):
+class RuleGateFaultTest(_RuleHomeTestCase):
     """An evaluation failure allows the call and is recorded, never silent.
 
     The host does not report a raising `pre_tool_call`: it appends nothing,
@@ -585,27 +494,13 @@ class RuleGateFaultTest(unittest.TestCase):
     call still proceeds, and that the failure lands where doctor reads it.
     """
 
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
     def _raise_in_the_gate(self, error: Exception):
         return patch.object(tool_hooks, "toolcall_rule_directive", side_effect=error)
 
     def test_an_evaluation_failure_allows_the_call(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         with self._raise_in_the_gate(RuntimeError("gate exploded")):
-            result = pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak(x)"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         # No block directive: the module's contract is fail-open, and blocking
         # every call on a broken gate is the #1674 outage.
         self.assertIsNone(result)
@@ -613,16 +508,9 @@ class RuleGateFaultTest(unittest.TestCase):
     def test_an_evaluation_failure_is_recorded_with_its_error(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         with self._raise_in_the_gate(RuntimeError("gate exploded")):
-            pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak(x)"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         record = read_toolcall_rule_faults(str(self.home))
-        self.assertEqual(record["fault_count"], 1)
-        self.assertEqual(record["last_tool"], "write_file")
-        self.assertEqual(record["last_error_type"], "RuntimeError")
+        assert_fields(self, record, fault_count=1, last_tool="write_file", last_error_type="RuntimeError")
         self.assertTrue(record["first_fault_at"])
         self.assertFalse(record["unreadable"])
 
@@ -638,12 +526,7 @@ class RuleGateFaultTest(unittest.TestCase):
         with self._raise_in_the_gate(
             ValueError(f"bad pattern {rule_sentinel!r} while matching {argument_sentinel!r}")
         ):
-            pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": argument_sentinel},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(pre_tool_call, "write_file", {"content": argument_sentinel})
         written = toolcall_rule_faults_path(str(self.home)).read_text(encoding="utf-8")
         self.assertNotIn(rule_sentinel, written)
         self.assertNotIn(argument_sentinel, written)
@@ -668,26 +551,20 @@ class RuleGateFaultTest(unittest.TestCase):
 
     def test_a_clean_gate_records_nothing(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Arc::new(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Arc::new(x)"})
         self.assertEqual(read_toolcall_rule_faults(str(self.home))["fault_count"], 0)
         self.assertFalse(toolcall_rule_faults_path(str(self.home)).exists())
 
     def test_faults_accumulate_and_keep_the_first_time(self):
         with self._raise_in_the_gate(RuntimeError("one")):
-            pre_tool_call(tool_name="terminal", tool_input={}, session_id="s", omh_home=str(self.home))
+            self._invoke(pre_tool_call, "terminal", {}, session_id="s")
         first = read_toolcall_rule_faults(str(self.home))
         with self._raise_in_the_gate(ValueError("two")):
-            pre_tool_call(tool_name="read_file", tool_input={}, session_id="s", omh_home=str(self.home))
+            self._invoke(pre_tool_call, "read_file", {}, session_id="s")
         second = read_toolcall_rule_faults(str(self.home))
         self.assertEqual(second["fault_count"], 2)
         self.assertEqual(second["first_fault_at"], first["first_fault_at"])
-        self.assertEqual(second["last_tool"], "read_file")
-        self.assertEqual(second["last_error_type"], "ValueError")
+        assert_fields(self, second, last_tool="read_file", last_error_type="ValueError")
 
     def test_an_unreadable_record_reads_as_unreadable_not_as_zero(self):
         path = toolcall_rule_faults_path(str(self.home))
@@ -713,39 +590,30 @@ class RuleGateFaultTest(unittest.TestCase):
             )
 
 
-class DoctorRulesVisibilityTest(unittest.TestCase):
+class DoctorRulesVisibilityTest(_RuleHomeTestCase):
     """`omh doctor` sees the tool-call hot path it used to pass clean over."""
 
     def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        super().setUp()
+        self.root = self.home
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / ".hermes"
 
     def _checks(self) -> dict[str, dict]:
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home), "doctor"]
+            [*cli_homes(self.omh_home, self.hermes_home), "doctor"]
         )
         self.assertIn(status, (0, 1), stderr)
         return {check["name"]: check for check in json.loads(stdout)["checks"]}
 
     def test_no_rules_file_says_nothing_about_rules(self):
         checks = self._checks()
-        self.assertNotIn("toolcall_rules", checks)
-        self.assertNotIn("toolcall_rule_gate", checks)
+        assert_excludes(self, checks, "toolcall_rules", "toolcall_rule_gate")
 
     def test_a_wrong_schema_version_is_named_as_refusing_the_whole_document(self):
         path = toolcall_rules_path(str(self.omh_home))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"schema_version": "omh_toolcall_rules/v0", "rules": [BOX_LEAK_RULE]}),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {"schema_version": "omh_toolcall_rules/v0", "rules": [BOX_LEAK_RULE]})
         check = self._checks()["toolcall_rules"]
         self.assertEqual(check["severity"], "warning")
         # Resolved on both sides. On Windows a temp directory comes back as an
@@ -753,8 +621,7 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
         # (`runneradmin`), so a string comparison fails on a message that is
         # correct -- and the resolved form is the one a person can open.
         self.assertIn(str(path.resolve()), check["message"])
-        self.assertIn("0 rule(s) load", check["message"])
-        self.assertIn("WHOLE document", check["message"])
+        assert_contains_at(self, check, ("message",), "0 rule(s) load", "WHOLE document")
 
     def test_the_message_names_the_resolved_path_for_an_unresolved_home(self):
         # The Windows CI failure was a test comparing an 8.3 short temp path
@@ -792,8 +659,7 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
         )
         check = self._checks()["toolcall_rules"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("2 rule(s) load, 1 skipped", check["message"])
-        self.assertIn("pattern does not compile", check["message"])
+        assert_contains_at(self, check, ("message",), "2 rule(s) load, 1 skipped", "pattern does not compile")
 
     def test_a_clean_rules_file_is_reported_without_a_warning(self):
         _write_rules(self.omh_home, [BOX_LEAK_RULE])
@@ -836,9 +702,7 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
             )
         check = self._checks()["toolcall_rule_gate"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("failed 1 time(s)", check["message"])
-        self.assertIn("write_file", check["message"])
-        self.assertIn("raising RuntimeError", check["message"])
+        assert_contains_at(self, check, ("message",), "failed 1 time(s)", "write_file", "raising RuntimeError")
         # Doctor's own output obeys the ledger's policy: the type, never the
         # message, which here would have carried the sentinel.
         self.assertNotIn("gate exploded", check["message"])
@@ -850,10 +714,9 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
         self.assertTrue(self._checks()["toolcall_rule_gate"]["ok"])
 
     def test_a_hook_call_that_did_not_come_back_observed_is_named(self):
-        status, _stdout, stderr = run_cli(
+        assert_cli_ok(self, run_cli(
             [
-                "--omh-home", str(self.omh_home),
-                "--hermes-home", str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
                 "--host", "hermes-agent",
                 "--session", "session-a",
@@ -861,18 +724,15 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
                 "--status", "blocked",
                 "--hook", "pre_tool_call",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         check = self._checks()["plugin_hook_errors"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("pre_tool_call", check["message"])
-        self.assertIn("blocked", check["message"])
+        assert_contains_at(self, check, ("message",), "pre_tool_call", "blocked")
 
     def test_an_observed_hook_call_is_not_a_finding(self):
-        status, _stdout, stderr = run_cli(
+        assert_cli_ok(self, run_cli(
             [
-                "--omh-home", str(self.omh_home),
-                "--hermes-home", str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
                 "--host", "hermes-agent",
                 "--session", "session-a",
@@ -881,8 +741,7 @@ class DoctorRulesVisibilityTest(unittest.TestCase):
                 "--hook", "pre_tool_call",
                 "--evidence-ref", "log:1",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertNotIn("plugin_hook_errors", self._checks())
 
 class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):
@@ -914,9 +773,9 @@ class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):
                 caps.return_value = ({}, HOOKS)
             path = rules.toolcall_rules_path(str(home.omh))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"schema_version": rules.TOOLCALL_RULES_SCHEMA_VERSION, "rules": [
-                {"name": "ask-before-board", "pattern": "kanban_create", "message": "Allow this board action?",
-                 "tools": ["kanban_create"], "effect": "ask", "repeat": "always"}]}), encoding="utf-8")
+            write_json_fixture(path, {"schema_version": rules.TOOLCALL_RULES_SCHEMA_VERSION, "rules": [
+            {"name": "ask-before-board", "pattern": "kanban_create", "message": "Allow this board action?",
+             "tools": ["kanban_create"], "effect": "ask", "repeat": "always"}]})
             _reset_state()
             directive = pre_tool_call(tool_name=action["tool_name"], args=args, session_id="session",
                                       task_id="host-task", tool_call_id="call", **home.hooks())
@@ -940,8 +799,7 @@ class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):
 
     def test_an_admissible_board_call_is_asked_and_not_reserved_yet(self):
         directive, state, in_flight = self._run("ordinary")
-        self.assertEqual(directive["action"], "approve")
-        self.assertEqual(directive["rule_key"], "omh-toolcall-rule:ask-before-board")
+        assert_fields(self, directive, action="approve", rule_key="omh-toolcall-rule:ask-before-board")
         self.assertEqual((state, in_flight), ("prepared", False))
 
 

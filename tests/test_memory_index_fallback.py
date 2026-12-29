@@ -9,9 +9,7 @@ from unittest import mock
 import unittest
 from xml.etree import ElementTree
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_records, memory_provider, memory_prefetch_receipt as receipts  # noqa: E402
 from omh.plugin_bundle.omh.memory_principals import derive_channel_ref  # noqa: E402
 from omh.workflows.memory_recall_incident_model import recall_delivery_stage, diagnosis  # noqa: E402

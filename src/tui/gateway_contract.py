@@ -518,6 +518,12 @@ def call_problem(method: str, params: dict[str, object]) -> str:
             cap = 200 if method == "inbox.list" else 100
             if type(limit) is not int or not 1 <= limit <= cap:
                 return f"{method} needs an integer limit from 1 to {cap}"
+    if method == "session.project":
+        session_id, project_id, cwd = params.get("session_id"), params.get("project_id"), params.get("cwd")
+        if (not isinstance(session_id, str) or not session_id.strip() or not isinstance(project_id, str)
+                or (project_id and not project_id.strip())
+                or ("cwd" in params and (not project_id or not isinstance(cwd, str) or not cwd.strip()))):
+            return "session.project needs a session and project; only an assignment may move the folder"
     if method == "session.list" and "page" in params:
         page = params["page"]
         if not isinstance(page, str) or not page or len(params) != 1:

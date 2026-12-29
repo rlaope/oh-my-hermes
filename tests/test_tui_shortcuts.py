@@ -16,9 +16,10 @@ import string
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_contains, assert_contains_at
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_modes import RecordingClient, drawn, make_app, type_text
+from test_tui_modes import RecordingClient, drawn, make_app, timed_app, submit_text, type_text
 from omh.tui.app import App, SESSION_LIST_LIMIT
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, Paste, list_nav_step
@@ -210,8 +211,7 @@ class GuideKeyTests(unittest.TestCase):
                 self.assertFalse(self.open(app))
 
     def test_a_question_mark_typed_as_an_answer_is_the_answer(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._on_server_request(ServerRequest("srq-1", "vault.code", {}))
         now[0] += 1.0
         app._on_input(QUESTION_MARK)
@@ -220,8 +220,7 @@ class GuideKeyTests(unittest.TestCase):
         self.assertEqual(client.answers, [("srq-1", {"result": {"value": "?"}})])
 
     def test_a_question_mark_on_an_approval_opens_nothing_and_allows_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         now[0] += 1.0
         app._on_input(QUESTION_MARK)
@@ -239,8 +238,7 @@ class GuideKeyTests(unittest.TestCase):
 
     def test_help_points_at_the_key_list_instead_of_keeping_its_own(self) -> None:
         app, _client = make_app()
-        type_text(app, "/help")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/help")
         self.assertFalse(self.open(app))  # its output is the transcript's, however long
         text = app.transcript.blocks[-1].parts[0][0]
         self.assertIn("Keys: ? on an empty composer, or /keys, lists every key.", text)
@@ -266,8 +264,7 @@ class GuideKeyTests(unittest.TestCase):
         footer = "".join(span.text for span in pager.footer("1-24/30", DEFAULT_THEME)[0])
         self.assertIn("v keys", footer)
         rendered = "\n".join("".join(span.text for span in line) for line in pager.lines)
-        self.assertIn("normal/accept all/plan", rendered)
-        self.assertIn("Pending (2di, f, g)", rendered)
+        assert_contains(self, rendered, "normal/accept all/plan", "Pending (2di, f, g)")
 
         self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
         self.assertFalse(pager.vim)
@@ -277,8 +274,7 @@ class GuideKeyTests(unittest.TestCase):
         self.assertEqual((pager.vim, pager.full, pager.title), (False, True, "keys (full)"))
 
         app, _client = make_app()
-        type_text(app, "/keys vim")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys vim")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertTrue(app.pager.vim)
@@ -308,6 +304,44 @@ class CtrlNPNavigationTests(unittest.TestCase):
         self.assertEqual(list_nav_step(Paste("n")), 0)
         self.assertEqual(list_nav_step(Key(CHAR, "x", ctrl=True)), 0)
 
+    def _assert_picker_steps(self, arrow, ctrl, *, down: str, up: str) -> None:
+        arrow.handle_key(Key(DOWN))
+        ctrl.handle_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(arrow.index, ctrl.index)
+        self.assertEqual(ctrl.index, 1)
+        arrow.handle_key(Key(UP))
+        ctrl.handle_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(arrow.index, ctrl.index)
+        self.assertEqual(ctrl.index, 0)
+
+    def _assert_roster_steps(self, app_arrow: App, app_ctrl: App, main_id: str, *, down: str, up: str) -> None:
+        app_arrow._agent_list_key(Key(DOWN))
+        app_ctrl._agent_list_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
+        self.assertEqual(app_ctrl.list_selected, "sub1")
+
+        app_arrow._agent_list_key(Key(UP))
+        app_ctrl._agent_list_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
+        self.assertEqual(app_ctrl.list_selected, main_id)
+
+    def _assert_tree_steps(self, *, down: str, up: str) -> None:
+        from test_tui_dag_tree import tree_app
+        app_tree_arrow, _ = tree_app()
+        app_tree_ctrl, _ = tree_app()
+        app_tree_arrow._on_input(Key(DOWN))
+        app_tree_ctrl._on_input(Key(DOWN))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+
+        app_tree_arrow._tree_key(Key(DOWN))
+        app_tree_ctrl._tree_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self.assertIsNotNone(app_tree_ctrl.tree_selected)
+
+        app_tree_arrow._tree_key(Key(UP))
+        app_tree_ctrl._tree_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+
     def test_ctrl_np_step_matches_arrows(self) -> None:
         """A1: Parity across ModelPicker, SessionPicker, RewindPicker, LaunchPicker, and AgentView (both modes)."""
         from omh.tui.launch_picker import LaunchPicker, LAUNCH_PRESETS
@@ -320,52 +354,24 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False), ModelRow("m3", "p3", "Provider 3", False)]
         mp_arrow = ModelPicker(m_rows, current="m1")
         mp_ctrl = ModelPicker(m_rows, current="m1")
-        mp_arrow.handle_key(Key(DOWN))
-        mp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 1)
-        mp_arrow.handle_key(Key(UP))
-        mp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 0)
+        self._assert_picker_steps(mp_arrow, mp_ctrl, down="n", up="p")
 
         # 2. SessionPicker
         s_rows = [SessionRow("s1", "Session 1", "preview 1", 100.0, 5), SessionRow("s2", "Session 2", "preview 2", 90.0, 3), SessionRow("s3", "Session 3", "preview 3", 80.0, 1)]
         sp_arrow = SessionPicker(s_rows, current="s1")
         sp_ctrl = SessionPicker(s_rows, current="s1")
-        sp_arrow.handle_key(Key(DOWN))
-        sp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 1)
-        sp_arrow.handle_key(Key(UP))
-        sp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 0)
+        self._assert_picker_steps(sp_arrow, sp_ctrl, down="n", up="p")
 
         # 3. RewindPicker
         r_rows = [RewindRow(1, "prompt 1", 1, 0, 100.0), RewindRow(2, "prompt 2", 2, 1, 101.0), RewindRow(3, "prompt 3", 3, 2, 102.0)]
         rp_arrow = RewindPicker(r_rows)
         rp_ctrl = RewindPicker(r_rows)
-        rp_arrow.handle_key(Key(DOWN))
-        rp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 1)
-        rp_arrow.handle_key(Key(UP))
-        rp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 0)
+        self._assert_picker_steps(rp_arrow, rp_ctrl, down="n", up="p")
 
         # 4. LaunchPicker
         lp_arrow = LaunchPicker(LAUNCH_PRESETS[0])
         lp_ctrl = LaunchPicker(LAUNCH_PRESETS[0])
-        lp_arrow.handle_key(Key(DOWN))
-        lp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 1)
-        lp_arrow.handle_key(Key(UP))
-        lp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 0)
+        self._assert_picker_steps(lp_arrow, lp_ctrl, down="n", up="p")
 
         # LaunchPicker preserves legacy modified-arrow navigation
         for mod in ("ctrl", "alt", "shift"):
@@ -384,32 +390,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
             a.roster.apply("subagent.start", {"subagent_id": "sub2", "goal": "Sub2"}, 2.0)
             a.list_selected = MAIN_ID
 
-        app_arrow._agent_list_key(Key(DOWN))
-        app_ctrl._agent_list_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, "sub1")
-
-        app_arrow._agent_list_key(Key(UP))
-        app_ctrl._agent_list_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, MAIN_ID)
+        self._assert_roster_steps(app_arrow, app_ctrl, MAIN_ID, down="n", up="p")
 
         # 6. AgentView - DAG tree mode
-        from test_tui_dag_tree import tree_app
-        app_tree_arrow, _ = tree_app()
-        app_tree_ctrl, _ = tree_app()
-        app_tree_arrow._on_input(Key(DOWN))
-        app_tree_ctrl._on_input(Key(DOWN))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(DOWN))
-        app_tree_ctrl._tree_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-        self.assertIsNotNone(app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(UP))
-        app_tree_ctrl._tree_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self._assert_tree_steps(down="n", up="p")
 
     def test_ctrl_np_history_skip_moves_match(self) -> None:
         """A2: HistorySearch skip oracle parity."""
@@ -569,12 +553,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
         picker = ModelPicker(m_rows, current="m1")
 
         picker.handle_key(Key(CHAR, "n"))
-        self.assertEqual(picker.query, "n")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="n", index=0)
 
         picker.handle_key(Key(CHAR, "p"))
-        self.assertEqual(picker.query, "np")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="np", index=0)
 
         # In composer
         app, _ = make_app()
@@ -595,52 +577,24 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False), ModelRow("m3", "p3", "Provider 3", False)]
         mp_arrow = ModelPicker(m_rows, current="m1")
         mp_ctrl = ModelPicker(m_rows, current="m1")
-        mp_arrow.handle_key(Key(DOWN))
-        mp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 1)
-        mp_arrow.handle_key(Key(UP))
-        mp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 0)
+        self._assert_picker_steps(mp_arrow, mp_ctrl, down="j", up="k")
 
         # 2. SessionPicker
         s_rows = [SessionRow("s1", "Session 1", "preview 1", 100.0, 5), SessionRow("s2", "Session 2", "preview 2", 90.0, 3), SessionRow("s3", "Session 3", "preview 3", 80.0, 1)]
         sp_arrow = SessionPicker(s_rows, current="s1")
         sp_ctrl = SessionPicker(s_rows, current="s1")
-        sp_arrow.handle_key(Key(DOWN))
-        sp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 1)
-        sp_arrow.handle_key(Key(UP))
-        sp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 0)
+        self._assert_picker_steps(sp_arrow, sp_ctrl, down="j", up="k")
 
         # 3. RewindPicker
         r_rows = [RewindRow(1, "prompt 1", 1, 0, 100.0), RewindRow(2, "prompt 2", 2, 1, 101.0), RewindRow(3, "prompt 3", 3, 2, 102.0)]
         rp_arrow = RewindPicker(r_rows)
         rp_ctrl = RewindPicker(r_rows)
-        rp_arrow.handle_key(Key(DOWN))
-        rp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 1)
-        rp_arrow.handle_key(Key(UP))
-        rp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 0)
+        self._assert_picker_steps(rp_arrow, rp_ctrl, down="j", up="k")
 
         # 4. LaunchPicker
         lp_arrow = LaunchPicker(LAUNCH_PRESETS[0])
         lp_ctrl = LaunchPicker(LAUNCH_PRESETS[0])
-        lp_arrow.handle_key(Key(DOWN))
-        lp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 1)
-        lp_arrow.handle_key(Key(UP))
-        lp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 0)
+        self._assert_picker_steps(lp_arrow, lp_ctrl, down="j", up="k")
 
         # 5. HistorySearch
         entries = ["cmd 1", "cmd 2", "cmd 3", "cmd 4"]
@@ -664,32 +618,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
             a.roster.apply("subagent.start", {"subagent_id": "sub2", "goal": "Sub2"}, 2.0)
             a.list_selected = MAIN_ID
 
-        app_arrow._agent_list_key(Key(DOWN))
-        app_ctrl._agent_list_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, "sub1")
-
-        app_arrow._agent_list_key(Key(UP))
-        app_ctrl._agent_list_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, MAIN_ID)
+        self._assert_roster_steps(app_arrow, app_ctrl, MAIN_ID, down="j", up="k")
 
         # 7. AgentView - DAG tree mode
-        from test_tui_dag_tree import tree_app
-        app_tree_arrow, _ = tree_app()
-        app_tree_ctrl, _ = tree_app()
-        app_tree_arrow._on_input(Key(DOWN))
-        app_tree_ctrl._on_input(Key(DOWN))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(DOWN))
-        app_tree_ctrl._tree_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-        self.assertIsNotNone(app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(UP))
-        app_tree_ctrl._tree_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self._assert_tree_steps(down="j", up="k")
 
     def test_ctrl_jk_menu_moves(self) -> None:
         """B2: Slash and @path completion menus move with Ctrl+J/Ctrl+K matching Down/Up."""
@@ -800,11 +732,9 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False)]
         picker = ModelPicker(m_rows, current="m1")
         picker.handle_key(Key(CHAR, "j"))
-        self.assertEqual(picker.query, "j")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="j", index=0)
         picker.handle_key(Key(CHAR, "k"))
-        self.assertEqual(picker.query, "jk")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="jk", index=0)
 
         # Plain j and k in composer
         app, _ = make_app()
@@ -1046,6 +976,11 @@ class LeaderShortcutTests(unittest.TestCase):
         app._on_input(Key(CHAR, " "))
         self.assertTrue(app.composer.leader)
 
+    def armed_app(self) -> tuple[App, RecordingClient]:
+        app, client = self.normal_app()
+        self.arm(app)
+        return app, client
+
     def test_leader_escape_discards_confirmation_without_changing_the_draft(self) -> None:
         from test_tui_rewind import Clock
 
@@ -1121,8 +1056,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.calls, [])
 
     def test_leader_s_opens_sessions(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "s"))
         self.assertEqual(client.named("session.list"), [{"limit": SESSION_LIST_LIMIT}])
         self.assertFalse(app.composer.leader)
@@ -1162,8 +1096,7 @@ class LeaderShortcutTests(unittest.TestCase):
     def test_leader_r_opens_search_in_normal_mode(self) -> None:
         for char in ("r", "/"):
             with self.subTest(char=char):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app._on_input(Key(CHAR, char))
                 self.assertIsNotNone(app.search)
                 assert app.search is not None
@@ -1173,8 +1106,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.calls, [])
 
     def test_leader_u_opens_rewind_and_preserves_draft(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "u"))
         self.assertEqual(client.named("session.history"), [{"session_id": app.sid}])
         self.assertFalse(app.composer.leader)
@@ -1259,8 +1191,7 @@ class LeaderShortcutTests(unittest.TestCase):
         from omh.tui.proofread import Review, Snapshot
 
         # 1. Approval/clarify slot
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "echo hi"}))
         app.slot_opened_at = app.clock() - 10.0
         app._on_input(Key(CHAR, "m"))
@@ -1270,8 +1201,7 @@ class LeaderShortcutTests(unittest.TestCase):
         # 2. Front picker
         for kind in ("launch_picker", "picker", "search", "rewind_picker", "model_picker"):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 self.picker_fixture(app, kind)
                 self.assertTrue(app._leader_key(Key(CHAR, "m")))
                 self.assertEqual(client.named("model.options"), [])
@@ -1279,8 +1209,7 @@ class LeaderShortcutTests(unittest.TestCase):
         # 3. list_selected, tree_selected, proofread_review
         for guard in ("list_selected", "tree_selected", "proofread_review"):
             with self.subTest(guard=guard):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 if guard == "list_selected":
                     app.list_selected = 0
                 elif guard == "tree_selected":
@@ -1372,8 +1301,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
         for char in "sbpr/mt":
             with self.subTest(char=char):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app.search = HistorySearch([], "")
                 with patch.object(app, "_leader_key") as leader:
                     app._on_input(Key(CHAR, char))
@@ -1417,8 +1345,7 @@ class LeaderShortcutTests(unittest.TestCase):
         ]}, None))
 
     def waiting_picker(self) -> tuple[App, RecordingClient]:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "s"))
         request_id = len(client.calls)
         type_text(app, "i!")
@@ -1477,8 +1404,7 @@ class LeaderShortcutTests(unittest.TestCase):
         for kind in ("launch_picker", "picker", "search", "rewind_picker", "model_picker"):
             for char in ("l", "o"):
                 with self.subTest(kind=kind, char=char):
-                    app, client = self.normal_app()
-                    self.arm(app)
+                    app, client = self.armed_app()
                     picker = self.picker_fixture(app, kind)
                     app._on_input(Key(CHAR, char, ctrl=True))
                     self.assertFalse(app.composer.pending)
@@ -1495,8 +1421,7 @@ class LeaderShortcutTests(unittest.TestCase):
                               ("model_picker", "_model_picker_key")):
             for event in (Key(DOWN), Key(CHAR, "m"), Key(CHAR, "m", alt=True), Paste("filter")):
                 with self.subTest(kind=kind, event=event):
-                    app, client = self.normal_app()
-                    self.arm(app)
+                    app, client = self.armed_app()
                     self.picker_fixture(app, kind)
                     original = getattr(app, handler)
 
@@ -1645,8 +1570,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
         for kind in ("launch_picker", "search"):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app._on_input(Key(CHAR, "s"))
                 request_id = len(client.calls)
                 self.arm(app)
@@ -1664,8 +1588,7 @@ class LeaderShortcutTests(unittest.TestCase):
         handlers = ("_launch_picker_key", "_picker_key", "_search_key", "_rewind_picker_key", "_model_picker_key")
         for offset, kind in enumerate(kinds):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 owners = [self.picker_fixture(app, candidate) for candidate in kinds[offset:]]
                 self.assertIs(app._front_picker(), owners[0])
                 original = getattr(app, handlers[offset])
@@ -1680,8 +1603,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.named("prompt.submit"), [])
 
     def test_prompt_slot_preempts_leader_shortcuts(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-leader", "vault.code", {}))
         self.assertFalse(app.composer.leader)
         with patch.object(app, "_leader_key") as leader:
@@ -1769,8 +1691,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
     def test_server_request_invalidates_leader_across_focus_transfer(self) -> None:
         # Approval request
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "test"}))
         app.slot_opened_at = app.clock() - 10.0
         app._on_input(Key(ESCAPE))
@@ -1780,8 +1701,7 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
         # Text question
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-2", "vault.code", {}))
         type_text(app, "1234")
         app.slot_opened_at = app.clock() - 10.0
@@ -1792,8 +1712,7 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
     def test_paste_after_space_preserves_attachment_drop(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Paste("/Users/example/image.png"))
         self.assertFalse(app.composer.leader)
         self.assertEqual(app.composer.text, "draft")
@@ -1823,8 +1742,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         pager.top = 5
         self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))
         self.assertTrue(pager.full)
-        self.assertEqual(pager.title, "keys (full)")
-        self.assertEqual(pager.top, 0)
+        assert_attributes(self, pager, title="keys (full)", top=0)
         self.assertEqual(len(pager.lines), len(shortcut_lines(80, DEFAULT_THEME)))
         footer_full = "".join(span.text for span in pager.footer("1-24/404", DEFAULT_THEME)[0])
         self.assertIn("f overview", footer_full)
@@ -1848,8 +1766,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         app._on_input(Key(CHAR, "q"))
         self.assertIsNone(app.pager)
 
-        type_text(app, "/keys")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertFalse(app.pager.full)
@@ -1858,8 +1775,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         app._on_input(Key(ESCAPE))
         self.assertIsNone(app.pager)
 
-        type_text(app, "/keys full")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys full")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertTrue(app.pager.full)
@@ -1969,8 +1885,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         from omh.tui.shortcuts import vim_shortcut_lines
 
         rendered = "\n".join("".join(span.text for span in line) for line in vim_shortcut_lines(100, DEFAULT_THEME))
-        self.assertIn(": command", rendered)
-        self.assertIn("NORMAL command line", rendered)
+        assert_contains(self, rendered, ": command", "NORMAL command line")
 
     def test_shortcuts_col1_width_and_groups_include_watches_and_pager_search(self) -> None:
         from omh.tui.shortcuts import OVERVIEW_GROUPS, SHORTCUTS, VIM_SHORTCUT_GROUPS
@@ -1979,12 +1894,9 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         for keys, _does in SHORTCUTS:
             self.assertLessEqual(cell_width(keys), 44, keys)
         vim_text = "\n".join(f"{k} {d}" for _cat, rows in VIM_SHORTCUT_GROUPS for k, d in rows)
-        self.assertIn("Space s, b, w, d, r / /", vim_text)
-        self.assertIn("watches", vim_text)
+        assert_contains(self, vim_text, "Space s, b, w, d, r / /", "watches")
         overview_text = "\n".join(f"{k} {d}" for _cat, rows in OVERVIEW_GROUPS for k, d in rows)
-        self.assertIn("Ctrl+D/U/F/B", overview_text)
-        self.assertIn("/ search", overview_text)
-        self.assertIn("Places", overview_text)
+        assert_contains(self, overview_text, "Ctrl+D/U/F/B", "/ search", "Places")
 
     def test_places_hub_shortcuts_and_boundary_docs_stay_in_lockstep(self) -> None:
         from omh.tui.shortcuts import SHORTCUTS
@@ -1997,8 +1909,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         places_row = rows["1-5 or [ / ], Enter or →, Esc or ←, q, r"]
         for phrase in ("Inbox", "Signals", "Artifacts", "Board", "Bots", "y/Esc"):
             self.assertIn(phrase, places_row)
-        self.assertIn("/bots", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
-        self.assertIn("/watches", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
+        assert_contains_at(self, rows, ("↑ / ↓, Enter or →, ← or Esc or q, r",), "/bots", "/watches")
         self.assertIn("/kanban", rows["Tab / n, b, /, f, c, o, ?, r"])
 
         repo = Path(__file__).resolve().parents[1]

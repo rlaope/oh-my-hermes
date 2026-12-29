@@ -290,9 +290,7 @@ class DoctorWiringTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = resolve_paths(root / ".omh", root / ".hermes")
         install_plugin_bundle(self.paths)
 

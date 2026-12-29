@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
+from _fixture_files import canonical_json_bytes as _canonical_bytes
 from _platform_support import requires_domain_intelligence_store
 from omh.routing.chat import route_chat_message
 from omh.workflows.domain_project_context import HostProjectBinding
@@ -19,15 +20,6 @@ from omh.wrapper.domain_context_attachment import resolve_attached_domain_contex
 
 from domain_context_diagnostics_support import _ensure_store
 from test_domain_routing_context import _binding, _repository
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 class DomainContextAttachmentHardeningTests(unittest.TestCase):

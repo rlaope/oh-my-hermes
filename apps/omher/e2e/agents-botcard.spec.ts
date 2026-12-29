@@ -4,33 +4,17 @@
 // nothing; a refused draft's chip is disabled with the reason; a SESSIONS agent's reply with a draft shows no chip;
 // "Ask the bot" fills the composer and sends nothing. Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "bc1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "bc1", op, ...args }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "bc1", "result");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; agent?: string; path?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -47,9 +31,7 @@ async function open(page: Page, theme = "dark") {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "opencode", "gemini"];
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
 /** Kami answers with `text` in its main chat. */
@@ -67,8 +49,7 @@ test("a bot reply with a draft: chip -> the same card, filled and naming the bot
   await expect(bubble.locator(".b")).not.toContainText("stub-acp");
   const chip = bubble.getByTestId("agent-chip");
   await expect(chip).toHaveCount(1);
-  await expect(chip).toContainText("Add agent");
-  await expect(chip).toContainText("Stub ACP");
+  for (const text of ["Add agent", "Stub ACP"]) await expect(chip).toContainText(text);
   await expect(chip).toBeEnabled();
   expect(await file(page)).toBeNull();
 
@@ -89,8 +70,7 @@ test("a bot reply with a draft: chip -> the same card, filled and naming the bot
   await expect(chip).toContainText("Added");
   await expect(chip).toBeDisabled();
   // chat-mode agents are no longer in the SESSIONS + menu (terminals only); the agent is listed under Settings > Agents
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-mine-stub-acp")).toContainText("Stub ACP");
 });
 
@@ -147,12 +127,8 @@ test("Cancel writes nothing; two blocks make two chips; a refused draft's chip i
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("a SESSIONS agent's reply with a draft shows no chip", async ({ page }) => {
   await open(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/draft");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "/draft");
   const chat = page.getByTestId("session-chat");
   await expect(chat.locator("pre")).toContainText('"program": "stub-acp"', { timeout: 10_000 });
   await expect(chat.getByTestId("agent-chip")).toHaveCount(0);
@@ -162,8 +138,7 @@ test.skip("a SESSIONS agent's reply with a draft shows no chip", async ({ page }
 test("Ask the bot fills the current bot's composer and sends nothing", async ({ page }) => {
   await open(page);
   const before = (await mock("mock.submits")).submits.length;
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-ask-bot")).toHaveText("Ask the bot");
   await page.getByTestId("agents-ask-bot").click();
   // back in the chat, the request is in the composer, focused, not sent

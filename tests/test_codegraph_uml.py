@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_ok, run_cli
 from omh.codegraph import build_codegraph, build_uml_model, render_plan, render_plantuml
 from omh.codegraph.uml import OTHER_UNIT_ID, _aliases_for, render_uml_text
 
@@ -72,18 +75,22 @@ def test_run():
     )
 
 
+@contextmanager
+def _sample_checkout():
+    with temporary_root() as root:
+        _sample_repo(root)
+        yield root
+
+
 class UmlModelTests(unittest.TestCase):
     def _graph(self, root: Path):
         return build_codegraph(root, generated_at="2026-01-01T00:00:00Z")
 
     def test_package_model_folds_files_and_ranks_interface_by_fan_in(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root))
 
-        self.assertEqual(model["schema_version"], "codebase_uml/v1")
-        self.assertEqual(model["source_schema_version"], "omh_codegraph/v1")
+        assert_fields(self, model, schema_version="codebase_uml/v1", source_schema_version="omh_codegraph/v1")
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertEqual(node_ids, ["app", "app/cli", "app/core", "app/web"])
         core = next(node for node in model["nodes"] if node["id"] == "app/core")
@@ -101,17 +108,13 @@ class UmlModelTests(unittest.TestCase):
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", model["claim_boundary"])
 
     def test_include_tests_keeps_test_units(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), include_tests=True)
         self.assertIn("tests", [node["id"] for node in model["nodes"]])
         self.assertEqual(model["omissions"]["test_files_skipped"], 0)
 
     def test_module_level_names_files_and_collapses_init(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), level="module")
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertIn("app/core/engine", node_ids)
@@ -120,9 +123,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertEqual(model["layout"]["strong_edge_weight"], 2)
 
     def test_focus_keeps_prefix_and_direct_neighbours(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), focus="app/web")
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertEqual(node_ids, ["app/core", "app/web"])
@@ -130,9 +131,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertEqual(model["view"]["focus"], "app/web")
 
     def test_node_cap_folds_lowest_degree_units_and_drops_their_edges(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), max_nodes=3)
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertIn(OTHER_UNIT_ID, node_ids)
@@ -148,9 +147,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertGreaterEqual(model["omissions"]["edges_into_folded_units"], 1)
 
     def test_focus_units_survive_the_fold_before_neighbours(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), level="module", focus="app/core", max_nodes=3)
         node_ids = [node["id"] for node in model["nodes"]]
         # Two in-focus modules plus the fold; the neighbours outside the focus fold first.
@@ -244,9 +241,7 @@ class UmlModelTests(unittest.TestCase):
 
 class PlantUmlRenderTests(unittest.TestCase):
     def test_source_carries_layout_hardening_theme_and_interface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root, generated_at="2026-01-01T00:00:00Z"))
         source = render_plantuml(model)
         self.assertTrue(source.startswith("@startuml\n"))
@@ -261,24 +256,20 @@ class PlantUmlRenderTests(unittest.TestCase):
             "skinparam backgroundColor #FFFFFF",
         ):
             self.assertIn(directive, source)
-        self.assertIn('class "app/core" as u_app_core <<package>>', source)
-        self.assertIn("{method} +run()", source)
-        self.assertIn("{method} +Engine", source)
-        self.assertIn("u_app_cli ..> u_app_core", source)
-        self.assertIn("not architecture proof", source)
+        assert_contains(self, source,
+            'class "app/core" as u_app_core <<package>>', "{method} +run()", "{method} +Engine",
+            "u_app_cli ..> u_app_core", "not architecture proof",
+        )
         self.assertNotIn("!pragma layout smetana", source)
 
     def test_smetana_pragma_and_mono_theme_are_explicit(self) -> None:
         model = build_uml_model({"files": [], "symbols": [], "edges": []})
         source = render_plantuml(model, theme="mono", layout_engine="smetana", title="Empty")
-        self.assertIn("!pragma layout smetana", source)
-        self.assertIn("title Empty", source)
+        assert_contains(self, source, "!pragma layout smetana", "title Empty")
         self.assertIn("BorderColor #111111", source)
 
     def test_folded_node_renders_last_with_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root), max_nodes=2)
         source = render_plantuml(model)
         self.assertIn('class "+3 more units" as u_other <<folded>>', source)
@@ -297,15 +288,12 @@ class RenderPlanTests(unittest.TestCase):
     def test_plantuml_cli_is_preferred_and_dot_selects_engine(self) -> None:
         which = {"plantuml": "/usr/local/bin/plantuml", "java": "/usr/bin/java", "dot": "/usr/local/bin/dot"}.get
         plan = render_plan(source_path="/tmp/x.puml", environ={}, which=which)
-        self.assertEqual(plan["schema_version"], "uml_render_plan/v1")
-        self.assertEqual(plan["status"], "ready")
-        self.assertEqual(plan["renderer"], "plantuml")
-        self.assertEqual(plan["layout_engine"], "dot")
+        assert_fields(self, plan,
+            schema_version="uml_render_plan/v1", status="ready", renderer="plantuml", layout_engine="dot",
+        )
         self.assertEqual(plan["command"][0], "plantuml")
-        self.assertIn("-DPLANTUML_LIMIT_SIZE=8192", plan["command"])
-        self.assertIn("-tpng", plan["command"])
-        self.assertEqual(plan["expected_output_path"], "/tmp/x.png")
-        self.assertEqual(plan["blockers"], [])
+        assert_contains_at(self, plan, ("command",), "-DPLANTUML_LIMIT_SIZE=8192", "-tpng")
+        assert_fields(self, plan, expected_output_path="/tmp/x.png", blockers=[])
         self.assertIn("not render evidence", plan["claim_boundary"])
 
     def test_jar_path_from_env_with_java_falls_back_to_smetana_without_dot(self) -> None:
@@ -319,9 +307,7 @@ class RenderPlanTests(unittest.TestCase):
                 environ={"PLANTUML_JAR": str(jar)},
                 which=which,
             )
-        self.assertEqual(plan["status"], "ready")
-        self.assertEqual(plan["renderer"], "java_jar")
-        self.assertEqual(plan["layout_engine"], "smetana")
+        assert_fields(self, plan, status="ready", renderer="java_jar", layout_engine="smetana")
         self.assertEqual(plan["command"][:2], ["java", "-Djava.awt.headless=true"])
         self.assertIn("-tsvg", plan["command"])
         self.assertTrue(any("smetana" in note for note in plan["notes"]))
@@ -329,9 +315,7 @@ class RenderPlanTests(unittest.TestCase):
 
     def test_missing_renderer_blocks_with_install_hint(self) -> None:
         plan = render_plan(source_path="d.puml", environ={}, which=lambda name: None)
-        self.assertEqual(plan["status"], "blocked")
-        self.assertEqual(plan["renderer"], "missing")
-        self.assertEqual(plan["command"], [])
+        assert_fields(self, plan, status="blocked", renderer="missing", command=[])
         self.assertTrue(any("brew install plantuml" in blocker for blocker in plan["blockers"]))
 
     def test_explicit_dot_without_graphviz_blocks(self) -> None:
@@ -351,9 +335,7 @@ class RenderPlanTests(unittest.TestCase):
 
 class UmlCommandTests(unittest.TestCase):
     def test_stdout_is_plantuml_source_by_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             status, stdout, stderr = run_cli(["codegraph", "uml", "--repo", str(root)], output_json=False)
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
@@ -361,26 +343,18 @@ class UmlCommandTests(unittest.TestCase):
         self.assertIn("@enduml", stdout)
 
     def test_output_writes_source_and_prints_summary_with_render_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             target = root / "out" / "arch.puml"
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["codegraph", "uml", "--repo", str(root), "--output", str(target), "--focus", "app/cli"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertTrue(target.exists())
             self.assertTrue(target.read_text(encoding="utf-8").startswith("@startuml"))
-        self.assertIn("OMH codebase UML", stdout)
-        self.assertIn("focus app/cli", stdout)
-        self.assertIn("Render:", stdout)
-        self.assertIn("not render evidence", stdout)
+        assert_contains(self, stdout, "OMH codebase UML", "focus app/cli", "Render:", "not render evidence")
 
     def test_json_payload_carries_model_source_and_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             status, stdout, stderr = run_cli(
                 ["codegraph", "uml", "--repo", str(root), "--level", "module", "--max-nodes", "3", "--json"],
                 output_json=False,
@@ -401,14 +375,11 @@ class UmlCommandTests(unittest.TestCase):
         self.assertIn("does not exist", stderr)
 
     def test_text_summary_lists_omissions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root), max_nodes=2)
         plan = render_plan(source_path="x.puml", environ={}, which=lambda name: None)
         text = render_uml_text({"model": model, "render_plan": plan, "source_path": "x.puml"})
-        self.assertIn("3 units folded", text)
-        self.assertIn("blocker:", text)
+        assert_contains(self, text, "3 units folded", "blocker:")
 
 
 if __name__ == "__main__":

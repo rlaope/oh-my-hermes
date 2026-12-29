@@ -4,6 +4,8 @@
 // the node. The demo plan (mock.demo): Color tokens merged #2353, Theme toggle merged #2352, Page styles open
 // #2359, Code block colors draft #2360, the rest none.
 import { expect, test, type Page } from "@playwright/test";
+import { catchOpens } from "./chat-actions";
+import { trackRequests, mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
@@ -24,19 +26,7 @@ const COLORS: Record<string, [string, string]> = {
   draft: ["rgb(139, 150, 168)", "rgb(89, 99, 110)"],
 };
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => res(JSON.parse(String(m.data)));
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "p1", "first-result");
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -45,14 +35,7 @@ test.beforeEach(async () => {
 
 async function openDemo(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
+  const opened = await catchOpens(page);
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
@@ -208,13 +191,7 @@ test("in the full view (⌘⇧G) a click on the number neither selects nor drags
 test("a closed PR carries GitHub's red closed mark, in the box and in the detail", async ({ page }) => {
   // GitHub says #2359 was closed without a merge
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.ok && ops.get(msg.id) === "runs.prs") msg.result.prs["page-styles"].state = "closed";

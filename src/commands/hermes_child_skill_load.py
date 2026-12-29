@@ -26,7 +26,7 @@ from ..core.errors import OmhError
 from ..system.approval_tier import TIER_AUTO_ALLOWED, resolve_approval_tier
 from ..system.local_store import atomic_write_json, read_json_object
 from ..system.security_posture import resolve_security_posture
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, command_errors
 
 _AUDIENCE = "agent/maintainer"
 _ObservationValue = TypeVar("_ObservationValue")
@@ -50,7 +50,7 @@ def cmd_hermes_child_skill_load_probe(args: argparse.Namespace) -> int:
     except FileExistsError as exc:
         raise OmhError(f"Hermes skill-load probe run already exists: {args.run_id}") from exc
     os.close(reservation)
-    try:
+    with command_errors(RuntimeError, ValueError):
         observation = probe_skill_load(
             SkillLoadProbeRequest(
                 expected_skills=tuple(args.expected_skill),
@@ -60,8 +60,6 @@ def cmd_hermes_child_skill_load_probe(args: argparse.Namespace) -> int:
             ),
             confirmed=True,
         )
-    except (RuntimeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _write_observation(args, observation)
     _emit(args, observation)
     return 1 if observation["probe_status"] == "probe_error" else 0
@@ -88,10 +86,8 @@ def cmd_hermes_child_skill_load_status(args: argparse.Namespace) -> int:
 
 
 def _run_dir(args: argparse.Namespace) -> Path:
-    try:
+    with command_errors(ReceiptVerificationError):
         return hermes_child_run_dir(_paths(args).omh_home, args.run_id, create_root=True)
-    except ReceiptVerificationError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def _write_observation(

@@ -23,7 +23,7 @@ import unittest
 from unittest import mock
 
 from _tui_lines import info_row_index, INFO_INSET, line_text, RULE_ROW, without_badge
-from test_tui_modes import RecordingClient, make_app, type_text
+from test_tui_modes import RecordingClient, make_app, timed_app, type_text
 from omh.tui.app import BELL, App
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key, Paste
@@ -618,8 +618,7 @@ class ClarifyBatchTests(unittest.TestCase):
 
     def test_an_enter_right_after_a_typed_answer_does_not_answer_the_next_question(self) -> None:
         # The advance came from a submit, not a key: the next question arms all the same.
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(ServerRequest("srq-11", "clarify", {"questions": [
             {"qid": "a", "question": "A?"}, {"qid": "b", "question": "B?"}]}))
         now[0] += 10.0
@@ -633,8 +632,7 @@ class ClarifyBatchTests(unittest.TestCase):
 
     def test_in_the_first_moment_a_text_question_takes_no_key_at_all(self) -> None:
         # Nothing typed, nothing cleared, nothing sent: the keys are ignored, as on an approval.
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(SUDO)
         type_text(app, "pw")
         press(app, Paste("pasted"))
@@ -647,8 +645,7 @@ class ClarifyBatchTests(unittest.TestCase):
         self.assertEqual(answered(client, "srq-3"), [{"result": {"value": "hunter2"}}])
 
     def test_in_the_first_moment_after_a_pick_the_next_text_question_takes_no_key(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(ServerRequest("srq-12", "clarify", {"questions": [
             {"qid": "a", "question": "A?", "choices": ["x", "y"]}, {"qid": "b", "question": "B?"}]}))
         now[0] += 10.0

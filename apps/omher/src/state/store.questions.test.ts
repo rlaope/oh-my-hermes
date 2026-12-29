@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, selectAsks, type BridgeLike, type ClarifyItem } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge, promptWorkspaceReply } from "./__fixtures__/bridge";
 
 const T0 = 1_800_000_000_000;
 const ASK: BridgeEvent = {
@@ -11,32 +11,20 @@ const ASK: BridgeEvent = {
 };
 
 async function open(answer: (op: string, params: Record<string, unknown>) => unknown = () => ({})) {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   const sent: unknown[] = [];
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       if (op.startsWith("clarify.")) {
         calls.push({ op, params });
         return answer(op, params);
       }
       if (op === "chat.send") sent.push(params.text);
-      if (op === "hello") return { bridge: "mock", version: "0", hermes: { home: "/h" } };
-      if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
-      if (op === "chat.open") return { session_id: "s", messages: [], running: false, model: "m", provider: "p", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      return {};
+      return promptWorkspaceReply(op);
     }) as BridgeLike["request"],
-  };
+  });
   const store = createStore(bridge, { now: () => T0 });
   await store.actions.init();
-  const emit = (ev: BridgeEvent) => anyH!(ev);
   emit({ event: "turn.start", bot: "kami" });
   const card = () => store.getState().chats.kami!.items.find((i): i is ClarifyItem => i.kind === "clarify")!;
   return { store, emit, calls, sent, card };

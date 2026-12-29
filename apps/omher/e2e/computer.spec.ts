@@ -3,33 +3,16 @@
 // grant is missing), each bot's computer_use switch flipped with only the bot and on/off sent and the state read back,
 // a failed flip showing Hermes' words, and a bot on another computer off with its reason.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
 async function openComputer(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-settings").click();
   // the page is built: its nav entry no longer says Soon
   await expect(page.getByTestId("settings-nav-computer")).toHaveText("Computer");
@@ -37,9 +20,7 @@ async function openComputer(page: Page) {
   await expect(page.getByTestId("computer")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("no driver: Install runs Hermes' install and the page reads the computer again", async ({ page }) => {
   await mock("mock.computer", { status: { installed: false, version: null, ready: null, accessibility: null, screen_recording: null, checks: [] } });
@@ -105,8 +86,7 @@ test("Windows: no grants to ask for, so no Grant access", async ({ page }) => {
   await mock("mock.computer", { status: { platform: "win32", can_grant: false, accessibility: null, screen_recording: null, ready: false } });
   await openComputer(page);
   await expect(page.getByTestId("computer-platform")).toHaveText("Windows");
-  await expect(page.getByTestId("computer-accessibility")).toHaveCount(0);
-  await expect(page.getByTestId("computer-grant")).toHaveCount(0);
+  for (const id of ["computer-accessibility", "computer-grant"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("computer-check")).toHaveCount(2);
 });
 
@@ -196,8 +176,7 @@ test("a switch the profile's agent.disabled_toolsets turns off reads off with wh
 });
 
 test("a computer_use step in the chat reads as its action and app", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   await mock("mock.emit", {
     events: [ev("turn.start"), ev("tool.start", { tool_id: "c1", name: "computer_use", detail: "Safari", action: "click" })],
@@ -261,11 +240,8 @@ test("a status Hermes could not give says omher can't tell, and Check again read
 });
 
 test("the bot page's computer row opens the Computer page", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-friren").click();
-  await page.getByTestId("bot-computer").click();
+  await openKami(page);
+  for (const id of ["nav-settings", "settings-nav-bot-friren", "bot-computer"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("settings-nav-computer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("computer")).toBeVisible();
 });
@@ -275,10 +251,8 @@ test("the bot page's computer row opens the Computer page", async ({ page }) => 
 const NEEDS = "I can't control your screen from here, so I can't click that button for you.";
 async function askKami(page: Page, answer: string) {
   await mock("mock.answer", { bot: "kami", text: answer });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("Click the Export button in Numbers");
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, "Click the Export button in Numbers");
   await expect(page.getByTestId("bubble-bot").last()).toContainText(answer.slice(0, 20));
 }
 
@@ -317,8 +291,7 @@ test("chat line: toolsets pinned, no line, and the bot's switch is never asked",
   await askKami(page, NEEDS);
   await expect.poll(async () => (await calls("computer.status")).length).toBe(1);
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
-  expect(await calls("computer.bot")).toEqual([]);
-  expect(await calls("computer.toggle")).toEqual([]);
+  for (const op of ["computer.bot", "computer.toggle"]) expect(await calls(op)).toEqual([]);
 });
 
 test("chat line: on Windows it says this PC, and Turn on ends without Allow access", async ({ page }) => {
@@ -344,8 +317,7 @@ test("chat line: the x hides it for that bot until omher starts again", async ({
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
   // the next answer with the signal stays quiet too
   await mock("mock.answer", { bot: "kami", text: "Computer use is off for me, so I can't open it." });
-  await page.getByTestId("composer").fill("Then open Numbers");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Then open Numbers");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("Computer use is off");
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
   expect(await calls("computer.toggle")).toEqual([]);

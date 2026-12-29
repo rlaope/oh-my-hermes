@@ -3,12 +3,9 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.runtime.artifacts import DEFAULT_RUN_HISTORY_LIMIT
 from omh.runtime.context_budget import (
@@ -49,8 +46,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_second_identical_show_returns_an_unchanged_marker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._recorded_run(base)
 
@@ -65,8 +61,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
             self.assertIn("--full", second["full_output_command"])
 
     def test_the_unchanged_payload_is_smaller_than_the_full_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._recorded_run(base)
 
@@ -80,8 +75,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
             )
 
     def test_full_is_never_suppressed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._recorded_run(base)
 
@@ -99,8 +93,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
         this did not reopen, a run that changed after one quiet poll would stay
         invisible.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._recorded_run(base)
@@ -127,8 +120,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
         The fingerprint is a hash of the projection the caller already has. It
         belongs in the ledger, not in the payload.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._recorded_run(base)
@@ -147,8 +139,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
         the default view never matched its own previous emission, so suppression
         silently never fired for either.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._recorded_run(base)
 
@@ -171,8 +162,7 @@ class UnchangedRunSuppressionTests(unittest.TestCase):
         self.assertNotEqual(first, payload_fingerprint({**shown, "run": {"run_id": "run-1", "status": "done"}}))
 
     def test_the_ledger_stores_the_fingerprint_per_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._recorded_run(base)

@@ -9,9 +9,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.workflows.browser_skill_promotion_approval import (
     BrowserSkillPromotionApprovalError,
@@ -70,6 +68,13 @@ class _Host(PromotionNativeHost):
         )
 
 
+def _approve_checkout(root, trace_id, digest, host):
+    return approve_browser_skill_promotion(
+        root, trace_id, "checkout-confirmation", reviewed_diff_digest=digest,
+        reviewer_identity="operator@example.com", host=host,
+    )
+
+
 class BrowserSkillPromotionApprovalTests(unittest.TestCase):
     def test_real_git_trace_review_binds_every_reviewed_value_and_persists_once(self) -> None:
         with _project() as root:
@@ -82,22 +87,8 @@ class BrowserSkillPromotionApprovalTests(unittest.TestCase):
             self.assertEqual(plan["source"]["trace_id"], trace_id)
             self.assertEqual(review["native_preflight"]["security_verdict"], "safe")
 
-            receipt = approve_browser_skill_promotion(
-                root,
-                trace_id,
-                "checkout-confirmation",
-                reviewed_diff_digest=plan["diff_digest"],
-                reviewer_identity="operator@example.com",
-                host=host,
-            )
-            duplicate = approve_browser_skill_promotion(
-                root,
-                trace_id,
-                "checkout-confirmation",
-                reviewed_diff_digest=plan["diff_digest"],
-                reviewer_identity="operator@example.com",
-                host=host,
-            )
+            receipt = _approve_checkout(root, trace_id, plan["diff_digest"], host)
+            duplicate = _approve_checkout(root, trace_id, plan["diff_digest"], host)
 
             self.assertEqual(duplicate, receipt)
             self.assertEqual(
@@ -150,14 +141,7 @@ class BrowserSkillPromotionApprovalTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BrowserSkillPromotionApprovalError, "current exact diff"
             ):
-                approve_browser_skill_promotion(
-                    root,
-                    trace_id,
-                    "checkout-confirmation",
-                    reviewed_diff_digest=review["plan"]["diff_digest"],
-                    reviewer_identity="operator@example.com",
-                    host=host,
-                )
+                _approve_checkout(root, trace_id, review["plan"]["diff_digest"], host)
             self.assertFalse(
                 (root / ".omh" / "browser-skill-promotions" / "receipts").exists()
             )
@@ -195,14 +179,7 @@ class BrowserSkillPromotionApprovalTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BrowserSkillPromotionApprovalError, "symlink"
             ):
-                approve_browser_skill_promotion(
-                    root,
-                    trace_id,
-                    "checkout-confirmation",
-                    reviewed_diff_digest=review["plan"]["diff_digest"],
-                    reviewer_identity="operator@example.com",
-                    host=host,
-                )
+                _approve_checkout(root, trace_id, review["plan"]["diff_digest"], host)
 
 
 def _project():

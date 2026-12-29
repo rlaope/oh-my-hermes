@@ -5,16 +5,19 @@ from pathlib import Path
 from typing import Iterable
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_profile_workspace
+from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import write_fanout_contract
 from omh.coding.fanout_dispatch import dispatch_fanout
 from omh.system.paths import OmhPaths
+from omh.coding.fanout_admission import AdaptiveFanoutAdmission
 
 _GOAL = "admit a ready frontier through an adaptive window"
 # Upper bound on every wait that expects dispatch to make progress. Each
@@ -80,32 +83,10 @@ class _ControlledRunner:
             self._condition.notify_all()
 
 
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
-
-
 class FanoutAdaptiveSchedulerTests(unittest.TestCase):
     def test_adaptive_scheduler_starts_at_two_then_grows_after_a_clean_completion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
+            repo, base_sha = _make_repo(root)
             units = [
                 {
                     "unit_id": f"unit-{index}",
@@ -149,8 +130,6 @@ class FanoutAdaptiveSchedulerTests(unittest.TestCase):
 
 class AdaptiveAdmissionReceiptTests(unittest.TestCase):
     def test_receipt_redacts_a_secret_shaped_unit_identifier(self) -> None:
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         sensitive_unit_id = "sk-reviewersentinel123456"
         admission = AdaptiveFanoutAdmission(ceiling=2)
         admission.observe(
@@ -173,8 +152,6 @@ class AdaptiveAdmissionReceiptTests(unittest.TestCase):
         silently goes back to depending on completion order -- which is what
         issue #1639 was.
         """
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         admission = AdaptiveFanoutAdmission(ceiling=4)
         admission.observe(
             "clean",
@@ -190,13 +167,10 @@ class AdaptiveAdmissionReceiptTests(unittest.TestCase):
         receipt = admission.receipt()
         # Counted as observed completions, but never as adjustments: the
         # dispatch saw them, and the window did not move.
-        self.assertEqual(receipt["observed_completion_count"], 5)
-        self.assertEqual(receipt["adjustment_count"], 1)
+        assert_fields(self, receipt, observed_completion_count=5, adjustment_count=1)
         self.assertEqual([row["unit_id"] for row in receipt["adjustments"]], ["clean"])
 
     def test_receipt_bounds_provider_pressure_and_recovered_retry_adjustments(self) -> None:
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         admission = AdaptiveFanoutAdmission(ceiling=4)
         admission.observe(
             "clean",
@@ -243,13 +217,11 @@ class AdaptiveAdmissionReceiptTests(unittest.TestCase):
 
         receipt = admission.receipt()
 
-        self.assertEqual(receipt["schema_version"], "fanout_admission/v1")
-        self.assertEqual(receipt["mode"], "adaptive")
+        assert_fields(self, receipt, schema_version="fanout_admission/v1", mode="adaptive")
         self.assertTrue(receipt["requested"])
-        self.assertEqual(receipt["initial_window"], 2)
-        self.assertEqual(receipt["ceiling"], 4)
-        self.assertEqual(receipt["minimum_window"], 1)
-        self.assertEqual(receipt["observed_provider_pressure_count"], 41)
+        assert_fields(self, receipt,
+            initial_window=2, ceiling=4, minimum_window=1, observed_provider_pressure_count=41,
+        )
         recovered = next(
             row for row in receipt["adjustments"] if row["unit_id"] == "recovered-limit"
         )
@@ -369,26 +341,8 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
     """
 
     def test_recovered_limit_pressure_reduces_admission_before_the_next_queued_unit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
+            repo, base_sha = _make_repo(root)
             unit_ids = ["a-clean", "b-pressure", "c-hold", "d-hold", "e-later", "f-later"]
             units = [
                 {
@@ -452,41 +406,22 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
         self.assertEqual(runner.attempts["b-pressure"], 2)
 
 
+def _write_codex_unit(paths, unit, title, path):
+    return write_fanout_contract(
+        paths,
+        build_fanout_contract(
+            _GOAL, [{"unit_id": unit, "title": title, "owner": "codex", "file_scope": [path]}]
+        ),
+    )
+
+
 class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
     def test_interrupt_cleanup_observes_a_collected_clean_completion_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            contract = write_fanout_contract(
-                paths,
-                build_fanout_contract(
-                    _GOAL,
-                    [
-                        {
-                            "unit_id": "completed-during-interrupt",
-                            "title": "Completed during interrupt",
-                            "owner": "codex",
-                            "file_scope": ["src/completed-during-interrupt/"],
-                        }
-                    ],
-                ),
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
+            repo, base_sha = _make_repo(root)
+            contract = _write_codex_unit(
+                paths, "completed-during-interrupt", "Completed during interrupt",
+                "src/completed-during-interrupt/",
             )
 
             def interrupt_after_completion(futures, **_kwargs):
@@ -517,15 +452,12 @@ class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(summary["units"][0]["status"], "completed")
         self.assertEqual(receipt["observation_status"], "observed_local_process_results")
         self.assertEqual(receipt["observed_completion_count"], 1)
-        self.assertEqual(receipt["observed_clean_completion_count"], 1)
-        self.assertEqual(receipt["adjustment_count"], 1)
+        assert_fields(self, receipt, observed_clean_completion_count=1, adjustment_count=1)
 
 
 class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
     def test_adaptive_recursion_refusal_carries_an_unobserved_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             receipts = []
 
             with patch(
@@ -558,8 +490,7 @@ class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
         for receipt in receipts:
             self.assertIsInstance(receipt, dict)
             self.assertEqual(receipt["schema_version"], "fanout_admission/v1")
-            self.assertEqual(receipt["observed_completion_count"], 0)
-            self.assertEqual(receipt["adjustments"], [])
+            assert_fields(self, receipt, observed_completion_count=0, adjustments=[])
         self.assertEqual(
             [receipt["observation_status"] for receipt in receipts],
             ["no_observed_unit_results", "not_observed_dry_run"],
@@ -568,40 +499,9 @@ class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
 
 class AdaptiveAdmissionDryRunTests(unittest.TestCase):
     def test_dry_run_receipt_makes_no_observed_execution_or_pressure_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            contract = write_fanout_contract(
-                paths,
-                build_fanout_contract(
-                    _GOAL,
-                    [
-                        {
-                            "unit_id": "dry-run",
-                            "title": "Dry run",
-                            "owner": "codex",
-                            "file_scope": ["src/dry-run/"],
-                        }
-                    ],
-                ),
-            )
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
+            repo, base_sha = _make_repo(root)
+            contract = _write_codex_unit(paths, "dry-run", "Dry run", "src/dry-run/")
             runner = _ControlledRunner()
 
             summary = dispatch_fanout(
@@ -618,10 +518,8 @@ class AdaptiveAdmissionDryRunTests(unittest.TestCase):
             )
 
         receipt = summary["adaptive_admission"]
-        self.assertEqual(receipt["observation_status"], "not_observed_dry_run")
-        self.assertEqual(receipt["observed_completion_count"], 0)
-        self.assertEqual(receipt["observed_provider_pressure_count"], 0)
-        self.assertEqual(receipt["adjustments"], [])
+        assert_fields(self, receipt, observation_status="not_observed_dry_run", observed_completion_count=0)
+        assert_fields(self, receipt, observed_provider_pressure_count=0, adjustments=[])
         self.assertEqual(receipt["final_window"], receipt["initial_window"])
         self.assertEqual(runner.started, [])
         self.assertIn("Dry-run plans are not observed execution", receipt["claim_boundary"])

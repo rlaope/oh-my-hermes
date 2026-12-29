@@ -55,9 +55,7 @@ def _lens() -> dict[str, object]:
 @requires_posix_permissions
 class PlantedStoreLinkTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        root = Path(self._temporary.name).resolve()
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = root / "omh"
         self.home.mkdir()
         self.outside = root / "outside"
@@ -129,9 +127,7 @@ class PlantedStoreLinkTests(unittest.TestCase):
 
 class PrincipalKeyContractTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        self.home = Path(self._temporary.name) / "omh"
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "omh"
 
     def test_a_key_of_the_wrong_length_is_refused(self) -> None:
         store = memory_dir(self.home)
@@ -150,9 +146,7 @@ class PrincipalKeyContractTests(unittest.TestCase):
 
 class LegitimateStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        self.home = Path(self._temporary.name) / "omh"
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "omh"
 
     def test_a_real_store_still_creates_its_key_and_writes(self) -> None:
         first = _derive(self.home)

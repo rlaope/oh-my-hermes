@@ -25,13 +25,10 @@ describe("parseOmhRecallStatus", () => {
   });
 
   it("ignores non-recall statuses and other providers", () => {
-    expect(parseOmhRecallStatus("")).toBeNull();
-    expect(parseOmhRecallStatus("Thinking…")).toBeNull();
-    expect(parseOmhRecallStatus("Working…")).toBeNull();
-    expect(parseOmhRecallStatus("Running git status")).toBeNull();
-    expect(parseOmhRecallStatus("🧠 Honcho — recalled 2 memories")).toBeNull();
-    expect(parseOmhRecallStatus("Reading OMH — recalled 2 memories")).toBeNull();
-    expect(parseOmhRecallStatus("OMH — dreaming")).toBeNull();
+    for (const status of [
+      "", "Thinking…", "Working…", "Running git status", "🧠 Honcho — recalled 2 memories",
+      "Reading OMH — recalled 2 memories", "OMH — dreaming",
+    ]) expect(parseOmhRecallStatus(status)).toBeNull();
   });
 });
 
@@ -48,9 +45,8 @@ describe("OMH recall book icon rendering across Desktop surfaces", () => {
     const html = renderToStaticMarkup(
       createElement(Activity, { bot: "kami", item: { kind: "activity", id: "a1", ts: 1, turn }, live: true }),
     );
-    expect(html).toContain('data-testid="omh-recall-status"');
-    expect(html).toContain('class="omh-recall-ic"');
-    expect(html).toContain("OMH — recalled 3 memories");
+    for (const fragment of ['data-testid="omh-recall-status"', 'class="omh-recall-ic"', "OMH — recalled 3 memories"])
+      expect(html).toContain(fragment);
     expect(html).not.toContain("🧠");
     expect(html).not.toContain("◫");
   });

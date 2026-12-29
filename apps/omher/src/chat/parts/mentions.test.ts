@@ -73,9 +73,7 @@ describe("Markdown with mentions", () => {
   it("draws known mentions, skips code, links and unknown names", () => {
     const out = html("hi @friren, see `@hermes` and [@omh-tui](https://x.y) or @foo");
     expect(out.match(/data-testid="mention"/g)?.length).toBe(1);
-    expect(out).toContain('data-bot="friren"');
-    expect(out).toContain("<code>@hermes</code>");
-    expect(out).toContain("@foo");
+    for (const fragment of ['data-bot="friren"', "<code>@hermes</code>", "@foo"]) expect(out).toContain(fragment);
   });
 
   it("draws the open chat's own bot as an inert mention", () => {

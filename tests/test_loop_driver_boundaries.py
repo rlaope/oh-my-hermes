@@ -9,9 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import (
     start_codex_delegation_lifecycle, record_codex_dispatch, record_codex_result, record_codex_verification,
 )
