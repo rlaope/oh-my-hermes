@@ -1,4 +1,5 @@
 import type { ChatPreview } from "../preview/chatPreview";
+import type { GenuiTaskCard } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -4583,6 +4584,7 @@ export interface Actions {
   readMedia(bot: string, path: string, info?: boolean): Promise<MediaFile>;
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
   runsList(bot: string): Promise<{ runs: AgentRunSummary[] }>;
+  genuiComponent(bot: string, key: string): Promise<{ card: GenuiTaskCard | null }>;
   runsGet(bot: string, run: string): Promise<RunDetail>;
   runsSessionList(link: string): Promise<{ runs: AgentRunSummary[] }>;
   runsSessionGet(link: string, run: string): Promise<RunDetail>;
@@ -7234,6 +7236,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return bridge.request("media.read", info ? { bot, path, info } : { bot, path });
     },
     runsList: (bot) => bridge.request("runs.list", { bot }),
+    genuiComponent: (bot, key) => bridge.request("genui.component", { bot, key }),
     kanbanBoard: () => bridge.request("bots.kanban_board", {}),
     runsGet: (bot, run) => bridge.request("runs.get", { bot, run }),
     runsSessionList: (link) => bridge.request("runs.session_list", { link }),

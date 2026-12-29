@@ -160,17 +160,21 @@ test("the home shows the real app, its downloads and what is coming soon in ever
     await shot.evaluate((image: HTMLImageElement) => image.decode());
     await expect(page.locator("iframe"), `${lang}: the home loads no preview`).toHaveCount(0);
 
-    // the Download menu: two products to get, two that are coming soon
+    // the Download menu: three products to get, one that is coming soon
     const menu = page.locator(".dl__m");
     await expect(menu).toBeHidden();
     await page.locator("#dl summary").click();
     await expect(menu.locator("a"), `${lang}: Download menu`).toHaveCount(4);
-    await expect(menu.getByText(SOON[lang], { exact: true }), `${lang}: coming soon in the menu`).toHaveCount(2);
+    await expect(menu.getByText(SOON[lang], { exact: true }), `${lang}: coming soon in the menu`).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 
-    // the two products that are not out: the words, and nothing to click
-    for (const part of ["#desktop", "#mobile", ".pn--desk", ".pn--mob"]) {
+    // OMH Desktop is out: downloads in its section and a link in its pick card, no coming-soon badge
+    await expect(page.locator("#desktop").getByText(SOON[lang], { exact: true }), `${lang}: #desktop is out`).toHaveCount(0);
+    await expect(page.locator("#desktop .desk-dl a"), `${lang}: #desktop offers its downloads`).toHaveCount(5);
+    await expect(page.locator(".pn--desk a"), `${lang}: .pn--desk links to desktop downloads`).toHaveCount(1);
+    // the product that is not out yet: the words, and nothing to click
+    for (const part of ["#mobile", ".pn--mob"]) {
       await expect(page.locator(part).getByText(SOON[lang], { exact: true }), `${lang}: ${part} says coming soon`).toHaveCount(1);
       await expect(page.locator(`${part} a, ${part} button`), `${lang}: ${part} offers nothing yet`).toHaveCount(0);
     }

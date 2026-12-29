@@ -134,7 +134,9 @@ from .gateway import Event
 from . import gateway_contract as contract
 from .gateway_contract import TOOL_CALL_BRIDGE
 from .inline_image import (
+    MODE_DIRECT,
     MODE_KITTY,
+    MODE_UNICODE,
     OMHER_MEDIA_COLS,
     OMHER_MEDIA_MAX_PER_REPLY,
     OMHER_MEDIA_ROWS,
@@ -156,7 +158,7 @@ from .markdown import (
     wrap_prefixed,
 )
 from .motion import ENTER_SECONDS, ENTER_STAGGER, entered, entering
-from .style import NO_COLOR, Line, Span, Style, fill, media_mark
+from .style import NO_COLOR, Line, Span, Style, fill, media_mark, media_of
 from .slash import slash_spans, slash_token_ranges
 from .theme import TOOL_FAMILIES, Theme, agent_style, kind_style, on_band
 from .ui_chart import ChartSnapshot, ChartView
@@ -344,6 +346,15 @@ class SteerBlock:
 
 
 @dataclass
+class ImageBlock:
+    """An image a tool made or looked at: its name, and its preview under it."""
+
+    caption: str
+    preview: Preview
+    done: bool = True
+
+
+@dataclass
 class NoticeBlock:
     text: str
     level: str = NOTICE_INFO
@@ -511,7 +522,7 @@ class ToolGroup:
 
 Block = (
     UserBlock | AssistantBlock | ThinkingBlock | ToolGroup | NoticeBlock | CommandBlock | TurnSummaryBlock | SteerBlock
-    | DagBlock | AgentDoneBlock | ChartSnapshot
+    | DagBlock | AgentDoneBlock | ChartSnapshot | ImageBlock
 )
 
 
@@ -1224,7 +1235,10 @@ def _user_rows(
     for index, label in enumerate(block.images):
         rows.append((*_output_leads(theme)[0], Span(label, theme.muted)))
         preview = block.previews[index] if index < len(block.previews) else None
-        if preview is not None and (kitty_previews or preview.mode != MODE_KITTY):
+        if preview is not None and (
+            (kitty_previews and not (pending and preview.mode == MODE_DIRECT))
+            or preview.mode not in (MODE_KITTY, MODE_DIRECT)
+        ):
             indent = _output_leads(theme)[1]
             previewed.update(range(len(rows), len(rows) + len(preview.lines)))
             rows.extend((*indent, *line) for line in preview.lines)
@@ -1304,6 +1318,14 @@ def _catch_mark(mark: str, theme: Theme) -> tuple[Span, ...]:
 def _catch_words(theme: Theme) -> Style:
     """What a catch row says: the launch look's label colour, or `muted` for a theme that carries none."""
     return theme.catch_words if theme.catch_mark else theme.muted
+
+
+def _image_rows(block: ImageBlock, width: int, theme: Theme, kitty_previews: bool = True) -> list[Line]:
+    lead, indent = _output_leads(theme)
+    rows = [_within((*lead, Span(block.caption, theme.muted)), width)]
+    if kitty_previews or block.preview.mode == MODE_UNICODE:
+        rows.extend((*indent, *line) for line in block.preview.lines)
+    return rows
 
 
 def _notice_rows(block: NoticeBlock, width: int, theme: Theme) -> list[Line]:
@@ -1632,7 +1654,11 @@ def _rail(style: Style, faint: bool = False) -> Line:
 
 def _within(row: Line, width: int) -> Line:
     """`row` as it is, or cut to `width` on a terminal too narrow for the rail and what hangs on it."""
-    return row if line_width(row) <= width else truncate_line(row, width)
+    if line_width(row) <= width:
+        return row
+    media = media_of(row)
+    trimmed = truncate_line(row, width)
+    return (*trimmed, media_mark(media)) if media is not None else trimmed
 
 
 def _state_style(status: str, theme: Theme, dim: bool = False) -> Style:
@@ -1961,6 +1987,8 @@ def block_rows(
         return _user_rows(block, width, theme, kitty_previews=kitty_previews)
     if isinstance(block, NoticeBlock):
         return _notice_rows(block, width, theme)
+    if isinstance(block, ImageBlock):
+        return _image_rows(block, width, theme, kitty_previews)
     if isinstance(block, CommandBlock):
         return _command_rows(block, width, theme, expanded)
     if isinstance(block, TurnSummaryBlock):

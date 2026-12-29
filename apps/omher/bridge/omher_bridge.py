@@ -3714,6 +3714,44 @@ def read_page_file(profile_dir: Path, *parts: str) -> dict:
     return {"state": "ok", "size": len(data), "text": text.replace("\r\n", "\n").replace("\r", "\n"), "lossy": lossy}
 
 
+GENUI_KEY = re.compile(r"[a-f0-9]{16}")
+
+
+def read_genui_task_card(home: Path, key: str) -> dict | None:
+    """Read GenUI's persisted component, not its runtime, theme, or generated HTML."""
+    if not isinstance(key, str) or not GENUI_KEY.fullmatch(key):
+        raise BridgeError("bad_request", "not a GenUI component key")
+    file = read_page_file(home, "plugin-data", "genui", "components", key + ".json")
+    if file["state"] != "ok" or file["lossy"]:
+        return None
+    try:
+        record = _local_json(file["text"].encode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("key") != key or record.get("type") != "task_card":
+        return None
+    props, rev = record.get("props"), record.get("rev")
+    if not isinstance(props, dict) or type(rev) is not int or not 1 <= rev < 2**53:
+        return None
+
+    def text(values, field, limit=400):
+        value = values.get(field)
+        if not isinstance(value, str):
+            return ""
+        # JSON can spell unpaired surrogates, which can't travel over the bridge's UTF-8 wire.
+        return value[:limit].encode("utf-8", "replace").decode("utf-8")
+
+    steps = props.get("steps")
+    return {
+        "rev": rev, "title": text(props, "title"), "status": text(props, "status", 40),
+        "status_text": text(props, "status_text"), "explanation": text(props, "explanation", 2000),
+        "steps": [
+            {"label": text(step, "label"), "state": text(step, "state", 40), "detail": text(step, "detail", 1000)}
+            for step in (steps[:32] if isinstance(steps, list) else []) if isinstance(step, dict)
+        ],
+    }
+
+
 def _memory_limit(value, default: int) -> int:
     """Hermes' `int(memory.get(key, default))`: a configured value is the limit it enforces, 0 or below included (and
     `true` is 1, as Python's int makes it); the default only when the key is unset, empty or not a number (where
@@ -18110,6 +18148,8 @@ PEER_REFUSED = {
     "apps.keys": "The keys of {label}'s bots are set in omher on {label} itself.",
     "apps.add": "The apps of {label}'s bots are added in omher on {label} itself.",
     "apps.key_set": "The keys of {label}'s bots are set in omher on {label} itself.",
+    # rule 129: GenUI task cards are read from the profile on the computer the bot runs on
+    "genui.component": "GenUI task cards are read on the computer the bot runs on; {label}'s bots run on another one.",
 }
 
 
@@ -21187,6 +21227,7 @@ class Bridge:
             "computer.grant": self.op_computer_grant,
             "machines.list": self.op_machines_list, "machines.set": self.op_machines_set,
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
+            "genui.component": self.op_genui_component,
             "voice.speak": self.op_voice_speak,
             "voice.live_status": self.op_voice_live_status, "voice.live_session": self.op_voice_live_session,
             "voice.lease": self.op_voice_lease, "voice.set_mode": self.op_voice_set_mode,
@@ -23409,6 +23450,10 @@ class Bridge:
             return waiting
         pictures = await asyncio.to_thread(pending_pictures, conn.bot["path"], snap)
         return pending_turns(snap, watch_names, seen, split, pictures)[2] if pictures else waiting
+
+    async def op_genui_component(self, p) -> dict:
+        bot = self._profile_bot(p)
+        return {"card": await asyncio.to_thread(read_genui_task_card, bot["path"], p.get("key"))}
 
     async def op_chat_open(self, p) -> Reply:
         bot_name = self._bot(p.get("bot"))["name"]

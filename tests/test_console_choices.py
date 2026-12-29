@@ -189,7 +189,11 @@ class PreLlmCallTests(unittest.TestCase):
         llm_hooks._reset_awareness_section_state()
         reset_candidate_line_state()
         reset_plan_follow_on_state()
-        with TemporaryDirectory() as tmp, mock.patch.multiple(llm_hooks, **patches) if patches else nullcontext():
+        with (
+            TemporaryDirectory() as tmp,
+            mock.patch.dict("os.environ", {"OMH_GRAPHICS_FILE": ""}),
+            mock.patch.multiple(llm_hooks, **patches) if patches else nullcontext(),
+        ):
             payload = llm_hooks.pre_llm_call(
                 omh_home=tmp, hermes_home=tmp, session_id=self.session, user_message=message,
                 is_first_turn=first, platform=platform, tool_names=tool_names,

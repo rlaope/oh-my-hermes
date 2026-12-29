@@ -1,0 +1,24 @@
+.genui-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.genui-task-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 14px;
+}
+
+.genui-task-heading span,
+.genui-task-card li > span,
+.genui-task-card li > div {
+  color: var(--muted);
+}

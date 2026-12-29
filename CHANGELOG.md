@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh` takes dropped files with brackets or `&` in their names, and Cmd+V of an image.** A
+  terminal backslash-escapes a dropped path, and only escaped spaces were read, so
+  `shot\ \(1\).png` was typed as text. An empty paste, which some terminals send for Cmd+V when
+  the clipboard holds an image, now attaches that image instead of doing nothing.
+- **The OMH TUI shows more images inline.** It asks the terminal whether it draws kitty graphics, so a terminal
+  behind Zellij gets real pictures (placed directly) instead of half-blocks. An image a tool makes or looks at
+  appears under the call. A session on such a screen is told to show rather than tell.
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
