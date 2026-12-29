@@ -35,6 +35,8 @@ function dictionaries(rows: Record<string, Translation>) {
 const messages = {
   // graph (the dag box view and its header)
   "mr.reply": ["Reply", "답장", "返信", "回复"],
+  "mr.quoteSelection": ["Quote selection", "선택한 텍스트 인용", "選択範囲を引用", "引用所选文字"],
+  "mr.oneQuote": ["1 quote", "인용 1개", "引用1件", "1 条引用"],
   "mr.clear": ["Remove reply", "답장 해제", "返信を解除", "取消回复"],
   "mr.missing": ["Original unavailable", "원문을 찾을 수 없어요", "元のメッセージがありません", "原消息不可用"],
   "mr.invalid": ["Select the answer again or remove the reply.", "답장할 메시지를 다시 선택하거나 태그를 해제하세요.", "返信先を選び直すか解除してください。", "请重新选择回复的消息或取消回复。"],

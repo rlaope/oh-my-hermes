@@ -3,6 +3,7 @@ import { shouldNotify } from "../lead/model";
 import { enabledUnlessOff, readPreference, saveIfAvailable, saveSwitch } from "../lib/localPrefs";
 import type { ChatPreview } from "../preview/chatPreview";
 import type { GenuiTaskCard } from "../lib/protocol";
+import { MAX_REPLY_EXCERPT } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -3049,6 +3050,11 @@ function seeOpen(state: AppState): AppState {
 export function reduce(state: AppState, a: Action): AppState {
   let next = reduceAction(state, a);
   if (next === state) return state;
+  // An unsent excerpt stays with the visible composer, including the pinned Lead chat.
+  const leaving = state.selectedBot;
+  if (leaving && leaving !== next.selectedBot && leaving !== leadFocus?.name && next.chats[leaving]?.target?.excerpt) {
+    next = touchChat(next, leaving, c => ({ ...c, target: undefined }));
+  }
   if (state.ui.chatPreview && a.type !== "ui.chatPreview") {
     const left = next.selectedBot !== state.selectedBot || next.ui.thread !== state.ui.thread || next.ui.view !== "chat";
     if (left || !next.ui.panelOpen || a.type === "ui.panelTab" || a.type === "ui.run" || a.type === "ui.restore" || (a.type === "ui.panelMax" && a.tab)) {
@@ -4048,8 +4054,9 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
             || typeof ref.id !== "string" || !ref.id || ref.id.length > 32
             || typeof ref.stamp !== "string" || ref.stamp.length !== 64
             || typeof ref.request !== "string" || !ref.request || ref.request.length > 64
+            || ("excerpt" in ref && (typeof ref.excerpt !== "string" || !ref.excerpt.trim() || ref.excerpt.length > MAX_REPLY_EXCERPT))
           ) continue;
-          item.target = { id: ref.id, stamp: ref.stamp, request: ref.request };
+          item.target = { id: ref.id, stamp: ref.stamp, request: ref.request, ...(ref.excerpt ? { excerpt: ref.excerpt } : {}) };
         }
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
         if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;

@@ -7,6 +7,7 @@ import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { phonePage } from "../../app/remote";
 import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
+import { SelectionQuote } from "./SelectionQuote";
 import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
 import { foldApprovalReceipts, isAnswerLog, liveFaceRow, midTurnFace, orderTimeline, progressShowsFace } from "./liveFace";
@@ -657,6 +658,7 @@ const Transcript = memo(function Transcript({
         return out;
       }).concat(slotId ? [] : [writingRow, aboveLine ? null : typingRow].filter((r) => !!r))}
       {Updates && <Updates before={null} />}
+      {onReplyTarget && <SelectionQuote key={bot.name} bot={bot.name} timeline={ref} />}
       <JumpPill nav={nav} />
     </div>
   );
