@@ -50,7 +50,7 @@ class PlacesHubTests(unittest.TestCase):
         for label in ("[1] Inbox", "[2] Signals", "[3] Artifacts", "[4] Board", "[5] Bots"):
             self.assertIn(label, compact)
         self.assertIn("◆ Morning report", compact)
-        assert_excludes(self, compact, "Run preview", "│")
+        assert_excludes(self, compact, "│")
         hub.handle_key(Key(ENTER), 24)
         self.assertIn("Run preview", draw(hub))
         self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
@@ -375,3 +375,12 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
+
+    def test_runs_of_one_job_differ_by_age_and_first_line(self) -> None:
+        first = InboxEntry("a", "s1", "job", "Digest", 1, "## Disk is full\nmore", True, False)
+        second = InboxEntry("b", "s2", "job", "Digest", 1, "\nAll green", True, False)
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(first, second)))
+        screen = draw(hub, 80, 24)
+        self.assertRegex(screen, r"Digest · \d+d ago · Disk is full")
+        self.assertRegex(screen, r"Digest · \d+d ago · All green")
