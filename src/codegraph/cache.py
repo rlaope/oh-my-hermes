@@ -127,29 +127,38 @@ def cache_entry_matches(
     imports = entry.get("imports")
     defines = entry.get("defines")
     symbols = entry.get("symbols")
-    return (
-        isinstance(imports, list)
-        and isinstance(defines, list)
-        and isinstance(symbols, list)
-        and all(
+    if not isinstance(imports, list) or not isinstance(defines, list) or not isinstance(symbols, list):
+        return False
+    if len(defines) != len(symbols):
+        return False
+    for item in imports:
+        if not (
             isinstance(item, dict)
             and isinstance(item.get("module"), str)
             and isinstance(item.get("kind"), str)
             and isinstance(item.get("line"), int)
-            and isinstance(item.get("call_lines", []), list)
-            and all(isinstance(line, int) for line in item.get("call_lines", []))
-            for item in imports
-        )
-        and all(isinstance(name, str) for name in defines)
-        and all(
-            isinstance(sym, dict)
-            and sym.get("path") == rel_path
+        ):
+            return False
+        if "call_lines" in item:
+            lines = item["call_lines"]
+            if not isinstance(lines, list) or not all(isinstance(line, int) for line in lines):
+                return False
+    # Check the cached definition list in lockstep instead of constructing
+    # another list of every qualified name on a hit.
+    for name, sym in zip(defines, symbols, strict=True):
+        if not (
+            isinstance(name, str)
+            and isinstance(sym, dict)
+            and isinstance(sym.get("path"), str)
+            and sym["path"] == rel_path
             and isinstance(sym.get("line"), int)
-            and all(isinstance(sym.get(field), str) for field in ("path", "kind", "name", "qualified_name"))
-            for sym in symbols
-        )
-        and defines == [sym["qualified_name"] for sym in symbols]
-    )
+            and isinstance(sym.get("kind"), str)
+            and isinstance(sym.get("name"), str)
+            and isinstance(sym.get("qualified_name"), str)
+            and sym["qualified_name"] == name
+        ):
+            return False
+    return True
 
 
 def scan_looks_truncated(*, cached_file_count: int, scanned_file_count: int) -> bool:

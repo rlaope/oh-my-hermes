@@ -71,6 +71,22 @@ class CodegraphCacheTests(unittest.TestCase):
             },
         )
 
+    def test_package_layout_is_normalized_once_per_build_across_cache_hits(self) -> None:
+        with temporary_root(resolve=True) as repo:
+            _sample_repo(repo)
+            _write(repo / "pyproject.toml", '[tool.setuptools.package-dir]\n"lib" = "./pkg"\n')
+            _write(repo / "main.py", "import lib.core\nimport pkg.core\nimport lib.core\n")
+            first = build_codegraph(repo, generated_at="fixed")
+            with patch.object(scanner_module, "Path", wraps=Path) as paths:
+                warm = build_codegraph(repo, generated_at="fixed")
+            self.assertEqual(first, warm)
+            self.assertEqual(warm["symbols"][0]["qualified_name"], "lib.core.run")
+            self.assertEqual(
+                [(e["kind"], e["to"]) for e in warm["edges"] if e["from"] == "main.py"],
+                [("imports", "lib.core"), ("imports", "pkg.core"), ("imports_internal", "pkg/core.py")],
+            )
+            self.assertLessEqual(sum(call.args == ("./pkg",) for call in paths.call_args_list), 1)
+
     def test_the_cache_lives_under_omh_home_and_leaves_the_repository_clean(self) -> None:
         with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
@@ -146,6 +162,22 @@ class Service:
             rebuilt_bad = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
             self.assertEqual(rebuilt_bad, expected)
             self.assertEqual(rebuilt_bad["warnings"], [])
+
+    def test_invalid_definitions_or_call_lines_invalidate_a_hit(self) -> None:
+        with temporary_root(resolve=True) as repo:
+            _sample_repo(repo)
+            expected = build_codegraph(repo, generated_at="fixed")
+            cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
+            for field, value in (("defines", []), ("defines", ["wrong"]), ("call_lines", None), ("call_lines", ["1"])):
+                with self.subTest(field=field, value=value):
+                    payload = json.loads(cache_file.read_bytes())
+                    entry = payload["entries"]["pkg/util.py"]
+                    if field == "defines":
+                        entry[field] = value
+                    else:
+                        entry["imports"][0][field] = value
+                    cache_file.write_text(json.dumps(payload), encoding="utf-8")
+                    self.assertEqual(build_codegraph(repo, generated_at="fixed"), expected)
 
     def test_a_truncated_scan_keeps_the_previous_cache_unless_forced(self) -> None:
         with temporary_root(resolve=True) as repo:

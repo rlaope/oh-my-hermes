@@ -244,28 +244,33 @@ def personalized_pagerank(nodes: list[str], edges: dict[str, list[str]], seeds: 
     if total <= 0:
         weights = {node: 1.0 for node in nodes}
         total = float(len(nodes))
-    restart = {node: weight / total for node, weight in weights.items()}
-    ranks = dict(restart)
+    # Convert paths to dense indices once. Keep source, target and delta
+    # iteration in the original order so the floating-point results are exact.
+    indices = {node: i for i, node in enumerate(weights)}
+    order = [indices[node] for node in nodes]
+    outgoing = [[indices[target] for target in edges.get(node, ())] for node in weights]
+    restart = [weight / total for weight in weights.values()]
+    ranks = restart
     for _ in range(PAGERANK_MAX_ITERATIONS):
-        flowing = {node: 0.0 for node in nodes}
+        flowing = [0.0] * len(restart)
         dangling = 0.0
-        for node in nodes:
-            targets = edges.get(node, [])
+        for i in order:
+            targets = outgoing[i]
             if not targets:
-                dangling += ranks[node]
+                dangling += ranks[i]
                 continue
-            share = ranks[node] / len(targets)
+            share = ranks[i] / len(targets)
             for target in targets:
                 flowing[target] += share
-        updated = {
-            node: (1 - PAGERANK_DAMPING) * restart[node] + PAGERANK_DAMPING * (flowing[node] + dangling * restart[node])
-            for node in nodes
-        }
-        delta = sum(abs(updated[node] - ranks[node]) for node in nodes)
+        updated = [
+            (1 - PAGERANK_DAMPING) * weight + PAGERANK_DAMPING * (flow + dangling * weight)
+            for weight, flow in zip(restart, flowing, strict=True)
+        ]
+        delta = sum(abs(updated[i] - ranks[i]) for i in order)
         ranks = updated
         if delta < PAGERANK_TOLERANCE:
             break
-    return ranks
+    return dict(zip(weights, ranks, strict=True))
 
 
 def _internal_import_edges(records: dict[str, Any], graph: dict[str, Any]) -> dict[str, list[str]]:

@@ -67,8 +67,14 @@ def build_codegraph(
     warnings: list[str] = []
     paths = _source_files(repo_root, warnings)
     scripts, package_dirs = _read_pyproject_scripts(repo_root, warnings)
+    # Normalize the manifest once, not once per Python file. Preserve package
+    # name order: the first matching alias determines the canonical module.
+    package_prefixes = [
+        ([part for part in Path(base).parts if part not in (".", "")], [part for part in name.split(".") if part])
+        for name, base in sorted(package_dirs.items())
+    ]
     python_modules = {
-        path: _module_names_for_path(path, package_dirs) for path in paths if path.endswith(".py")
+        path: _module_names_for_path(path, package_prefixes) for path in paths if path.endswith(".py")
     }
     extractors = _extractors()
     module_to_paths = _module_to_paths(python_modules)
@@ -87,12 +93,13 @@ def build_codegraph(
 
     files: list[dict[str, Any]] = []
     symbols: list[dict[str, Any]] = []
-    edge_keys: set[tuple[str, str, str]] = set()
     parse_error_count = 0
     parsed_file_count = 0
     reparsed_file_count = 0
 
-    for rel_path, stat_result in paths.items():
+    # A single path-ordered traversal lets us sort symbols and edges locally
+    # without re-sorting graph-wide tuples or changing their published order.
+    for rel_path, stat_result in sorted(paths.items()):
         language, scan = extractors[rel_path.rpartition(".")[2]]
         if language != "python":
             primary_module = rel_path
@@ -147,9 +154,9 @@ def build_codegraph(
 
         parsed_file_count += 1
         record["imports"] = imports
-        record["defines"] = [symbol["qualified_name"] for symbol in file_symbols]
+        record["defines"] = entry["defines"] if entry is not None else [sym["qualified_name"] for sym in file_symbols]
         files.append(record)
-        symbols.extend(file_symbols)
+        symbols.extend(sorted(file_symbols, key=lambda sym: (sym["line"], sym["qualified_name"])))
         if entry is None:
             reparsed_file_count += 1
             fresh_entries[rel_path] = {
@@ -164,36 +171,49 @@ def build_codegraph(
         else:
             fresh_entries[rel_path] = entry
 
-        for qualified_name in record["defines"]:
-            edge_keys.add((rel_path, qualified_name, "defines"))
-
     # Link only after all parsers have excluded binary inputs. A hit can now
     # acquire or lose a target without re-parsing the importer.
     web_paths = {path for path in fresh_entries if path.endswith(JS_SUFFIXES + TS_SUFFIXES)}
     native_paths = fresh_entries.keys() - python_modules.keys() - web_paths
     packages = go_packages(repo_root, native_paths)
     ts_sites: dict[tuple[str, str], dict[str, Any]] = {}
+    edges: list[dict[str, str]] = []
+    # Both private projections need only internal imports. Keep references
+    # to those edges instead of filtering the full graph twice on each edit.
+    internal_edges: list[dict[str, str]] = []
     for record in files:
         rel_path, language = record["path"], record["kind"]
+        imports_to: set[str] = set()
+        internal: set[str] = set()
         for item in record["imports"]:
             module = str(item["module"])
-            name = item.get("name")
-            edge_keys.add((rel_path, _import_edge_target(item), "imports"))
+            imports_to.add(_import_edge_target(item))
             if language == "python":
-                targets = _resolve_internal_import(module, str(name) if name else None, module_to_paths)
+                internal.update(module_to_paths.get(module, ()))
+                name = item.get("name")
+                if name and name != "*":
+                    candidate = f"{module}.{name}" if module else str(name)
+                    internal.update(module_to_paths.get(candidate, ()))
             elif language == "go":
-                targets = resolve_go(rel_path, module, packages)
+                internal.update(resolve_go(rel_path, module, packages))
             elif language == "rust":
-                target = resolve_rust(rel_path, module, item["kind"], native_paths)
-                targets = [target] if target else []
-            else:
-                target = resolve_typescript_import(rel_path, module, web_paths)
-                targets = [target] if target else []
-                if target:
-                    ts_sites.setdefault((rel_path, target), item)
-            for internal_path in targets:
-                if internal_path in fresh_entries:
-                    edge_keys.add((rel_path, internal_path, "imports_internal"))
+                if target := resolve_rust(rel_path, module, item["kind"], native_paths):
+                    internal.add(target)
+            elif target := resolve_typescript_import(rel_path, module, web_paths):
+                internal.add(target)
+                ts_sites.setdefault((rel_path, target), item)
+
+        # Emit in (source, kind, target) order. Repeated imports or aliases
+        # collapse to one edge, not one import record.
+        for target in sorted(set(record["defines"])):
+            edges.append({"from": rel_path, "to": target, "kind": "defines"})
+        for target in sorted(imports_to):
+            edges.append({"from": rel_path, "to": target, "kind": "imports"})
+        for target in sorted(internal):
+            if target in fresh_entries:
+                edge = {"from": rel_path, "to": target, "kind": "imports_internal"}
+                edges.append(edge)
+                internal_edges.append(edge)
 
     cache_dirty = False
     if cache_dir is not None:
@@ -221,20 +241,14 @@ def build_codegraph(
                 except OSError as exc:
                     warnings.append(f"cache_write_error: {type(exc).__name__}: {exc}")
 
-    edges = [
-        {"from": source, "to": target, "kind": kind}
-        for source, target, kind in sorted(edge_keys, key=lambda item: (item[0], item[2], item[1]))
-    ]
     if cache_dir is not None:
         try:
             refresh_impact_index(
-                cache_dir, repo_root, entries=fresh_entries, edges=edges, ts_sites=ts_sites,
+                cache_dir, repo_root, entries=fresh_entries, edges=internal_edges, ts_sites=ts_sites,
                 dirty=cache_dirty, complete=not warnings,
             )
         except OSError as exc:
             warnings.append(f"impact_index_error: {type(exc).__name__}: {exc}")
-    files = sorted(files, key=lambda item: item["path"])
-    symbols = sorted(symbols, key=lambda item: (item["path"], item["line"], item["qualified_name"]))
     warnings = sorted(dict.fromkeys(warnings))
     stats = {
         "file_count": len(files),
@@ -244,7 +258,7 @@ def build_codegraph(
         "parse_error_count": parse_error_count,
         "symbol_count": len(symbols),
         "edge_count": len(edges),
-        "internal_import_edge_count": sum(1 for edge in edges if edge["kind"] == "imports_internal"),
+        "internal_import_edge_count": len(internal_edges),
         "entrypoint_file_count": sum(1 for record in files if record["entrypoint_tags"]),
         "warning_count": len(warnings),
     }
@@ -263,8 +277,12 @@ def build_codegraph(
         try:
             path = cache_dir / SUMMARY_NAME
             if not warnings and fresh_entries:
-                payload = {"format_version": SUMMARY_FORMAT_VERSION, "repo_root": str(repo_root),
-                           "cache_stamp": file_stamp(cache_dir / CACHE_FILE_NAME), "text": summary_slice(graph)}
+                payload = {
+                    "format_version": SUMMARY_FORMAT_VERSION,
+                    "repo_root": str(repo_root),
+                    "cache_stamp": file_stamp(cache_dir / CACHE_FILE_NAME),
+                    "text": summary_slice({"files": files, "edges": internal_edges}),
+                }
                 write_private(path, json.dumps(payload, ensure_ascii=False) + "\n")
             elif path.exists() and not path.is_symlink():
                 write_private(path, "{}\n")
@@ -374,34 +392,20 @@ def _module_to_paths(python_modules: dict[str, list[str]]) -> dict[str, list[str
     return {module: sorted(dict.fromkeys(items)) for module, items in sorted(mapping.items())}
 
 
-def _module_names_for_path(rel_path: str, package_dirs: dict[str, str]) -> list[str]:
+def _module_names_for_path(rel_path: str, package_prefixes: list[tuple[list[str], list[str]]]) -> list[str]:
     parts = rel_path.removesuffix(".py").split("/")
     if parts[-1] == "__init__":
         parts = parts[:-1]
     if not parts:
         return []
-    names = _package_dir_module_names(parts, package_dirs) if package_dirs else []
+    names = []
+    for base, package in package_prefixes:
+        if parts[: len(base)] == base:
+            names.append(".".join(package + parts[len(base) :]))
     names.append(".".join(parts))
     if parts[0] == "src" and len(parts) > 1:
         names.append(".".join(parts[1:]))
     return list(dict.fromkeys(name for name in names if name))
-
-
-def _package_dir_module_names(rel_parts: list[str], package_dirs: dict[str, str]) -> list[str]:
-    names: list[str] = []
-    for package_name, package_path in sorted(package_dirs.items()):
-        base_parts = tuple(part for part in Path(package_path).parts if part not in (".", ""))
-        if base_parts:
-            if tuple(rel_parts[: len(base_parts)]) != base_parts:
-                continue
-            suffix_parts = rel_parts[len(base_parts) :]
-        else:
-            suffix_parts = rel_parts
-        package_parts = [part for part in package_name.split(".") if part]
-        module_parts = [*package_parts, *suffix_parts]
-        if module_parts:
-            names.append(".".join(module_parts))
-    return names
 
 
 def _resolve_from_import_module(node: ast.ImportFrom, *, rel_path: str, current_module: str) -> str:
@@ -426,16 +430,6 @@ def _import_edge_target(item: dict[str, Any]) -> str:
     if item["kind"] == "from_import" and item.get("name"):
         return f"{item['module']}:{item['name']}"
     return str(item["module"])
-
-
-def _resolve_internal_import(module: str, name: str | None, module_to_paths: dict[str, list[str]]) -> list[str]:
-    candidates = [module]
-    if name and name != "*":
-        candidates.append(f"{module}.{name}" if module else name)
-    resolved: list[str] = []
-    for candidate in candidates:
-        resolved.extend(module_to_paths.get(candidate, []))
-    return sorted(dict.fromkeys(resolved))
 
 
 class _SourceVisitor(ast.NodeVisitor):
