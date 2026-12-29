@@ -536,7 +536,10 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # 41876 -> 42160: omh_dag criteria expose the existing check and waived fields and the verification call.
 # Hidden fields led to missing or unobservable checks. Measured by per_turn_context.plugin_tool_schema_chars_by_tool()
 # (omh_dag 5544 -> 5828, +284). No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 42160
+# 42160 -> 41966: paired checks in omh_dag (+94) and omh_gather_evidence
+# (+268), a budget projection and shorter summary guidance (-215) and
+# compact todo descriptions (-341). Measured by plugin_tool_schema_chars_by_tool().
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41966
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain

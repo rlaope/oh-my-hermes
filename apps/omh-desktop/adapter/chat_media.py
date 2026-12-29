@@ -13,6 +13,7 @@ import secrets
 import stat
 import sys
 import threading
+import time
 from urllib.parse import unquote
 
 from attachments import IMAGES, MAX_FILE, MAX_TOTAL, _PRIVATE_DIRS, _PRIVATE_NAME
@@ -28,6 +29,7 @@ _MARKDOWN = re.compile(r"`[^`\n]*`|!\[[^\]\n]*\]\((<[^>\n]+>|[^()\n]*(?:\([^()\n
 _MARKER = re.compile(r"\[(?:image|screenshot(?: detail=(?:low|high|auto))?)\]")
 _IMAGE_TYPES = ("image", "image_url", "input_image", "output_image")
 _RAW_KEYS = ("image_base64", "content_base64", "b64_json", "base64_image")
+_BROWSER_FILES = re.compile(r"(?:^|[/\\])(?:browser-harness[/\\]tmp|cache[/\\]browser-use[/\\]workspace)[/\\]", re.I)
 
 
 def _source(data: bytes, name: str) -> dict:
@@ -47,7 +49,7 @@ def _source(data: bytes, name: str) -> dict:
             "src": f"data:image/{kind};base64," + base64.b64encode(data).decode("ascii")}
 
 
-def _read(root: Path, relative: Path, *, retained=False) -> bytes:
+def _read(root: Path, relative: Path, *, retained=False, capture_window=None) -> bytes:
     """Open every component without following links, including the final file."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
@@ -71,10 +73,20 @@ def _read(root: Path, relative: Path, *, retained=False) -> bytes:
             raise ValueError(_UNAVAILABLE)
         if stamp.st_size > MAX_FILE:
             raise ValueError(_BAD_IMAGE)
-        return f.read(MAX_FILE + 1)
+        if capture_window is None:
+            return f.read(MAX_FILE + 1)
+        if (not capture_window[0] <= stamp.st_mtime_ns <= capture_window[1]
+                or (hasattr(os, "getuid") and stamp.st_uid != os.getuid())):
+            raise ValueError(_UNAVAILABLE)
+        data = f.read(MAX_FILE + 1)
+        after = os.fstat(f.fileno())
+        if (after.st_nlink != 1 or len(data) != stamp.st_size or after.st_size != stamp.st_size
+                or after.st_mtime_ns != stamp.st_mtime_ns or after.st_ctime_ns != stamp.st_ctime_ns):
+            raise ValueError(_UNAVAILABLE)
+        return data
 
 
-def local_image(root: Path, path: Path, *, retained=False) -> dict:
+def local_image(root: Path, path: Path, *, retained=False, capture_window=None) -> dict:
     if (not root.is_absolute() or root == Path(root.anchor) or root == Path.home()
             or ".." in root.parts or not path.is_relative_to(root)):
         raise ValueError(_UNAVAILABLE)
@@ -88,7 +100,7 @@ def local_image(root: Path, path: Path, *, retained=False) -> dict:
         # Hermes 1.1.2 links retained native inputs to friendly attachment names.
         # Their SHA256 path still binds the exact bytes returned below. Other
         # workspace and cache images must remain single-link files.
-        data = _read(root, relative, retained=retained)
+        data = _read(root, relative, retained=retained, capture_window=capture_window)
         if retained and (len(relative.parts) != 2
                 or hashlib.sha256(data).hexdigest() != relative.parent.name):
             raise ValueError(_UNAVAILABLE)
@@ -152,7 +164,8 @@ def _tool_images(row, result):
         calls = args.get("calls")
         args = _object(calls[0]) if isinstance(calls, list) and len(calls) == 1 else args
         name, args = args.get("name"), _object(args.get("arguments") or args.get("args"))
-    if (row.get("error") or result.get("error") or result.get("success") is False or result.get("ok") is False
+    if (row.get("error") or row.get("is_error") or result.get("error")
+            or result.get("success") is False or result.get("ok") is False
             or result.get("isError") or result.get("is_error")
             or result.get("approved") is False or result.get("user_consent") is False
             or (result.get("status") or row.get("status")) in
@@ -169,6 +182,11 @@ def _tool_images(row, result):
             yield from inline
             return
         yield from embedded
+    screenshot = result.get("screenshot_path")
+    if name == "browser_exec" and isinstance(screenshot, str) and _BROWSER_FILES.search(screenshot):
+        # Only the matching live capture is eligible, never a second path.
+        yield screenshot
+        return
     for source in (row, result, _object(result.get("meta"))):
         yield source.get("image_path")
         yield source.get("screenshot_path")
@@ -214,9 +232,55 @@ class Media:
 
     def __init__(self, home):
         self.home = Path(home)
+        self._browser = {}
         self._refs = OrderedDict()
         self._weight = 0
         self._lock = threading.Lock()
+
+    def _capture(self, sid, event, payload):
+        """Accept a path only for a successful live call in this session's own workspace.
+
+        Hermes' default browser-harness shot.png is shared across the profile.
+        A second gateway can overwrite it without any event on this connection.
+        Only embedded bytes are safe for that location, even on a live call.
+        """
+        if event in ("message.start", "message.complete", "error", "session.replay_gap"):
+            self._browser.pop(sid, None)
+        if event not in ("tool.start", "tool.complete") or payload.get("name") != "browser_exec":
+            return None
+        tool = payload.get("tool_id") or payload.get("tool_call_id")
+        session = _object(payload.get("args")).get("session") or ""
+        key = (payload.get("admission_id"), tool, session)
+        replay = payload.get("replay") or payload.get("replayed")
+        if event == "tool.start":
+            # Overlapping calls can target the same file. Wait for the next turn.
+            self._browser[sid] = (key, time.time_ns()) if tool and sid not in self._browser and not replay else None
+            return None
+        start = self._browser.get(sid)
+        if not start:
+            return None
+        del self._browser[sid]
+        if (replay or start[0] != key or not isinstance(sid, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,79}", sid)):
+            return None
+        # Hermes sanitizes and truncates workspace names. Do not guess a
+        # session identity when that conversion could have lost information.
+        root = self.home / "cache/browser-use/workspace" / sid
+        result = _object(payload.get("result"))
+        path = result.get("screenshot_path")
+        if (result.get("workspace") != str(root) or not isinstance(path, str) or len(path) > 4096
+                or payload.get("image_path") != path or Path(path).parent != root
+                or (result.get("session") or "") != session or result.get("success") is not True
+                or result.get("exit_code") != 0 or payload.get("status") in
+                ("cancelled", "canceled", "failed", "error", "interrupted", "blocked")):
+            return None
+        # Bound capture time on both sides, even if the app was suspended
+        # and received the completion after a later write to the same path.
+        elapsed = payload.get("duration_s")
+        if type(elapsed) not in (int, float) or not 0 < elapsed <= 86400:
+            return None
+        end = min(time.time_ns(), start[1] + int(elapsed * 1_000_000_000))
+        return root, Path(path), (start[1], end)
 
     def images(self, sid, candidates):
         images, seen = [], set()
@@ -227,7 +291,7 @@ class Media:
                 if len(value) > MAX_FILE * 4 // 3 + 100 or not _DATA.fullmatch(value):
                     continue
                 name = "Image"
-            elif (len(value) > 4096 or "://" in value or value.startswith(("//", "\\"))
+            elif (len(value) > 4096 or _BROWSER_FILES.search(value) or "://" in value or value.startswith(("//", "\\"))
                   or Path(value).suffix.lower() not in IMAGES or any(ord(c) < 32 for c in value)):
                 continue
             else:
@@ -271,6 +335,8 @@ class Media:
         if not cwd or not isinstance(cwd, str):
             raise ValueError(_UNAVAILABLE)
         root = Path(cwd)
+        if _BROWSER_FILES.search(str(root / path)):
+            raise ValueError(_UNAVAILABLE)
         return local_image(root, root / path)
 
     def documents(self, caption):
@@ -354,8 +420,20 @@ class Media:
         return images, content
 
     def event(self, sid, event, payload):
+        capture = self._capture(sid, event, payload)
         if event == "tool.complete":
-            images, _ = self.project(sid, {**payload, "role": "tool"}, payload.get("result"))
+            candidates = _tool_images(payload, payload.get("result"))
+            if capture:
+                # Freeze the bytes at completion in the existing bounded,
+                # per-session reference store. Inline results still take priority.
+                root, path, window = capture
+                candidates = list(candidates)
+                if candidates == [str(path)]:
+                    try:
+                        candidates = [local_image(root, path, capture_window=window)["src"]]
+                    except ValueError:
+                        candidates = []
+            images = self.images(sid, candidates)
         elif event in ("message.complete", "message.interim"):
             images, content = self.project(sid, {**payload, "role": "assistant"}, payload.get("text"))
             if images or isinstance(payload.get("text"), (dict, list)):

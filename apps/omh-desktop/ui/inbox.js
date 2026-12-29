@@ -1,3 +1,5 @@
+import { recoveryLabel } from "./turnRecovery.js"
+
 // Only stable Hermes session IDs and activity metadata belong in this index.
 // Offline transcript handles are random capabilities reissued on every listing.
 const stable = (id) => typeof id === "string" && id && !/^history-[0-9a-f]{32}$/.test(id)
@@ -97,6 +99,7 @@ export function liveWorking(live) {
 
 export function sessionGroup(session, live, inbox) {
   if (live?.decisions?.length || session.needs_you || session.status === "waiting") return "Needs you"
+  if (recoveryLabel(live)) return "Needs you"
   if (liveWorking(live) || session.running || ["working", "starting"].includes(session.status)) return "Working"
   return inbox?.unread(live?.stored || session.id) ? "Unread" : "Idle"
 }

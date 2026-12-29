@@ -161,6 +161,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "computer.grant": { send: "never", key: SCREEN, why: "asks the server's macOS for screen permissions" },
   "machines.list": { send: "never", key: HERE, why: "the Hermes machines list of this computer" },
   "machines.set": { send: "never", key: HERE, why: "registers an SSH machine of this computer with its Hermes" },
+  "genui.component": { send: "never", key: HERE, why: "GenUI task cards are read from a bot on this computer only" },
   // rule 54 & rule 99: voice is built for a bot's Hermes on this computer only; a recording here would go to the server
   "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
   "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },

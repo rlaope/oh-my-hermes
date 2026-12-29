@@ -17,6 +17,25 @@
 .versionRow > .i { color: var(--dim); }
 .versionRow .soft { min-width: 126px; }
 .versionNumber { color: var(--dim); overflow-wrap: anywhere; margin-top: 2px; }
+.releaseLink, .releaseBadge {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--pink);
+  font-size: 12px;
+  font-weight: 550;
+}
+.releaseLink { padding: 6px 2px; }
+.releaseLink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.releaseLink .i, .releaseBadge .i { width: 15px; height: 15px; }
+.releaseNotes ul { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 16px; }
+.releaseNotes li { display: flex; gap: 12px; font-size: 14px; }
+.releaseNotes li > .i { flex: none; color: var(--dim); margin-top: 2px; }
+.releaseNotes li p { line-height: 1.5; margin: 4px 0 0; color: var(--dim); }
+.releaseNotes details { margin-bottom: 14px; }
+.releaseNotes summary { font-size: 12px; color: var(--dim); cursor: pointer; }
+.releaseNotes summary:hover { color: var(--ink); }
+.releaseNotes > .row { border-top: 1px solid var(--line); padding-top: 14px; }
 .updateState { color: var(--dim); font-size: 12px; gap: 6px; }
 .updateState:empty { display: none; }
 .versionsPane .updateError,

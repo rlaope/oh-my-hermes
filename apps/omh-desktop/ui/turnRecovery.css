@@ -1,0 +1,43 @@
+.turnRecovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  margin: 0 5px 7px;
+  padding: 6px 7px 6px 11px;
+  background: var(--tile);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.turnRecovery > div {
+  display: flex;
+  align-items: center;
+}
+.turnRecovery [role="status"] {
+  flex: 1 1 230px;
+  gap: 7px;
+}
+.turnRecovery .i {
+  width: 15px;
+  height: 15px;
+}
+.turnRecovery [role="status"] .i {
+  color: var(--amber);
+}
+.turnRecoveryActions {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.turnRecovery button {
+  min-height: 28px;
+  padding: 4px 7px;
+}
+.turnRecovery button:not(.icon):enabled {
+  color: var(--accent-ink);
+  font-weight: 500;
+}

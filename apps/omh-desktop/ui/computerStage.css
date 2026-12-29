@@ -1,0 +1,77 @@
+/* The window floats within the reading column, leaving scrollback unobstructed. */
+.computerStage {
+  --screen-height: clamp(84px, 16vh, 148px);
+  position: relative;
+  align-self: center;
+  width: 316px;
+  margin: -8px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tile);
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 9px 24px -10px var(--shadow);
+}
+.computerStage.live {
+  border-color: color-mix(in srgb, var(--pink) 18%, var(--line));
+}
+.computerStage.expanded { width: 514px; --screen-height: clamp(122px, 30vh, 280px); }
+.computerStage .screenBar { padding: 5px 6px 5px 12px; gap: 5px; }
+.computerStage .screenBar > svg.i { margin-right: 2px; }
+.computerStage .screenBar > b { font-weight: 550; flex-shrink: 0; }
+.computerStage .screenSubject { margin-left: 4px; }
+.computerStage svg.i { width: 14px; height: 14px; }
+.computerStage .icon { padding: 6px; }
+.computerStage .icon + .icon { margin-left: -4px; }
+.computerStage.minimized .icon svg { transform: rotate(180deg); }
+.computerStage.expanded .icon:first-of-type svg { transform: scale(.8); }
+.computerStage .screenGrid,
+.computerStage .photoTile {
+  height: var(--screen-height);
+  width: 100%;
+  border-radius: 6px;
+}
+.computerStage .photoRail { padding: 0 6px; }
+.computerStage .screenGrid {
+  display: grid;
+  place-items: center;
+  width: auto;
+  margin-inline: 6px;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--line) .9px, transparent 1px),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--violet) 10%, transparent), transparent 70%);
+  background-size: 14px 14px, 100% 100%;
+  background-position: center;
+}
+.computerStage .screenPointer {
+  width: 32px;
+  height: 32px;
+  color: var(--pink);
+  filter: drop-shadow(0 4px 5px var(--shadow));
+}
+.computerStage .screenFoot { padding: 9px 12px; justify-content: space-between; }
+.computerStage .screenFoot small { font-size: 11px; flex-shrink: 0; }
+.computerStage .screenStatus { color: var(--body); }
+.computerStage.minimized .screenStatus { margin-left: 5px; }
+.computerStage .screenStatus > * { margin-right: 7px; vertical-align: middle; }
+.computerStage .screenStatus i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: var(--pink);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .computerStage.live .screenPointer { animation: screenDrift 3.6s ease-in-out var(--screen-delay) infinite; }
+  .computerStage.live .screenStatus i { animation: screenBreathe 1.8s ease-in-out var(--screen-delay) infinite alternate; }
+}
+.presencePaused .computerStage.live .screenPointer,
+.presencePaused .computerStage.live .screenStatus i { animation-play-state: paused; }
+@keyframes screenDrift {
+  0%, 100% { transform: translate(-8px, 3px); }
+  45% { transform: translate(12px, -5px); }
+  68% { transform: translate(9px, 3px); }
+}
+@keyframes screenBreathe { to { opacity: .45; } }

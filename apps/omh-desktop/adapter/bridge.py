@@ -19,7 +19,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
-from gateway_monitor import GatewayMonitor, MONITOR_READS  # noqa: E402
+from gateway_machines import MachineMonitor, MONITOR_READS  # noqa: E402
 from offline import LocalHistory, stored_folders  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
@@ -76,7 +76,7 @@ class Connection:
 
     def _info(self, sid, data):
         info = self.sessions[sid]["info"]
-        info.update(rpc.pick(data, INFO))
+        info.update(rpc.pick(rpc.with_compressions(data), INFO))
         info["project"] = project_kind(self.env, info.get("cwd"))
         if data.get("stored_session_id") and data["stored_session_id"] != self.sessions[sid]["stored_id"]:
             self.sessions[sid]["stored_id"] = data["stored_session_id"]
@@ -104,7 +104,7 @@ class Connection:
             result = self.call(method, {"session_id": requested, "cols": 140})
             cwd = self.listed[requested].get("cwd") or ""
         sid = rpc.text(result.get("session_id"), 512)
-        info = rpc.pick(result.get("info") or {}, INFO)
+        info = rpc.pick(rpc.with_compressions(result.get("info") or {}), INFO)
         info.update(rpc.pick(result, "running execution_generation revision pending goal plan_mode"))
         if cwd and not info.get("cwd"):
             info["cwd"] = cwd
@@ -117,7 +117,7 @@ class Connection:
         self.sessions[sid] = cached
         tasks = self.tasks.open(sid, stored, result.get("stored_messages") or result.get("messages") or [],
                                 todo_state=result.get("todo_state"), info=info)
-        return {**cached, "history": rpc.history(result, self.media, sid), "tasks": tasks}
+        return {**cached, **rpc.failed_inflight(result), "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
         if method == "session.defaults":
@@ -217,7 +217,7 @@ class Connection:
                 if not exc.drift:
                     raise
                 return dict(info)
-            snapshot = {**info, **rpc.pick(result.get("info") or result, INFO)}
+            snapshot = {**info, **rpc.pick(rpc.with_compressions(result.get("info") or result), INFO)}
             snapshot["project"] = project_kind(self.env, snapshot.get("cwd"))
             return snapshot
         if method == "session.window":
@@ -227,7 +227,7 @@ class Connection:
         if method == "session.usage":
             for verb in ("session.stats", "session.usage"):
                 try:
-                    return self.call(verb, params)
+                    return rpc.with_compressions(self.call(verb, params))
                 except GatewayCallError as exc:
                     if not exc.drift:
                         raise
@@ -458,6 +458,10 @@ class Connection:
                     continue
                 if item.admission_id:
                     payload["admission_id"] = item.admission_id
+                if item.type in ("session.usage", "message.complete"):
+                    payload = rpc.with_compressions(payload)
+                if item.type in ("error", "message.complete"):
+                    payload = rpc.failure_fields(payload)
                 if sid and isinstance(payload.get("usage"), dict):
                     self.sessions[sid]["info"]["usage"] = payload["usage"]
                 if item.type == "session.info":
@@ -492,7 +496,7 @@ def _desktop_client(spawn):
 class Bridge:
     def __init__(self, emit, environment=Environment, client=_desktop_client):
         self.emit, self.environment, self.client = emit, environment, client
-        self.monitor = GatewayMonitor(environment)
+        self.monitor = MachineMonitor(environment)
         self.connection = None
 
     def close(self):
@@ -630,7 +634,8 @@ def main():
     finally:
         bridge.close()
         readers.shutdown(wait=False, cancel_futures=True)
-        archive.shutdown(wait=False, cancel_futures=True)
+        archive.shutdown(wait=True, cancel_futures=True)
+        bridge.monitor.close()
 
 
 if __name__ == "__main__":

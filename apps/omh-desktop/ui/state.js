@@ -1,6 +1,9 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
 import { imageList } from "./media.js"
+import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
+import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
+import { trackCompression } from "./conversationFold.js"
 
 export function conversation(data = {}) {
   return {
@@ -10,6 +13,10 @@ export function conversation(data = {}) {
     title: data.title || "",
     tasks: data.tasks || {},
     messages: historyRows(data.history),
+    compressions: data.info?.usage?.compressions,
+    compactedBefore: undefined,
+    ...(data.inflight?.status === "error" && !data.info?.running && !data.readOnly &&
+      { interruption: interruptedPrompt(null, data.inflight) }),
     decisions: [],
     files: [],
     catalog: null,
@@ -29,6 +36,7 @@ export function conversation(data = {}) {
     collapsed: false,
     activity: "",
     activeAgents: new Set(),
+    agentMarks: [],
     agents: [],
     jobs: [],
     ...(data.readOnly && { readOnly: true }),
@@ -78,13 +86,14 @@ function historyRows(history = []) {
       const result = { text, args, images, viewed: m.image_viewed === true, context: m.context, duration: m.duration_s, missing: false,
         projected: !text.trim(), status: m.status }
       if (old) Object.assign(old, result)
-      else rows.push({ role: "tool", name: m.name || m.tool_name || "Tool", ...result, finished: true })
+      else rows.push({ role: "tool", ...(key && { call: key }), name: m.name || m.tool_name || "Tool", ...result, finished: true })
     } else if (m.role === "assistant" || m.role === "user") {
       const documents = m.role === "user" && Array.isArray(m.documents)
         ? m.documents.filter(name => typeof name === "string") : []
       const context = m.role === "user" && typeof m.omh_context === "string" && m.omh_context
       if (text || images.length || documents.length || context) rows.push(replyMetadata({
         ...(context && { context }),
+        ...(m.display_kind && { display_kind: m.display_kind }),
         role: m.role, text, history: true, ...(images.length && { images }), ...(documents.length && { documents }),
       }, m))
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
@@ -123,6 +132,11 @@ export function observe(c, event, p) {
   const rows = c.messages
   const row = rows.at(-1)
   const turn = p.admission_id
+  // A duplicate completion can arrive between the next send and its RPC
+  // receipt, while neither c.turn nor the new checkpoint has an ID yet.
+  if (((event.startsWith("message.") && event !== "message.reaction") || event === "error" || event === "tool.start") &&
+      (turn || p.turn_id) && c.settled?.some(item =>
+        (turn && turn === item.admission) || (p.turn_id && p.turn_id === item.stream))) return false
   const stale = (turn && c.turn && turn !== c.turn) ||
     (p.turn_id && c.streamId && p.turn_id !== c.streamId)
   switch (event) {
@@ -149,6 +163,7 @@ export function observe(c, event, p) {
       endTools(c)
       c.turnStart = rows.length
       c.turn = turn
+      if (turn && c.checkpoint && !c.checkpoint.admission) c.checkpoint.admission = turn
       c.timingLive = (!c.running || c.timingLive) && !p.replay && !p.replayed
       c.running = true
       c.activity = ""
@@ -178,16 +193,22 @@ export function observe(c, event, p) {
         rows.push(replyMetadata({ role: "assistant", text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
       break
     case "message.complete":
-    case "error":
+    case "error": {
       if (stale) return false
+      const failed = failedTurn(event, p)
+      if (turn || c.turn || p.turn_id || c.streamId)
+        c.settled = [{ admission: turn || c.turn, stream: p.turn_id || c.streamId }, ...(c.settled || []).slice(0, 15)]
+      settlePrompt(c, event, p)
+      if (event === "message.complete") trackCompression(c, p.usage)
       endTools(c)
       c.activity = ""
       c.running = false
       c.turn = null
       if (row?.streaming) {
         row.streaming = false
-        if ((p.text || (p.images?.length && p.text != null)) && !p.response_reused) row.text = textOf(p.text)
-      } else if (p.text && !p.response_reused && event !== "error" &&
+        if ((!failed || p.partial) && (p.text || (p.images?.length && p.text != null)) && !p.response_reused)
+          row.text = textOf(p.text)
+      } else if (p.text && !p.response_reused && (!failed || p.partial) &&
                  !(row?.role === "assistant" && row.text === p.text && rows.length > (c.turnStart ?? 0)))
         rows.push({ role: "assistant", text: textOf(p.text) })
       if (event === "message.complete" && p.images?.length && !p.response_reused) {
@@ -198,7 +219,7 @@ export function observe(c, event, p) {
         }
         answer.images = imageList(p.images)
       }
-      if (event === "message.complete" && !p.error && !["error", "interrupted"].includes(p.status)) {
+      if (!failed) {
         const answer = rows.at(-1)
         // Only the final assistant address identifies a reply. The receipt's
         // other row IDs can belong to prompts, tool calls or compacted turns.
@@ -206,10 +227,13 @@ export function observe(c, event, p) {
             (!p.response_reused || !p.text || textOf(p.text) === answer.text))
           replyMetadata(answer, p, c.timingLive, p.unsaved ? null : p.persisted_turn?.final_assistant_row_id ?? p.row_id)
       }
-      if (event === "error" || p.error || p.status === "error")
-        rows.push({ role: "notice", text: textOf(p.error || p.message || p.text || "The turn failed.") })
-      if (p.status === "interrupted") rows.push({ role: "notice", text: "Interrupted" })
+      if (failed) {
+        const message = ["interrupted", "cancelled", "canceled"].includes(p.status) ? "Interrupted" :
+          textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")
+        if (row?.role !== "notice" || row.text !== message) rows.push({ role: "notice", text: message })
+      }
       break
+    }
     case "tool.start":
     case "tool.complete": {
       if (stale) return false
@@ -243,16 +267,13 @@ export function observe(c, event, p) {
       break
     }
     case "subagent.start":
-    case "subagent.complete": {
-      const key = p.subagent_id || p.child_session_id
-      if (!key) return false
-      if (event === "subagent.start") c.activeAgents.add(key)
-      else c.activeAgents.delete(key)
-      break
-    }
+    case "subagent.progress":
+    case "subagent.complete":
+      return observeAgent(c, event, p)
     case "session.replay_gap":
       endTools(c)
       c.activeAgents.clear()
+      c.agentMarks = []
       c.gap = true
       c.running = false
       break
@@ -279,12 +300,16 @@ export function observe(c, event, p) {
       c.activity = next
       break
     }
-    case "session.usage":
-      if (stale || !p.usage?.context_max || (p.usage.model && p.usage.model !== c.info.model)) return false
+    case "session.usage": {
+      if (stale || (p.usage?.model && p.usage.model !== c.info.model)) return false
+      const changed = trackCompression(c, p.usage)
+      if (!p.usage?.context_max) return changed
       c.info = { ...c.info, usage: p.usage }
       break
+    }
     case "session.info":
     case "model.changed":
+      if (event === "session.info" && !stale) trackCompression(c, (p.info || p).usage)
       c.info = { ...c.info, ...(p.info || p) }
       break
     case "session.title":

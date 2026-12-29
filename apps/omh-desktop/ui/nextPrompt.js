@@ -71,7 +71,7 @@ function localHint(c) {
 }
 
 function blocked(c) {
-  return c.running || c.readOnly || c.gap || c.decisions.length || c.pasting || c.activeAgents.size ||
+  return c.running || c.interruption || c.readOnly || c.gap || c.decisions.length || c.pasting || c.activeAgents.size ||
     ["active", "armed", "running", "waiting"].includes(c.tasks.persistent?.status)
 }
 

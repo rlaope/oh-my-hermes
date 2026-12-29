@@ -94,9 +94,9 @@ omh setup
 OMH Desktop은 Hermes와 대화하면서 에이전트의 작업을 실시간으로 볼 수 있는 앱입니다.<br>
 대화에 쓸 모델을 고른 뒤 DAG를 열면 각 에이전트가 맡은 일과 진행 상황을 확인할 수 있습니다.
 
-<a href="https://omher.app/ko/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="각 에이전트의 작업 요약과 모델, 추론 레벨을 보여 주는 OMH Desktop의 8개 노드 DAG" width="100%"></a>
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="OMH Desktop 새 대화에 /dag를 입력하고 모델 4개로 노드 8개를 실행해 결과를 검증하는 과정" width="100%"></a>
 
-[macOS·Windows·Linux용 다운로드 →](https://omher.app/ko/#desktop) · [데스크톱 사용 가이드](apps/omh-desktop/DESKTOP.md)
+[macOS·Windows·Linux용 다운로드 →](https://omher.app/ko/#desktop) · [데스크톱 사용 가이드](apps/omh-desktop/DESKTOP.md) · [시연 영상 보기 (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

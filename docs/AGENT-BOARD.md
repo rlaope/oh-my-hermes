@@ -504,13 +504,13 @@ An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
 ```
 
 `check` is one plain line of at most 240 characters, without shell
-metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
-other key is refused with `invalid_criteria`. `omh_gather_evidence` compares
+metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks).
+`control` pairs a defect check with an adjacent example. An unchecked
+criterion may give a reason in `waived`. Unknown keys are refused with
+`invalid_criteria`. `omh_gather_evidence` compares
 parsed arguments, preserving spaces inside quoted values. Kanban receipt
 reuse compares SHA-256 digests of the command strings after trimming leading
 and trailing whitespace.
-The tool schema still lists only
-`id` and `text`; the handler accepts `check`.
 
 On every local run, a verify handoff still needs a marked line with evidence
 for each criterion. A criterion with a `check` also needs a passing receipt
@@ -528,7 +528,7 @@ continues to require that evidence on bound runs.
   must pass that tool's allowlist (by default prefixes such as
   `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
   some `omh` commands), so a `check` outside it never gets a receipt.
-- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` that `omh coding verify-task`
+- On Kanban-bound runs without a paired control for this criterion, an existing `kanban_verification_receipt/v1` that `omh coding verify-task`
   wrote with `ok: true` and `dirty: false`. Every check in it passed, and the `command_digest` of one
   of them is the digest of this `check`. The task's registered contract must still exist and carry
   the receipt's `checks_digest`: if it is missing, unreadable or its checks change, run `verify-task` again.
@@ -554,6 +554,50 @@ Docker and SSH checks stay `unobserved` because a host probe cannot attest
 the remote tree. Runs with checks distinguish observed passes from reported
 prose in status. These labels describe the accepted attempt at settle time.
 Prose-only runs keep the handoff contract and their existing display.
+
+### Verify a defect against a nearby example
+
+In chat or a local DAG, put the reported symptom and a passing example in
+two named unittest methods of the same class. Each method must contain one direct assertion
+on the same function with distinct positional literal inputs and distinct expected results, such as
+`self.assertTrue(matches("CI", "ci"))` and
+`self.assertFalse(matches("CI", "CD"))`. Before editing the implementation,
+call `omh_gather_evidence` with these arguments.
+
+```json
+{
+  "commands": [
+    "python3 -m unittest -v test_search.Search.test_find",
+    "python3 -m unittest -v test_search.Search.test_exclude"
+  ],
+  "behavior": {"phase": "before", "ids": ["case-search"]}
+}
+```
+
+The first method must fail an assertion in the method itself. A load error,
+skipped test, empty control or unrelated command cannot establish the pair.
+After editing, repeat the call with `phase` set to `after`. For a DAG, declare
+the two commands as `check` and `control` on the criterion with the same
+`id`. Make the after call during the open verify attempt in the workspace
+root. Each command still passes the existing allowlist. No declaration
+launches a probe.
+
+Supply two commands per id in list order, up to four pairs. Repeat a pair
+and its id for intermittent failures. Before and after trial counts must
+match, at least one symptom must fail before the change, all controls must
+pass and every after trial must pass. The tool shows open requirements
+first and keeps individual command outcomes separate from its combined
+`all_pass` verdict. Keep the same test files, interpreter and probe
+environment. After reopening, use the same call with `phase` set to
+`status` to check the current tree without rerunning tests. Even an
+unrelated workspace edit can make the receipt stale.
+
+The profile-local comparison ledger stores fingerprints and outcome labels
+under `runtime/kanban_dag_evidence/behavior/`, scoped by project directory
+and conversation. The ordinary DAG receipt still records the declared
+commands. Inspect the selected tests for relevance. The pairing check
+compares syntax and observed unittest outcomes, so it cannot establish
+semantic coverage or defend against dishonest test code.
 
 ## Native boundaries (observed on the reviewed host)
 

@@ -633,6 +633,9 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "kanban_task_blocked", kanban_task_blocked)
     _register_optional_hook(ctx, "on_human_input_request", on_human_input_request)
     _register_optional_hook(ctx, "post_compaction", post_compaction)
+    # First-turn hooks are registered. Their background imports can overlap
+    # native surface registration even for an immediate single-query session.
+    start_import_warmup()
     if not secondary_collector:
         register_omh_rpc_surface(ctx)
         register_omh_native_surfaces(ctx)
@@ -701,10 +704,6 @@ def register(ctx: _PluginContext) -> None:
             on_unload(_omh_unload)
         except (TypeError, ValueError):
             pass
-
-    # Last, after every registration: the first turns' package imports move onto a daemon thread,
-    # so register() itself takes no longer and a failed import there cannot unregister anything.
-    start_import_warmup()
 
 
 if __name__ == "_omh_outcome_bundle":  # the name under which a script of the removed `/persistent outcome` loads this file

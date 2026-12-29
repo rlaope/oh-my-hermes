@@ -134,7 +134,7 @@ def _add_codegraph_commands(sub) -> None:
     )
     codegraph_sub = codegraph.add_subparsers(dest="codegraph_command", required=True)
 
-    build = codegraph_sub.add_parser("build", help="Build a static local Python AST codegraph.")
+    build = codegraph_sub.add_parser("build", help="Build a local Python AST and static TypeScript/TSX codegraph.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     build.add_argument("--write", action="store_true", help="Write .omh/codegraph/codegraph.json.")
     build.add_argument(

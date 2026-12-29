@@ -20,7 +20,7 @@ import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { ThreadPrCard, useThreadPrs } from "./ThreadPrs";
 import { namedPrs, withState } from "./prs";
-import { useServerMode } from "../app/remote";
+import { phonePage, useServerMode } from "../app/remote";
 import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 import { canMoveThread } from "../spaces/spaceModel";
 
@@ -89,6 +89,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           face={face}
           connectionNotice={false}
           speak={bot}
+          genuiBot={!serverMode && !bot.host && !phonePage() ? bot.name : undefined}
           afterAnswer={afterAnswer}
           emptyHint={
             !chat?.turn && (

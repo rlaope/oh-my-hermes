@@ -682,6 +682,59 @@ stay out of that file. Background checkpoints live under
 identifiers, digests, budget counters, strategy and run links. Hermes
 retains its usual conversation history and the task body in Kanban.
 
+### Call order and native DAG handouts
+
+Under `plugins.entries.omh.settings` in the Hermes profile, `dag_schedule`
+defaults to `off`. Set it to `shadow` to see the existing and proposed call
+groups in `omh_dag`'s `scheduling` field when ready work exceeds free slots.
+The `reason` field explains missing history, joined turns and unavailable
+slots. Only `duration` applies a proposal. Both modes preserve routing,
+identities, ownership, grouping, isolation and the host slot count.
+
+The order uses the longest remaining dependency chain by median observed
+child time. Samples come from accepted first attempts with a bound start
+and return in this session and local workspace. Category, role, local flag,
+identity, backend, option, provider, model and reasoning effort must match.
+The default backend needs a recorded route and its provider snapshot.
+Model-map options need a matching route from Hermes. A dynamic route
+that cannot be matched keeps the original order. Each pending class needs
+at least three samples and a longest time at most twice its shortest.
+Reoffers and one-shot turns also keep their order.
+After 180 seconds from definition or the last prerequisite settlement,
+the oldest eligible group goes first. A shadow result is a prediction.
+
+For an optional per-run cap, set `dag_native_handouts` to a nonnegative
+integer and `dag_verify_handouts` to the number to protect for verification
+(default zero). Use block YAML. An unreadable profile or unsupported
+budget declaration prevents new runs. A missing profile uses the defaults.
+New runs keep both settings across restarts. The
+`native_budget` field counts open handouts as reserved and closed handouts
+as settled, including failures. A reoffer consumes another handout.
+Parallel children each consume one. `held_for_budget` names pending nodes
+that did not fit. The cap covers native DAG child handouts only. Parent
+work, external exports, carried nodes, independent Kanban claims and
+provider billing are outside it.
+
+### Comparing recorded spend before another run
+
+Pass a person-supplied `work_budget` object to `omh_run_summary`, for
+example `{"limit_usd":10,"next_run_usd":2,"verify_reserve_usd":1}`.
+Operators can use the same comparison from the control plane.
+
+```sh
+omh quality-evidence cost-receipt --session SESSION --limit-usd 10 --next-run-usd 2 --verify-reserve-usd 1 --json
+```
+
+The comparison uses the conversation receipt, including its linked
+Kanban workers. A shared session contributes once. A recorded zero is a
+price. Missing prices, incomplete reads, unfinished workers, delegates
+without an observed end or an omitted next-run amount keep the result
+unknown unless the known amounts already exceed the budget. An explicit
+local provider contributes its token count and recorded usage span when
+available. That span can include idle time. Device time stays unknown.
+Hermes owns claims and approvals, so this advice never reserves money,
+blocks ordinary Kanban dispatch or cancels work.
+
 ### Repair limits and independent follow-up work
 
 The parent can set `max_repair_cycles` on `omh_dag action=define` when the

@@ -1,0 +1,26 @@
+.agentMarks {
+  margin-block: -4px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.agentMark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  white-space: nowrap;
+}
+.agentMark svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 2px;
+  flex: none;
+  color: color-mix(in srgb, currentColor 82%, var(--dim));
+}
+.agentMark .clip { min-width: 0; color: var(--subtle-ink); }
+.agentMark span { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.agentMark span::before { content: "·"; margin-right: 6px; color: var(--faint); }
+.agentMark span.amber { color: var(--amber); }
+.agentMarks summary { width: fit-content; padding: 3px 0; cursor: pointer; }
+.agentMarks summary:hover, .agentMarks summary:focus-visible { color: var(--ink); }

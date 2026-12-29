@@ -1239,3 +1239,76 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     expect(stripSavedHeldFromDrafts({ kami: "queued 1" }, {})).toEqual({ kami: "queued 1" });
   });
 });
+
+describe("Bot Chat message reply", () => {
+  const target = { id: "11", stamp: "a".repeat(64), request: crypto.randomUUID() };
+  it("queues A during B, never steers on Send now and retries only in A's bot", async () => {
+    const { f, a, chat } = await busy();
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.send") throw new Error("refused");
+      return plain(op as never, params as never);
+    }) as typeof plain;
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    a.sendReply("kami", target, "yes", []);
+    const [id] = heldIds(chat());
+    await a.queueSteer(id, "kami");
+    expect(f.count("chat.steer")).toBe(0);
+    expect(chat().target).toBeUndefined();
+    await a.selectBot("friren");
+    await turn(f);
+    expect(chat().items.find(i => i.id === id)).toMatchObject({ error: expect.stringContaining("refused"), target });
+    f.bridge.request = plain;
+    await a.retryMessage("kami", id);
+    await tick();
+    await a.retryMessage("kami", id);
+    expect(f.calls.filter(c => c.op === "chat.send").map(c => c.params)).toEqual([
+      expect.objectContaining({ bot: "kami", text: "yes", message_reply: target, queued: true }),
+    ]);
+    expect(f.sends("friren")).toEqual([]);
+  });
+  it("edits the pair without overwriting a later draft", async () => {
+    const { f, a, chat, store } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    a.sendReply("kami", target, "answer", []);
+    const [id] = heldIds(chat());
+    setDraft("kami", "new");
+    a.queueEdit(id);
+    expect(heldIds(chat())).toEqual([id]);
+    setDraft("kami", "");
+    a.queueEdit(id);
+    expect(chat().target).toMatchObject({ id: target.id, stamp: target.stamp });
+    expect(store.getState().ui.draft?.text).toBe("answer");
+    expect(heldIds(chat())).toEqual([]);
+  });
+
+  it("clears reply target on chat.reset and does not double mr.invalid on client validation failure", async () => {
+    const { f, a, chat } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    expect(chat().target).toEqual(target);
+    f.emit({ event: "chat.reset", bot: "kami", target_session_id: "new-stored" });
+    expect(chat().target).toBeUndefined();
+
+    // Queue a reply targeting a non-existent answer so sendHeld throws tr("mr.invalid") once.
+    const missing = { id: "999", stamp: "b".repeat(64), request: crypto.randomUUID() };
+    a.targetReply("kami", missing);
+    a.sendReply("kami", missing, "still there?", []);
+    await tick();
+    const failed = chat().items.find((i) => i.kind === "user" && i.target?.request === missing.request);
+    expect(failed?.kind === "user" ? failed.error : "").toBe("Select the answer again or remove the reply.");
+  });
+
+  it("still allows editing a plain queued message when a reply target is set", async () => {
+    const { f, a, chat, store } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    await a.send("plain queued");
+    const [plainId] = heldIds(chat());
+    a.targetReply("kami", target);
+    a.queueEdit(plainId, "kami");
+    expect(heldIds(chat())).toEqual([]);
+    expect(store.getState().ui.draft?.text).toBe("plain queued");
+  });
+});

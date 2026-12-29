@@ -388,6 +388,18 @@ and says nothing. The echo of a prompt sent with an image stays in the live
 region until its previews answer, at most 2 seconds, and is then printed with
 what it has.
 
+At startup, outside tmux, screen, Apple Terminal and the dashboard PTY, the TUI
+also sends one kitty graphics query (`a=q`, `KITTY_GRAPHICS_QUERY`). A terminal
+that answers `OK` (such as WezTerm or Zellij over a kitty-capable terminal)
+renders previews and regular-file `tool.complete` `image_path` outputs with
+Hermes' checked `image.render` response rewritten to direct placement (`a=T,C=1`)
+sized to the terminal's cell ratio and clamped to its width. While a
+picture-drawing TUI runs, it writes empty owner-only markers under
+`<OMH_HOME>/runtime/tui-graphics/` (per-PID for a direct stdio gateway and
+per-session `s-<hash>.<pid>` for a shared gateway, never passed into a shared
+gateway daemon's environment) so `visuals_line` adds `[OMH Visuals]` only for
+attended TUI sessions whose screen draws pictures.
+
 ## Leaving a session, approvals and session settings
 
 Bare `/sessions` also reads a local inventory on a foreground TUI worker. It
@@ -662,7 +674,11 @@ substitution), attempt-bound criteria (declared stored criterion outcomes shown
 only when the actual latest attempt has a valid attempt number and token,
 without backfilling from earlier attempts), structured receipts (a checked
 criterion shows as observed only with its own accepted attempt's stored
-passing summary, and prose remains self-reported. Without such a summary
+passing summary, and prose remains self-reported. Runs with a paired symptom
+and control show open criteria first. “Reproduced → fixed at settle” describes
+that attempt only. The pager runs no probes. A separate explicit
+`omh_gather_evidence` behavior status call checks workspace freshness.
+Without such a summary
 the receipts section shows `Unavailable / Not emitted · Unverified`), and the bounded local
 node-level mutable handoff preview (explicitly labeled as not bound to an
 attempt and possibly from an earlier attempt). For a saved run, the owner

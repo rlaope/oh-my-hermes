@@ -93,6 +93,23 @@ def ready(candidates: Iterable[str], parents: Mapping[str, Iterable[str]], satis
     return [node for node in _unique(candidates) if all(parent in satisfied for parent in parents.get(node, ()))]
 
 
+def remaining_seconds(seconds: Mapping[str, float], parents: Mapping[str, Sequence[str]]) -> dict[str, float]:
+    """Estimated longest remaining chain through each pending node, including that node.
+
+    A shared descendant contributes once along a path. Parents already running or
+    settled have no weight here. A cycle yields no prediction.
+    """
+    order, stuck = layer_of(list(seconds), parents)
+    if stuck:
+        return {}
+    tails = dict(seconds)
+    for node in reversed(order):
+        for parent in parents.get(node, ()):
+            if parent in seconds:
+                tails[parent] = max(tails[parent], seconds[parent] + tails[node])
+    return tails
+
+
 def critical_path(ids: Sequence[str], parents: Mapping[str, Iterable[str]]) -> list[str]:
     """The longest chain of nodes, first to last; ties go to the smaller id. Empty for a cyclic or empty graph."""
     placed, stuck = layer_of(ids, parents)

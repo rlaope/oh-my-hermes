@@ -2678,6 +2678,26 @@ class AttachmentTests(AppTestCase):
         self.assertEqual(composer_row(terminal.captures["image"]), "❯ [Image #1]")
         self.assertEqual(composer_row(terminal.captures["typed"]), f"❯ [Image #1] {file_ref} and ~/x")
 
+    def test_a_shell_escaped_drop_is_unescaped_and_an_empty_paste_asks_for_the_image(self) -> None:
+        answers = (
+            *startup_answers(),
+            ("input.detect_drop", {"result": {"matched": False}}),
+            ("clipboard.paste", {"result": {"attached": False, "message": "No image found in the clipboard."}}),
+        )
+        run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=answers))
+        terminal = run.terminal
+        dropped = "/fixture/shot\\ \\(1\\)\\&.png"
+        terminal.script(
+            Step(bracketed(dropped), when=terminal.idle, label="idle"),
+            Step(bracketed(""), when=terminal.shows(dropped), capture="typed", label="the unmatched drop"),
+            Step(b"\x03\x04", when=terminal.shows("No image found"), label="the empty paste"),
+        )
+        self.run_main(run)
+        self.assert_clean_run(run)
+        self.assertEqual([frame["params"]["text"] for frame in run.calls("input.detect_drop")], ["/fixture/shot (1)&.png"])
+        self.assertEqual(len(run.calls("clipboard.paste")), 1)
+        self.assertEqual(composer_row(terminal.captures["typed"]), f"❯ {dropped}")  # no file: typed as pasted
+
     def test_ime_syllables_pasted_one_by_one_keep_their_order_with_the_space_after_them(self) -> None:
         # Termius sends each syllable a Korean input method commits as its own bracketed paste, and on a slow link
         # the space typed after one comes in the same read. Bytes from the reporter's client (Termius 7.8.2).

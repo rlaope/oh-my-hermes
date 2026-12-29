@@ -4894,6 +4894,10 @@ class RouterContentTests(unittest.TestCase):
         ]
         for _, image in previews:
             self.assertTrue(Path(image).is_file(), f"Missing README preview {image}")
+        demo = "assets/omh-desktop-dag.gif"
+        movie = "assets/omh-desktop-dag.mp4"
+        self.assertTrue(Path(demo).is_file())
+        self.assertTrue((Path("site") / movie).is_file())
         # Every README links every README from its language switcher, so a
         # locale added to the table above is reachable from all the others.
         readme_files = ["README.md", *(f"README.{locale}.md" for locale in localized_readmes)]
@@ -4903,6 +4907,7 @@ class RouterContentTests(unittest.TestCase):
             intro = text.split("\n## ", 1)[0]
             links = re.findall(r'<a href="(#[^"]+)">\s*<img src="([^"]+)"[^>]*>\s*</a>', intro)
             self.assertEqual(links, previews, f"{name} must link each product preview to its section in order")
+            self.assertIn(f'<a href="https://omher.app/{movie}"><img src="{demo}"', text, name)
 
         # Regression guards for the exact stale onboarding copy identified in
         # issue #639: a four-line request-pipeline block, and a "then ask

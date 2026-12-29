@@ -51,6 +51,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let view = SubmenuBuilder::new(app, "View")
         .item(&action("search", "Search Conversations…", "Cmd+K")?)
         .item(&action("commands", "Command Menu…", "Cmd+Shift+P")?)
+        .item(&action(
+            "commandHistory",
+            "Command History…",
+            "Cmd+Shift+H",
+        )?)
         .item(&action("files", "Open File…", "Cmd+P")?)
         .item(&action("attention", "Inbox", "Cmd+Shift+I")?)
         .separator()

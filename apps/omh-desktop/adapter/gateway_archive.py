@@ -49,6 +49,24 @@ def _label(value, size=120):
     return " ".join(_value(value).split())[:size]
 
 
+def _platform_ids(platform, origin):
+    """Copy complete messenger IDs only. Internal session and route keys are unrelated."""
+    chat = _value(origin.get("chat_id"))
+    thread = _value(origin.get("thread_id"))
+    if platform == "slack":
+        chat_pattern, thread_pattern = r"[CDG][A-Z0-9]{2,30}", r"[0-9]{10,12}\.[0-9]{6}"
+    elif platform == "discord":
+        chat_pattern = thread_pattern = r"[1-9][0-9]{0,19}"
+        if not thread and origin.get("chat_type") == "thread":
+            thread = chat  # Discord threads are channels.
+    elif platform == "telegram":
+        chat_pattern, thread_pattern = r"-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{3,31}", r"[1-9][0-9]{0,15}"
+    else:
+        chat_pattern = thread_pattern = r"(?!.*://)[A-Za-z0-9!@#$%&*+._:~=/\-]{1,256}"
+    return {"chat_id": chat if re.fullmatch(chat_pattern, chat) else "",
+            "thread_id": thread if re.fullmatch(thread_pattern, thread) else ""}
+
+
 def _obj(raw):
     try:
         value = json.loads(raw)
@@ -140,8 +158,8 @@ def _sessions(db, profile, ids=None):
     columns = stores._columns(db, "sessions")
     fields = ["s.id", "s.source"]
     for name, size in (("session_key", 2048), ("origin_json", 16384), ("title", 256),
-                       ("display_name", 128), ("model", 192), ("chat_id", 256),
-                       ("chat_type", 32), ("thread_id", 128), ("created_source", 64)):
+                       ("display_name", 128), ("model", 192), ("chat_id", 257),
+                       ("chat_type", 32), ("thread_id", 257), ("created_source", 64)):
         fields.append(f"substr(s.{name},1,{size}) AS {name}" if name in columns else f"NULL AS {name}")
     sources = (*_PLATFORMS, "gateway")
     where = f"s.source IN ({','.join('?' for _ in sources)})"
@@ -279,6 +297,7 @@ def _index(home, profile):
             url, link_kind = _link(platform, origin, message["platform_message_id"])
             threads[key] = {
                 "id": key, "profile": profile, "platform": platform,
+                **_platform_ids(platform, origin),
                 "kind": _label(origin.get("chat_type"), 32) or "chat", "channel": channel,
                 "thread": bool(origin.get("thread_id") or origin.get("chat_type") == "thread"),
                 "title": title or _label(projected[0], 80), "preview": _label(projected[0], 220),

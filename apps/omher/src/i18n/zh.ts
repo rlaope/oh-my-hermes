@@ -2,6 +2,11 @@ import type { Key } from "./index";
 
 export const zh: Record<Key, string> = {
   // graph (the dag box view and its header)
+  "mr.reply": "回复",
+  "mr.clear": "取消回复",
+  "mr.missing": "原消息不可用",
+  "mr.invalid": "请重新选择回复的消息或取消回复。",
+  "mr.restore": "恢复草稿",
   "graph.deps": "依赖关系",
   "graph.waitsFor": "等待",
   "graph.through": "+{n} 项 更上游",

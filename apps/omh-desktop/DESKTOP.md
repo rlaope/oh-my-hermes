@@ -97,35 +97,53 @@ For an unavailable gateway, **Browse local history** uses the local read-only in
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
-## Gateway on this computer
+## Gateway across machines
 
 Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
 Escape clears a bot filter or search first, then returns to the previous
 view. Chat drafts and the selected Hermes profile stay in place.
 
-- **Conversations** groups locally saved messenger sessions by Hermes route,
+Gateway starts on **This computer** every time. To read another computer,
+open **Graph → Add machine**, enter a trusted SSH host name or alias, and
+choose **Connect**. Use the machine picker on any tab to return here, switch
+hosts or forget an alias. The graph shows one selected machine at a time.
+Switching clears the previous machine's filters, messages and file previews.
+
+Desktop uses your existing OpenSSH configuration. Set the username, port and
+key there. Verify the host key and key-based login in your terminal first.
+Desktop preserves access to your local SSH agent. Proxy helpers that rely
+on extra environment variables may need separate configuration.
+The remote account needs a POSIX shell and OMH in its managed environment
+(`~/.local/share/omh/current/venv` or `~/.local/share/omh/venv`), or an
+installation available to isolated `python3`. Only the alias is saved for
+this Desktop profile. If the connection drops, choose **Reconnect**.
+
+- **Conversations** groups saved messenger sessions by Hermes route,
   newest first. Search titles, channels and previews, or filter by platform
   and bot. Select a row to read it. The platform icon opens the recorded
   Slack, Discord or Telegram destination when there is enough information
-  to build it. Reading here never sends a message or marks a thread read.
+  to build it. Copy a recorded thread ID, channel or chat ID, or the source
+  link from the conversation header. Unavailable copy actions are disabled.
+  Reading here never sends a message or marks a thread read.
 - **Bots** gives each profile a consistent mark across the list, graph and
   usage breakdown. **Online** profiles run their own gateway. **Shared**
   profiles use the host named in their details. Filter by state or search
   for a model, profile, host, platform or file. Choose SOUL.md, USER.md, MEMORY.md
-  or AGENTS.md when present. **Restart gateway** previews the affected
+  or AGENTS.md when present. On this computer, **Restart gateway** previews the affected
   profiles and checks for active work. Recovery requires a replacement
   process, its profiles and previously connected platforms to return.
 - **Graph** connects verified hosts to their bots and platforms. Click a
   platform to filter the archive. Saved history can outlive its gateway.
-- **Usage** groups all locally recorded model counters by provider and model,
+- **Usage** groups recorded model counters by provider and model,
   including background calls. Expand a model for the profile breakdown,
   cache and reasoning tokens. Estimates and recorded costs may overlap.
 
-The archive reads local SQLite stores without joining or resuming a chat.
+The archive reads SQLite stores on the selected machine without joining or resuming a chat.
 It checks for changes about every 2.5 seconds while focused, uses bounded
 previews and reads one conversation at a time. It can show up to 1,500
 conversations from the latest 2,500 messenger sessions per profile.
-Closing the view releases its cache. Desktop does not import remote history.
+Closing the view releases its cache and closes the SSH connection. Remote
+views are read-only. Remote messages stay out of the local session list.
 
 ## Suggestions, web links and active agents
 
@@ -151,6 +169,19 @@ chooser. A failed launch returns to the chooser. The plugin marketplace keeps
 its separate Aside action. Previews support public HTTP and HTTPS addresses
 and explicit localhost development addresses. Pop-ups, downloads and permission
 requests are disabled in previews. Use an external browser for those workflows.
+
+Recognized HTTPS links in your messages and assistant replies carry a
+monochrome service icon, including Slack, Discord and GitHub. These icons
+are bundled locally. Copying a Slack, Discord or Telegram ID in Gateway
+also lets the current chat label that ID once you send it. Those labels
+last only in that open chat and never change the text sent to Hermes.
+
+While Hermes is using a browser or computer, a compact window in the chat
+shows the current action. Expand it or minimize it to a single line.
+**Last capture** shows the latest image Hermes returned for the same task.
+When none is available, the moving pointer indicates activity. Desktop
+does not record your screen or grant control of the private web preview.
+Open **Overview → Browser** to inspect earlier actions and available captures.
 
 **Settings → Agents** groups current work, pending requests and paused or
 blocked runs for the connected profile. Select a row to open the conversation
@@ -203,6 +234,33 @@ selected tab. It does not save a copy of chat history. **Keep drafts after quitt
 also stores unsent text in local plaintext when enabled. Turning it off removes
 those saved drafts. File access and staged approvals do not survive a restart.
 A fresh draft needs an explicit project choice again.
+
+Interrupted turns appear under **Needs you** and in the Inbox. If the original
+prompt is available, **Restore prompt** puts its text back in the composer.
+Check the latest replies and terminal results before sending again. For a full
+context window, **Prepare /compress** stages the Hermes command for review.
+For provider limits you can switch models or wait until the displayed reset
+time, when the provider supplies one.
+
+**Settings → Updates → Keep interrupted prompts after quitting** is off by
+default. When enabled, Desktop saves one pending or interrupted prompt per
+open session in local plaintext, up to 32,768 characters. Dismissing recovery
+removes the saved prompt for that session. Disabling the option clears these
+copies for the current profile. Hermes can also identify a failed turn in its
+own history even when this option is off. Reattach files yourself.
+
+Use **+ → Command history** to search up to 200 recent prompts and terminal
+commands in the current conversation. You can restore a prompt as text or copy
+a command. **No result** means Desktop has no completion receipt. The list is
+rebuilt from Hermes history and recent in-memory entries. The app does not
+save a second terminal log. Some entries, including likely credentials and
+internal instructions, are excluded.
+
+**Context compacted** appears when the Hermes compression count increases.
+Expand the divider to inspect earlier turns still available in this window.
+Desktop also folds long conversations locally, keeping the last six turns
+visible once a conversation reaches twelve turns. Expanding and collapsing
+the display never changes the model's context.
 
 ## Model routing and approvals
 
@@ -310,10 +368,16 @@ Agent. **Follow system** switches between Dark and Light. On macOS, select one
 of eight Dock icons or use **Match theme**. Your choice returns when Desktop
 launches. Finder and the signed app bundle keep the packaged icon.
 
+On macOS, **Window transparency** lets the desktop behind the main window
+show through. It starts at 0% and fades the entire window, including text,
+by up to 15%. Reduce Transparency in macOS keeps the window opaque.
+
 Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
-photo. Adjust intensity in the preview. Photos also have blur, fit and alignment
-controls. Desktop dims the background behind messages. **New chats only** hides
-it after the first message. Reduce Transparency hides decorative backgrounds.
+photo on Mac. Change **Opacity** independently and switch between **New chat**
+and **Conversation** to preview the result. Photos also have blur, fit and
+alignment controls. Desktop dims the background behind messages.
+**New chats only** hides it after the first message. Reduce Transparency
+hides decorative backgrounds.
 
 On Mac, choose a still PNG, JPEG, WebP or HEIC file up to 32 MiB, 64 megapixels
 and 16,384 pixels on either side. Desktop saves one local JPEG copy up to 2,560
@@ -359,6 +423,8 @@ Desktop asks Hermes to expand the selected skill in the active session.
 | Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
 | Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
 | Cmd/Ctrl+Shift+I | Open the approval and interview inbox. |
+| Cmd/Ctrl+Shift+H | Search prompts and terminal commands in this conversation. |
+| Up, Down | Recall recent text prompts from an empty composer, then move back toward a blank draft. |
 | Cmd/Ctrl+K, P, Shift+P | Search conversations and actions, find files, or open the command palette. |
 | Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
 | Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |
@@ -444,6 +510,12 @@ jobs including paused ones and offers confirmed creation, pause and resume.
   any session request. There is no new network listener, model client, shell RPC or
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
+- Selecting a remote machine starts one non-interactive SSH connection.
+  Desktop sends its fixed archive reader over the private pipe and runs it
+  in memory under the remote OMH interpreter. The reader accepts only inventory,
+  history, profile document and usage queries. Desktop disables agent and
+  port forwarding and requires a trusted host key. The reader installs no
+  files or services and cannot restart a remote gateway.
 - Native setup accepts only install, plugin activation and account setup actions for
   validated profile names. These operations open Terminal after confirmation. The adapter
   restricts session operations to the connected profile and live handles. Approval

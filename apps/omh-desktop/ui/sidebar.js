@@ -3,6 +3,7 @@ import { isProjectPath } from "./project.js"
 import { liveWorking, sessionGroup } from "./inbox.js"
 import { keys } from "./shortcuts.js"
 import { attentionItems } from "./attention.js"
+import { recoveryLabel } from "./turnRecovery.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
 
 export const title = (s) =>
@@ -85,7 +86,7 @@ export function sessionGroups(s) {
 
 function requestLabel(live) {
   const card = live?.decisions?.[0]
-  return !card ? "Waiting" : card.kind === "clarify" || card.questions?.length ? "Reply" : "Review"
+  return !card ? recoveryLabel(live) || "Waiting" : card.kind === "clarify" || card.questions?.length ? "Reply" : "Review"
 }
 
 function thread(s, { session, i, live, status }) {

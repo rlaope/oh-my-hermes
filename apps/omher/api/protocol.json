@@ -779,6 +779,10 @@
           "optional": true,
           "type": "string"
         },
+        "reply_stamp": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -2678,6 +2682,10 @@
           "optional": true,
           "type": "boolean"
         },
+        "message_reply": {
+          "optional": true,
+          "type": "MessageReply"
+        },
         "queued": {
           "optional": true,
           "type": "boolean"
@@ -3206,6 +3214,19 @@
         }
       },
       "result": "FolderResumeResult"
+    },
+    "genui.component": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ card: GenuiTaskCard | null }"
     },
     "hello": {
       "params": {},

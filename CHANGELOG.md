@@ -4,6 +4,45 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 7.0.2 - 2026-12-29
+
+Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).
+The 7.0.1 tag was superseded before stable publication. If you're upgrading
+from 7.0.0, the following changes are especially useful.
+
+- **Handover replaces `/persistent outcome` for measured goals.** Existing
+  watches end at their next check. With `omh handover on`, describe the target
+  in chat and review the proposed measurement and token budget before approving it.
+  To enable handover in Discord, Telegram or Slack after a 7.0.0 install, run
+  `omh handover off` and then `omh handover on` once after updating.
+- **Project memory reuses checks within a lookup.** Each result still has to
+  meet its review and access rules.
+- **The code graph follows TypeScript and TSX imports.** After a graph build,
+  an edit request can show likely callers and a related test.
+- **DAG checks can compare a failing test with a passing control.** OMH records
+  what ran before and after the fix and flags results when the workspace changes.
+
+## 7.0.1 - 2026-12-29
+
+- **Reviewed project memory reuses work within a lookup.** When several entries
+  match, OMH can share ranking and record checks while keeping the review and
+  access rules for each result.
+- **The code graph follows TypeScript and TSX imports.** After a local graph
+  build, a request to edit a file can show possible callers and a nearby test.
+  Refresh the graph after adding files so new callers can be found.
+- **A DAG can compare a failing test with a control.** Pair the check with
+  a second test that should keep passing. OMH records what ran before and
+  after the fix and flags stale results when the workspace changes.
+- **Focused local editing can flag a Python patch that breaks a constraint.**
+  Set `OMH_LOCAL_FILE_EDITS=focused` to opt in. The checks use the complete
+  file read and the returned diff. Run the project's tests to verify the fix.
+- **`omh` takes dropped files with brackets or `&` in their names, and Cmd+V of an image.** A
+  terminal backslash-escapes a dropped path, and only escaped spaces were read, so
+  `shot\ \(1\).png` was typed as text. An empty paste, which some terminals send for Cmd+V when
+  the clipboard holds an image, now attaches that image instead of doing nothing.
+- **The OMH TUI shows more images inline.** It asks the terminal whether it draws kitty graphics, so a terminal
+  behind Zellij gets real pictures (placed directly) instead of half-blocks. An image a tool makes or looks at
+  appears under the call. A session on such a screen is told to show rather than tell.
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside

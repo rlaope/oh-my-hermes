@@ -1,4 +1,5 @@
 import { btn, esc, icon } from "./art.js"
+import { recoveryLabel } from "./turnRecovery.js"
 
 // Keys include the session and request, so a cancellation cannot redirect a click.
 export function attentionItems(s) {
@@ -8,6 +9,9 @@ export function attentionItems(s) {
     if (live.readOnly || !live.id) continue
     liveIds.add(live.id)
     liveIds.add(live.stored)
+    const recovery = recoveryLabel(live)
+    if (recovery) items.push({ key: encodeURIComponent(JSON.stringify([live.id, "recovery", true])),
+      live, card: null, session: null, recovery })
     for (const card of live.decisions || []) {
       const key = encodeURIComponent(JSON.stringify([live.id, card.request_id]))
       items.push({ key, live, card, session: null })
@@ -24,10 +28,10 @@ export function attentionPanel(s) {
   const items = attentionItems(s)
   if (!items.length)
     return '<div class="emptyInbox">' + icon("done") + '<strong>All caught up</strong>' +
-      '<span>Approvals and interviews appear here for this profile.</span></div>'
-  return '<div class="requests">' + items.map(({ live, card, session, key }) => {
+      '<span>Approvals, interviews and interrupted turns appear here for this profile.</span></div>'
+  return '<div class="requests">' + items.map(({ live, card, session, key, recovery }) => {
     const isInterview = card?.kind === "clarify"
-    const label = !card ? "Waiting" : isInterview ? "Interview" : "Approval"
+    const label = recovery || (!card ? "Waiting" : isInterview ? "Interview" : "Approval")
     const count = card?.questions?.length
     const subject = live?.title || session?.title || live?.info?.title ||
       live?.messages?.find(m => m.role === "user")?.text || "Conversation"
@@ -35,7 +39,8 @@ export function attentionPanel(s) {
     const folder = path?.split(/[\\/]/).filter(Boolean).pop()
     const disabled = live?.gap || card?.sending || session?.resumable === false
     const text = live?.gap ? "Reconnect to review this request" : card?.sending ? "Sending answer…" :
-      disabled ? "Review in the original client" : card?.prompt || "Open to check the current request"
+      disabled ? "Review in the original client" : recovery ? "Check the last turn and review recovery options" :
+      card?.prompt || "Open to check the current request"
     return btn("openRequest:" + key,
       icon(!card ? "clock" : isInterview ? "chat" : "shield") +
       '<span class="requestText"><span class="row"><b>' + label + (count > 1 ? " · " + count : "") +

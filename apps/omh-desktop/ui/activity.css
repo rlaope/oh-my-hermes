@@ -132,3 +132,13 @@
 .toolText .icon { padding: 6px; }
 .toolText pre { padding: 8px 10px; }
 .toolText code { font: inherit; }
+.toolBody .reviewDiff {
+  background: var(--side);
+  border-radius: 5px;
+  padding: 8px 10px;
+  tab-size: 4;
+  white-space: pre;
+  max-height: min(44vh, 440px);
+}
+.reviewDiff .diffHeader { color: var(--dim); }
+.reviewrow .clip, .reviewDiff { unicode-bidi: isolate; }

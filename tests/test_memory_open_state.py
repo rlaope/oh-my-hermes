@@ -29,6 +29,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 from _local_package import load_local_package
@@ -734,6 +735,23 @@ def _provider(root: Path, **kwargs) -> OmhMemoryProvider:
 
 class ProviderReminderTests(unittest.TestCase):
     """The provider asks; the person answers; the reminder writes no record."""
+
+    def test_settled_store_skips_ledger_but_new_questions_are_detected(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = resolve_paths(root / ".omh", root / ".hermes")
+            _approved(paths, "Use redis for the cache.")
+            provider = _provider(root)
+            with patch("omh.plugin_bundle.omh.memory_provider.read_open_reminders") as ledger, \
+                    patch("omh.plugin_bundle.omh.memory_provider._askable_record_ids") as askable:
+                provider.queue_prefetch("cache")
+                self.assertNotIn("omh reminder:", provider.prefetch("cache"))
+                ledger.assert_not_called()
+                askable.assert_not_called()
+            opened = _open_record(paths, "cache question: how long to retain entries?", days_open=34)
+            provider.queue_prefetch("retain")
+            self.assertIn(opened["record_id"], provider.prefetch("retain"))
+            self.assertEqual(provider.latest_open_reminder()["record_id"], opened["record_id"])
 
     def test_one_reminder_line_is_served_disclosed_and_recorded_once(self) -> None:
         with TemporaryDirectory() as tmp:

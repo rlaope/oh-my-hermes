@@ -9,7 +9,7 @@ from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
 
 from task_persistent import Foreground
 from timeline import Timeline
-from task_views import Checklist, payload, read_dag, text
+from task_views import Checklist, read_dag, text
 
 
 class Session:
@@ -161,10 +161,10 @@ class Tasks:
             return
         state.controller.event(event, params)
         if event == "todo.updated":
-            state.checklist.update(params)
+            state.checklist.update(params, observed_at=params.get("timestamp", time.time()))
         elif event == "tool.complete" and params.get("name") in ("todo_list", "todo"):
             if not params.get("is_error"):
-                state.checklist.update(params if "todos" in params else payload(params.get("result")))
+                state.checklist.tool_result(params, params.get("timestamp", time.time()))
         elif (event in ("message.complete", "plugin.omh.dag.changed", "plugin.omh.dag_state")
               or event == "tool.complete" and params.get("name") in ("omh_dag", "omh_todo", "delegate_task")):
             state.refresh()
