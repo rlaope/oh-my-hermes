@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 
-from omh.tui.width import cluster_width, clusters, is_control
+from omh.tui.width import cluster_width, clusters
 
 BLANK = " "
 CONTINUATION = ""  # the right half of a 2-cell glyph contributes no text when joined
@@ -35,6 +35,7 @@ ESC = "\x1b"
 OSC_INTRODUCER = "\x1b]"
 BEL = "\x07"
 STRING_TERMINATOR = "\x1b\\"
+_PRINTABLE = re.compile(r"[^\x00-\x1f\x7f-\x9f]+")  # runs between C0, DEL and C1 controls
 _CSI = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 _CSI_PREFIX = re.compile(r"\x1b\[[0-?]*[ -/]*\Z")
 _EXTENDED_COLOUR = (38, 48)
@@ -151,16 +152,13 @@ class VTScreen:
                     return
                 index += consumed
                 continue
-            if is_control(ch):
+            if run := _PRINTABLE.match(data, index):
+                for cluster in clusters(run.group()):
+                    self._put(cluster)
+                index = run.end()
+            else:
                 self._control(ch)
                 index += 1
-                continue
-            end = index
-            while end < len(data) and data[end] != ESC and not is_control(data[end]):
-                end += 1
-            for cluster in clusters(data[index:end]):
-                self._put(cluster)
-            index = end
 
     def _escape(self, data: str, index: int) -> int:
         if data.startswith(OSC_INTRODUCER, index):
@@ -334,7 +332,10 @@ class VTScreen:
         self._at_margin = False
 
     def _select_graphic_rendition(self, parameters: str) -> None:
-        values = [int(part) if part.isdigit() else 0 for part in parameters.split(";")] if parameters else [0]
+        if parameters in ("0", ""):
+            self._sgr = ()
+            return
+        values = [int(part) if part.isdigit() else 0 for part in parameters.split(";")]
         current = list(self._sgr)
         index = 0
         while index < len(values):
