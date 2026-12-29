@@ -595,6 +595,14 @@ class PlacesStoreTest(unittest.TestCase):
             self.assertEqual({row.job_id for row in signals.incidents}, {'live', 'once'})
             self.assertEqual({row.job_id for row in signals.executions}, {'live', 'once'})
 
+    def test_cut_watch_summary_is_marked(self):
+        jobs = [{'id': name, 'name': name, 'subtext': 'x' * size} for name, size in (('fits', 240), ('cut', 241))]
+        view = {'profiles': [{'profile': 'default', 'state': 'ok', 'jobs': jobs}]}
+        with patch.object(store, 'cron_proof_payload', return_value={}), \
+                patch.object(store, 'build_watches_view', return_value=view):
+            watches, _ = store.read_watches_signals(self.home)
+        self.assertEqual([w.summary for w in watches], ['x' * 240, 'x' * 239 + '\u2026'])
+
 
 if __name__ == '__main__':
     unittest.main()
