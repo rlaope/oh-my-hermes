@@ -64,7 +64,7 @@ test("a project choice is required for every new chat, including after selecting
       },
     },
   }
-  const store = new Map()
+  const store = new Map([["omh.desktop.lastRelease", "0.1.19"]])
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: { getItem: (key) => store.get(key), setItem: (key, value) => store.set(key, value) },
@@ -100,6 +100,9 @@ test("a project choice is required for every new chat, including after selecting
   await import("../ui/desktop.js")
   await settle()
   assert.deepEqual(paramsFor("connect"), [{ profile: "default" }])
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="What’s new"/)
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
   await command("closeTab")
   assert.equal(windowCloses, 1)
   assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
@@ -303,6 +306,9 @@ test("a project choice is required for every new chat, including after selecting
   type("keep through the restart")
   await click("settings")
   await click("versions")
+  await click("whatsNew")
+  assert.match(app.innerHTML, /class="releaseNotes"/)
+  await click("close")
   await click("update:omh")
   await click("confirm")
   assert.equal(restarts,1)
@@ -316,6 +322,7 @@ test("a project choice is required for every new chat, including after selecting
   assert.equal(restarts,1)
   assert.ok(paramsFor("session.resume").some(p => p.session_id === "s1"))
   assert.doesNotMatch(app.innerHTML, /Reconnecting/)
+  assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
   await click("backToChat")
   assert.match(app.innerHTML,/Resumed from Hermes/)
   assert.equal(draftText(),"keep through the restart")

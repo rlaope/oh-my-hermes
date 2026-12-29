@@ -36,6 +36,7 @@ function versionRow(s, target, title, version, disabled) {
   return '<div class="versionRow row">' + icon(target === "hermes" ? "box" : "stack") +
     '<div class="space"><b>' + title + '</b><div class="versionNumber mono">' +
     esc(version || "Version unavailable") + (newer ? '<span class="newVersion"> → ' + esc(newer.version) + " available</span>" : "") + '</div></div>' +
+    (target === "desktop" ? btn("whatsNew", icon("spark") + "What’s new", "releaseLink") : "") +
     '<span class="updateState row" role="status">' + status + '</span>' +
     (manual ? btn("desktopDownloads", "Downloads" + icon("right"), "soft", "Get Desktop for this computer") :
       target !== "desktop" || newer ? btn("update:" + target, labels[target], "soft", "", disabled) : '<span class="updateState">' + (s.updateAvailable?.unavailable?.includes("desktop") ? "Check unavailable" : s.updateAvailable && !s.updateAvailable.disabled && !s.updateCheckError ? "Up to date" : "") + "</span>") + "</div>"
@@ -148,7 +149,7 @@ const names = { hermes: "Hermes Agent", omh: "OMH", desktop: "Desktop" }
 const checkInterval = 60 * 60 * 1000
 const versionParts = value => typeof value === "string" && /^v?\d+(?:\.\d+){1,3}$/.test(value)
   ? value.replace(/^v/, "").split(".").map(Number) : null
-function isNewer(latest, installed) {
+export function isNewer(latest, installed) {
   const a = versionParts(latest), b = versionParts(installed)
   if (!a || !b || [...a, ...b].some(n => !Number.isSafeInteger(n))) return false
   for (let i = 0; i < Math.max(a.length, b.length); i++) {

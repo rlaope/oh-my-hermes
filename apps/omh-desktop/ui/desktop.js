@@ -3,6 +3,7 @@ import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
+import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
 import { commandHistory, commandResults, historyEntries } from "./commandHistory.js"
@@ -48,8 +49,10 @@ import { addressBar, linkMenu, visitLink } from "./links.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
+let announceRelease = releaseNotice(localStorage)
 const s = {
   env: null,
+  desktopVersion: desktopRelease,
   profile: "",
   recents: [],
   inbox: null,
@@ -132,11 +135,13 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
+  const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const focus = { grouping: "grouping", models: "models", projects: "project" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
+  if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
+  else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
 }
 function confirmAction(title, text, accept, fn) {
@@ -197,6 +202,7 @@ function render() {
   const el = document.activeElement,
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const notesFocus = s.modal?.releaseNotes && el?.closest?.(".dialog")
   const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
@@ -304,6 +310,7 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
+  if (notesFocus) $(el.closest(".releaseNotes") ? ".releaseNotes button" : ".dialog button")?.focus({ preventScroll: true })
   if (pickerFocus && s.menu === "models")
     $('.modelPicker [data-action="' + pickerFocus + '"]')?.focus({ preventScroll: true })
   if (dagFocus && s.modal?.inspectDag) {
@@ -544,7 +551,8 @@ async function connect(offline = false) {
     loading = false
     s.busy = ""
     render()
-    $("#draft")?.focus()
+    if (announceRelease && showRelease(s, localStorage, modal, true)) announceRelease = false
+    else if (!s.modal) $("#draft")?.focus()
   }
 }
 async function leave() {
@@ -1626,6 +1634,9 @@ async function act(element) {
       if (s.page !== "versions" || epoch !== s.epoch || s.modal) return
       return requestUpdate(s, idx, { confirmAction, render, notify, invoke: window.__TAURI__.core.invoke, recover, restartPrompt })
     }
+    case "whatsNew":
+      announceRelease = false
+      return showRelease(s, localStorage, modal)
     case "checkUpdates":
       return checkForUpdates(true)
     case "restart":
