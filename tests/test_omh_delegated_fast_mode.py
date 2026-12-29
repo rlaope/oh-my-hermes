@@ -25,7 +25,7 @@ class DelegatedFast(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(tmp.name).resolve()
         self.bot = self.home / "profiles" / "blue"
         self.bot.mkdir(parents=True)
 

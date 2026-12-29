@@ -11,12 +11,72 @@ import stat
 
 _NAME = "delegated-fast.json"
 _LIMIT = 131072
+_windows = os.name == "nt"
+
+
+@contextmanager
+def _pin_windows(path, *, writing=False):
+    """Hold a directory without FILE_SHARE_DELETE. Never traverse a reparse point."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+    create.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    # FILE_READ_ATTRIBUTES (+ FILE_WRITE_ATTRIBUTES on a save),
+    # OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(str(path), 0x180 if writing else 0x80, 1 if writing else 3, None, 3, 0x02200000, None)
+    if handle == w.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        meta = path.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("linked preference directory")
+        yield path
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextmanager
+def _store(root, choice):
+    create = choice in ("on", "off")
+    with _directory(root, create) as parent, ExitStack() as stack:
+        try:
+            if _windows:
+                path = root / ".omher"
+                if create:
+                    path.mkdir(mode=0o700, exist_ok=True)
+                else:
+                    path.lstat()
+                fd = stack.enter_context(_pin_windows(path, writing=choice is not None))
+            else:
+                fd = os.open(".omher", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=parent)
+                stack.callback(os.close, fd)
+                if choice is not None:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            if create:
+                raise
+            fd = None
+        yield fd
 
 
 @contextmanager
 def _directory(path: Path, create=False):
-    if not path.is_absolute() or ".." in path.parts or not hasattr(os, "O_NOFOLLOW"):
+    if not path.is_absolute() or ".." in path.parts or (not _windows and not hasattr(os, "O_NOFOLLOW")):
         raise ValueError("unsafe preference directory")
+    if _windows:
+        if path.drive.startswith("\\\\"):
+            raise ValueError("local preferences only")
+        with ExitStack() as stack:
+            for item in (*reversed(path.parents), path):
+                if item != Path(path.anchor):
+                    stack.enter_context(_pin_windows(item))
+            yield path
+        return
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     with ExitStack() as stack:
         fd = os.open(path.anchor, flags)
@@ -34,11 +94,20 @@ def _directory(path: Path, create=False):
 
 def _read(fd):
     try:
-        source = os.open(_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        if _windows:
+            path = fd / _NAME
+            before = path.lstat()
+            if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+                raise ValueError("linked preference file")
+            source = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        else:
+            source = os.open(_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
         return {}
     try:
         meta = os.fstat(source)
+        if _windows and not os.path.samestat(before, meta):
+            raise ValueError("preference changed during open")
         if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_size > _LIMIT:
             raise ValueError("invalid preference file")
         raw = os.read(source, _LIMIT + 1)
@@ -62,14 +131,24 @@ def _save(fd, values):
     if len(raw) > _LIMIT:
         raise ValueError("too many preferences")
     name = ".fast-" + secrets.token_hex(16)
-    out = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    if _windows:
+        out = os.open(fd / name, flags | getattr(os, "O_BINARY", 0), 0o600)
+    else:
+        out = os.open(name, flags | os.O_NOFOLLOW, 0o600, dir_fd=fd)
     try:
         with os.fdopen(out, "wb") as stream:
             stream.write(raw)
-        os.replace(name, _NAME, src_dir_fd=fd, dst_dir_fd=fd)
+        if _windows:
+            os.replace(fd / name, fd / _NAME)
+        else:
+            os.replace(name, _NAME, src_dir_fd=fd, dst_dir_fd=fd)
     except (OSError, ValueError):
         try:
-            os.unlink(name, dir_fd=fd)
+            if _windows:
+                (fd / name).unlink()
+            else:
+                os.unlink(name, dir_fd=fd)
         except FileNotFoundError:
             pass
         raise
@@ -90,29 +169,21 @@ def preference(root: Path, profile: Path | None = None, session: str = "", choic
             first = ancestors[-1] if ancestors else session
             keys["session"] = "session:" + hashlib.sha256((identity + "\0" + first).encode()).hexdigest()
     scope = next(reversed(keys))
-    with _directory(root, choice in ("on", "off")) as parent:
-        try:
-            fd = os.open(".omher", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=parent)
-        except FileNotFoundError:
+    with _store(root, choice) as fd:
+        if fd is None:
             values = {}
         else:
-            try:
-                if choice is not None:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                values = _read(fd)
-                if choice is not None:
-                    values.pop(keys[scope], None)
-                    if choice != "inherit":
-                        values[keys[scope]] = choice == "on"
-                    if len(values) > 1024:
-                        oldest = next((k for k in values if k.startswith("session:") and k != keys[scope]), None)
-                        if not oldest:
-                            raise ValueError("preference limit")
-                        del values[oldest]
-                    _save(fd, values)
-            finally:
-                os.close(fd)
+            values = _read(fd)
+            if choice is not None:
+                values.pop(keys[scope], None)
+                if choice != "inherit":
+                    values[keys[scope]] = choice == "on"
+                if len(values) > 1024:
+                    oldest = next((k for k in values if k.startswith("session:") and k != keys[scope]), None)
+                    if not oldest:
+                        raise ValueError("preference limit")
+                    del values[oldest]
+                _save(fd, values)
     for source, key in reversed(keys.items()):
         if key in values:
             enabled = values[key]

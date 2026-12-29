@@ -13,7 +13,7 @@ class Review(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(tmp.name).resolve()
         self.enterContext(patch.object(fast, "_custom_beta", return_value=False))
         self.bridge = ob.Bridge(token="test", hermes_home=self.home)
         self.bridge.local_desktop = True
@@ -215,3 +215,23 @@ class Review(unittest.TestCase):
             self.assertTrue(fast.classify(error=error))
             self.assertFalse(fast._children["one"].enabled)
             self.assertTrue(fast._children["two"].enabled)
+
+    def test_windows_storage_contract_with_pinned_directories(self):
+        from contextlib import contextmanager
+        from omh.plugin_bundle.omh import fast_preferences as store
+        opened = []
+
+        @contextmanager
+        def pin(path, *, writing=False):
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError("linked directory")
+            opened.append((path, writing))
+            yield path
+
+        with patch.object(store, "_windows", True), patch.object(store, "_pin_windows", pin):
+            self.assertFalse(self.op(scope="global")["enabled"])
+            self.assertFalse((self.home / ".omher").exists())
+            self.assertTrue(self.op(scope="global", choice="on")["enabled"])
+            self.assertFalse(self.op(scope="bot", bot="blue", choice="off")["enabled"])
+            self.assertTrue(self.op(scope="bot", bot="blue", choice="inherit")["enabled"])
+            self.assertIn((self.home / ".omher", True), opened)
