@@ -1,29 +1,14 @@
 // Sounds (Settings › General): four short Web Audio sounds. AudioContext is a counting fake here, so nothing plays
 // on the machine's speakers; the tests count the contexts made and the oscillators started.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory as open, sendComposer as send } from "./chat-actions";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (SOUNDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.SOUNDS_SHOTS || "test-results";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "s1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "s1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "s1", "checked-result");
 
 /** A counting AudioContext (and webkitAudioContext); `sounds` presets the switch. The window is out of sight. */
 async function fakeAudio(page: Page, sounds?: "on" | "off") {
@@ -58,22 +43,9 @@ async function fakeAudio(page: Page, sounds?: "on" | "off") {
 
 const audio = (page: Page) => page.evaluate(() => (window as any).__audio as { made: number; started: number });
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 const errorEnd = (bot: string) => mock("mock.emit", { events: [{ event: "turn.end", bot, outcome: "error", error: "boom" }] });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Settings › General: Sounds is on, Play previews the chime, Off disables Play and stays off", async ({ page }) => {
   await fakeAudio(page);
@@ -106,8 +78,7 @@ for (const theme of ["dark", "light"] as const) {
     }, theme);
     await open(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-general").click();
+    for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
     const slider = page.getByTestId("sounds-volume");
     const play = page.getByTestId("sounds-play");
     const seg = page.getByTestId("sounds-seg");

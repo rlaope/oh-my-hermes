@@ -1736,9 +1736,7 @@ def _status_for_event_type(event_type: str) -> str:
         return "completed"
     if event_type == "executor_blocked":
         return "blocked"
-    if event_type == "executor_failed":
-        return "failed"
-    if event_type == "tests_failed":
+    if event_type == "executor_failed" or event_type == "tests_failed":
         return "failed"
     if event_type == "tests_passed":
         return "passed"

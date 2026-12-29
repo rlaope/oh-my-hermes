@@ -1,26 +1,11 @@
 // Usability: notifications while omher is in the background, keyboard shortcuts, the risk line on an
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
+import { sendComposer as send, openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { usePlatform } from "./term-find-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "u1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "u1", "result");
 
 /** Replace the Web Notification API with a recorder, and let the test say whether the window is watched. */
 async function fakeNotifications(page: Page) {
@@ -48,19 +33,10 @@ const watched = (page: Page, v: boolean) => page.evaluate((x) => ((window as any
 
 async function open(page: Page) {
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a background answer and an approval raise notifications; a watched chat raises none", async ({ page }) => {
   await fakeNotifications(page);

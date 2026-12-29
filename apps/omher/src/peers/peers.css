@@ -415,7 +415,8 @@
   font-variant-numeric: tabular-nums;
 }
 .peer-hist li[data-what="dropped"] .peer-hist-w,
-.peer-hist li[data-what="failed"] .peer-hist-w {
+.peer-hist li[data-what="failed"] .peer-hist-w,
+.st-btn.peer-danger {
   color: var(--danger);
 }
 .peer-dot {
@@ -440,9 +441,6 @@
 .peer-ask {
   font-size: 11.5px;
   color: var(--muted);
-}
-.st-btn.peer-danger {
-  color: var(--danger);
 }
 
 /* ---- a peer bot's localhost link: the confirmation (ForwardAsk.tsx) and Settings' open forwards ------------ */

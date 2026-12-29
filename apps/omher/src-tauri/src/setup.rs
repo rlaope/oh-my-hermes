@@ -11,10 +11,7 @@
 //! when the download succeeded; Windows ends the command with `exit $LASTEXITCODE`, which
 //! `install.ps1` sets on failure, and turns a failed download into exit 1.
 
-use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
 
 use serde::Serialize;
 
@@ -72,30 +69,7 @@ pub fn display_line(os: Os) -> &'static str {
 /// One line for the screen: colour codes and carriage-return redraws (progress bars) removed, so the
 /// person sees the newest state of the line as plain text.
 pub fn clean_line(raw: &str) -> String {
-    let last = raw.trim_end_matches(['\r', '\n']).rsplit('\r').next().unwrap_or("");
-    let mut out = String::with_capacity(last.len());
-    let mut chars = last.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                // CSI: parameters and intermediates, then one final byte in @..~
-                for d in chars.by_ref() {
-                    if ('@'..='~').contains(&d) {
-                        break;
-                    }
-                }
-            } else {
-                chars.next();
-            }
-            continue;
-        }
-        if c.is_control() && c != '\t' {
-            continue;
-        }
-        out.push(c);
-    }
-    out.trim_end().to_string()
+    crate::process_output::last_line(raw).trim_end().to_string()
 }
 
 /// What the screen is told after an installer that exited 0 when Hermes still cannot be found.
@@ -129,23 +103,7 @@ pub fn run_install<F: FnMut(InstallEvent)>(cmd: &InstallCommand, mut emit: F) ->
     crate::bridge::no_console_window(&mut command);
     crate::appimage::host_env(&mut command);
     let mut child = command.spawn().map_err(|e| format!("could not start the installer ({}): {e}", cmd.program))?;
-    let (tx, rx) = mpsc::channel::<String>();
-    let readers: Vec<_> = [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|stream| {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
-                let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
-            }
-        })
-    })
-    .collect();
-    drop(tx);
+    let (rx, readers) = crate::process_output::read_lines(&mut child);
     for raw in rx {
         let text = clean_line(&raw);
         if !text.is_empty() {

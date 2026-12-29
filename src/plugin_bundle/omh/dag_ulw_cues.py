@@ -33,7 +33,7 @@ from . import skill_shortlist as _skill_shortlist
 from .boundary_phrase import contains_boundary_phrase
 from .executor_cues import NAMED_CODING_AGENT_PHRASES
 from .name_report_cues import COINED_NAMES, asks_after_the_name, asks_for_something, reports_on_the_name
-from .text_fold import _cue_text, _compact_cue_text as _compact, message_cache
+from .text_fold import _cue_text, _contains_folded_cue as _contains, message_cache
 
 DAG_ULW: Final = "dag-ulw"
 
@@ -726,12 +726,6 @@ _REQUEST_AS_QUESTION: Final = _lazy_compile(
     r"|,\s*(?:ok|okay|alright|right)\s*[?？]$|(?:줄\s*수\s*있|주실\s*수\s*있|줄래|주시겠|주겠)\S*\s*[?？]$"
     r"|면\s*어때요?\s*[?？]$"
 )
-
-
-def _contains(text: str, cues: tuple[str, ...]) -> bool:
-    """`contains_cue_phrase`'s match: the cue in the text, or with every space and mark taken out of both."""
-    compact = _compact(text)
-    return any(_cue_text(cue) in text or _compact(_cue_text(cue)) in compact for cue in cues)
 
 
 def names_ultrawork(text: str) -> bool:
@@ -1668,11 +1662,18 @@ def _closed(folded: str) -> tuple[str, str]:
 
 def _reads_as_an_english_request(text: str) -> bool:
     """Whether ``text`` alone reads as an English request for work over many targets or split into parallel parts."""
+    # The sole unanchored branch in both breadth patterns ends in "them all".
+    # Offer verbs include every change verb, so a single search covers both.
+    # Every split-evidence branch requires one of the five literals below.
     return bool(
-        _EN_CHANGE_ON_BREADTH.search(text)
-        or _EN_OFFER.search(text)
-        or _EN_PARTS_IN_PARALLEL.search(text)
-        or (_EN_SPLIT_REQUEST.search(text) and _EN_SPLIT_EVIDENCE.search(text))
+        _EN_CHANGE_ON_BREADTH.match(text)
+        or (_EN_OFFER.search(text) if "them" in text else _EN_OFFER.match(text))
+        or _EN_PARTS_IN_PARALLEL.match(text)
+        or (
+            _EN_SPLIT_REQUEST.search(text)
+            and ("and" in text or "then" in text or "into" in text or "split" in text or "fan" in text)
+            and _EN_SPLIT_EVIDENCE.search(text)
+        )
     )
 
 
@@ -2143,9 +2144,7 @@ def _splits_named_work(text: str, folded: str, links: tuple[str, ...]) -> bool:
     tail = _KOREAN_REPORT_TAIL.search(request)
     if tail and re.search(_KOREAN_WORK_VERB, tail.group("work")):
         return not _SPLIT_TEXT.search(request) and not _one_fault(request)  # "… 구현하고 변경 내용 설명해줘"
-    if _NO_WORK_ASKED.search(request) or _SPLIT_TEXT.search(request):
-        return False
-    if _one_fault(request):
+    if (_NO_WORK_ASKED.search(request) or _SPLIT_TEXT.search(request)) or _one_fault(request):
         return False
     if re.search(r"[가-힣]", request):
         return _asks_for(request, _KOREAN_WORK_VERB)

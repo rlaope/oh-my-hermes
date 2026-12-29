@@ -48,7 +48,7 @@ from ..install.config_adapter import (
 from ..install.installer import skill_directory_name, skill_footprint_reconcile_hint
 from ..routing.policy import RETIRED_SKILL_TARGETS
 from . import pr_delivery as _pr_delivery_cli  # the person-only checks `pr-delivery on/off` already use
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _print_requested_json, _wants_json
 
 # From `quickstart`, not `setup`: `setup` registers this module's subparser, so
 # importing it back here would close an import cycle. `quickstart` imports only
@@ -136,9 +136,7 @@ def _policy_report(paths) -> dict[str, object]:
 
 def cmd_capability_policy_status(args: argparse.Namespace) -> int:
     payload = _policy_report(_paths(args))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_capability_policy_summary(payload)
     return 0
 
@@ -238,9 +236,7 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
     if not dry_run and not already:
         payload["policy_after"] = write_capability_policy(paths, sorted(disabled), files_removed=False)
 
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_capability_policy_change(payload)
     return 0
 
@@ -366,9 +362,7 @@ def cmd_capability_policy_default_build_owner(args: argparse.Namespace) -> int:
             "policy": current,
             "setup_profile_path": str(paths.setup_profile_path),
         }
-        if _wants_json(args):
-            _print_json(payload)
-        else:
+        if not _print_requested_json(args, payload):
             use_color = _use_color()
             print(_color("OMH default dag-ulw build owner", "1;36", use_color))
             if owner_before:
@@ -419,9 +413,7 @@ def cmd_capability_policy_default_build_owner(args: argparse.Namespace) -> int:
     if not dry_run and not already:
         change_payload["policy_after"] = write_default_build_owner_policy(paths, target)
 
-    if _wants_json(args):
-        _print_json(change_payload)
-    else:
+    if not _print_requested_json(args, change_payload):
         use_color = _use_color()
         label = target or "off"
         print(_color(f"OMH default dag-ulw build owner -> {label}", "1;36", use_color))

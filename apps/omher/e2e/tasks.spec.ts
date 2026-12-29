@@ -10,31 +10,14 @@
 // 7. Linear: the connect screen names the bot and opens the Apps page for it (no command to copy any more).
 // Shots first (OMHER_SHOTS=<dir>): tasks-bar-dark, tasks-page-github-{dark,light}, tasks-detail, tasks-start-thread.
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const REPO = "rlaope/oh-my-hermes";
 const FOLDER = "/home/you/code/oh-my-hermes";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -100,12 +83,7 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; gh?: { instal
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
 }
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 
@@ -124,9 +102,7 @@ async function openThreadFolder(page: Page) {
   await row.click();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("shots", () => {
   test.skip(!SHOTS, "OMHER_SHOTS unset");
@@ -144,13 +120,10 @@ test.describe("shots", () => {
     await page.getByTestId("tasks-row-1836").click();
     await expect(page.getByTestId("tasks-drawer-body")).toContainText("measurement path");
     await shot(page, "tasks-detail");
-    await page.getByTestId("tasks-kind-prs").click();
-    await page.getByTestId("tasks-row-2907").click();
+    for (const id of ["tasks-kind-prs", "tasks-row-2907"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("tasks-drawer-checks")).toBeVisible();
     await shot(page, "tasks-detail-pr");
-    await page.getByTestId("tasks-kind-issues").click();
-    await page.getByTestId("tasks-row-1836").click();
-    await page.getByTestId("tasks-start").click();
+    for (const id of ["tasks-kind-issues", "tasks-row-1836", "tasks-start"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("tasks-page")).toBeHidden();
     await expect(page.getByText("Work on this issue.").first()).toBeVisible();
     await shot(page, "tasks-start-thread");
@@ -248,8 +221,7 @@ test("a PR's drawer lists its checks", async ({ page }) => {
   await setup(page);
   await openThreadFolder(page);
   await openOn(page, "github");
-  await page.getByTestId("tasks-kind-prs").click();
-  await page.getByTestId("tasks-row-2907").click();
+  for (const id of ["tasks-kind-prs", "tasks-row-2907"]) await page.getByTestId(id).click();
   const ck = page.getByTestId("tasks-drawer-checks");
   await expect(ck.locator(".tk-check")).toHaveCount(3);
   await expect(ck.locator('.tk-check[data-state="pending"]')).toContainText("omher / cargo test");
@@ -290,16 +262,13 @@ test("Linear: the connect screen opens the Apps page for the picked bot; a confi
   await expect(page.getByTestId("tasks-linear-connect")).toContainText("on the Apps page");
   await expect(page.getByTestId("tasks-linear-connect")).not.toContainText("hermes -p");
   await mock("mock.linear", { bot: "kami", server: "linear" });
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-friren").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("tasks-linear-connect")).toContainText("Connect Linear to Friren");
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-kami").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("tasks-linear-on")).toContainText("Linear (linear) is in Kami's settings. Whether it is connected was not checked here");
   expect((await calls("tasks.linear")).map((c) => c.params.bot)).toEqual(["kami", "friren", "kami"]);
   // the button opens Apps on that bot, where Connect is
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-friren").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-friren"]) await page.getByTestId(id).click();
   await page.getByTestId("tasks-linear-apps").click();
   await expect(page.getByTestId("apps")).toBeVisible();
   await expect(page.getByTestId("apps-scope")).toContainText("Friren's apps");

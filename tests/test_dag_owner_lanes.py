@@ -8,7 +8,7 @@ import shlex
 import unittest
 
 from test_dag_tool import (
-    FEATURE, PARENT, call, choose, handoff, homes, new_request, node, put_record, router_record, slots_table,
+    FEATURE, PARENT, call, choose, handoff, homes, new_request, node, put_record, router_record,
 )
 from omh.plugin_bundle.omh import dag_run
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners, turn_owners
@@ -52,8 +52,7 @@ def owned(node_id: str, owner: object, **kwargs) -> dict:
 
 class NodeOwnerTests(unittest.TestCase):
     def test_define_stores_only_explicit_owner_and_owner_changes_digest(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             plain = call(action="define", run="plain", nodes=FEATURE)
             stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "plain"))
             # Captured from the origin/main implementation before changing NODE_FIELDS.
@@ -80,8 +79,7 @@ class NodeOwnerTests(unittest.TestCase):
                 self.assertIn(raw["id"], result["say"])
 
     def test_repair_and_extend_validate_and_keep_owner(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("api.py",))])
             call(action="settle", run="feat", node="api", outcome="failed")
             bad = call(action="repair", run="feat", node="api",
@@ -114,8 +112,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
                  owned("ui", "claude-code", scope=("ui.py",)), node("docs", scope=("docs.md",)),
                  node("review", role="review", scope=("review.md",)),
                  node("verify", role="verify", scope=("verify.log",)), node("baseline", role="baseline")]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex", "claude-code")
             defined = call(action="define", run="feat", nodes=nodes)
             expected = [
@@ -155,8 +152,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
         # usual per-owner batch of one node gets the one-unit `omh coding run` with the same goal file.
         nodes = [owned("api", "codex", scope=("src/api.py", "src/api test.py")),
                  owned("ui", "claude-code", scope=("ui.py",)), owned("css", "claude-code", scope=("css.py",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex", "claude-code")
             call(action="define", run="feat", nodes=nodes)
             single = call(action="export", run="feat", owner="codex")
@@ -198,8 +194,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
                  owned("lib", "codex", scope=("lib.py",), depends_on=("api",)),
                  owned("ui", "claude-code", scope=("ui.py",), depends_on=("api",)),
                  owned("css", "claude-code", scope=("css.py",), depends_on=("ui",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex", "claude-code")
             result = call(action="define", run="feat", nodes=nodes)
             self.assertEqual(result.get("exports", [])[0]["nodes"], ["api"], result)
@@ -217,8 +212,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
 
     def test_unchosen_or_earlier_named_owner_stays_native_even_with_another_owner_chosen(self) -> None:
         for earlier in (False, True):
-            with self.subTest(earlier=earlier), homes() as home:
-                slots_table(home)
+            with self.subTest(earlier=earlier), homes(with_slots=True) as home:
                 if earlier:
                     choose(home, "codex")
                     new_request("/dag-ulw build it with claude code")
@@ -236,8 +230,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
 
     def test_a_chosen_owner_does_not_choose_an_unnamed_nodes_owner(self) -> None:
         for chosen in (("codex",), ("codex", "claude-code")):
-            with self.subTest(chosen=chosen), homes() as home:
-                slots_table(home)
+            with self.subTest(chosen=chosen), homes(with_slots=True) as home:
                 choose(home, *chosen)
                 result = call(action="define", run="feat", nodes=[node("api", scope=("api.py",))])
                 self.assertEqual([row["nodes"] for row in result["calls"]], [["api"]])
@@ -245,8 +238,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
                 self.assertEqual(call(action="export", run="feat", owner="codex")["reason"], "nothing_to_export")
 
     def test_every_result_has_exports_and_empty_batches_have_no_legacy_export(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             results = [call(action="define", run="feat", nodes=[node("read")]),
                        call(action="ready", run="feat"), call(action="status", run="feat"),
                        call(action="export", run="feat", owner="codex"), call(action="cancel", run="feat")]
@@ -258,8 +250,7 @@ class OwnerLaneRoutingTests(unittest.TestCase):
     def test_a_single_owner_batch_keeps_the_single_export_object(self) -> None:
         expected = {"owner": "codex", "nodes": ["api", "ui"],
                     "next": {"tool": "omh_dag", "action": "export", "owner": "codex"}}
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             result = call(action="define", run="feat", nodes=[owned("api", "codex", scope=("api.py",)),
                                                                owned("ui", "codex", scope=("ui.py",))])

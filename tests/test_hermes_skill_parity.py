@@ -7,9 +7,7 @@ import json
 import unittest
 from contextlib import redirect_stdout
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.cli import main as cli_main
 from omh.quality.reported_rate import reported_rate_shape_errors

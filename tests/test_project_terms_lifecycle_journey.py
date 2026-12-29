@@ -8,10 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from domain_store_snapshot_support import domain_store_snapshot
-
-load_local_package()
 
 from omh.coding.handoff_input_manifest import (  # noqa: E402
     ManifestSelection,

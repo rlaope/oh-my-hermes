@@ -4,8 +4,8 @@ import argparse
 
 from ..conformance.checker import check_runtime_run
 from ..conformance.contract import CLAIM_LABELS, Claim, ConformanceReport
-from ..installer import OmhError
-from .common import _paths, _print_json, _wants_json
+from ..core.errors import OmhError
+from .common import _paths, _print_json, _wants_json, add_group
 
 
 def cmd_conformance_check(args: argparse.Namespace) -> int:
@@ -56,8 +56,7 @@ def _claim_label(claim: str) -> str:
 
 
 def _add_conformance_commands(sub) -> None:
-    conformance = sub.add_parser("conformance", help="Check which OMH evidence claims are currently safe to make.")
-    conformance_sub = conformance.add_subparsers(dest="conformance_command", required=True)
+    conformance_sub = add_group(sub, "conformance", help="Check which OMH evidence claims are currently safe to make.")
 
     check = conformance_sub.add_parser("check", help="Check runtime-run claim conformance.")
     check.add_argument("--run", dest="run_id", required=True, help="Runtime run id to check.")

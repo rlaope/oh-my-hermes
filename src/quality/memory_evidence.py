@@ -378,9 +378,7 @@ def _state_db_counts(hermes_home: Path, since_epoch: float) -> dict[str, Any]:
     refused: set[tuple[str, str]] = set()
     for session_id, tool_name, call_key, content in result_rows:
         key = (str(session_id), str(call_key))
-        if tool_name == TOOL_CALL_WRAPPER and key not in wrapped:
-            continue
-        if key in seen_results:
+        if (tool_name == TOOL_CALL_WRAPPER and key not in wrapped) or key in seen_results:
             continue
         seen_results.add(key)
         result = _json_value(content) if isinstance(content, str) else None

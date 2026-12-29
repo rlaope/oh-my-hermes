@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.system.metadata_safety import is_raw_pii_shaped
 from omh.system.platform_envelope import (
@@ -116,8 +115,7 @@ class PlatformProfileRegistryTests(unittest.TestCase):
             {"platform": "buzz", "conversation_ref": "conv-buzz-1234"},
             source="hermes",
         )
-        self.assertEqual(envelope["platform_id"], "buzz")
-        self.assertEqual(envelope["transport_source"], "hermes")
+        assert_fields(self, envelope, platform_id="buzz", transport_source="hermes")
         for wrong_source in ("generic", "buzz"):
             with self.subTest(source=wrong_source):
                 with self.assertRaises(PlatformContextError):
@@ -241,20 +239,15 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
     def test_schema_and_core_fields(self) -> None:
         envelope = _envelope(conversation_ref="conv_1")
         self.assertEqual(envelope["schema_version"], "omh_platform_envelope/v1")
-        self.assertEqual(envelope["platform_id"], "discord")
-        self.assertEqual(envelope["transport_source"], "discord")
-        self.assertIn("render_profile", envelope)
-        self.assertIn("render_profile_provenance", envelope)
-        self.assertIn("format_family", envelope)
-        self.assertIn("capabilities", envelope)
+        assert_fields(self, envelope, platform_id="discord", transport_source="discord")
+        assert_contains(self, envelope,
+            "render_profile", "render_profile_provenance", "format_family", "capabilities",
+        )
         for group in ("media", "reply", "reactions", "actions"):
             self.assertIn(group, envelope["capabilities"])
-        self.assertIn("capability_provenance", envelope)
-        self.assertIn("limits", envelope)
-        self.assertIn("limit_provenance", envelope)
-        self.assertIn("identity", envelope)
-        self.assertIn("session_scope", envelope)
-        self.assertIn("claim_boundary", envelope)
+        assert_contains(self, envelope,
+            "capability_provenance", "limits", "limit_provenance", "identity", "session_scope", "claim_boundary",
+        )
 
     def test_claim_boundary_is_fixed_adapter_ownership(self) -> None:
         for platform_id in ("discord", "whatsapp", "api_server"):
@@ -276,14 +269,12 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
 
     def test_verified_limits_carry_verified_provenance(self) -> None:
         envelope = _envelope("slack")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 2700)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 2900)
+        assert_fields(self, envelope, "limits", max_recommended_chars=2700, hard_limit_chars=2900)
         self.assertEqual(envelope["limit_provenance"], "verified")
 
     def test_conservative_limits_carry_conservative_provenance(self) -> None:
         envelope = _envelope("matrix")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1600)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1600, hard_limit_chars=1800)
         self.assertEqual(envelope["limit_provenance"], "conservative_default")
 
     def test_missing_platform_rejected(self) -> None:
@@ -315,14 +306,12 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
 
     def test_render_profile_accepts_known_value(self) -> None:
         envelope = _envelope(render_profile="rich_markdown")
-        self.assertEqual(envelope["render_profile"], "rich_markdown")
-        self.assertEqual(envelope["render_profile_provenance"], "adapter_declared")
+        assert_fields(self, envelope, render_profile="rich_markdown", render_profile_provenance="adapter_declared")
 
     def test_unknown_render_profile_normalizes_down_to_limited(self) -> None:
         envelope = _envelope(render_profile="sparkle_markdown")
-        self.assertEqual(envelope["render_profile"], "limited_markdown")
-        self.assertEqual(
-            envelope["render_profile_provenance"], "normalized_unknown_to_limited"
+        assert_fields(self, envelope,
+            render_profile="limited_markdown", render_profile_provenance="normalized_unknown_to_limited",
         )
 
     def test_non_string_render_profile_rejected(self) -> None:
@@ -336,14 +325,11 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
             user_ref="u_456",
         )
         self.assertEqual(envelope["identity"]["conversation_ref"], "conv_123")
-        self.assertEqual(envelope["identity"]["thread_ref"], "thread:abc")
-        self.assertEqual(envelope["identity"]["user_ref"], "u_456")
+        assert_fields(self, envelope, "identity", thread_ref="thread:abc", user_ref="u_456")
 
     def test_identity_omits_refs_not_provided(self) -> None:
         envelope = _envelope()
-        self.assertNotIn("conversation_ref", envelope["identity"])
-        self.assertNotIn("thread_ref", envelope["identity"])
-        self.assertNotIn("user_ref", envelope["identity"])
+        assert_excludes_at(self, envelope, ("identity",), "conversation_ref", "thread_ref", "user_ref")
 
     def test_session_scope_is_conversation_with_conversation_ref(self) -> None:
         envelope = _envelope(conversation_ref="conv_1")
@@ -404,16 +390,14 @@ class LimitValidationTests(unittest.TestCase):
 
     def test_valid_override_pair(self) -> None:
         envelope = self._build_with_limits(1500, 1800)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1500)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1500, hard_limit_chars=1800)
         self.assertEqual(envelope["limit_provenance"], "adapter_declared")
 
     def test_valid_whatsapp_declaration_above_conservative_default(self) -> None:
         # Unverified platforms may declare up to the 40000 core cap; the
         # conservative 1800 default is not a ceiling on declarations.
         envelope = self._build_with_limits(3800, 4000, platform="whatsapp")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 3800)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 4000)
+        assert_fields(self, envelope, "limits", max_recommended_chars=3800, hard_limit_chars=4000)
         self.assertEqual(envelope["limit_provenance"], "adapter_declared")
 
     def test_unverified_platform_allows_hard_up_to_core_cap(self) -> None:
@@ -432,8 +416,7 @@ class LimitValidationTests(unittest.TestCase):
 
     def test_effective_recommended_clamped_to_hard_minus_200(self) -> None:
         envelope = self._build_with_limits(1750, 1800)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1600)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1600, hard_limit_chars=1800)
 
     def test_inverted_pair_fails(self) -> None:
         with self.assertRaises(PlatformContextError):
@@ -454,8 +437,7 @@ class LimitValidationTests(unittest.TestCase):
         with self.assertRaises(PlatformContextError):
             self._build_with_limits(200, 400 - 1)
         envelope = self._build_with_limits(200, 400)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 200)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 400)
+        assert_fields(self, envelope, "limits", max_recommended_chars=200, hard_limit_chars=400)
 
     def test_non_integer_limits_fail(self) -> None:
         with self.assertRaises(PlatformContextError):
@@ -542,13 +524,9 @@ class SessionShapeTests(unittest.TestCase):
             capabilities={"media": {"images": True}},
         )
         compact = compact_session_platform(envelope)
-        self.assertNotIn("conversation_ref", compact)
-        self.assertNotIn("thread_ref", compact)
-        self.assertNotIn("user_ref", compact)
-        self.assertNotIn("identity", compact)
-        self.assertNotIn("capabilities", compact)
-        self.assertNotIn("limits", compact)
-        self.assertNotIn("render_profile", compact)
+        assert_excludes(self, compact,
+            "conversation_ref", "thread_ref", "user_ref", "identity", "capabilities", "limits", "render_profile",
+        )
 
     def test_compact_session_event_fallback(self) -> None:
         envelope = _envelope("signal")

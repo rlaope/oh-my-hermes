@@ -4,6 +4,8 @@
 // message stays as one muted line at the top; a click brings the bubble back, and it goes when the bubble is in view.
 // Shots (dark/light): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami, sendComposer } from "./chat-actions";
+import { mockResetHook, trackRequests } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, usePlatform } from "./term-find-helpers";
@@ -12,9 +14,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const ASK = "Walk me through the whole retry design, every piece of it";
 const LONG = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`).join("\n\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 const gap = (page: Page) => tl(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -22,12 +22,9 @@ const gap = (page: Page) => tl(page).evaluate((el) => el.scrollHeight - el.scrol
 async function longAnswer(page: Page, theme: "dark" | "light" = "dark") {
   await usePlatform(page);
   await page.addInitScript((th) => localStorage.setItem("omher.theme", th), theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await mock("mock.answer", { bot: "kami", text: LONG });
-  await page.getByTestId("composer").fill(ASK);
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, ASK);
   await expect(tl(page).getByText("Paragraph 40:")).toBeVisible();
   await expect(page.getByTestId("stop")).toHaveCount(0);
 }
@@ -90,11 +87,8 @@ test("scrolled up: the pill shows, counts new messages, and a click goes back to
 test("the pill sits on a band of the page's colour: no line of a long open log shows behind or beside it", async ({ page }) => {
   await mock("mock.manual", { bot: "kami" });
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-  await page.getByTestId("composer").fill("run every check");
-  await page.getByTestId("composer").press("Enter");
+  await openKamiWithHistory(page);
+  await sendComposer(page, "run every check");
   await expect(page.getByTestId("stop")).toBeVisible();
   // A later long reply puts the first answer's log more than a screen above the bottom.
   const events: Record<string, unknown>[] = [];
@@ -227,10 +221,8 @@ test("shots: the pill and the pinned header, light", async ({ page }) => {
 /** A finished turn with a long work log, its heading pressed open: the log reaches far below the view. */
 async function openLongLog(page: Page) {
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/failmany");
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, "/failmany");
   const heading = tl(page).locator(".act-h[aria-expanded]").last();
   await expect(tl(page).getByText("Every part failed.")).toBeVisible();
   await expect(page.getByTestId("stop")).toHaveCount(0);
@@ -241,8 +233,7 @@ async function openLongLog(page: Page) {
 
 test("a message sent right after opening a work log, and the approval it raises, are in view", async ({ page }) => {
   await openLongLog(page);
-  await page.getByTestId("composer").fill("/approve");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "/approve");
   await expect(tl(page).getByTestId("bubble-user").last()).toBeInViewport({ timeout: 900 });
   await expect(tl(page).getByRole("button", { name: "Allow once" })).toBeInViewport();
   await expect.poll(() => gap(page)).toBeLessThan(2);
@@ -251,14 +242,12 @@ test("a message sent right after opening a work log, and the approval it raises,
 test("a message sent into a running turn while reading further up goes to the bottom", async ({ page }) => {
   await longAnswer(page);
   await mock("mock.manual", { bot: "kami", on: true });
-  await page.getByTestId("composer").fill("Start on it");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Start on it");
   await expect(page.getByTestId("stop")).toBeVisible();
   await tl(page).hover();
   await page.mouse.wheel(0, -2500);
   await expect(page.getByTestId("jump-bottom")).toBeVisible();
-  await page.getByTestId("composer").fill("And the jitter too");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "And the jitter too");
   await expect(tl(page).getByText("And the jitter too")).toBeInViewport();
   await expect.poll(() => gap(page)).toBeLessThan(2);
 });
@@ -334,13 +323,7 @@ for (const [how, mode, key] of [["queued with Ctrl+Enter", "accept", "Control+En
 /** Holds or refuses the bridge's answers to one op while `on` says so. */
 async function onReply(page: Page, op: string, act: (msg: Record<string, unknown>, pass: () => void) => void) {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) !== op) return ws.send(raw);

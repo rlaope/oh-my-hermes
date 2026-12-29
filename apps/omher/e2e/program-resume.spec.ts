@@ -5,25 +5,14 @@
 // has nothing left. A row with no record says nothing; records of rows that are gone are dropped. Settings › Terminal
 // "Programs may ask to restart" (on by default) turned off: no row is told it may ask and no record is read.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 type ShellCall = { op: string; id?: number; link?: string; resume?: boolean; data?: string; keep?: string[] };
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []) as ShellCall[]);
@@ -40,15 +29,13 @@ async function open(page: Page) {
     }
     (window as unknown as Record<string, unknown>).__omherPickFolder = folder;
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 async function newShell(page: Page): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
@@ -57,9 +44,7 @@ async function newShell(page: Page): Promise<string> {
 
 const linkOf = async (page: Page, id: string) => ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === id)?.linkId as string;
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Shell row whose program asked to be restarted names it after a restart, and Resume brings it back once", async ({ page }) => {
   test.setTimeout(60_000);
@@ -115,8 +100,7 @@ test("a Shell row whose program asked to be restarted names it after a restart, 
 
 test("Settings › Terminal turns it off: no shell is told it may ask and no record is read", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-program-resume-row")).toContainText("Programs may ask to restart");
   const sw = page.getByTestId("term-program-resume");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

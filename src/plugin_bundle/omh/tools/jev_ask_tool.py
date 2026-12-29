@@ -88,6 +88,7 @@ from ..jev_ask_store import (
 from ..jev_consent import consent_observed
 from ..jev_presets import PRESET_IDS, PRESETS, policy_result, preset_questions
 from ..runtime_reader import default_omh_home
+from . import _parameter, _string_choice
 
 RESULT_SCHEMA_VERSION = "omh_jev_ask_result/v1"
 # The Choice question id a route_question/v1 block carries (`routing/route_question.py`).
@@ -147,31 +148,24 @@ OMH_JEV_ASK_SCHEMA = {
                     "credential is refused, not redacted."
                 ),
             },
-            "questions": {
-                "type": "object",
-                "description": (
-                    "Free-form ask: id -> {type, instructions, criteria}. noul criteria {true, false} "
-                    "(optional); choice criteria {option: description} (at most 255, include an "
-                    "`unknown` option); score criteria [ordered levels] (2 to 10). Ids are not seen "
-                    "by the model, so each instruction must stand on its own."
-                ),
-            },
-            "route_question": {
-                "type": "object",
-                "description": (
-                    "A route_question/v1 block from an OMH route, passed unchanged; its options are "
-                    "sent as the Choice criteria and its question_digest is echoed back."
-                ),
-            },
-            "preset": {
-                "type": "string",
-                "enum": list(PRESET_IDS),
-                "description": (
-                    "A versioned question set with a fixed rule ladder; OMH computes policy_result "
-                    "from the answers. Presets always send the pinned version. `state` is an object "
-                    "with the preset's fields."
-                ),
-            },
+            "questions": _parameter(
+                "object",
+                "Free-form ask: id -> {type, instructions, criteria}. noul criteria {true, false} "
+                "(optional); choice criteria {option: description} (at most 255, include an "
+                "`unknown` option); score criteria [ordered levels] (2 to 10). Ids are not seen "
+                "by the model, so each instruction must stand on its own."
+            ),
+            "route_question": _parameter(
+                "object",
+                "A route_question/v1 block from an OMH route, passed unchanged; its options are "
+                "sent as the Choice criteria and its question_digest is echoed back."
+            ),
+            "preset": _string_choice(
+                list(PRESET_IDS),
+                "A versioned question set with a fixed rule ladder; OMH computes policy_result "
+                "from the answers. Presets always send the pinned version. `state` is an object "
+                "with the preset's fields."
+            ),
             "attempts_so_far": {
                 "type": "integer",
                 "minimum": 0,
@@ -180,25 +174,17 @@ OMH_JEV_ASK_SCHEMA = {
                     "supply the count; Jev is never asked to count."
                 ),
             },
-            "model": {
-                "type": "string",
-                "description": (
-                    "Free-form asks only; default jev-latest. Pin jev-1.13.0 when you compare the "
-                    "numbers against a tuned threshold."
-                ),
-            },
-            "route": {
-                "type": "string",
-                "enum": list(ROUTE_CHOICES),
-                "description": (
-                    "auto (default) prefers TypeSafe. openrouter works only when the operator set "
-                    "openrouter_route in <omh_home>/jev/settings.json. A forced route never falls back."
-                ),
-            },
-            "purpose": {
-                "type": "string",
-                "description": "Short local label stored in the ledger; never sent.",
-            },
+            "model": _parameter(
+                "string",
+                "Free-form asks only; default jev-latest. Pin jev-1.13.0 when you compare the "
+                "numbers against a tuned threshold."
+            ),
+            "route": _string_choice(
+                list(ROUTE_CHOICES),
+                "auto (default) prefers TypeSafe. openrouter works only when the operator set "
+                "openrouter_route in <omh_home>/jev/settings.json. A forced route never falls back."
+            ),
+            "purpose": _parameter("string", "Short local label stored in the ledger; never sent."),
             "observation": OBSERVATION_SCHEMA,
         },
         "required": ["state"],

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.paths import OmhPaths
 from omh.web_visual_qa import (
@@ -19,6 +18,98 @@ from omh.workflows.web_visual_qa_contracts import WEB_VISUAL_QA_PASS_BLOCKER_IDS
 from omh.workflows.web_visual_qa_projection import build_prepared_web_visual_qa_chat_state
 
 
+def _layout_criterion() -> dict:
+    return {
+        "criterion_id": "layout",
+        "label": "Text fits",
+        "pass_rule": "No overlap",
+        "severity": "blocking",
+    }
+
+
+def _desktop_capture() -> dict:
+    return {
+        "capture_id": "desktop",
+        "role": "desktop",
+        "path_or_uri": "/tmp/desktop.png",
+        "mime_type": "image/png",
+        "viewport": "desktop-1440",
+        "evidence_summary": "Desktop captured.",
+    }
+
+
+def _passing_layout(evidence_refs: list[str], summary: str) -> dict:
+    return {
+        "criterion_id": "layout",
+        "status": "pass",
+        "evidence_refs": evidence_refs,
+        "checked_by": "operator",
+        "summary": summary,
+        "blocking": True,
+    }
+
+
+def _passing_desktop_package(package_id: str) -> dict:
+    return build_web_visual_qa_package(
+        package_id=package_id,
+        target="Checkout page",
+        target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
+        required_viewports=("desktop-1440",),
+        criteria=[_layout_criterion()],
+        captures=[
+            {
+                "capture_id": "desktop",
+                "role": "desktop",
+                "path_or_uri": "/tmp/desktop.png",
+                "mime_type": "image/png",
+                "viewport": "desktop-1440",
+                "source_lineage": {
+                    "repository": "https://github.com/rlaope/oh-my-hermes",
+                    "revision": "abc123",
+                },
+                "evidence_summary": "Desktop captured.",
+            }
+        ],
+        criteria_results=[_passing_layout(["desktop"], "Desktop criterion passed.")],
+        verdict="pass",
+    )
+
+
+def _checkout_package(package_id, **options):
+    return build_web_visual_qa_package(package_id=package_id, target="Checkout page", **options)
+
+
+def _blocking_result(criterion, status, evidence, checker, summary):
+    return [
+        {
+            "criterion_id": criterion,
+            "status": status,
+            "evidence_refs": [evidence],
+            "checked_by": checker,
+            "summary": summary,
+            "blocking": True,
+        }
+    ]
+
+
+def _desktop_review():
+    return [
+        {
+            "review_id": "vision-review",
+            "status": "observed",
+            "reviewer": "host_supplied_vision",
+            "cost_tier": "low",
+            "confidence": "medium",
+            "evidence_refs": ["desktop"],
+            "summary": "Observed host vision review found no desktop overlap.",
+        }
+    ]
+
+
+def _blocking_criterion(key, label, rule):
+    return {"criterion_id": key, "label": label, "pass_rule": rule, "severity": "blocking"}
+
+
 class WebVisualQaTests(unittest.TestCase):
     def test_prepared_preview_exposes_the_validator_blocker_ids(self) -> None:
         preview = build_prepared_web_visual_qa_chat_state()
@@ -28,20 +119,8 @@ class WebVisualQaTests(unittest.TestCase):
 
     def test_v2_pass_requires_exact_lineage_and_all_required_viewports(self) -> None:
         target_lineage = {"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"}
-        criterion = {
-            "criterion_id": "layout",
-            "label": "Text fits",
-            "pass_rule": "No overlap",
-            "severity": "blocking",
-        }
-        result = {
-            "criterion_id": "layout",
-            "status": "pass",
-            "evidence_refs": ["desktop", "mobile"],
-            "checked_by": "operator",
-            "summary": "All required viewports passed.",
-            "blocking": True,
-        }
+        criterion = _layout_criterion()
+        result = _passing_layout(["desktop", "mobile"], "All required viewports passed.")
         desktop = {
             "capture_id": "desktop",
             "role": "desktop",
@@ -61,44 +140,30 @@ class WebVisualQaTests(unittest.TestCase):
             "evidence_summary": "Mobile captured from the target revision.",
         }
 
-        matching = build_web_visual_qa_package(
-            package_id="checkout-current",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440", "mobile-390", "desktop-1440"),
-            criteria=[criterion],
-            captures=[desktop, mobile],
-            criteria_results=[result],
-            verdict="pass",
+        matching = _checkout_package(
+            "checkout-current", target_lineage=target_lineage,
+            required_viewports=("desktop-1440", "mobile-390", "desktop-1440"), criteria=[criterion],
+            captures=[desktop, mobile], criteria_results=[result], verdict="pass",
         )
 
         self.assertEqual(matching["schema_version"], "web_visual_qa_package/v2")
         self.assertEqual(matching["required_viewports"], ["desktop-1440", "mobile-390"])
-        self.assertEqual(matching["verdict"], "pass")
-        self.assertEqual(matching["blocking_violations"], [])
+        assert_fields(self, matching, verdict="pass", blocking_violations=[])
         self.assertEqual(validate_web_visual_qa_package(matching), [])
 
-        missing_target_lineage = build_web_visual_qa_package(
-            package_id="checkout-missing-target-lineage",
-            target="Checkout page",
-            required_viewports=("desktop-1440",),
-            criteria=[criterion],
-            captures=[desktop],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
+        missing_target_lineage = _checkout_package(
+            "checkout-missing-target-lineage", required_viewports=("desktop-1440",), criteria=[criterion],
+            captures=[desktop], criteria_results=[{**result, "evidence_refs": ["desktop"]}],
             verdict="pass",
         )
         self.assertEqual(missing_target_lineage["verdict"], "hold")
         self.assertEqual(missing_target_lineage["blocking_violations"], ["target_lineage_missing"])
 
-        missing_capture_lineage = build_web_visual_qa_package(
-            package_id="checkout-missing-capture-lineage",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440",),
-            criteria=[criterion],
+        missing_capture_lineage = _checkout_package(
+            "checkout-missing-capture-lineage", target_lineage=target_lineage,
+            required_viewports=("desktop-1440",), criteria=[criterion],
             captures=[{key: value for key, value in desktop.items() if key != "source_lineage"}],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
-            verdict="pass",
+            criteria_results=[{**result, "evidence_refs": ["desktop"]}], verdict="pass",
         )
         self.assertEqual(missing_capture_lineage["verdict"], "hold")
         self.assertEqual(missing_capture_lineage["blocking_violations"], ["capture_source_lineage_missing"])
@@ -145,59 +210,15 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(mismatched_repository["verdict"], "hold")
         self.assertEqual(mismatched_repository["blocking_violations"], ["capture_source_lineage_mismatch"])
 
-        missing_viewport = build_web_visual_qa_package(
-            package_id="checkout-partial",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440", "mobile-390"),
-            criteria=[criterion],
-            captures=[desktop],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
-            verdict="pass",
+        missing_viewport = _checkout_package(
+            "checkout-partial", target_lineage=target_lineage,
+            required_viewports=("desktop-1440", "mobile-390"), criteria=[criterion], captures=[desktop],
+            criteria_results=[{**result, "evidence_refs": ["desktop"]}], verdict="pass",
         )
-        self.assertEqual(missing_viewport["verdict"], "hold")
-        self.assertEqual(missing_viewport["blocking_violations"], ["required_viewport_missing"])
+        assert_fields(self, missing_viewport, verdict="hold", blocking_violations=["required_viewport_missing"])
 
     def test_v1_package_remains_readable_but_cannot_pass(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-legacy",
-            target="Checkout page",
-            target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
-            required_viewports=("desktop-1440",),
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "source_lineage": {
-                        "repository": "https://github.com/rlaope/oh-my-hermes",
-                        "revision": "abc123",
-                    },
-                    "evidence_summary": "Desktop captured.",
-                }
-            ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop criterion passed.",
-                    "blocking": True,
-                }
-            ],
-            verdict="pass",
-        )
+        package = _passing_desktop_package("checkout-legacy")
         package["schema_version"] = "web_visual_qa_package/v1"
         package.pop("target_lineage")
         package.pop("required_viewports")
@@ -214,12 +235,10 @@ class WebVisualQaTests(unittest.TestCase):
             risk_level="high",
             estimated_cost_tier="low",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits at desktop and mobile widths",
-                    "pass_rule": "No text overlaps or clipped controls",
-                    "severity": "blocking",
-                }
+                _blocking_criterion(
+                    "layout", "Text fits at desktop and mobile widths",
+                    "No text overlaps or clipped controls",
+                )
             ],
             captures=[
                 {
@@ -239,33 +258,16 @@ class WebVisualQaTests(unittest.TestCase):
                     "evidence_summary": "Mobile checkout viewport captured after login boundary.",
                 },
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "hold",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "wrapper",
-                    "summary": "Desktop is captured; mobile still needs human review before PASS.",
-                    "blocking": True,
-                }
-            ],
-            multimodal_reviews=[
-                {
-                    "review_id": "vision-review",
-                    "status": "observed",
-                    "reviewer": "host_supplied_vision",
-                    "cost_tier": "low",
-                    "confidence": "medium",
-                    "evidence_refs": ["desktop"],
-                    "summary": "Observed host vision review found no desktop overlap.",
-                }
-            ],
+            criteria_results=_blocking_result(
+                "layout", "hold", "desktop", "wrapper",
+                "Desktop is captured; mobile still needs human review before PASS.",
+            ),
+            multimodal_reviews=_desktop_review(),
             verdict="hold",
         )
 
         self.assertEqual(package["schema_version"], "web_visual_qa_package/v2")
-        self.assertEqual(package["status"], "verdict_recorded")
-        self.assertEqual(package["verdict"], "hold")
+        assert_fields(self, package, status="verdict_recorded", verdict="hold")
         self.assertEqual(package["routing"]["route"], "request_operator_review")
         self.assertEqual(package["routing"]["cost_policy"], "risk_first_cost_aware_host_observed_only")
         self.assertEqual(package["attachment_projection"]["schema_version"], "message_attachment_projection/v1")
@@ -274,71 +276,21 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(validate_web_visual_qa_package(package), [])
 
     def test_pass_requires_observed_capture_and_passing_blocking_results(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-pass",
-            target="Checkout page",
-            target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
-            required_viewports=("desktop-1440",),
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "source_lineage": {
-                        "repository": "https://github.com/rlaope/oh-my-hermes",
-                        "revision": "abc123",
-                    },
-                    "evidence_summary": "Desktop captured.",
-                }
-            ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop criterion passed.",
-                    "blocking": True,
-                }
-            ],
-            verdict="pass",
-        )
+        package = _passing_desktop_package("checkout-pass")
 
         self.assertEqual(validate_web_visual_qa_package(package), [])
 
         blocked = dict(package)
-        blocked["criteria_results"] = [
-            {
-                "criterion_id": "layout",
-                "status": "hold",
-                "evidence_refs": ["desktop"],
-                "checked_by": "operator",
-                "summary": "Needs mobile review.",
-                "blocking": True,
-            }
-        ]
+        blocked["criteria_results"] = _blocking_result(
+            "layout", "hold", "desktop", "operator", "Needs mobile review.",
+        )
         errors = validate_web_visual_qa_package(blocked)
         self.assertIn("PASS requires every blocking criterion result to pass", errors)
 
         missing_result = dict(package)
         missing_result["criteria"] = [
             *package["criteria"],
-            {
-                "criterion_id": "mobile-layout",
-                "label": "Mobile text fits",
-                "pass_rule": "No mobile overlap",
-                "severity": "blocking",
-            },
+            _blocking_criterion("mobile-layout", "Mobile text fits", "No mobile overlap"),
         ]
         errors = validate_web_visual_qa_package(missing_result)
         self.assertIn("PASS requires every blocking criterion result to pass", errors)
@@ -350,19 +302,13 @@ class WebVisualQaTests(unittest.TestCase):
             risk_level="medium",
             estimated_cost_tier="none",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
         )
 
         self.assertEqual(package["status"], "prepared")
         self.assertEqual(package["routing"]["route"], "prepare_capture")
-        self.assertEqual(package["routing"]["decision_inputs"]["capture_count"], 0)
-        self.assertEqual(package["routing"]["decision_inputs"]["blocking_unresolved_count"], 1)
+        assert_fields(self, package, "routing", "decision_inputs", capture_count=0, blocking_unresolved_count=1)
 
     def test_auto_routing_counts_missing_declared_blocking_results(self) -> None:
         package = build_web_visual_qa_package(
@@ -370,39 +316,13 @@ class WebVisualQaTests(unittest.TestCase):
             target="Checkout page",
             risk_level="low",
             criteria=[
-                {
-                    "criterion_id": "desktop-layout",
-                    "label": "Desktop text fits",
-                    "pass_rule": "No desktop overlap",
-                    "severity": "blocking",
-                },
-                {
-                    "criterion_id": "mobile-layout",
-                    "label": "Mobile text fits",
-                    "pass_rule": "No mobile overlap",
-                    "severity": "blocking",
-                },
+                _blocking_criterion("desktop-layout", "Desktop text fits", "No desktop overlap"),
+                _blocking_criterion("mobile-layout", "Mobile text fits", "No mobile overlap"),
             ],
             captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "desktop-layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
-            ],
+            criteria_results=_blocking_result("desktop-layout", "pass", "desktop", "operator", "Desktop passed."),
         )
 
         self.assertEqual(package["routing"]["route"], "request_operator_review")
@@ -413,32 +333,13 @@ class WebVisualQaTests(unittest.TestCase):
             "target": "Checkout page",
             "risk_level": "medium",
             "criteria": [
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             "captures": [
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
             "criteria_results": [
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
+                _passing_layout(["desktop"], "Desktop passed.")
             ],
         }
 
@@ -462,34 +363,12 @@ class WebVisualQaTests(unittest.TestCase):
             "target": "Checkout page",
             "estimated_cost_tier": "low",
             "criteria": [
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             "captures": [
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
-            "multimodal_reviews": [
-                {
-                    "review_id": "vision-review",
-                    "status": "observed",
-                    "reviewer": "host_supplied_vision",
-                    "cost_tier": "low",
-                    "confidence": "medium",
-                    "evidence_refs": ["desktop"],
-                    "summary": "Observed host vision review found no desktop overlap.",
-                }
-            ],
+            "multimodal_reviews": _desktop_review(),
         }
 
         critical = build_web_visual_qa_package(
@@ -506,14 +385,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-resolved-multimodal-routing",
             risk_level="low",
             criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
+                _passing_layout(["desktop"], "Desktop passed.")
             ],
             **base_kwargs,
         )
@@ -527,12 +399,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-attachment-safety",
             target="Checkout page",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -608,14 +475,7 @@ class WebVisualQaTests(unittest.TestCase):
 
         attachment_ref = dict(package)
         attachment_ref["criteria_results"] = [
-            {
-                "criterion_id": "layout",
-                "status": "pass",
-                "evidence_refs": ["attachment-eligible"],
-                "checked_by": "operator",
-                "summary": "Attachment projection is not observed visual QA evidence.",
-                "blocking": True,
-            }
+            _passing_layout(["attachment-eligible"], "Attachment projection is not observed visual QA evidence.")
         ]
 
         self.assertIn(
@@ -628,12 +488,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-bad",
             target="Checkout page",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -645,16 +500,7 @@ class WebVisualQaTests(unittest.TestCase):
                     "evidence_summary": "",
                 }
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "missing",
-                    "status": "pass",
-                    "evidence_refs": ["unknown-capture"],
-                    "checked_by": "operator",
-                    "summary": "Wrong ref.",
-                    "blocking": True,
-                }
-            ],
+            criteria_results=_blocking_result("missing", "pass", "unknown-capture", "operator", "Wrong ref."),
             verdict="hold",
         )
 
@@ -674,12 +520,7 @@ class WebVisualQaTests(unittest.TestCase):
                 package_id="checkout-qa",
                 target="Checkout page",
                 criteria=[
-                    {
-                        "criterion_id": "layout",
-                        "label": "Text fits",
-                        "pass_rule": "No overlap",
-                        "severity": "blocking",
-                    }
+                    _layout_criterion()
                 ],
             )
 

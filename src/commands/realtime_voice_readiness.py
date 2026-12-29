@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.realtime_voice_trial_receipts import (
     READINESS_DIMENSIONS,
     READINESS_STATE_KEYS,
@@ -12,7 +12,7 @@ from ..workflows.realtime_voice_trial_receipts import (
     answer_realtime_voice_readiness,
     validate_realtime_voice_trial_receipt,
 )
-from .common import _print_json, _wants_json
+from .common import _print_json, _wants_json, command_errors
 
 
 def _render_text(answer: dict[str, object]) -> str:
@@ -46,15 +46,13 @@ def cmd_ops_realtime_voice_readiness(args: argparse.Namespace) -> int:
     receipt_errors = validate_realtime_voice_trial_receipt(receipt)
     if receipt_errors:
         raise OmhError("; ".join(receipt_errors))
-    try:
+    with command_errors(RealtimeVoiceTrialError):
         answer = answer_realtime_voice_readiness(
             receipt,
             connector_revision=args.connector_revision,
             profile_ref=args.profile,
             now=args.now,
         )
-    except RealtimeVoiceTrialError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(answer)
     else:
@@ -73,20 +71,11 @@ def add_ops_realtime_voice_readiness_command(ops_sub: argparse._SubParsersAction
         ),
     )
     readiness.add_argument("--input", required=True, help="Path to a realtime_voice_trial_receipt/v1 JSON file.")
-    readiness.add_argument(
-        "--connector-revision",
-        default="",
-        help="Block the verdict unless the receipt observed this exact connector build.",
-    )
-    readiness.add_argument(
-        "--profile",
-        default="",
-        help="Block the verdict unless the receipt observed this exact profile.",
-    )
-    readiness.add_argument(
-        "--now",
-        default="",
-        help="ISO-8601 reference time; a trial older than the freshness horizon blocks instead of passing.",
-    )
+    for option, description in (
+        ("--connector-revision", "Block the verdict unless the receipt observed this exact connector build."),
+        ("--profile", "Block the verdict unless the receipt observed this exact profile."),
+        ("--now", "ISO-8601 reference time; a trial older than the freshness horizon blocks instead of passing."),
+    ):
+        readiness.add_argument(option, default="", help=description)
     readiness.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
     readiness.set_defaults(func=cmd_ops_realtime_voice_readiness)

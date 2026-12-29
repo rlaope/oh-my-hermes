@@ -114,26 +114,22 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
         name="jev",
         repo="https://github.com/ourines/hermes-jev",
         declares_tools=("jev_evaluate",),
-        declares_hooks=(),
         # The entry carries no `Disclosure --` clause, and its `requires_env`
         # is empty with a comment saying credentials are chosen per backend at
         # setup. An empty string is what that reads as; a summary would be OMH
         # speaking for the author.
         declared_disclosure="",
-        overlap="",
         read_from=_installed_catalog("jev"),
     ),
     JevPluginRecord(
         name="jev-typesafe",
         repo="https://github.com/ajensenwaud/hermes-jev-plugin",
         declares_tools=("jev_evaluate", "jev_check", "jev_route", "jev_score"),
-        declares_hooks=(),
         declared_disclosure=(
             "Disclosure — every tool call sends the model-supplied question/state together with your "
             "TYPESAFE_API_KEY to api.typesafe.ai (TypeSafe AI, an independent vendor); the catalog has not "
             "verified the plugin author's affiliation with that vendor."
         ),
-        overlap="",
         read_from=_upstream_catalog("jev-typesafe"),
     ),
     JevPluginRecord(
@@ -166,7 +162,6 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
             "prompt (up to 12k characters) and redacted tool/result previews are sent to OpenRouter Decisions "
             "(TypeSafe Jev) using your OPENROUTER_API_KEY or TYPESAFE_API_KEY, spending your credits on every turn."
         ),
-        overlap="",
         read_from=_upstream_catalog("hermes-jev"),
         # A `hermes-jev` directory updated in place to the renamed plugin keeps
         # its directory name while its manifest now declares `nerve_` tools;
@@ -215,7 +210,6 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
             "redacted tool/result previews to the configured Jev provider using the user's provider credentials. "
             "Laya and OpenJev can be configured as local/self-hosted backends."
         ),
-        overlap="",
         read_from=(
             f"hermes-agent plugin-catalog/nerve.yaml @ open PR {_NERVE_RENAME_PR} head {_NERVE_RENAME_PR_HEAD} "
             "(not merged)"
@@ -226,14 +220,11 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
     JevPluginRecord(
         name="jev-approvals",
         repo="https://github.com/anpicasso/hermes-jev-approvals",
-        declares_tools=(),
-        declares_hooks=(),
         declared_disclosure=(
             "Disclosure — each command routed to smart approval (redacted best-effort) and the operator's "
             "smart-policy text leave the machine for the configured third-party endpoint; provider or validation "
             "failures fail closed to ESCALATE."
         ),
-        overlap="",
         read_from=_upstream_catalog("jev-approvals"),
     ),
     JevPluginRecord(
@@ -250,29 +241,23 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
             "endpoint and may spend provider credits. Automatic refreshes never apply mutations, and missing, "
             "stale, or incomplete evidence fails closed."
         ),
-        overlap="",
         read_from=f"hermes-agent plugin-catalog/jev-curator.yaml @ origin/main {_REFRESH_UPSTREAM_CATALOG_COMMIT}",
         read_on=_REFRESH_READ_ON,
     ),
     JevPluginRecord(
         name="hermes-structured-aux-models",
         repo="https://github.com/trajectoire-ai/hermes-structured-aux-models",
-        declares_tools=(),
-        declares_hooks=(),
         declared_disclosure=(
             "Disclosure — sends redacted approval prompts, MCP tool names and compression transcript blocks "
             "to openrouter.ai using your OpenRouter key (read-only); on any error approvals escalate to you, never "
             "auto-approve; the default decision_model is a moving alias, pin it."
         ),
-        overlap="",
         read_from=_upstream_catalog("hermes-structured-aux-models"),
     ),
     JevPluginRecord(
         name="typesafe-skill-router",
         repo="https://github.com/DECRUX9812/typesafe-skill-router",
-        declares_tools=(),
         declares_hooks=("pre_llm_call",),
-        declared_disclosure="",
         overlap=(
             "nominates one skill on the user message at pre_llm_call, the hook where OMH injects its route hint, "
             "so the model receives two nominations"
@@ -282,36 +267,24 @@ KNOWN_JEV_PLUGINS: Final[tuple[JevPluginRecord, ...]] = (
     JevPluginRecord(
         name="jev-model-router",
         repo="https://github.com/Pinutss/jev-model-router",
-        declares_tools=(),
-        declares_hooks=(),
-        declared_disclosure="",
         overlap="selects a model, the surface OMH's mixture chains order",
         read_from=_upstream_catalog("jev-model-router"),
     ),
     JevPluginRecord(
         name="jev-memory-selector",
         repo="https://github.com/Pinutss/jev-memory-selector",
-        declares_tools=(),
-        declares_hooks=(),
-        declared_disclosure="",
         overlap="selects memory, the surface OMH's memory provider serves",
         read_from=_upstream_catalog("jev-memory-selector"),
     ),
     JevPluginRecord(
         name="jev-agent-router",
         repo="https://github.com/Pinutss/jev-agent-router",
-        declares_tools=(),
-        declares_hooks=(),
-        declared_disclosure="",
         overlap="routes an agent, the surface OMH's delegation routing answers for",
         read_from=_upstream_catalog("jev-agent-router"),
     ),
     JevPluginRecord(
         name="jev-mcp-router",
         repo="https://github.com/Pinutss/jev-mcp-router",
-        declares_tools=(),
-        declares_hooks=(),
-        declared_disclosure="",
         overlap="selects MCP servers, the surface OMH's capability report describes",
         read_from=_upstream_catalog("jev-mcp-router"),
     ),

@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.system.display_width import display_width, pad_to_width  # noqa: E402
 from omh.wrapper.contract import messenger_rendering_contract  # noqa: E402
 

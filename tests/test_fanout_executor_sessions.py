@@ -1,6 +1,7 @@
 """Foundation proofs; public dispatcher/native acceptance remains separate."""
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 import importlib.util
@@ -121,8 +122,7 @@ class SessionsFoundation(unittest.TestCase):
             assert shell_command is not None
             self.assertEqual(shlex.split(shell_command),
                              ['cd', '--', receipt.binding.worktree_path, '&&', *expected])
-            self.assertEqual(projection['execution_policy'], 'copy_only')
-            self.assertEqual(projection['native_resume_state'], 'not_tested')
+            assert_fields(self, projection, execution_policy='copy_only', native_resume_state='not_tested')
             self.assertEqual(projection['required_input'],
                              'follow_up_prompt_on_stdin' if executor == 'codex' else None)
 
@@ -371,10 +371,8 @@ class SessionsFoundation(unittest.TestCase):
             'output_tokens': 8, 'nested': {'total_tokens': 999}, 'session_id': SID},
             'thread_id': SID, 'body': {'usage': {'total_tokens': 999}}}
         telemetry = native_unit_telemetry('codex', event)
-        self.assertEqual(telemetry['input_tokens'], 4)
-        self.assertEqual(telemetry['output_tokens'], 8)
-        self.assertNotIn('tokens_total', telemetry)
-        self.assertNotIn('session_ref', telemetry)
+        assert_fields(self, telemetry, input_tokens=4, output_tokens=8)
+        assert_excludes(self, telemetry, 'tokens_total', 'session_ref')
         self.assertEqual(native_unit_telemetry('codex', dict(event, parent_tool_use_id='tool')), {})
 
     def test_s3_stale_attempt_events_cannot_replace_fresh_missing_receipt(self):

@@ -3,28 +3,12 @@
 // Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
 // mock's plan steps through those states.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "b1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "b1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "b1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 const setPlan = (nodes: PlanNode[]) => mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan(nodes) });
 
 async function mod(page: Page) {
@@ -45,9 +29,7 @@ async function openPlans(page: Page) {
 const reread = (page: Page) => page.locator(".pn-ref").click();
 const scene = (page: Page) => page.getByTestId("panel-blobs");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with room under a short plan: blobs, and with one node running an aura; never over the content, never scrolling it", async ({ page }) => {
   await setPlan([["draft", "running"]]);
@@ -119,8 +101,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   await setPlan([["a", "running"]]);
   await openPlans(page);
   await expect(scene(page)).toHaveCount(1);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   const sw = page.getByTestId("look-blobs");
   await expect(sw).toHaveAttribute("aria-checked", "true");
   await sw.click();
@@ -129,8 +110,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   const look = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.look") ?? "{}"));
   expect(look).toMatchObject({ blobs: false });
   await page.reload();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
   await page.goto("/");
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
@@ -282,8 +262,7 @@ test("a stored look from before the switch (no blobs field) means on", async ({ 
   await setPlan([["a", "running"]]);
   await openPlans(page);
   await expect(scene(page)).toHaveAttribute("data-tier", /aura|blobs/);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "true");
 });
 
@@ -292,9 +271,7 @@ test("turning the switch off while the scene shows stops it at once, with no rel
   await openPlans(page);
   await expect(scene(page)).toHaveAttribute("data-loop", "frame");
   await page.evaluate(() => ((window as unknown as { __loaded: boolean }).__loaded = true));
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
-  await page.getByTestId("look-blobs").click();
+  for (const id of ["nav-settings", "settings-nav-general", "look-blobs"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
   await expect(scene(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Close settings" }).click();
@@ -384,8 +361,7 @@ test("the plan's end: seen finishing, the blobs gather and hop once together; op
   await page.getByTestId("panel-tab-runs").click();
   await expect(scene(page)).toHaveAttribute("data-lights", "2");
   await page.waitForTimeout(3000);
-  await expect(scene(page)).toHaveAttribute("data-ending", "");
-  await expect(scene(page)).toHaveAttribute("data-swell", "");
+  for (const attr of ["data-ending", "data-swell"]) await expect(scene(page)).toHaveAttribute(attr, "");
   await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
 });
 

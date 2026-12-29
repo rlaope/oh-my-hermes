@@ -2,32 +2,24 @@
 // refresh, and a refresh with data already on screen never flashes "Loading…" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory as openKami, sendComposer } from "./chat-actions";
 import { dockPanel } from "./panel-dock";
-import { mock } from "./term-find-helpers";
+import { mock, mockResetHook } from "./term-find-helpers";
 import { motionDone } from "./motion";
 
 const DEMO_RUN = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 
 const LONG = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`).join("\n\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
-
-async function openKami(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 
 /** A finished turn with `n` command steps and the view at the bottom. */
 async function finishedTurn(page: Page, n: number, answer = "All checks ran.", split = false) {
   await mock("mock.manual", { bot: "kami" });
   await openKami(page);
-  await page.getByTestId("composer").fill("run every check");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "run every check");
   await expect(page.getByTestId("stop")).toBeVisible();
   const events: Record<string, unknown>[] = [];
   for (let i = 0; i < n; i++) {
@@ -98,8 +90,7 @@ test("Items: the bot's status changing keeps the open item and the list (no spin
   await page.addInitScript(() => localStorage.removeItem("omher.tasks"));
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   const row = page.getByTestId("items-row-t_f278fe85");
   await expect(row).toBeVisible();
   await row.click();
@@ -237,8 +228,7 @@ test("Items: a late reply for the bot no longer picked never replaces the picked
   const reply = await holdReplies(page, ["kanban.list"]);
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   const chip = page.getByTestId("items-bot");
   const pick = async (name: string) => {
     await chip.click();

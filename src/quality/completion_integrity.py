@@ -232,9 +232,7 @@ def _changed_file_refusals(entry: Mapping[str, object]) -> list[dict[str, str]]:
     content = entry.get("content")
     if not isinstance(path, str) or not path.strip():
         return []
-    if not isinstance(content, str) or not content.strip():
-        return []
-    if not _is_scanned_code_path(path):
+    if (not isinstance(content, str) or not content.strip()) or not _is_scanned_code_path(path):
         return []
     lines = content.splitlines()
     refusals: list[dict[str, str]] = []
@@ -331,9 +329,7 @@ def _guard_deletion_refusals(
         diff = entry.get("diff")
         if not isinstance(path, str) or not path.strip():
             continue
-        if not isinstance(diff, str) or not diff.strip():
-            continue
-        if not _is_scanned_code_path(path):
+        if (not isinstance(diff, str) or not diff.strip()) or not _is_scanned_code_path(path):
             continue
         removed, added = _diff_removed_and_added(diff)
         parsed.append((path, removed, added))

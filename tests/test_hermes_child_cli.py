@@ -9,7 +9,8 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.commands import hermes_child as hermes_child_command
 
 
@@ -63,11 +64,13 @@ print("fake child complete")
 """
 
 
+def _child_args(home: str, *options: str) -> list[str]:
+    return ["--omh-home", home, "coding", "hermes-child", *options]
+
+
 class HermesChildCliTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-hermes-child-cli-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-hermes-child-cli-")))
         self.omh_home = self.root / ".omh"
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
@@ -89,9 +92,7 @@ class HermesChildCliTests(unittest.TestCase):
 
     def test_prepare_is_default_safe_action_and_writes_no_prompt(self) -> None:
         secret = "SECRET_PREPARE_PROMPT_91"
-        status, stdout, stderr = run_cli(self.base("prepare"), stdin_text=secret)
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli(self.base("prepare"), stdin_text=secret))
         self.assertEqual((payload["schema_version"], payload["claim"], payload["status"]), ("routing_observation/v1", "prepared", "prepared"))
         self.assertEqual(payload["role"], "agent_maintainer")
         self.assertFalse((self.root / "argv.json").exists())
@@ -102,8 +103,7 @@ class HermesChildCliTests(unittest.TestCase):
         root = self.omh_home / "coding" / "hermes-child"
         root.mkdir(parents=True)
         (root / ".observation-hmac-key").write_bytes(b"short")
-        status, _, stderr = run_cli(self.base("prepare"), stdin_text="prepared prompt")
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(self.base("prepare"), stdin_text="prepared prompt"), expected_status=2)
         self.assertIn("Hermes child observation integrity key is 5 bytes, not 32", stderr)
         self.assertNotIn("Traceback", stderr)
 
@@ -132,8 +132,7 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertIn("--confirm-dispatch", stderr)
         self.assertFalse(marker.exists())
 
-        status, stdout, stderr = run_cli([*command, "--confirm-dispatch"])
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli([*command, "--confirm-dispatch"]))
         payload = json.loads(stdout)
         self.assertEqual(
             (payload["schema_version"], payload["probe_status"], payload["reason_code"]),
@@ -148,11 +147,9 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertNotIn("prompt", stored)
         self.assertNotIn("credential", stored)
 
-        status, status_stdout, stderr = run_cli([
-            "--omh-home", str(self.omh_home), "coding", "hermes-child",
-            "skill-load-status", "--run-id", "probe-1",
-        ])
-        self.assertEqual(status, 0, stderr)
+        status_stdout = assert_cli_ok(self, run_cli(
+            _child_args(str(self.omh_home), "skill-load-status", "--run-id", "probe-1"),
+        ))
         self.assertEqual(json.loads(status_stdout)["probe_status"], "unsupported")
 
     def test_skill_load_status_rejects_tampering(self) -> None:
@@ -172,11 +169,10 @@ class HermesChildCliTests(unittest.TestCase):
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["probe_status"] = "observed"
         payload["load_state"] = "all_loaded"
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        status, stdout, stderr = run_cli([
-            "--omh-home", str(self.omh_home), "coding", "hermes-child",
-            "skill-load-status", "--run-id", "probe-tamper",
-        ])
+        write_json_fixture(path, payload)
+        status, stdout, stderr = run_cli(
+            _child_args(str(self.omh_home), "skill-load-status", "--run-id", "probe-tamper"),
+        )
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("invalid", stderr)
 
@@ -243,10 +239,9 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertFalse((self.root / "argv.json").exists())
 
         run_cli(self.base("prepare"), stdin_text="status prompt")
-        status, stdout, stderr = run_cli([
+        stdout = assert_cli_ok(self, run_cli([
             "--omh-home", str(self.omh_home), "coding", "hermes-child", "status", "--run-id", "child-456",
-        ], output_json=False)
-        self.assertEqual(status, 0, stderr)
+        ], output_json=False))
         self.assertIn("AUDIENCE agent/maintainer", stdout)
         self.assertIn("STATE status prepared", stdout)
         self.assertNotIn("elapsed", stdout)
@@ -298,14 +293,8 @@ class HermesChildCliTests(unittest.TestCase):
         observation_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "observation.json"
         observation_path.parent.mkdir(parents=True)
         secret = "ULTRA_PRIVATE_PERSISTED_PROSE_791"
-        observation_path.write_text(
-            json.dumps({"schema_version": "attacker/v1", "status": "completed", "prose": secret}),
-            encoding="utf-8",
-        )
-        status, stdout, stderr = run_cli([
-            "--omh-home", str(self.omh_home), "coding", "hermes-child", "status",
-            "--run-id", "child-456",
-        ])
+        write_json_fixture(observation_path, {"schema_version": "attacker/v1", "status": "completed", "prose": secret})
+        status, stdout, stderr = run_cli(_child_args(str(self.omh_home), "status", "--run-id", "child-456"))
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("invalid", stderr)
         self.assertNotIn(secret, stdout + stderr)
@@ -323,18 +312,8 @@ class HermesChildCliTests(unittest.TestCase):
         payload["status"] = "completed"
         payload["claim"] = "observed"
         payload["tokens"] = 987654
-        observation_path.write_text(json.dumps(payload), encoding="utf-8")
-        status, stdout, stderr = run_cli(
-            [
-                "--omh-home",
-                str(self.omh_home),
-                "coding",
-                "hermes-child",
-                "status",
-                "--run-id",
-                "child-456",
-            ]
-        )
+        write_json_fixture(observation_path, payload)
+        status, stdout, stderr = run_cli(_child_args(str(self.omh_home), "status", "--run-id", "child-456"))
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("invalid", stderr)
 
@@ -342,28 +321,18 @@ class HermesChildCliTests(unittest.TestCase):
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
         identity = {"start_time": "123.456", "executable": "/safe/omh"}
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v2",
-                    "run_id": "child-456",
-                    "run_nonce": "a" * 64,
-                    "dispatcher_pid": 43210,
-                    "child_pid": 43211,
-                    "process_identity": identity,
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v2",
+            "run_id": "child-456",
+            "run_nonce": "a" * 64,
+            "dispatcher_pid": 43210,
+            "child_pid": 43211,
+            "process_identity": identity,
+        })
         with patch("omh.commands.hermes_child._process_identity", return_value=identity), patch(
             "omh.commands.hermes_child.os.kill"
         ) as kill:
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home", str(self.omh_home), "coding", "hermes-child",
-                    "cancel", "--run-id", "child-456",
-                ]
-            )
+            status, stdout, stderr = run_cli(_child_args(str(self.omh_home), "cancel", "--run-id", "child-456"))
         self.assertEqual(status, 0, stderr)
         kill.assert_called_once_with(43210, signal.SIGTERM)
         self.assertEqual(json.loads(stdout)["status"], "cancelled")
@@ -371,29 +340,19 @@ class HermesChildCliTests(unittest.TestCase):
     def test_stale_or_forged_process_identity_never_signals_unrelated_pid(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v2",
-                    "run_id": "child-456",
-                    "run_nonce": "b" * 64,
-                    "dispatcher_pid": os.getpid(),
-                    "child_pid": os.getpid(),
-                    "process_identity": {"start_time": "stale", "executable": "/forged"},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v2",
+            "run_id": "child-456",
+            "run_nonce": "b" * 64,
+            "dispatcher_pid": os.getpid(),
+            "child_pid": os.getpid(),
+            "process_identity": {"start_time": "stale", "executable": "/forged"},
+        })
         live_identity = {"start_time": "live", "executable": "/actual"}
         with patch("omh.commands.hermes_child._process_identity", return_value=live_identity), patch(
             "omh.commands.hermes_child.os.kill"
         ) as kill:
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home", str(self.omh_home), "coding", "hermes-child",
-                    "cancel", "--run-id", "child-456",
-                ]
-            )
+            status, stdout, stderr = run_cli(_child_args(str(self.omh_home), "cancel", "--run-id", "child-456"))
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("identity", stderr)
         kill.assert_not_called()
@@ -401,24 +360,14 @@ class HermesChildCliTests(unittest.TestCase):
     def test_cancel_never_signals_pid_from_forged_or_legacy_active_record(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v1",
-                    "run_id": "child-456",
-                    "dispatcher_pid": os.getpid(),
-                    "child_pid": os.getpid(),
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v1",
+            "run_id": "child-456",
+            "dispatcher_pid": os.getpid(),
+            "child_pid": os.getpid(),
+        })
         with patch("omh.commands.hermes_child.os.kill") as kill:
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home", str(self.omh_home), "coding", "hermes-child",
-                    "cancel", "--run-id", "child-456",
-                ]
-            )
+            status, stdout, stderr = run_cli(_child_args(str(self.omh_home), "cancel", "--run-id", "child-456"))
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("invalid", stderr)
         kill.assert_not_called()

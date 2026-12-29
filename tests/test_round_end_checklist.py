@@ -22,9 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.hooks import nudge_budget, result_transforms, verify_hooks
 from omh.plugin_bundle.omh.impact_check import format_note

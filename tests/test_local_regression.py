@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 from _platform_support import requires_secure_dir_io, requires_symlinks
 
@@ -44,9 +45,7 @@ class LocalRegressionTests(unittest.TestCase):
     sid = "local-regression"
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(trigger, "_workspace_root", return_value=str(self.root)))
         trigger.reset()
         self.addCleanup(trigger.reset)
@@ -68,13 +67,11 @@ class LocalRegressionTests(unittest.TestCase):
         self.edit("src/size.py", _SCALE, _SCALE.replace(" * FACTORS[kind]", ""))
         codes, note = self.check()
         self.assertEqual(codes, ("lookup_factor_removed",))
-        self.assertIn("src/size.py:4", note)
-        self.assertIn("original line 1", note)
-        self.assertIn("only that key", note)
-        self.assertIn("multiplier = expected output / input", note)
+        assert_contains(self, note,
+            "src/size.py:4", "original line 1", "only that key", "multiplier = expected output / input",
+        )
         self.assertNotIn(str(self.root), note)
-        self.assertNotIn("packet", note)
-        self.assertNotIn("FACTORS", note)
+        assert_excludes(self, note, "packet", "FACTORS")
 
     def test_floor_division_does_not_suggest_a_multiplier(self):
         self.edit("convert.py", _SCALE.replace(" * ", " // "), _SCALE.replace(" * FACTORS[kind]", ""))
@@ -105,8 +102,7 @@ class LocalRegressionTests(unittest.TestCase):
         codes, note = self.check()
         self.assertEqual(codes, ("existing_test_changed",))
         self.assertIn("tests/test_size.py:2", note)
-        self.assertNotIn("private", note)
-        self.assertNotIn("word", note)
+        assert_excludes(self, note, "private", "word")
 
     def test_existing_unittest_expectations(self):
         before = "class Tests:\n    def test_old(self):\n        self.assertEqual(f(), 42)\n"
@@ -131,8 +127,7 @@ class LocalRegressionTests(unittest.TestCase):
         self.edit("tests/test_sale.py", "", _TEST)
         codes, note = self.check()
         self.assertEqual(codes, ("duplicate_test_dataclass",))
-        self.assertIn("tests/test_sale.py:9", note)
-        self.assertIn("compare fields", note)
+        assert_contains(self, note, "tests/test_sale.py:9", "compare fields")
         self.assertNotIn("Price", note)
 
     def test_unrelated_class_custom_equality_and_field_comparisons_are_ignored(self):

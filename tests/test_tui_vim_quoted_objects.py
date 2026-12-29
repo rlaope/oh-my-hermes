@@ -12,31 +12,22 @@ import unittest
 from unittest.mock import patch
 
 from test_tui_modes import make_app, type_text
+from _vim_input import (
+    ESC, assert_object_edit, assert_object_span, assert_text_after, make_vim_composer, send_keys, type_and_escape,
+)
 from omh.tui.composer import Composer, VIM_INSERT, _Register
 from omh.tui.gateway import ServerRequest
-from omh.tui.keys import CHAR, ENTER, ESCAPE, TAB, Key, KeyDecoder, Paste
+from omh.tui.keys import CHAR, ENTER, TAB, Key, KeyDecoder, Paste
 from omh.tui.session_picker import SessionPicker, SessionRow
 
-ESC = Key(ESCAPE)
 CLARIFY = {"questions": [{"qid": "q0", "question": "Why?"}]}
 
 
-def make_vim_composer(text: str = "", caret: int | None = None) -> Composer:
-    c = Composer(vim=True)
-    if text:
-        c.replace(0, 0, text)
-        c.handle(ESC)
-    if caret is not None:
-        c.caret = caret
-    return c
-
-
-def send_keys(composer: Composer, typed: str) -> None:
-    for ch in typed:
-        composer.handle(Key(CHAR, ch))
-
-
 class VimQuotedObjectsTests(unittest.TestCase):
+    def assert_quote_register(self, text: str, caret: int, command: str, captured: str) -> None:
+        c = make_vim_composer(text, caret=caret, command=command)
+        self.assertEqual(c._register.text, captured)
+
     def test_quote_operator_matrix(self) -> None:
         """All six objects x c/d/y exact spans; no inserted target."""
         # For each quote char: ", ', `
@@ -45,10 +36,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # y inner:
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4  # on 'b'
-            send_keys(c, f"yi{q}")
-            self.assertEqual(c.text, f"x {q}abc{q} z")
-            self.assertEqual(c.caret, 3)  # caret at start of yanked content ('a')
-            self.assertEqual(c._register.text, "abc")
+            assert_object_span(self, c, f"yi{q}", f"x {q}abc{q} z", 3, "abc")  # caret at start of yanked content ('a')
             self.assertFalse(c._register.linewise)
             self.assertTrue(c.normal)
             self.assertFalse(c.pending)
@@ -56,10 +44,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # d inner:
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4
-            send_keys(c, f"di{q}")
-            self.assertEqual(c.text, f"x {q}{q} z")
-            self.assertEqual(c.caret, 3)  # clamped to closing quote
-            self.assertEqual(c._register.text, "abc")
+            assert_object_span(self, c, f"di{q}", f"x {q}{q} z", 3, "abc")  # clamped to closing quote
             self.assertFalse(c._register.linewise)
             self.assertTrue(c.normal)
             self.assertFalse(c.pending)
@@ -67,10 +52,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # c inner:
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4
-            send_keys(c, f"ci{q}")
-            self.assertEqual(c.text, f"x {q}{q} z")
-            self.assertEqual(c.caret, 3)  # between quotes in INSERT
-            self.assertEqual(c._register.text, "abc")
+            assert_object_span(self, c, f"ci{q}", f"x {q}{q} z", 3, "abc")  # between quotes in INSERT
             self.assertFalse(c._register.linewise)
             self.assertFalse(c.normal)
             self.assertEqual(c.vim_label, VIM_INSERT)
@@ -80,10 +62,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # y around: trailing space is preferred -> "abc" + " "
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4
-            send_keys(c, f"ya{q}")
-            self.assertEqual(c.text, f"x {q}abc{q} z")
-            self.assertEqual(c.caret, 2)  # start of span
-            self.assertEqual(c._register.text, f"{q}abc{q} ")
+            assert_object_span(self, c, f"ya{q}", f"x {q}abc{q} z", 2, f"{q}abc{q} ")  # start of span
             self.assertFalse(c._register.linewise)
             self.assertTrue(c.normal)
             self.assertFalse(c.pending)
@@ -91,10 +70,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # d around:
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4
-            send_keys(c, f"da{q}")
-            self.assertEqual(c.text, "x z")
-            self.assertEqual(c.caret, 2)  # clamped to 'z'
-            self.assertEqual(c._register.text, f"{q}abc{q} ")
+            assert_object_span(self, c, f"da{q}", "x z", 2, f"{q}abc{q} ")  # clamped to 'z'
             self.assertFalse(c._register.linewise)
             self.assertTrue(c.normal)
             self.assertFalse(c.pending)
@@ -102,10 +78,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
             # c around:
             c = make_vim_composer(f"x {q}abc{q} z")
             c.caret = 4
-            send_keys(c, f"ca{q}")
-            self.assertEqual(c.text, "x z")
-            self.assertEqual(c.caret, 2)
-            self.assertEqual(c._register.text, f"{q}abc{q} ")
+            assert_object_span(self, c, f"ca{q}", "x z", 2, f"{q}abc{q} ")
             self.assertFalse(c._register.linewise)
             self.assertFalse(c.normal)
             self.assertEqual(c.vim_label, VIM_INSERT)
@@ -115,41 +88,35 @@ class VimQuotedObjectsTests(unittest.TestCase):
         """`iw`/`aw` and off/masked/INSERT unchanged; invalid no-op."""
         # 1. Existing iw/aw remains unchanged: diw, daw, caw, y2aw
         c = make_vim_composer("hello world", caret=1)
-        send_keys(c, "diw")
-        self.assertEqual(c.text, " world")
+        assert_text_after(self, c, "diw", " world")
         self.assertEqual(c.caret, 0)
         self.assertEqual(c._register.text, "hello")
 
         c = make_vim_composer("hello world", caret=1)
-        send_keys(c, "daw")
-        self.assertEqual(c.text, "world")
+        assert_text_after(self, c, "daw", "world")
         self.assertEqual(c.caret, 0)
         self.assertEqual(c._register.text, "hello ")
 
         c = make_vim_composer("hello world", caret=1)
-        send_keys(c, "caw")
-        self.assertEqual(c.text, "world")
+        assert_text_after(self, c, "caw", "world")
         self.assertEqual(c.caret, 0)
         self.assertEqual(c._register.text, "hello ")
         self.assertFalse(c.normal)
         self.assertEqual(c.vim_label, VIM_INSERT)
 
         c = make_vim_composer("one two three", caret=0)
-        send_keys(c, "y2aw")
-        self.assertEqual(c.text, "one two three")
+        assert_text_after(self, c, "y2aw", "one two three")
         self.assertEqual(c.caret, 0)
         self.assertEqual(c._register.text, "one two ")
         self.assertTrue(c.normal)
 
         # 2. Bare i and a retain ordinary insert/append meaning
         c = make_vim_composer("hello", caret=2)
-        send_keys(c, "iX")
-        self.assertEqual(c.text, "heXllo")
+        assert_text_after(self, c, "iX", "heXllo")
         self.assertFalse(c.normal)
         c.handle(ESC)
         self.assertTrue(c.normal)
-        send_keys(c, "aY")
-        self.assertEqual(c.text, "heXYllo")
+        assert_text_after(self, c, "aY", "heXYllo")
         self.assertFalse(c.normal)
 
         # 3. Masked input is never modal
@@ -164,28 +131,24 @@ class VimQuotedObjectsTests(unittest.TestCase):
 
         # 4. Unknown object targets cancel without mutation
         c = make_vim_composer("hello world", caret=1)
-        send_keys(c, "di?")
-        self.assertEqual(c.text, "hello world")
+        assert_text_after(self, c, "di?", "hello world")
         self.assertEqual(c.caret, 1)
         self.assertFalse(c.pending)
         self.assertTrue(c.normal)
 
         c = make_vim_composer("hello world", caret=1)
-        send_keys(c, "di(")
-        self.assertEqual(c.text, "hello world")
+        assert_text_after(self, c, "di(", "hello world")
         self.assertEqual(c.caret, 1)
         self.assertFalse(c.pending)
 
         # 5. Off vim mode: keys type literally
         c_off = Composer(vim=False)
-        send_keys(c_off, 'di"')
-        self.assertEqual(c_off.text, 'di"')
+        assert_text_after(self, c_off, 'di"', 'di"')
 
         # 6. In INSERT mode: keys type literally
         c_ins = Composer(vim=True)
         self.assertFalse(c_ins.normal)
-        send_keys(c_ins, 'di"')
-        self.assertEqual(c_ins.text, 'di"')
+        assert_text_after(self, c_ins, 'di"', 'di"')
 
     def test_quote_cursor_target_matrix(self) -> None:
         """Before/on/inside/closing/gap/after/adjacency literal outputs."""
@@ -262,34 +225,22 @@ class VimQuotedObjectsTests(unittest.TestCase):
             self.assertEqual(c._register.text, f"a\\{q}b")
 
         # Mixed quotes: other quote characters are ordinary content
-        c = make_vim_composer("\"a'b`c\"", caret=1)
-        send_keys(c, 'yi"')
-        self.assertEqual(c._register.text, "a'b`c")
+        self.assert_quote_register("\"a'b`c\"", 1, 'yi"', "a'b`c")
 
-        c = make_vim_composer("'a\"b`c'", caret=1)
-        send_keys(c, "yi'")
-        self.assertEqual(c._register.text, 'a"b`c')
+        self.assert_quote_register("'a\"b`c'", 1, "yi'", 'a"b`c')
 
-        c = make_vim_composer("`a\"b'c`", caret=1)
-        send_keys(c, "yi`")
-        self.assertEqual(c._register.text, 'a"b\'c')
+        self.assert_quote_register("`a\"b'c`", 1, "yi`", 'a"b\'c')
 
     def test_quote_around_whitespace_line_local(self) -> None:
         """Trailing-first blanks else leading; NBSP/newline excluded."""
         # 1. Trailing blanks present: prefer trailing blanks
-        c = make_vim_composer('a "x" \tq', caret=3)
-        send_keys(c, 'ya"')
-        self.assertEqual(c._register.text, '"x" \t')
+        self.assert_quote_register('a "x" \tq', 3, 'ya"', '"x" \t')
 
         # 2. No trailing blanks, but leading blanks present: take leading blanks
-        c = make_vim_composer('a  "x"', caret=4)
-        send_keys(c, 'ya"')
-        self.assertEqual(c._register.text, '  "x"')
+        self.assert_quote_register('a  "x"', 4, 'ya"', '  "x"')
 
         # 3. NBSP (\u00a0) adjacent: not ASCII space/tab, not absorbed
-        c = make_vim_composer('a\u00a0"x"\u00a0b', caret=3)
-        send_keys(c, 'ya"')
-        self.assertEqual(c._register.text, '"x"')
+        self.assert_quote_register('a\u00a0"x"\u00a0b', 3, 'ya"', '"x"')
 
         # 4. Cross-line quote: opener on line 1, closer on line 2 -> no match on line 1
         c = make_vim_composer('a "x\ny" b', caret=2)
@@ -302,142 +253,75 @@ class VimQuotedObjectsTests(unittest.TestCase):
         """Count placements/multiply/cap; no next-pair or count-loop."""
         # "aa" "bb", caret 1
         # yi" -> aa
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, 'yi"')
-        self.assertEqual(c._register.text, "aa")
+        self.assert_quote_register('"aa" "bb"', 1, 'yi"', "aa")
 
         # count >= 2 inner selects delimiters: "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, 'y2i"')
-        self.assertEqual(c._register.text, '"aa"')
+        self.assert_quote_register('"aa" "bb"', 1, 'y2i"', '"aa"')
 
         # operator count: 2yi" -> "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, '2yi"')
-        self.assertEqual(c._register.text, '"aa"')
+        self.assert_quote_register('"aa" "bb"', 1, '2yi"', '"aa"')
 
         # multiplied counts: 2y3i" -> "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, '2y3i"')
-        self.assertEqual(c._register.text, '"aa"')
+        self.assert_quote_register('"aa" "bb"', 1, '2y3i"', '"aa"')
 
         # capped count: y9999i" -> "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, 'y9999i"')
-        self.assertEqual(c._register.text, '"aa"')
+        self.assert_quote_register('"aa" "bb"', 1, 'y9999i"', '"aa"')
 
         # ya" -> "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, 'ya"')
-        self.assertEqual(c._register.text, '"aa" ')
+        self.assert_quote_register('"aa" "bb"', 1, 'ya"', '"aa" ')
 
         # y9999a" -> "aa"
-        c = make_vim_composer('"aa" "bb"', caret=1)
-        send_keys(c, 'y9999a"')
-        self.assertEqual(c._register.text, '"aa" ')
+        self.assert_quote_register('"aa" "bb"', 1, 'y9999a"', '"aa" ')
 
         # d count placements: d2i", 2di", 2d3i", d9999i", da", 2da", d9999a"
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'd2i"')
-        self.assertEqual(c.text, 'x  "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'd2i"', 'x  "bb" z', '"aa"')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2di"')
-        self.assertEqual(c.text, 'x  "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2di"', 'x  "bb" z', '"aa"')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2d3i"')
-        self.assertEqual(c.text, 'x  "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2d3i"', 'x  "bb" z', '"aa"')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'd9999i"')
-        self.assertEqual(c.text, 'x  "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'd9999i"', 'x  "bb" z', '"aa"')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'da"')
-        self.assertEqual(c.text, 'x "bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'da"', 'x "bb" z', '"aa" ')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2da"')
-        self.assertEqual(c.text, 'x "bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2da"', 'x "bb" z', '"aa" ')
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'd9999a"')
-        self.assertEqual(c.text, 'x "bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'd9999a"', 'x "bb" z', '"aa" ')
 
         # c count placements: c2i", 2ci", 2c3i", c9999i", ca", 2ca", c9999a"
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'c2i"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'c2i"W', 'x W "bb" z', '"aa"', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2ci"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2ci"W', 'x W "bb" z', '"aa"', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2c3i"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2c3i"W', 'x W "bb" z', '"aa"', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'c9999i"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W "bb" z')
-        self.assertEqual(c._register.text, '"aa"')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'c9999i"W', 'x W "bb" z', '"aa"', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'ca"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W"bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'ca"W', 'x W"bb" z', '"aa" ', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, '2ca"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W"bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, '2ca"W', 'x W"bb" z', '"aa" ', escape=True)
 
-        c = make_vim_composer('x "aa" "bb" z', caret=3)
-        send_keys(c, 'c9999a"W')
-        c.handle(ESC)
-        self.assertEqual(c.text, 'x W"bb" z')
-        self.assertEqual(c._register.text, '"aa" ')
+        assert_object_edit(self, 'x "aa" "bb" z', 3, 'c9999a"W', 'x W"bb" z', '"aa" ', escape=True)
 
     def test_quote_register_cursor_undo(self) -> None:
         """`c`/`d`/`y`, `p`/`P`, `u`/Ctrl+R exact state/metadata; grouped change."""
         # di"
         c = make_vim_composer('x "abc" z', caret=3)
-        send_keys(c, 'di"')
-        self.assertEqual(c.text, 'x "" z')
+        assert_text_after(self, c, 'di"', 'x "" z')
         self.assertEqual(c._register.text, "abc")
         self.assertFalse(c._register.linewise)
         # u undoes di"
-        send_keys(c, "u")
-        self.assertEqual(c.text, 'x "abc" z')
+        assert_text_after(self, c, "u", 'x "abc" z')
         # Ctrl+R redoes di"
         c.handle(Key(CHAR, "r", ctrl=True))
         self.assertEqual(c.text, 'x "" z')
 
         # ci" + typed text + Esc is grouped into one undo
-        c = make_vim_composer('x "abc" z', caret=3)
-        send_keys(c, 'ci"Z')
+        c = make_vim_composer('x "abc" z', caret=3, command='ci"Z')
         c.handle(ESC)
         self.assertEqual(c.text, 'x "Z" z')
         self.assertTrue(c.normal)
-        send_keys(c, "u")
-        self.assertEqual(c.text, 'x "abc" z')
+        assert_text_after(self, c, "u", 'x "abc" z')
 
         # yi" does not create text mutation undo step
         c = make_vim_composer('x "abc" z', caret=3)
@@ -450,15 +334,12 @@ class VimQuotedObjectsTests(unittest.TestCase):
         # put p / P preserves characterwise register and caret
         # p puts after caret
         c.caret = 3
-        send_keys(c, "p")
-        self.assertEqual(c.text, 'x "aabcbc" z')
+        assert_text_after(self, c, "p", 'x "aabcbc" z')
 
         # P puts before caret
-        c = make_vim_composer('x "abc" z', caret=3)
-        send_keys(c, 'yi"')
+        c = make_vim_composer('x "abc" z', caret=3, command='yi"')
         c.caret = 3
-        send_keys(c, "P")
-        self.assertEqual(c.text, 'x "abcabc" z')
+        assert_text_after(self, c, "P", 'x "abcabc" z')
         self.assertFalse(c._register.linewise)
 
     def test_quote_empty_policy(self) -> None:
@@ -492,8 +373,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
                 c.handle(ESC)
                 self.assertEqual(c.text, f"{q}Z{q}")
                 self.assertTrue(c.normal)
-                send_keys(c, "u")
-                self.assertEqual(c.text, text)
+                assert_text_after(self, c, "u", text)
 
                 # 4. count-2 y stores the two quotes: y2i" -> '""'
                 c = make_vim_composer(text, caret=start_caret)
@@ -505,53 +385,28 @@ class VimQuotedObjectsTests(unittest.TestCase):
         """No quote/malformed/after last/cross-line preserve state."""
         seed_reg = _Register("SEED", {}, {}, False)
 
+        def assert_miss(text: str, caret: int, command: str) -> None:
+            c = make_vim_composer(text, caret=caret)
+            c._register = seed_reg
+            undo_len = len(c._undo)
+            assert_text_after(self, c, command, text)
+            self.assertEqual(c.caret, caret)
+            self.assertIs(c._register, seed_reg)
+            self.assertEqual(len(c._undo), undo_len)
+            self.assertTrue(c.normal)
+            self.assertFalse(c.pending)
+
         # 1. No quote on line
-        c = make_vim_composer("hello world", caret=3)
-        c._register = seed_reg
-        undo_len = len(c._undo)
-        send_keys(c, 'di"')
-        self.assertEqual(c.text, "hello world")
-        self.assertEqual(c.caret, 3)
-        self.assertIs(c._register, seed_reg)
-        self.assertEqual(len(c._undo), undo_len)
-        self.assertTrue(c.normal)
-        self.assertFalse(c.pending)
+        assert_miss('hello world', 3, 'di"')
 
         # 2. Unmatched single quote
-        c = make_vim_composer('hello "world', caret=2)
-        c._register = seed_reg
-        undo_len = len(c._undo)
-        send_keys(c, 'ci"')
-        self.assertEqual(c.text, 'hello "world')
-        self.assertEqual(c.caret, 2)
-        self.assertIs(c._register, seed_reg)
-        self.assertEqual(len(c._undo), undo_len)
-        self.assertTrue(c.normal)  # c does NOT enter insert on no match
-        self.assertFalse(c.pending)
+        assert_miss('hello "world', 2, 'ci"')  # c does NOT enter insert on no match
 
         # 3. Caret after final paired quote
-        c = make_vim_composer('"hello" world', caret=10)
-        c._register = seed_reg
-        undo_len = len(c._undo)
-        send_keys(c, 'da"')
-        self.assertEqual(c.text, '"hello" world')
-        self.assertEqual(c.caret, 10)
-        self.assertIs(c._register, seed_reg)
-        self.assertEqual(len(c._undo), undo_len)
-        self.assertTrue(c.normal)
-        self.assertFalse(c.pending)
+        assert_miss('"hello" world', 10, 'da"')
 
         # 4. Cross-line split pair
-        c = make_vim_composer('one "two\nthree" four', caret=4)
-        c._register = seed_reg
-        undo_len = len(c._undo)
-        send_keys(c, 'yi"')
-        self.assertEqual(c.text, 'one "two\nthree" four')
-        self.assertEqual(c.caret, 4)
-        self.assertIs(c._register, seed_reg)
-        self.assertEqual(len(c._undo), undo_len)
-        self.assertTrue(c.normal)
-        self.assertFalse(c.pending)
+        assert_miss('one "two\nthree" four', 4, 'yi"')
 
     def test_quote_atomic_content(self) -> None:
         """Opaque paste/image and grapheme syntax/boundary protection."""
@@ -566,8 +421,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
         # 2. Combining, ZWJ, skin tone, Hangul inside quote are preserved and carets equal atom bounds
         # ZWJ emoji (👨‍👩‍👧‍👦), skin tone (👋🏽), Hangul (Composer normalizes input with NFC)
         complex_text = 'x "👋🏽 👨‍👩‍👧‍👦 한글" z'
-        c = make_vim_composer(complex_text, caret=4)
-        send_keys(c, 'yi"')
+        c = make_vim_composer(complex_text, caret=4, command='yi"')
         self.assertEqual(c._register.text, "👋🏽 👨‍👩‍👧‍👦 한글")
         units, bounds, _ = c._atoms()
         self.assertIn(c.caret, bounds)
@@ -586,14 +440,12 @@ class VimQuotedObjectsTests(unittest.TestCase):
         self.assertIn("\ue000", c._register.images)
 
         # delete inner
-        send_keys(c, 'di"')
-        self.assertEqual(c.text, 'x "" z')
+        assert_text_after(self, c, 'di"', 'x "" z')
         self.assertNotIn("[Pasted text #1 +1 lines]", c.pastes)
         self.assertNotIn("\ue000", c.images)
 
         # undo puts them back with attachments intact
-        send_keys(c, "u")
-        self.assertEqual(c.text, 'x "[Pasted text #1 +1 lines] \ue000" z')
+        assert_text_after(self, c, "u", 'x "[Pasted text #1 +1 lines] \ue000" z')
         self.assertIn("[Pasted text #1 +1 lines]", c.pastes)
         self.assertIn("\ue000", c.images)
 
@@ -609,8 +461,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
         send_keys(c2, 'ca"NEW')
         c2.handle(ESC)
         self.assertEqual(c2.text, "x NEWz")
-        send_keys(c2, "u")
-        self.assertEqual(c2.text, 'x "[Pasted text #1 +1 lines] \ue000" z')
+        assert_text_after(self, c2, "u", 'x "[Pasted text #1 +1 lines] \ue000" z')
         self.assertIn("[Pasted text #1 +1 lines]", c2.pastes)
         self.assertIn("\ue000", c2.images)
 
@@ -618,8 +469,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
         """Actual App Shift/Alt/Esc/Ctrl+C/picker/slot/Paste/armed exit."""
         app, client = make_app()
         app.composer.set_vim(True)
-        type_text(app, 'x "abc" z')
-        app._on_input(ESC)
+        type_and_escape(app, 'x "abc" z')
         app.composer.caret = 4
 
         # 1. Shifted quote target: 'di' then Shift+'"' (Key(CHAR, '"', shift=True))
@@ -721,8 +571,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
         """Pending Enter cancels; fresh Enter sends/reset; continuation."""
         app, client = make_app()
         app.composer.set_vim(True)
-        type_text(app, 'x "abc" z')
-        app._on_input(ESC)
+        type_and_escape(app, 'x "abc" z')
         app.composer.caret = 4
 
         # 1. Pending Enter cancels without submit
@@ -742,8 +591,7 @@ class VimQuotedObjectsTests(unittest.TestCase):
         # 3. Enter after backslash in NORMAL sends
         app, client2 = make_app()
         app.composer.set_vim(True)
-        type_text(app, "test \\")
-        app._on_input(ESC)
+        type_and_escape(app, "test \\")
         app._on_input(Key(ENTER))
         self.assertEqual(client2.named("prompt.submit")[-1]["text"], "test \\")
 
@@ -966,8 +814,7 @@ class QuoteLifecycleRegressionTests(unittest.TestCase):
     def test_legacy_alt_cancels_a_pending_object_then_acts_as_a_fresh_key(self):
         for char, caret in (('w', 6), ('"', 1), ("'", 1)):
             with self.subTest(char=char):
-                composer = make_vim_composer('hello "world"', caret=1)
-                send_keys(composer, 'di')
+                composer = make_vim_composer('hello "world"', caret=1, command='di')
                 self.assertTrue(composer.pending)
                 composer.handle(Key(CHAR, char, alt=True))
                 self.assertFalse(composer.pending)

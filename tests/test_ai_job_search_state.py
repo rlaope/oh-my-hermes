@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from _assertions import assert_fields
 from _platform_support import requires_secure_dir_io
 
 
@@ -87,9 +88,7 @@ class UnsupportedPlatformTests(unittest.TestCase):
 @requires_secure_dir_io
 class JobStateTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="job-state-test-", dir=SCRATCH)
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="job-state-test-", dir=SCRATCH)))
         self.workspace = self.root / "private-tracker"
         self.input = self.root / "captures.json"
         home = self.root / "home"
@@ -150,9 +149,7 @@ class JobStateTests(unittest.TestCase):
         self.assertEqual(first["revision"], 1)
         before = (self.workspace / "state.json").read_bytes()
         replay = self.merge()
-        self.assertEqual(replay["revision"], 1)
-        self.assertEqual(replay["inserted_job_ids"], [])
-        self.assertEqual(replay["updated_job_ids"], [])
+        assert_fields(self, replay, revision=1, inserted_job_ids=[], updated_job_ids=[])
         self.assertEqual((self.workspace / "state.json").read_bytes(), before)
         value = capture()
         newer = copy.deepcopy(value["jobs"][0])
@@ -366,8 +363,7 @@ runpy.run_path(script, run_name='__main__')
             self.transition(job_id, target, "draft_artifact", ref="draft/resume.md", exit=2)
             self.assertEqual((self.workspace / "state.json").read_bytes(), old)
         draft = self.transition(job_id, "draft", "draft_artifact", ref="draft/resume.md")
-        self.assertEqual(draft["event_id"], "event-000001")
-        self.assertEqual(draft["application_state"], "draft")
+        assert_fields(self, draft, event_id="event-000001", application_state="draft")
         saved = (self.workspace / "state.json").read_bytes()
         repeated = self.transition(job_id, "draft", "draft_artifact", ref="draft/resume.md")
         self.assertFalse(repeated["changed"])
@@ -411,8 +407,7 @@ runpy.run_path(script, run_name='__main__')
 
     def test_summary_counts_from_state(self):
         empty = self.cli("summary", "--workspace", self.workspace)
-        self.assertEqual(empty["revision"], 0)
-        self.assertEqual(empty["source_outcome"], "not_observed")
+        assert_fields(self, empty, revision=0, source_outcome="not_observed")
         self.assertFalse(self.workspace.exists())
         value = capture()
         for index in range(1, 8):
@@ -873,10 +868,7 @@ runpy.run_path(script, run_name='__main__')
             self.assertRegex(source["revision"], r"^[0-9a-f]{40}$")
             self.assertTrue(source["paths"])
         result = self.cli("validate", "--input", TOOLKIT / "examples/synthetic-captures.json")
-        self.assertEqual(result["job_count"], 1)
-        self.assertEqual(result["source_count"], 2)
-        self.assertEqual(result["verified_job_count"], 0)
-        self.assertEqual(result["source_outcome"], "partial")
+        assert_fields(self, result, job_count=1, source_count=2, verified_job_count=0, source_outcome="partial")
 
 
 if __name__ == "__main__":

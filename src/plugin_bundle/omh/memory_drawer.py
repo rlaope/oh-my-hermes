@@ -189,9 +189,7 @@ def read_drawer(memory_root: Path | str, record_id: str) -> dict[str, Any] | Non
             info = os.lstat(component)
         except OSError:
             return None
-        if _is_link_stat(info):
-            return None
-        if expect_dir and not stat.S_ISDIR(info.st_mode):
+        if _is_link_stat(info) or (expect_dir and not stat.S_ISDIR(info.st_mode)):
             return None
         if not expect_dir and not stat.S_ISREG(info.st_mode):
             return None
@@ -224,9 +222,7 @@ def read_drawer(memory_root: Path | str, record_id: str) -> dict[str, Any] | Non
 
 
 def _validated_drawer_payload(data: Any, expected_record_id: str) -> dict[str, Any] | None:
-    if not isinstance(data, dict):
-        return None
-    if data.get("schema_version") != MEMORY_DRAWER_SCHEMA_VERSION:
+    if not isinstance(data, dict) or data.get("schema_version") != MEMORY_DRAWER_SCHEMA_VERSION:
         return None
     if data.get("record_id") != expected_record_id:
         return None

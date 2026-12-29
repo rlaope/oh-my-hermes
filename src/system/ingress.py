@@ -9,6 +9,9 @@ CHAT_SOURCES = ("generic", "discord", "slack", "telegram", "hermes", "github")
 # (`gateway/run_inbound.py`, `_prefix_inbound_sender_context`); `hermes` names
 # no platform, so it is not one of them.
 MESSAGING_CHAT_SOURCES = frozenset({"discord", "slack", "telegram"})
+_TARGET_REFS = ("agent_ref", "target_ref", "runtime_ref")
+_TARGET_HOME_AND_COUNTS = ("hermes_home", "agent_count", "target_count")
+_TARGET_METADATA_KEYS = _TARGET_REFS + _TARGET_HOME_AND_COUNTS
 SOURCE_METADATA_KEYS = (
     "source_event_id",
     "project_ref",
@@ -16,14 +19,10 @@ SOURCE_METADATA_KEYS = (
     "thread_ref",
     "user_ref",
     "timestamp",
-    "agent_ref",
-    "target_ref",
-    "runtime_ref",
+    *_TARGET_REFS,
     "workflow_ref",
     "executor_ref",
-    "hermes_home",
-    "agent_count",
-    "target_count",
+    *_TARGET_HOME_AND_COUNTS,
     "render_profile",
 )
 

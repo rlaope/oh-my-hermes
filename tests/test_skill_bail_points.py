@@ -4,9 +4,7 @@ from dataclasses import FrozenInstanceError, replace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions  # noqa: E402
 from omh.skills.catalog_types import (  # noqa: E402
     PROCEDURE_BAIL_LEVELS,

@@ -1,12 +1,8 @@
 // Inputs the closing verify broke (D2–D4): an offline bot, a blank away label, the bridge dying mid-turn.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { trackRequests } from "./bridge-client";
+import { openKamiWithHistory as open, sendComposer } from "./chat-actions";
 import { dockPanel } from "./panel-dock";
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 
 test("an offline bot shows why instead of Loading… forever", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
@@ -30,13 +26,7 @@ test("an offline bot shows why instead of Loading… forever", async ({ page }) 
 
 test("an away session with a blank label still gets a title", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "elsewhere.list" && msg.ok) {
@@ -69,8 +59,7 @@ test("bridge lost mid-turn: activity ends Stopped, Stop goes away, nothing is re
     drop = () => ws.close({ code: 1011, reason: "bridge died" });
   });
   await open(page);
-  await page.getByTestId("composer").fill("run something long");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "run something long");
   await expect(page.getByTestId("stop")).toBeVisible();
   drop!();
   // Checked before the client reconnects: the lost turn is closed as stopped, not left live.

@@ -11,9 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 
 def repository(root: Path, remote: str | None = "git@EXAMPLE.test:team/project.git") -> Path:

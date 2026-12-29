@@ -5,7 +5,7 @@
 // none, and then a message that has not reached the bot is never the one.
 import { describe, expect, it, vi } from "vitest";
 import { createStore, type BridgeLike, type MessageItem, type OutFile, type ThreadRouteItem } from "./store";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge } from "./__fixtures__/bridge";
 import type { Bot, BridgeEvent } from "../lib/protocol";
 import { threadKey } from "../threads/types";
 
@@ -15,14 +15,9 @@ const png = (name: string): OutFile => ({ name, size: 8, kind: "image", attach: 
 
 async function fixture(bot: string, saved: unknown[] = [], running = false) {
   const calls: { op: string; params: Record<string, unknown> }[] = [];
-  let anyH: ((e: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   let sends = 0;
   const hold = { sends: false }; // while true, `chat.send` does not answer
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h: (e: BridgeEvent) => void) => ((anyH = h), () => {}),
-    onStatus: (h: (s: BridgeStatus) => void) => ((statusH = h), () => {}),
+  const { bridge, emit: emitEvent } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push({ op, params });
       switch (op) {
@@ -48,7 +43,7 @@ async function fixture(bot: string, saved: unknown[] = [], running = false) {
           return {};
       }
     }) as BridgeLike["request"],
-  };
+  });
   const store = createStore(bridge);
   await store.actions.init();
   // the main chat is read and the thread is listed: a route to it can be asked
@@ -56,7 +51,7 @@ async function fixture(bot: string, saved: unknown[] = [], running = false) {
     expect(store.getState().chats[bot]?.loaded).toBe(true);
     expect(store.getState().threads[bot]?.map((r) => r.thread)).toEqual([TH]);
   });
-  const emit = (e: object) => anyH!({ bot, ...e } as unknown as BridgeEvent);
+  const emit = (e: object) => emitEvent({ bot, ...e } as unknown as BridgeEvent);
   const items = () => store.getState().chats[bot]!.items;
   return {
     store, emit, items, hold,

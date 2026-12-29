@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 
 class ChildEnvironmentPreviewTests(unittest.TestCase):

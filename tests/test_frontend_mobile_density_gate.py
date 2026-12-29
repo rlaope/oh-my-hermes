@@ -9,6 +9,7 @@ neighbours carry the clause. Packaging of the new file is not asserted here.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.skills.catalog import builtin_definitions
@@ -38,8 +39,7 @@ class GateBodyTests(unittest.TestCase):
         self.assertNotIn("## Attribution", raw)
         self.assertTrue(90 <= len(raw.splitlines()) <= 145)
         # The gate names the measuring script and keeps an unrun measurement unobserved.
-        self.assertIn("`toolkit/scripts/phone_check.py`", raw)
-        self.assertIn("`not_observed`", raw)
+        assert_contains(self, raw, "`toolkit/scripts/phone_check.py`", "`not_observed`")
 
     def test_two_axes_are_judged_separately(self) -> None:
         self.assertIn("Hygiene", self.body)
@@ -105,8 +105,7 @@ class NeighbourClauseTests(unittest.TestCase):
     def test_screenshot_loop_carries_the_clause(self) -> None:
         body = _unwrapped(_screenshot_loop_reference())
         self.assertIn("375 capture with touch and mobile-user-agent emulation", body)
-        self.assertIn("width-only capture is named as such", body)
-        self.assertIn("references/mobile-density-gate.md", body)
+        assert_contains(self, body, "width-only capture is named as such", "references/mobile-density-gate.md")
 
     def test_visual_qa_quality_bar_carries_the_line(self) -> None:
         bar = _visual_qa_quality_bar()
@@ -114,8 +113,7 @@ class NeighbourClauseTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertGreaterEqual(matches[0], 4)
         line = bar[matches[0]]
-        self.assertIn("render_capture_manifest/v1", line)
-        self.assertIn("`(hover: none)`", line)
+        assert_contains(self, line, "render_capture_manifest/v1", "`(hover: none)`")
 
 
 if __name__ == "__main__":

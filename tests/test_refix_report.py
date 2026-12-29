@@ -32,9 +32,7 @@ def _names_this_filesystem_holds(names: tuple[str, ...], windows: bool = os.name
 
 class RefixReportTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.repo = Path(tmp.name)
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.clock = T0
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@example.invalid")

@@ -12,12 +12,10 @@ describe("a picture or video the bot sent", () => {
         <video className="media-video" />
       </WithActions>,
     );
-    expect(html).toContain('data-testid="media-box"');
-    expect(html).toContain('data-testid="media-actions"');
-    expect(html).toContain("demo.mp4");
-    expect(html).toContain('data-testid="media-open"');
-    expect(html).toContain('data-testid="media-reveal"');
-    expect(html).toContain('data-testid="media-copy"');
+    for (const fragment of [
+      'data-testid="media-box"', 'data-testid="media-actions"', "demo.mp4", 'data-testid="media-open"',
+      'data-testid="media-reveal"', 'data-testid="media-copy"',
+    ]) expect(html).toContain(fragment);
     // the row follows the tile, in one box
     expect(html.indexOf("media-video")).toBeLessThan(html.indexOf("media-actions"));
   });

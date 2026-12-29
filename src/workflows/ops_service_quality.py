@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from omh.local_store import utc_now
+from ..core.record_values import list_or_empty as _items
 from .ops_service_quality_gaps import downgrade_gaps
 from .ops_service_quality_contracts import (
     BOARD_KIND,
@@ -244,10 +245,6 @@ def _json_objects(values: tuple[JsonObject, ...]) -> list[JsonObject]:
 
 def _text(value: JsonValue) -> str:
     return value if isinstance(value, str) else ""
-
-
-def _items(value: JsonValue) -> list[JsonValue]:
-    return value if isinstance(value, list) else []
 
 
 def _objects(value: JsonValue) -> list[JsonObject]:

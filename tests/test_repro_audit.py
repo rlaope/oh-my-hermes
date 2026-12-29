@@ -1,4 +1,5 @@
 """Real OMH surface tests; native result bytes in this module are synthetic."""
+from _assertions import assert_contains, assert_excludes, assert_fields
 import hashlib
 import json
 from pathlib import Path
@@ -37,11 +38,8 @@ class AuditSurface(unittest.TestCase):
         self.assertEqual(report['comparison']['overall'], 'blocked_unknown')
         self.assertEqual(report['scientific_verdict'], 'not_assessed')
         html = (out / 'report.html').read_text()
-        self.assertIn('lang="en"', html)
-        self.assertIn('&lt;script&gt;', html)
-        self.assertNotIn('<script>', html)
-        self.assertNotIn('src="http', html)
-        self.assertNotIn('href=', html)
+        assert_contains(self, html, 'lang="en"', '&lt;script&gt;')
+        assert_excludes(self, html, '<script>', 'src="http', 'href=')
         saved = {p.name: p.read_bytes() for p in out.iterdir()}
         result = self.cli('audit', '--case', case, '--out', out)
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -362,8 +360,7 @@ class Profiles(unittest.TestCase):
         f.records['reported']['score'].update(raw_unit='percent', source_rounding='rounded')
         report = compare_case(load_case(f.flush()))
         self.assertEqual(report['profile_id'], NORM)
-        self.assertEqual(report['metric']['state'], 'outside_tolerance')
-        self.assertEqual(report['metric']['tolerance_fraction'], '0')
+        assert_fields(self, report, 'metric', state='outside_tolerance', tolerance_fraction='0')
         self.assertIn('source_rounding_warning', report['comparison']['warnings'])
         f.env('actual', 'metric.definition')['value']['name'] = 'acc'
         self.assertEqual(compare_case(load_case(f.flush()))['comparison']['overall'], 'blocked_mismatch')

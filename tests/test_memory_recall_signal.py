@@ -24,9 +24,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import memory_records  # noqa: E402
 from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock  # noqa: E402

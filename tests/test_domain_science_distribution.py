@@ -7,12 +7,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
+from _test_temp_root import temporary_root
 from _installer_home import InstallerNeedsItsOwnHome, own_home
+from _distribution_helpers import build_distributions
 from _local_package import load_local_package
 load_local_package()
 
@@ -55,8 +56,7 @@ class DomainDistributionTests(unittest.TestCase):
         expected = expected_support()
         self.assertEqual({owner: sum(o == owner for o, _ in expected) for owner in DOMAINS},
                          {"geospatial-analysis": 6, "biomedical-evidence": 3, "molecular-docking": 5})
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             with patch("subprocess.Popen", side_effect=AssertionError("hidden process")), patch("socket.socket", side_effect=AssertionError("hidden network")):
                 write_tap(root / "tap")
                 for owner in DOMAINS:
@@ -83,8 +83,7 @@ class DomainDistributionTests(unittest.TestCase):
 
     def test_local_source_missing_extra_changed_symlink_and_owner_isolation(self):
         for owner in DOMAINS:
-            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
+            with self.subTest(owner=owner), temporary_root() as root:
                 for relative, content in project(skill_record(owner), "hermes").items():
                     target = root / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -118,8 +117,7 @@ class DomainDistributionTests(unittest.TestCase):
 
     def test_native_fresh_upgrade_edited_force_unowned_and_stale_selective_owner(self):
         templates = [t for t in builtin_skill_support_templates() if t.skill_name in DOMAINS]
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             manifest = {"support_files": {}}
             current = preflight_support(root, templates, manifest)
             manifest["support_files"] = write_support(root, current, manifest, rendered_names=set(DOMAINS))
@@ -164,8 +162,7 @@ class DomainDistributionTests(unittest.TestCase):
 
     def test_native_manifest_and_destination_guards_for_each_owner(self):
         for owner in DOMAINS:
-            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
+            with self.subTest(owner=owner), temporary_root() as root:
                 prefix = omh_skill_install_path(owner) + "/"
                 for suffix in ("toolkit/../x.py", "toolkit/CON.py", "toolkit/x.py:ads", "toolkit/x.bin"):
                     with self.assertRaises(OmhError):
@@ -184,8 +181,7 @@ class DomainDistributionTests(unittest.TestCase):
     def test_host_adapters_fresh_unchanged_edited_unowned_and_stale(self):
         expected = expected_support()
         for host in ("cursor", "claude", "codex", "opencode", "openclaw", "pi", "antigravity"):
-            with self.subTest(host=host), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
+            with self.subTest(host=host), temporary_root() as root:
                 target = root / (".claude/skills" if host == "claude" else ".agents/skills")
                 command = ["sh", str(ROOT / f".{host}/install.sh")]
                 sample = target / "omh-geospatial-analysis/toolkit/README.md"
@@ -233,8 +229,7 @@ class DomainDistributionTests(unittest.TestCase):
     def test_tap_gate_detects_missing_and_undeclared_actual_domain_resources(self):
         from omh.commands.docs import tap_skills_check_payload
         for owner in DOMAINS:
-            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
+            with self.subTest(owner=owner), temporary_root() as root:
                 write_tap(root)
                 rel = omh_skill_display_name(owner) + "/toolkit/README.md"
                 (root / rel).unlink()
@@ -258,14 +253,9 @@ class DomainDistributionTests(unittest.TestCase):
 class BuiltDomainDistributionTests(unittest.TestCase):
     def test_real_wheel_sdist_fresh_install_source_hidden_materializers_and_helpers(self):
         expected = expected_support()
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            result = subprocess.run(["uv", "build", "--out-dir", str(root / "dist")], cwd=ROOT, capture_output=True, text=True, timeout=180)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            wheels = list((root / "dist").glob("*.whl"))
-            sdists = list((root / "dist").glob("*.tar.gz"))
-            self.assertEqual((len(wheels), len(sdists)), (1, 1))
-            with zipfile.ZipFile(wheels[0]) as wheel, tarfile.open(sdists[0]) as sdist:
+        with temporary_root() as root:
+            built, source = build_distributions(root / "dist")
+            with zipfile.ZipFile(built) as wheel, tarfile.open(source) as sdist:
                 for (owner, relative), content in expected.items():
                     stem = owner.replace("-", "_") + "_toolkit"
                     package_path = f"omh/skills/{stem}/{relative.removeprefix('toolkit/')}"
@@ -276,7 +266,7 @@ class BuiltDomainDistributionTests(unittest.TestCase):
                     self.assertEqual(sdist.extractfile(members[0]).read(), content.encode())
             python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             for command in (["uv", "venv", "--python", sys.executable, str(root / "venv")],
-                            ["uv", "pip", "install", "--python", str(python), "--no-deps", str(wheels[0])]):
+                            ["uv", "pip", "install", "--python", str(python), "--no-deps", str(built)]):
                 result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stderr)
             script = r'''

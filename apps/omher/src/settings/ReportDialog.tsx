@@ -7,7 +7,8 @@
 // It opens from Settings › General's row, from the macOS app menu's Help › Report a Problem… and from the tray menu
 // (src-tauri app_menu.rs / tray.rs: `menu-report-problem`, which also brings Settings › General up; the mock host gets
 // `window.__omherMenuReport()` instead).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { createPortal } from "react-dom";
 import { t, type Key } from "../i18n";
 import { getStore, useStore } from "../state/store";
@@ -15,7 +16,7 @@ import { useServerMode } from "../app/remote";
 import { getSessions } from "../sessions/sessions";
 import { traceLines } from "../sessions/inputTrace";
 import { openExternal } from "../lib/openExternal";
-import { isTopDialog } from "../lib/topDialog";
+import { isTopDialog, trapDialogTab } from "../lib/topDialog";
 import { updateHost } from "../sidebar/updater";
 import { reportBody, reportLines, reportUrl, type ReportLineId, type ReportSource } from "./report";
 
@@ -49,14 +50,7 @@ const setOpen = (v: boolean) => {
 export const openReport = () => setOpen(true);
 export const closeReport = () => setOpen(false);
 export const useReportOpen = (): boolean =>
-  useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => open,
-    () => open,
-  );
+  useListenerSnapshot(subs, () => open);
 
 /** The app menu's and the tray's item: Settings › General, with the dialog over it. */
 function fromMenu(): void {
@@ -154,18 +148,8 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
         cancel.current();
         return;
       }
-      if (e.key !== "Tab" || !box.current) return;
-      const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
-      const at = document.activeElement;
-      const inside = !!at && box.current.contains(at);
-      if (e.shiftKey && (at === els[0] || !inside)) {
-        e.preventDefault();
-        els[els.length - 1]!.focus();
-      } else if (!e.shiftKey && (at === els[els.length - 1] || !inside)) {
-        e.preventDefault();
-        els[0]!.focus();
-      }
+      if (e.key !== "Tab") return;
+      trapDialogTab(e, box, FOCUSABLE);
     };
     // the window's capture: ahead of the app's own Esc, any popover under the veil and any dialog under this one
     window.addEventListener("keydown", onKey, true);

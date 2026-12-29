@@ -24,9 +24,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
@@ -148,20 +147,16 @@ class PauseTests(PauseTestCase):
             for moment in (self.t0 + 12, self.t0 + 5000):  # now, and long past the stale and the stuck marks
                 ready = at(moment, action="ready", run=RUN)
                 self.assertEqual(ready["status"], "ok", ready)
-                self.assertEqual(ready["state"], "paused")
-                self.assertEqual(ready["calls"], [])
-                self.assertNotIn("for_parent", ready)
-                self.assertNotIn("stuck", ready)
+                assert_fields(self, ready, state="paused", calls=[])
+                assert_excludes(self, ready, "for_parent", "stuck")
                 self.assertEqual(states(ready), {"a": "accepted", "b": "interrupted", "c": "interrupted",
                                                  "verify": "waiting"})
-                self.assertIn("paused", ready["say"])
-                self.assertIn("r on the run row", ready["say"])
+                assert_contains_at(self, ready, ("say",), "paused", "r on the run row")
             # The turn a completion event opens, and the one a reopened session's TUI would open by itself.
             text = open_run_line(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes),
                                  now=self.t0 + 13)
             self.assertIn("paused", text)
-            self.assertNotIn("action=ready", text)
-            self.assertNotIn("action=settle", text)
+            assert_excludes(self, text, "action=ready", "action=settle")
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes),
                                           now=self.t0 + 5000))
             self.assertEqual([len(attempts(home, key)) for key in ("b", "c")], [1, 1])
@@ -191,13 +186,11 @@ class PauseTests(PauseTestCase):
             stopped(home, "c", "interrupted", self.t0 + 11)
             settled = at(self.t0 + 12, action="settle", run=RUN, node="b", outcome="accepted")
             self.assertEqual(settled["status"], "ok", settled)
-            self.assertEqual(settled["calls"], [])
-            self.assertEqual(settled["state"], "paused")
+            assert_fields(self, settled, calls=[], state="paused")
             self.assertEqual(states(settled)["b"], "accepted")
 
     def test_export_and_the_parent_lane_are_gated_too(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             fast = [node("a", scope=("src/a.py",)),
                     node("verify", category="unspecified-high", depends_on=("a",), label="Verify it", role="verify")]
             defined = at(self.t0, action="define", run=RUN, name="Feature", goal="ship it", nodes=fast, fast=True)
@@ -218,8 +211,7 @@ class PauseTests(PauseTestCase):
     def test_a_verify_node_already_on_the_parents_lane_waits_for_the_resume_too(self) -> None:
         """A fast run's verify node is the parent's own work. Out before the pause, it is not named to the parent
         while the run is paused, and the parent cannot settle it then; the resume names it again."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             fast = [node("a", scope=("src/a.py",)),
                     node("verify", category="unspecified-high", depends_on=("a",), label="Verify it", role="verify")]
             at(self.t0, action="define", run=RUN, name="Feature", goal="ship it", nodes=fast, fast=True)
@@ -250,8 +242,7 @@ class PauseTests(PauseTestCase):
         run's check is not handed to the parent during the pause; both would otherwise be open together after it."""
         fast = [node("a", scope=("src/a.py",)),
                 node("verify", category="unspecified-high", depends_on=("a",), label="Verify it", role="verify")]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             for offset, run in enumerate(("one", "two")):
                 at(self.t0 + offset, action="define", run=run, name=run, goal=f"ship {run}", nodes=fast, fast=True)
                 start(home, f"child-{run}", f"sa-{run}", f"Node a [dag:{run}/a]", now=self.t0 + 2 + offset)
@@ -290,8 +281,7 @@ class PauseTests(PauseTestCase):
             self.assertFalse(attempts(home, "c")[-1].get("outcome"), "still open")
 
     def test_pausing_again_reaches_a_child_that_started_after_the_first_pause(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(self.t0, action="define", run=RUN, name="Feature", nodes=[node("a"), node("b")])
             child(home, "a", self.t0 + 1)
             first = pause(home, self.t0 + 2)  # `b` is handed out and no child took it yet
@@ -303,8 +293,7 @@ class PauseTests(PauseTestCase):
             self.assertEqual(attempts(home, "b")[-1]["stop_asked"], {"at": self.t0 + 2, "children": ["sa-b"]})
 
     def test_a_queued_child_the_tui_names_is_recorded_as_a_target(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(self.t0, action="define", run=RUN, name="Feature", nodes=[node("a"), node("b")])
             child(home, "a", self.t0 + 1)
             result = pause(home, self.t0 + 2, also={"b": ["sa-b"], "nope": ["sa-x"], "a": ["sa-a"]})
@@ -320,8 +309,7 @@ class RefusalTests(PauseTestCase):
     """No success is claimed for a record that is not there, cannot be read, or cannot move."""
 
     def test_no_run_by_that_name(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             for result in (pause(home, self.t0), resume(home, self.t0),
                            dag_pause.stop_node(home.omh, home.hermes, PARENT, RUN, "a", "sa-a", now=self.t0)):
                 self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"), result)
@@ -351,8 +339,7 @@ class RefusalTests(PauseTestCase):
             result = pause(home, self.t0 + 10)
             self.assertEqual((result["status"], result["reason"]), ("refused", "run_cancelled"), result)
             self.assertEqual((resume(home, self.t0 + 11)["reason"]), "run_cancelled")
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(self.t0, action="define", run=RUN, name="Feature", nodes=[node("a")])
             child(home, "a", self.t0 + 1)
             stopped(home, "a", "completed", self.t0 + 2)
@@ -390,8 +377,7 @@ class ResumeTests(PauseTestCase):
                 self.assertEqual(call["route"]["action"], "set")  # the first route, not the provider fallback
             brief = next(task["context"] for call in ready["calls"] for task in call["tasks"]
                          if task["goal"].endswith(f"[dag:{RUN}/b]"))
-            self.assertIn("The person stopped", brief)
-            self.assertIn("git status --short -- src/b.py", brief)
+            assert_contains(self, brief, "The person stopped", "git status --short -- src/b.py")
             # The brief names the set-aside report by its file; the directory is spelled as the store resolved it (on
             # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
             self.assertIn("Its partial report is at ", brief)
@@ -450,8 +436,7 @@ class ResumeTests(PauseTestCase):
             self.assertEqual(states(at(base + 1.7, action="status", run=RUN))["c"], "running")
 
     def test_a_verify_node_stopped_and_resumed_takes_a_new_token_and_the_old_lines_do_not_count(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             graph = [node("a", scope=("src/a.py",)),
                      node("verify", category="unspecified-high", depends_on=("a",), label="Verify it", role="verify")]
             at(self.t0, action="define", run=RUN, name="Feature", goal="ship it", nodes=graph, criteria=CRITERIA)
@@ -479,8 +464,7 @@ class ResumeTests(PauseTestCase):
             self.assertEqual((final["status"], final["state"]), ("ok", "done"), final)
 
     def test_pausing_and_resuming_again_and_again_spends_no_repair_cycle_and_no_provider_retry(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(self.t0, action="define", run=RUN, name="Feature", nodes=[node("a", scope=("src/a.py",))])
             # One provider-error retry first: the node is on its fallback route when the person starts pausing.
             child(home, "a", self.t0 + 1)
@@ -566,8 +550,7 @@ class ResumeTests(PauseTestCase):
             self.assertEqual(settled["status"], "ok", settled)
 
     def test_a_node_handed_out_that_no_child_took_goes_out_again_at_once(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(self.t0, action="define", run=RUN, name="Feature", nodes=[node("a"), node("b")])
             child(home, "a", self.t0 + 1)
             pause(home, self.t0 + 2)  # the parent's turn stopped before it dispatched `b`
@@ -687,8 +670,7 @@ class GraphTests(PauseTestCase):
             self.assertIs(graph["dag_open"], True)
             lanes = {item["dag_node"]: (item["state"], item["status"]) for item in graph["nodes"]
                      if item.get("dag_node")}
-            self.assertEqual(lanes["b"], ("interrupted", "stopped"))
-            self.assertEqual(lanes["a"], ("done", "accepted"))
+            assert_fields(self, lanes, b=("interrupted", "stopped"), a=("done", "accepted"))
             resume(home, self.t0 + 13)
             after = build_delegation_graph(home.omh, home.hermes, PARENT, now=self.t0 + 14)
             self.assertNotIn("dag_paused", after)

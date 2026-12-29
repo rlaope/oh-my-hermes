@@ -16,11 +16,10 @@ The three properties these hold, in the order the policy decides them:
 
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout_retry import (  # noqa: E402
     CLASS_EXECUTOR_MISSING,
@@ -106,8 +105,7 @@ class FailureTaxonomyTests(unittest.TestCase):
 
     def test_a_successful_exit_classifies_as_nothing(self) -> None:
         verdict = _classify(exit_code=0, err="socket hang up")
-        self.assertFalse(verdict["retryable"])
-        self.assertEqual(verdict["failure_class"], "")
+        assert_field_checks(self, verdict, retryable=FALSY, failure_class="")
 
 
 class ReplaySafetyPredicateTests(unittest.TestCase):
@@ -124,8 +122,7 @@ class ReplaySafetyPredicateTests(unittest.TestCase):
 
     def test_a_result_artifact_blocks_a_replay_even_on_a_clean_worktree(self) -> None:
         verdict = replay_safety({"outcome": "no_changes"}, artifact_observed=True)
-        self.assertFalse(verdict["replay_safe"])
-        self.assertEqual(verdict["side_effect"], "unit_result_artifact")
+        assert_field_checks(self, verdict, replay_safe=FALSY, side_effect="unit_result_artifact")
 
     def test_an_unmeasurable_worktree_fails_closed(self) -> None:
         # "The unit left nothing" and "I could not tell" lead an operator to
@@ -190,8 +187,7 @@ class RetryDecisionTests(unittest.TestCase):
 
     def test_transient_plus_clean_worktree_retries_with_a_delay(self) -> None:
         decision = self._decide()
-        self.assertTrue(decision["retry"])
-        self.assertEqual(decision["decision"], "retrying")
+        assert_field_checks(self, decision, retry=TRUTHY, decision="retrying")
         self.assertEqual(decision["replay_verdict"], REPLAY_SAFE)
         self.assertAlmostEqual(
             decision["delay_seconds"], RETRY_BASE_DELAY_SECONDS * RETRY_JITTER_FLOOR
@@ -199,22 +195,19 @@ class RetryDecisionTests(unittest.TestCase):
 
     def test_transient_plus_side_effects_is_surfaced_not_retried(self) -> None:
         decision = self._decide(recovery={"outcome": "recovery_available"})
-        self.assertFalse(decision["retry"])
-        self.assertEqual(decision["decision"], "surfaced_for_continuation")
+        assert_field_checks(self, decision, retry=FALSY, decision="surfaced_for_continuation")
         self.assertEqual(decision["replay_verdict"], REPLAY_UNSAFE_SIDE_EFFECTS)
 
     def test_a_terminal_failure_never_reaches_the_replay_predicate(self) -> None:
         decision = self._decide(stderr_tail="FAILED (failures=1)")
-        self.assertFalse(decision["retry"])
-        self.assertEqual(decision["decision"], "terminal")
+        assert_field_checks(self, decision, retry=FALSY, decision="terminal")
         # No replay verdict at all: the predicate is not consulted, so the
         # record cannot imply the worktree was measured.
         self.assertNotIn("replay_verdict", decision)
 
     def test_attempts_are_bounded(self) -> None:
         exhausted = self._decide(attempt=FANOUT_MAX_RETRIES + 1)
-        self.assertFalse(exhausted["retry"])
-        self.assertEqual(exhausted["decision"], "retries_exhausted")
+        assert_field_checks(self, exhausted, retry=FALSY, decision="retries_exhausted")
         self.assertEqual(exhausted["max_retries"], FANOUT_MAX_RETRIES)
         self.assertTrue(self._decide(attempt=FANOUT_MAX_RETRIES)["retry"])
 

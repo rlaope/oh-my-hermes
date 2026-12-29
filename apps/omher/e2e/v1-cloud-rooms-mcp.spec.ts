@@ -3,30 +3,12 @@
 // 1B: Multi-Bot Rooms live member editing preserving prior message history & disabled state while busy
 // 1C: Unified live MCP management in AppsPage (live status badges, configured server card, tool probe, Reload MCP)
 import { expect, test } from "@playwright/test";
+import { openBotList } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+N launcher with Wake and Connect", async ({ page }) => {
   await mock("mock.cloud", {
@@ -64,8 +46,7 @@ test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+N la
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 
   // Sidebar shows the Cloud machine device group when Cloud machines exist
   const cloudGroup = page.getByTestId("term-cloud-group").first();
@@ -111,8 +92,7 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 
   // Open Rooms page via sidebar room entry
   await expect(page.getByTestId("side-room-room-design")).toBeVisible();
@@ -126,8 +106,7 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
   // The popover sits inside .rm-top (a window drag region), so its inputs must opt out of it or a
   // mouse drag over the name/context boxes moves the window instead of selecting text.
   await expect(page.getByTestId("room-settings-pop")).toHaveCSS("-webkit-app-region", "no-drag");
-  await page.getByTestId("room-member-toggle-default").click();
-  await page.getByTestId("room-settings-save").click();
+  for (const id of ["room-member-toggle-default", "room-settings-save"]) await page.getByTestId(id).click();
 
   // Prior history is preserved and membership update system pill appears
   await expect(page.getByText("Review the matte token scale")).toBeVisible();
@@ -233,8 +212,7 @@ test("a native whole-room selection includes earlier pages while a partial drag 
   await box.evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await expect(box.locator(".rm-msg")).toHaveCount(240);
   const selected = await page.evaluate(() => window.getSelection()?.toString());
-  expect(selected).toContain("Entry #1.");
-  expect(selected).toContain("Entry #240.");
+  for (const text of ["Entry #1.", "Entry #240."]) expect(selected).toContain(text);
   await expect(page.getByTestId("room-msg-240")).toBeInViewport();
 
   // Move while copying, then release the temporary expansion. The same message
@@ -247,8 +225,7 @@ test("a native whole-room selection includes earlier pages while a partial drag 
   await page.evaluate(() => window.getSelection()!.removeAllRanges());
   await expect(box.locator(".rm-msg").first()).toBeAttached();
   await expect(box.locator(".rm-show-all")).toBeAttached();
-  await expect(page.getByTestId("room-msg-1")).not.toBeAttached();
-  await expect(page.getByTestId("room-msg-240")).not.toBeAttached();
+  for (const id of ["room-msg-1", "room-msg-240"]) await expect(page.getByTestId(id)).not.toBeAttached();
   await expect(anchor).toBeInViewport();
   await expect.poll(async () => Math.abs(await anchor.evaluate((el) => el.getBoundingClientRect().top) - y)).toBeLessThan(1);
 
@@ -277,8 +254,7 @@ test("1B-busy: Multi-Bot Rooms disables member toggles while a discussion is act
 
   await page.goto("/");
   await expect(page.getByTestId("side-room-room-busy")).toBeVisible();
-  await page.getByTestId("side-room-room-busy").click();
-  await page.getByTestId("room-settings-btn").click();
+  for (const id of ["side-room-room-busy", "room-settings-btn"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("room-members-edit")).toBeVisible();
   await expect(page.getByTestId("room-member-toggle-default")).toBeDisabled();
 });
@@ -353,27 +329,11 @@ test("1B-origin-none: with no record of made rooms every room lists as before an
 
 test("1B-cleanup: quiet rooms show days idle and multi-select disband requires confirmation", async ({ page }) => {
   const nowSec = Math.floor(Date.now() / 1000);
-  await mock("mock.roomSeed", {
-    room_id: "room-active",
-    name: "Active Room",
-    members: ["kami", "friren"],
-    origin: "omher",
-    updated_at: nowSec - 3600,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-quiet-1",
-    name: "Old Triage",
-    members: ["kami", "friren"],
-    origin: "omher",
-    updated_at: nowSec - 10 * 86_400,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-quiet-2",
-    name: "Old Script Room",
-    members: ["kami", "friren"],
-    origin: "elsewhere",
-    updated_at: nowSec - 15 * 86_400,
-  });
+  const seedRoom = (room_id: string, name: string, origin: "omher" | "elsewhere", updated_at: number) =>
+    mock("mock.roomSeed", { room_id, name, members: ["kami", "friren"], origin, updated_at });
+  await seedRoom("room-active", "Active Room", "omher", nowSec - 3600);
+  await seedRoom("room-quiet-1", "Old Triage", "omher", nowSec - 10 * 86_400);
+  await seedRoom("room-quiet-2", "Old Script Room", "elsewhere", nowSec - 15 * 86_400);
   await page.goto("/");
 
   await expect(page.getByTestId("side-room-room-active")).toBeVisible();
@@ -392,8 +352,7 @@ test("1B-cleanup: quiet rooms show days idle and multi-select disband requires c
   await page.getByTestId("side-rooms-bulk-disband").click();
   const dlg = page.getByTestId("rooms-bulk-confirm");
   await expect(dlg).toBeVisible();
-  await expect(dlg).toContainText("Old Triage");
-  await expect(dlg).toContainText("Old Script Room");
+  for (const text of ["Old Triage", "Old Script Room"]) await expect(dlg).toContainText(text);
   const cancelBtn = page.getByTestId("rooms-bulk-confirm-cancel");
   const okBtn = page.getByTestId("rooms-bulk-confirm-ok");
   await expect(cancelBtn).toBeFocused();
@@ -481,14 +440,12 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
     },
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("apps")).toBeVisible();
 
   // Header Reload MCP button + custom configured MCP section + merged catalog live status badge
-  await expect(page.getByTestId("apps-mcp-reload")).toBeVisible();
-  await expect(page.getByTestId("apps-sec-live-mcp")).toBeVisible();
+  for (const id of ["apps-mcp-reload", "apps-sec-live-mcp"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("mcp-live-status-linear")).toContainText("12");
   await expect(page.getByTestId("mcp-live-status-custom-db")).toContainText("3");
 
@@ -496,10 +453,8 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
   await page.getByTestId("mcp-test-custom-db").click();
   const probeBox = page.getByTestId("mcp-probe-custom-db");
   await expect(probeBox).toBeVisible();
-  await expect(probeBox).toContainText("query_readonly");
-  await expect(probeBox).toContainText("read-only");
-  await expect(probeBox).toContainText("drop_temp_table");
-  await expect(probeBox).toContainText("destructive");
+  for (const text of ["query_readonly", "read-only", "drop_temp_table", "destructive"])
+    await expect(probeBox).toContainText(text);
 
   // Reload MCP triggers reload.mcp and renders status confirmation
   await page.getByTestId("apps-mcp-reload").click();

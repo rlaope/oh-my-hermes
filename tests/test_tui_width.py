@@ -22,6 +22,7 @@ from omh.tui.width import (
     wrap,
     wrap_line,
 )
+from omh.tui.width import truncate_left
 
 HANGUL = "한글"
 HANGUL_NFD = unicodedata.normalize("NFD", HANGUL)
@@ -284,8 +285,6 @@ class LineLevelTests(unittest.TestCase):
 
 class TruncateLeftTests(unittest.TestCase):
     def test_keeps_the_end_and_never_splits_a_wide_char(self) -> None:
-        from omh.tui.width import cell_width, truncate_left
-
         self.assertEqual(truncate_left("/a/b/c/hello.py", 10), "…/hello.py")
         self.assertEqual(truncate_left("short", 10), "short")
         cut = truncate_left("/경로/한글/파일.py", 9)
@@ -294,8 +293,6 @@ class TruncateLeftTests(unittest.TestCase):
         self.assertEqual(truncate_left("abc", 0), "")
 
     def test_short_budget_never_splits_the_marker(self) -> None:
-        from omh.tui.width import cell_width, truncate_left
-
         # A wide marker does not fit one cell, so nothing is returned rather than a two-cell glyph.
         self.assertEqual(truncate_left("abcdef", 1, "界"), "")
         self.assertEqual(truncate_left("abcdef", 2, "界"), "界")
@@ -307,8 +304,6 @@ class TruncateLeftTests(unittest.TestCase):
         self.assertEqual(truncate_left("abcdef", 1, family), "")
 
     def test_zero_budget_fitting_text_and_default_marker(self) -> None:
-        from omh.tui.width import truncate_left
-
         self.assertEqual(truncate_left("abcdef", 0, "界"), "")
         self.assertEqual(truncate_left("abcdef", 6, "界"), "abcdef")
         self.assertEqual(truncate_left("abcdef", 1), "…")

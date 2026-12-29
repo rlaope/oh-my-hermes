@@ -239,11 +239,6 @@ class _Pastes(Mapping[str, str]):
             self.present[label] = self.present.get(label, 0) + amount
 
 
-def _probe(first: str, last: str, length: int) -> str:
-    # width._extends only uses first, last, and the single-codepoint RI case.
-    return first if length == 1 else first + last
-
-
 def _source(text: str, pastes: Mapping[str, str], images: Mapping[str, object],
             work: WorkCounter) -> _Atoms:
     """Stream source atoms without Composer._atoms()/clusters(full_text).
@@ -269,23 +264,12 @@ def _source(text: str, pastes: Mapping[str, str], images: Mapping[str, object],
             scan += 1
             if None in node:
                 label = node[None]
+        start = at
+        at = _w._cluster_end(text, start, start + (len(label) if label else 1))
+        value = unicodedata.normalize("NFC", text[start:at])
         if label is not None:
-            start = at
-            at += len(label)
-            last = label[-1]
-            while at < len(text) and _w._extends(_probe(label[0], last, at - start), text[at]):
-                last = text[at]
-                at += 1
-            atom = _Atom(unicodedata.normalize("NFC", text[start:at]), pastes[label], label=label)
+            atom = _Atom(value, pastes[label], label=label)
         else:
-            start = at
-            first = last = text[at]
-            at += 1
-            while at < len(text) and _w._extends(_probe(first, last, at - start), text[at]):
-                last = text[at]
-                at += 1
-            value = text if start == 0 and at == len(text) else text[start:at]
-            value = unicodedata.normalize("NFC", value)
             atom = _Atom(value, image=value[0] in images)
         result.append_source(atom)
     return result

@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,11 +21,7 @@ import {
 
 function makeStorage(initial: Record<string, string> = {}) {
   const map = new Map<string, string>(Object.entries(initial));
-  const storage = {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => void map.set(k, v),
-    removeItem: (k: string) => void map.delete(k),
-  } as unknown as Storage;
+  const storage = mapStorage(map) as unknown as Storage;
   return { map, storage };
 }
 

@@ -2,16 +2,12 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 from omh.executor_progress import (
     ExecutorProgressError,
     build_progress_binding,
-    build_safe_progress_signal,
     latest_progress_event,
     latest_progress_report,
     normalize_executor_profile,
@@ -23,7 +19,12 @@ from omh.executor_progress import (
     validate_progress_report,
     write_progress_binding,
 )
+from _executor_progress_fixtures import build_run_binding, explicit_signal, write_run_binding
 from omh.paths import resolve_paths
+
+
+def _bind_first_run(paths, **options):
+    return write_run_binding(paths, "run-1", "codex", **options)
 
 
 class ExecutorProgressBindingTests(unittest.TestCase):
@@ -51,13 +52,10 @@ class ExecutorProgressBindingTests(unittest.TestCase):
                     )
 
     def test_binding_records_metadata_only_correlation_and_rejects_gate_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-1",
-                executor_profile="claude-code",
+            binding = build_run_binding(
+                "run-1", "claude-code",
                 claude_session_ref="claude-session-1",
                 branch="feature/live-progress",
                 evidence_refs=["dispatch-card", "claude-session-card"],
@@ -83,23 +81,13 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             )
 
     def test_observe_progress_reports_once_for_duplicate_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    evidence_refs=["codex-jsonl"],
-                    now="2026-06-24T00:00:00Z",
-                ),
+        with temporary_omh_paths(resolve_paths) as paths:
+            binding = _bind_first_run(
+                paths, codex_session_ref="codex-session-1", evidence_refs=["codex-jsonl"],
+                now="2026-06-24T00:00:00Z",
             )
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="diff_started",
-                explicit_summary="Codex changed files in the executor progress tests.",
+            signal = explicit_signal(
+                "codex", "diff_started", "Codex changed files in the executor progress tests.",
                 evidence_refs=["codex-jsonl"],
             )
 
@@ -119,18 +107,8 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertEqual(validate_progress_report(first["report"]), [])
 
     def test_projection_groups_run_and_wrapper_bindings_by_correlation_root(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run_binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run_binding = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             wrapper_binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -142,11 +120,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
                 ),
             )
 
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="tests_started",
-                explicit_summary="Codex started targeted tests.",
-            )
+            signal = explicit_signal("codex", "tests_started", "Codex started targeted tests.")
             observe_executor_progress(paths, run_binding, signal, observed_at="2026-06-24T00:02:00Z")
             observe_executor_progress(paths, wrapper_binding, signal, observed_at="2026-06-24T00:02:05Z")
 
@@ -162,37 +136,18 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertNotIn("raw", json.dumps(projection))
 
     def test_rebinding_target_filters_old_executor_events_by_binding_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            codex = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            codex = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             observe_executor_progress(
                 paths,
                 codex,
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    explicit_event_type="diff_started",
-                    explicit_summary="Codex changed files.",
-                ),
+                explicit_signal("codex", "diff_started", "Codex changed files."),
                 observed_at="2026-06-24T00:01:00Z",
             )
-            claude = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="claude-code",
-                    claude_session_ref="claude-session-1",
-                    now="2026-06-24T00:02:00Z",
-                ),
+            claude = write_run_binding(
+                paths, "run-1", "claude-code",
+                claude_session_ref="claude-session-1",
+                now="2026-06-24T00:02:00Z",
             )
 
             self.assertEqual(latest_progress_event(paths, claude), {})
@@ -201,48 +156,21 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             observe_executor_progress(
                 paths,
                 claude,
-                build_safe_progress_signal(
-                    executor_profile="claude-code",
-                    explicit_event_type="repo_exploration",
-                    explicit_summary="Claude Code inspected files.",
-                ),
+                explicit_signal("claude-code", "repo_exploration", "Claude Code inspected files."),
                 observed_at="2026-06-24T00:03:00Z",
             )
             self.assertEqual(latest_progress_event(paths, claude)["binding_id"], "run:run-1:claude_code")
 
     def test_rebinding_same_target_profile_filters_old_events_by_instance_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            first = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            first = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             observe_executor_progress(
                 paths,
                 first,
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    explicit_event_type="diff_started",
-                    explicit_summary="First Codex executor changed files.",
-                ),
+                explicit_signal("codex", "diff_started", "First Codex executor changed files."),
                 observed_at="2026-06-24T00:01:00Z",
             )
-            rebound = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-2",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
+            rebound = _bind_first_run(paths, codex_session_ref="codex-session-2", now="2026-06-24T00:00:00Z")
 
             self.assertEqual(rebound["binding_id"], first["binding_id"])
             self.assertNotEqual(rebound["instance_id"], first["instance_id"])
@@ -255,11 +183,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             observe_executor_progress(
                 paths,
                 rebound,
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    explicit_event_type="repo_exploration",
-                    explicit_summary="Second Codex executor inspected files.",
-                ),
+                explicit_signal("codex", "repo_exploration", "Second Codex executor inspected files."),
                 observed_at="2026-06-24T00:03:00Z",
             )
 

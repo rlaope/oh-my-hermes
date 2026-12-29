@@ -10,6 +10,8 @@ not the truth of the deciding observation; independent parent QA owns that.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Literal, Protocol, TypeAlias, TypedDict, runtime_checkable
 
 JsonValue: TypeAlias = (
@@ -59,3 +61,22 @@ def unavailable_case(case_id: str, reason: str) -> CaseResult:
         'cleanup': {'owned_resources': [], 'terminated_processes': [],
                     'removed_paths': [], 'verified_absent': True, 'errors': []},
     }
+
+
+def seed_repository(root: Path, commands: list[list[str]]) -> tuple[Path, str, Callable[..., str]]:
+    """Record the real Git calls, including later commands in session scenarios."""
+    import subprocess
+
+    repo = root / 'repo'
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        command = ['git', *args]
+        commands.append(command)
+        return subprocess.run(command, cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    _ = git('init', '-q')
+    _ = (repo / 'seed').write_text('seed\n')
+    _ = git('add', 'seed')
+    _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
+    return repo, git('rev-parse', 'HEAD'), git

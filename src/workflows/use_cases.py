@@ -14,6 +14,7 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 from ..quality.reported_rate import reported_rate
 from ..coding.pi_family_interop import RUNTIME_SHORT_NAME
 from ..routing.action_copy import next_action_label
@@ -460,18 +461,9 @@ def write_all_use_case_artifacts(paths: OmhPaths, *, force: bool = False) -> dic
 
 
 def list_use_case_artifacts(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for artifact_path in sorted(paths.use_case_artifacts_dir.glob("*.json")):
-        record, error = read_json_object_result(artifact_path)
-        if error or not record:
-            continue
-        records.append(record)
-    records.sort(key=lambda item: str(item.get("goal", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    return _artifacts.list_records(
+        sorted(paths.use_case_artifacts_dir.glob("*.json")), read_json_object_result, limit=limit, order_by="goal",
+    )
 
 
 def show_use_case_artifact(paths: OmhPaths, artifact_id: str) -> dict[str, Any]:
@@ -1184,37 +1176,30 @@ def _use_case_artifact_path(paths: OmhPaths, artifact_id: str) -> Path:
     if not _valid_artifact_id(artifact_id):
         raise ValueError("artifact_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.use_case_artifacts_dir / f"{artifact_id}.json"
-    root = paths.use_case_artifacts_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("artifact_id escapes use-case artifact storage")
-    return path
+    return _artifacts.checked_path(
+        path, paths.use_case_artifacts_dir, "artifact_id escapes use-case artifact storage",
+    )
 
 
 def _write_use_case_artifact_index(paths: OmhPaths) -> None:
     records = list_use_case_artifacts(paths)
     ensure_dir(paths.use_cases_dir, private=True)
-    atomic_write_json(
-        paths.use_case_artifacts_index_path,
-        {
-            "schema_version": USE_CASE_ARTIFACT_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "artifacts": [
-                {
-                    "artifact_id": record.get("artifact_id", ""),
-                    "goal": record.get("goal", ""),
-                    "id": record.get("id", ""),
-                    "title": record.get("title", ""),
-                    "primary_skill": (record.get("route") or {}).get("primary_skill", "")
-                    if isinstance(record.get("route"), dict)
-                    else "",
-                    "observation_status": record.get("observation_status", ""),
-                }
-                for record in records
-            ],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.use_case_artifacts_index_path,
+        USE_CASE_ARTIFACT_INDEX_SCHEMA_VERSION, utc_now(),
+        artifacts=[
+            {
+                "artifact_id": record.get("artifact_id", ""),
+                "goal": record.get("goal", ""),
+                "id": record.get("id", ""),
+                "title": record.get("title", ""),
+                "primary_skill": (record.get("route") or {}).get("primary_skill", "")
+                if isinstance(record.get("route"), dict)
+                else "",
+                "observation_status": record.get("observation_status", ""),
+            }
+            for record in records
+        ],
     )
 
 

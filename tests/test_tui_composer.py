@@ -14,6 +14,7 @@ import unicodedata
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes
 from _tui_lines import line_text, lines_text
 from omh.tui.composer import (
     CANCEL,
@@ -351,8 +352,7 @@ class NewlineAndSubmitTests(unittest.TestCase):
                 self.assertEqual(composer.handle(Key(ENTER, **{modifier: True})), ComposerAction(NONE))
                 typed(composer, "b")
                 # The backslash stays: only a plain Enter trades it for the newline.
-                self.assertEqual(composer.text, "a\\\nb")
-                self.assertEqual(composer.history, [])
+                assert_attributes(self, composer, text="a\\\nb", history=[])
 
     def test_ctrl_enter_submits_as_enter_does(self) -> None:
         for key in (Key(ENTER), Key(ENTER, ctrl=True)):
@@ -384,17 +384,32 @@ class NewlineAndSubmitTests(unittest.TestCase):
         self.assertEqual(composer.caret, len(f"see @file:src/{HANGUL}.md"))
 
 
-class VimWordObjectTests(unittest.TestCase):
-    """WO-1..WO-7: complete command outcomes and falsification cases from the accepted plan."""
-
-    def normal(self, text: str, caret: int = 0) -> Composer:
+class _VimComposerCase(unittest.TestCase):
+    def normal(self, text: str, caret: int = 0, *, command: str = "") -> Composer:
         composer = Composer(text=text, caret=caret, vim=True)
         composer.normal = True
+        if command:
+            typed(composer, command)
         return composer
 
     def cleared(self, composer: Composer) -> None:
         self.assertFalse(composer.pending)
-        self.assertEqual((composer._operator, composer._prefix, composer._count, composer._op_count), ("", "", "", ""))
+        self.assertEqual(
+            (composer._operator, composer._prefix, composer._count, composer._op_count),
+            ("", "", "", ""),
+        )
+
+    def assert_motion(self, composer: Composer, command: str, expected: int) -> None:
+        typed(composer, command)
+        self.assertEqual(composer.caret, expected)
+
+    def assert_complete_motion(self, composer: Composer, command: str, expected: int) -> None:
+        self.assert_motion(composer, command, expected)
+        self.cleared(composer)
+
+
+class VimWordObjectTests(_VimComposerCase):
+    """WO-1..WO-7: complete command outcomes and falsification cases from the accepted plan."""
 
     def deletion(self, text: str, caret: int, command: str, result: str, at: int, captured: str) -> None:
         composer = self.normal(text, caret)
@@ -469,16 +484,13 @@ class VimWordObjectTests(unittest.TestCase):
             with self.subTest(descriptor=descriptor):
                 self.deletion("a b c\nnext  line", 0, "99999d99999" + descriptor + "w",
                               "\nnext  line", 0, "a b c")
-        composer = self.normal("a b c")
-        typed(composer, "99999d99999i")
+        composer = self.normal("a b c", command="99999d99999i")
         self.assertEqual((composer._count, composer._op_count), ("9999", "9999"))
         self.assertEqual(composer._take_count(), 9999)
-        composer = self.normal("a b c")
-        typed(composer, "d20")
+        composer = self.normal("a b c", command="d20")
         self.assertEqual((composer.text, composer.caret, composer.pending, composer._operator, composer._op_count),
                          ("a b c", 0, True, "d", "20"))
-        composer = self.normal("a b c", 2)
-        typed(composer, "d0")
+        composer = self.normal("a b c", 2, command="d0")
         self.assertEqual((composer.text, composer.caret, composer._register.text), ("b c", 0, "a "))
         self.cleared(composer)
 
@@ -684,8 +696,7 @@ class VimWordObjectTests(unittest.TestCase):
             self.cleared(composer)
             self.assertEqual((composer.text, composer.caret, composer.normal), ("one two", 4, True))
         composer = self.normal("one two", 4)
-        typed(composer, "gg")
-        self.assertEqual(composer.caret, 0)
+        self.assert_motion(composer, "gg", 0)
         typed(composer, "rZ")
         self.assertEqual((composer.text, composer.caret), ("Zne two", 0))
         composer = self.normal("one two", 4)
@@ -728,20 +739,8 @@ class VimWordObjectTests(unittest.TestCase):
                         self.assertTrue(app.composer.normal)
 
 
-class VimCharSearchTests(unittest.TestCase):
+class VimCharSearchTests(_VimComposerCase):
     """CS-1..CS-7: complete command outcomes and falsification cases from the accepted char-search plan."""
-
-    def normal(self, text: str, caret: int = 0) -> Composer:
-        composer = Composer(text=text, caret=caret, vim=True)
-        composer.normal = True
-        return composer
-
-    def cleared(self, composer: Composer) -> None:
-        self.assertFalse(composer.pending)
-        self.assertEqual(
-            (composer._operator, composer._prefix, composer._count, composer._op_count),
-            ("", "", "", ""),
-        )
 
     def snapshot(self, composer: Composer) -> tuple:
         reg = composer._register
@@ -799,14 +798,12 @@ class VimCharSearchTests(unittest.TestCase):
         self.cleared(composer)
 
         # x1y1 at 0, f1 hits 1
-        composer = self.normal("x1y1", 0)
-        typed(composer, "f1")
+        composer = self.normal("x1y1", 0, command="f1")
         self.assertEqual((composer.text, composer.caret), ("x1y1", 1))
         self.cleared(composer)
 
         # a,b at 0, f, hits 1
-        composer = self.normal("a,b", 0)
-        typed(composer, "f,")
+        composer = self.normal("a,b", 0, command="f,")
         self.assertEqual((composer.text, composer.caret), ("a,b", 1))
         self.cleared(composer)
 
@@ -897,12 +894,9 @@ class VimCharSearchTests(unittest.TestCase):
 
     def test_pending_literals(self) -> None:
         # a2b2c at 0: 2f holds pending at 0; final 2 lands 3
-        composer = self.normal("a2b2c", 0)
-        typed(composer, "2f")
+        composer = self.normal("a2b2c", 0, command="2f")
         self.assertTrue(composer.pending)
-        self.assertEqual(composer.caret, 0)
-        self.assertEqual(composer._prefix, "f")
-        self.assertEqual(composer._count, "2")
+        assert_attributes(self, composer, caret=0, _prefix="f", _count="2")
         composer.handle(Key(CHAR, "2"))
         self.assertEqual((composer.text, composer.caret, composer.normal), ("a2b2c", 3, True))
         self.cleared(composer)
@@ -967,8 +961,7 @@ class VimCharSearchTests(unittest.TestCase):
             for op in "dcy":
                 for event in cancel_events:
                     with self.subTest(kind=kind, op=op, event=event, mode="counted"):
-                        composer = self.normal("abcbdbebfbgb", 4)
-                        typed(composer, "Fb")
+                        composer = self.normal("abcbdbebfbgb", 4, command="Fb")
                         before = self.snapshot(composer)
                         typed(composer, "2" + op + "3" + kind)
                         self.assertTrue(composer.pending)
@@ -988,8 +981,7 @@ class VimCharSearchTests(unittest.TestCase):
 
         # On fresh abcbdbebfbgb at 0, cancel 2d3f, then:
         # 1) fb must land 1 with no deletion
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2d3f")
+        composer = self.normal("abcbdbebfbgb", 0, command="2d3f")
         self.assertTrue(composer.pending)
         composer.handle(Key(ESCAPE))
         self.cleared(composer)
@@ -998,8 +990,7 @@ class VimCharSearchTests(unittest.TestCase):
         self.cleared(composer)
 
         # 2) x must delete rather than leak an operator
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2d3f")
+        composer = self.normal("abcbdbebfbgb", 0, command="2d3f")
         composer.handle(Key(ESCAPE))
         self.cleared(composer)
         typed(composer, "x")
@@ -1007,8 +998,7 @@ class VimCharSearchTests(unittest.TestCase):
         self.cleared(composer)
 
         # 3) i must enter INSERT
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2d3f")
+        composer = self.normal("abcbdbebfbgb", 0, command="2d3f")
         composer.handle(Key(ESCAPE))
         self.cleared(composer)
         typed(composer, "i")
@@ -1045,26 +1035,22 @@ class VimCharSearchTests(unittest.TestCase):
     def test_counts(self) -> None:
         # Fresh abcbdbebfbgb at 0, b indices 1, 3, 5, 7, 9, 11
         # 2fb lands 3
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2fb")
+        composer = self.normal("abcbdbebfbgb", 0, command="2fb")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("abcbdbebfbgb", 3, True))
         self.cleared(composer)
 
         # d2fb deletes [0, 4) = abcb, leaving dbebfbgb
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "d2fb")
+        composer = self.normal("abcbdbebfbgb", 0, command="d2fb")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("dbebfbgb", 0, True))
         self.cleared(composer)
 
         # 2dfb deletes [0, 4) = abcb, leaving dbebfbgb
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2dfb")
+        composer = self.normal("abcbdbebfbgb", 0, command="2dfb")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("dbebfbgb", 0, True))
         self.cleared(composer)
 
         # 2d3fb deletes [0, 12) to empty with one undo step
-        composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2d3fb")
+        composer = self.normal("abcbdbebfbgb", 0, command="2d3fb")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("", 0, True))
         self.assertEqual(len(composer._undo), 1)
         self.cleared(composer)
@@ -1073,20 +1059,16 @@ class VimCharSearchTests(unittest.TestCase):
         # 99999fb lands 9999 (uncapped 99999 would miss)
         long_text = "a" + "b" * 9999
         composer = self.normal(long_text, 0)
-        typed(composer, "99999fb")
-        self.assertEqual(composer.caret, 9999)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "99999fb", 9999)
 
         # fresh 9999d9999fb deletes all 10000 atoms (uncapped product would miss)
-        composer = self.normal(long_text, 0)
-        typed(composer, "9999d9999fb")
+        composer = self.normal(long_text, 0, command="9999d9999fb")
         self.assertEqual((composer.text, composer.caret), ("", 0))
         self.cleared(composer)
 
         # One fewer b makes the capped request miss atomically
         short_text = "a" + "b" * 9998
-        composer = self.normal(short_text, 0)
-        typed(composer, "99999fb")
+        composer = self.normal(short_text, 0, command="99999fb")
         self.assertEqual((composer.text, composer.caret), (short_text, 0))
         self.cleared(composer)
 
@@ -1094,32 +1076,22 @@ class VimCharSearchTests(unittest.TestCase):
         # On abcbdbebfbgb at 11:
         # 2Fb lands at 7
         composer = self.normal("abcbdbebfbgb", 11)
-        typed(composer, "2Fb")
-        self.assertEqual(composer.caret, 7)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "2Fb", 7)
 
         # 2Tb lands at 8
         composer = self.normal("abcbdbebfbgb", 11)
-        typed(composer, "2Tb")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "2Tb", 8)
 
         # 2tb from 0 lands at 2
         composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2tb")
-        self.assertEqual(composer.caret, 2)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "2tb", 2)
 
         # Literal 0 target
         composer = self.normal("a0b0c", 0)
-        typed(composer, "f0")
-        self.assertEqual(composer.caret, 1)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "f0", 1)
 
         composer = self.normal("a0b0c", 0)
-        typed(composer, "2f0")
-        self.assertEqual(composer.caret, 3)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "2f0", 3)
 
         # Insufficient matches do nothing
         composer = self.normal("abcbdbebfbgb", 0)
@@ -1160,71 +1132,51 @@ class VimCharSearchTests(unittest.TestCase):
         # Hard line boundary & wrap width
         # abc\ndef at 0: fe cannot cross line
         composer = self.normal("abc\ndef", 0)
-        typed(composer, "fe")
-        self.assertEqual(composer.caret, 0)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "fe", 0)
 
         # abc\ndef at 5: Fa cannot cross back
         composer = self.normal("abc\ndef", 5)
-        typed(composer, "Fa")
-        self.assertEqual(composer.caret, 5)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "Fa", 5)
 
         # fa cannot wrap across newline
         composer = self.normal("abc\ndefa", 0)
-        typed(composer, "fa")
-        self.assertEqual(composer.caret, 0)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "fa", 0)
 
         # Same logical line rendered at different widths: wrap width must not alter result
         for width in (4, 10, 80):
             with self.subTest(width=width):
                 composer = self.normal("abcdef ghijkl", 0)
                 composer.render(width, max_rows=5)
-                typed(composer, "fk")
-                self.assertEqual(composer.caret, 11)
-                self.cleared(composer)
+                self.assert_complete_motion(composer, "fk", 11)
 
         # Search target exactly at buffer edge must succeed without crossing
         composer = self.normal("abc", 0)
-        typed(composer, "fc")
-        self.assertEqual(composer.caret, 2)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "fc", 2)
 
         composer = self.normal("abc", 2)
-        typed(composer, "Fa")
-        self.assertEqual(composer.caret, 0)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "Fa", 0)
 
         # For memory retention, fresh xabcxabcx at 0: fx reaches 4;
         # failed fz/cfz or cancelled pending search preserves f/x; following ; reaches 8.
         composer = self.normal("xabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
+        self.assert_motion(composer, "fx", 4)
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
 
         # failed fz
-        typed(composer, "fz")
-        self.assertEqual(composer.caret, 4)
+        self.assert_motion(composer, "fz", 4)
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
         self.cleared(composer)
 
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 8)
 
         # repeat with cfz
         composer = self.normal("xabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, "cfz")
-        self.assertEqual(composer.caret, 4)
+        self.assert_motion(composer, "fx", 4)
+        self.assert_motion(composer, "cfz", 4)
         self.assertTrue(composer.normal)
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
         self.cleared(composer)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 8)
 
     def test_operator_spans(self) -> None:
         # All twelve d/c/y x fx/tx/Fx/Tx subtests use fresh xabcQabcx, caret 4
@@ -1271,8 +1223,7 @@ class VimCharSearchTests(unittest.TestCase):
                 self.cleared(composer)
 
         # cTx enters INSERT at 1 with unchanged undo/redo until typing
-        composer = self.normal("xQ", 1)
-        typed(composer, "x")
+        composer = self.normal("xQ", 1, command="x")
         composer.handle(ctrl("_"))
         undo_before = list(composer._undo)
         redo_before = list(composer._redo)
@@ -1291,23 +1242,18 @@ class VimCharSearchTests(unittest.TestCase):
 
         # Directly assert successful remembered tuple, or fresh xQxQ at 3, Tx stays 3 and subsequent ; reaches 1
         composer = self.normal("xQxQ", 3)
-        typed(composer, "Tx")
-        self.assertEqual(composer.caret, 3)
+        self.assert_motion(composer, "Tx", 3)
         self.assertEqual(getattr(composer, "_last_search", None), ("T", "x"))
         self.cleared(composer)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 1)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 1)
 
         # Qx at 0: dtx spans [0, 1), leaves x at 0
-        composer = self.normal("Qx", 0)
-        typed(composer, "dtx")
+        composer = self.normal("Qx", 0, command="dtx")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("x", 0, True))
         self.cleared(composer)
 
         # Separate cfz stays NORMAL
-        composer = self.normal("xQ", 1)
-        typed(composer, "cfz")
+        composer = self.normal("xQ", 1, command="cfz")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("xQ", 1, True))
         self.cleared(composer)
 
@@ -1365,20 +1311,14 @@ class VimCharSearchTests(unittest.TestCase):
         # xabcxabcxabcx at 0 has x indices 0, 4, 8, 12.
         # fx -> 4; ; -> 8; comma -> 4; ; -> 8.
         composer = self.normal("xabcxabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_motion(composer, "fx", 4)
+        self.assert_motion(composer, ";", 8)
+        self.assert_motion(composer, ",", 4)
+        self.assert_complete_motion(composer, ";", 8)
 
         # Fresh fx state at 4 then d; selects [4,9)=xabcx, leaves xabcabcx, caret 4
         composer = self.normal("xabcxabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
+        self.assert_motion(composer, "fx", 4)
         typed(composer, "d;")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("xabcabcx", 4, True))
         self.assertEqual(composer._register.text, "xabcx")
@@ -1387,52 +1327,35 @@ class VimCharSearchTests(unittest.TestCase):
         # Fresh fx; state at 8 then d-comma selects [4,8)=xabc, leaves xabcxabcx, caret 4;
         # following ; reaches 8 with original f/x memory.
         composer = self.normal("xabcxabcxabcx", 0)
-        typed(composer, "fx;")
-        self.assertEqual(composer.caret, 8)
+        self.assert_motion(composer, "fx;", 8)
         typed(composer, "d,")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("xabcxabcx", 4, True))
         self.assertEqual(composer._register.text, "xabc")
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
         self.cleared(composer)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 8)
 
         # Mirror F direction
         composer = self.normal("xabcxabcxabcx", 12)
-        typed(composer, "Fx")
-        self.assertEqual(composer.caret, 8)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 8)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 4)
-        self.cleared(composer)
+        self.assert_motion(composer, "Fx", 8)
+        self.assert_motion(composer, ";", 4)
+        self.assert_motion(composer, ",", 8)
+        self.assert_complete_motion(composer, ";", 4)
 
         # Mirror t and T direction pairs
         composer = self.normal("xabcxabcxabcx", 0)
-        typed(composer, "tx")
-        self.assertEqual(composer.caret, 3)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 7)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 5)
-        self.cleared(composer)
+        self.assert_motion(composer, "tx", 3)
+        self.assert_motion(composer, ";", 7)
+        self.assert_complete_motion(composer, ",", 5)
 
         composer = self.normal("xabcxabcxabcx", 12)
-        typed(composer, "Tx")
-        self.assertEqual(composer.caret, 9)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 5)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 7)
-        self.cleared(composer)
+        self.assert_motion(composer, "Tx", 9)
+        self.assert_motion(composer, ";", 5)
+        self.assert_complete_motion(composer, ",", 7)
 
         # d/c/y repeats consume normal product/cap
         composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "fb")
-        self.assertEqual(composer.caret, 1)
+        self.assert_motion(composer, "fb", 1)
         typed(composer, "2d2;")
         self.assertEqual((composer.text, composer.caret), ("agb", 1))
         self.cleared(composer)
@@ -1459,19 +1382,14 @@ class VimCharSearchTests(unittest.TestCase):
 
         # Move organically before a repeat and search the current text/line, not cached offsets
         composer = self.normal("xabcxabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, "ll")
-        self.assertEqual(composer.caret, 6)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 8)
-        self.cleared(composer)
+        self.assert_motion(composer, "fx", 4)
+        self.assert_motion(composer, "ll", 6)
+        self.assert_complete_motion(composer, ";", 8)
 
     def test_memory(self) -> None:
         # Establish successful search
         composer = self.normal("xabcxabcx", 0)
-        typed(composer, "fx")
-        self.assertEqual(composer.caret, 4)
+        self.assert_motion(composer, "fx", 4)
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
 
         # Failure/cancel retain last success
@@ -1502,23 +1420,17 @@ class VimCharSearchTests(unittest.TestCase):
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "x"))
 
         # Real history browsing changes text but not search memory; repeats use that text.
-        composer = self.normal("xabcxabcx", 0)
-        typed(composer, "fx")
+        composer = self.normal("xabcxabcx", 0, command="fx")
         composer.history = ["x---x---x"]
         composer.handle(Key(UP))
-        self.assertEqual(composer.text, "x---x---x")
-        self.assertEqual(composer._last_search, ("f", "x"))
-        typed(composer, "0;")
-        self.assertEqual(composer.caret, 4)
+        assert_attributes(self, composer, text="x---x---x", _last_search=("f", "x"))
+        self.assert_motion(composer, "0;", 4)
 
         # Count not retained
         composer = self.normal("abcbdbebfbgb", 0)
-        typed(composer, "2fb")
-        self.assertEqual(composer.caret, 3)
+        self.assert_motion(composer, "2fb", 3)
         self.assertEqual(getattr(composer, "_last_search", None), ("f", "b"))
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 5)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 5)
 
         # Independent/cleared instances no-op and drop pending counts/operators
         fresh = self.normal("abcbdbebfbgb", 0)
@@ -1532,8 +1444,7 @@ class VimCharSearchTests(unittest.TestCase):
                 self.cleared(c)
 
         # submit/set_vim/clear erase memory
-        composer = self.normal("xabcx", 0)
-        typed(composer, "fx")
+        composer = self.normal("xabcx", 0, command="fx")
         self.assertIsNotNone(getattr(composer, "_last_search", None))
         composer.set_vim(False)
         self.assertIsNone(getattr(composer, "_last_search", None))
@@ -1554,8 +1465,7 @@ class VimCharSearchTests(unittest.TestCase):
         composer._clear()
         self.assertIsNone(getattr(composer, "_last_search", None))
 
-        composer = self.normal("xabcx", 0)
-        typed(composer, "fx")
+        composer = self.normal("xabcx", 0, command="fx")
         self.assertIsNotNone(getattr(composer, "_last_search", None))
         composer.handle(Key(ENTER))
         self.assertIsNone(getattr(composer, "_last_search", None))
@@ -1576,29 +1486,20 @@ class VimCharSearchTests(unittest.TestCase):
         # Forward aXbXcX at 0:
         # explicit tX stays 0; ; reaches 2, next ; reaches 4, comma reaches 2.
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
+        self.assert_motion(composer, "tX", 0)
         self.assertEqual(getattr(composer, "_last_search", None), ("t", "X"))
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 2)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 2)
-        self.cleared(composer)
+        self.assert_motion(composer, ";", 2)
+        self.assert_motion(composer, ";", 4)
+        self.assert_complete_motion(composer, ",", 2)
 
         # Fresh explicit-tX state: 2; reaches 4
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
-        typed(composer, "2;")
-        self.assertEqual(composer.caret, 4)
-        self.cleared(composer)
+        self.assert_motion(composer, "tX", 0)
+        self.assert_complete_motion(composer, "2;", 4)
 
         # d2; uses final match m=5, selects [0, 5) = aXbXc, leaves X at 0, one span/undo step
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
+        self.assert_motion(composer, "tX", 0)
         typed(composer, "d2;")
         self.assertEqual((composer.text, composer.caret, composer.normal), ("X", 0, True))
         self.assertEqual(len(composer._undo), 1)
@@ -1607,47 +1508,32 @@ class VimCharSearchTests(unittest.TestCase):
         # Backward mirror XcXbXa at 5:
         # explicit TX lands 5; ; reaches 3, next ; reaches 1, comma reaches 3.
         composer = self.normal("XcXbXa", 5)
-        typed(composer, "TX")
-        self.assertEqual(composer.caret, 5)
+        self.assert_motion(composer, "TX", 5)
         self.assertEqual(getattr(composer, "_last_search", None), ("T", "X"))
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 3)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 1)
-        typed(composer, ",")
-        self.assertEqual(composer.caret, 3)
-        self.cleared(composer)
+        self.assert_motion(composer, ";", 3)
+        self.assert_motion(composer, ";", 1)
+        self.assert_complete_motion(composer, ",", 3)
 
         # Fresh explicit-TX state: 2; reaches 1
         composer = self.normal("XcXbXa", 5)
-        typed(composer, "TX")
-        self.assertEqual(composer.caret, 5)
-        typed(composer, "2;")
-        self.assertEqual(composer.caret, 1)
-        self.cleared(composer)
+        self.assert_motion(composer, "TX", 5)
+        self.assert_complete_motion(composer, "2;", 1)
 
         # A further ; from the exhausted progression misses without moving
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX;;")
-        self.assertEqual(composer.caret, 4)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 4)
-        self.cleared(composer)
+        self.assert_motion(composer, "tX;;", 4)
+        self.assert_complete_motion(composer, ";", 4)
 
         composer = self.normal("XcXbXa", 5)
-        typed(composer, "TX;;")
-        self.assertEqual(composer.caret, 1)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 1)
-        self.cleared(composer)
+        self.assert_motion(composer, "TX;;", 1)
+        self.assert_complete_motion(composer, ";", 1)
 
     def test_repeat_miss(self) -> None:
         # Fresh aXbXcX at 0 with successful tX memory:
         # 3; and c3; each fail atomically at original caret 0, with no partial edit/INSERT/register/undo change and pending false;
         # next ; reaches 2, proving memory retention.
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
+        self.assert_motion(composer, "tX", 0)
         before = self.snapshot(composer)
 
         typed(composer, "3;")
@@ -1655,14 +1541,11 @@ class VimCharSearchTests(unittest.TestCase):
         self.assertTrue(composer.normal)
         self.cleared(composer)
 
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 2)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 2)
 
         # c3; fails atomically
         composer = self.normal("aXbXcX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
+        self.assert_motion(composer, "tX", 0)
         before = self.snapshot(composer)
 
         typed(composer, "c3;")
@@ -1670,22 +1553,16 @@ class VimCharSearchTests(unittest.TestCase):
         self.assertTrue(composer.normal)
         self.cleared(composer)
 
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 2)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, ";", 2)
 
         # Fresh aX\nbX at 0 after tX: ; cannot cross NEWLINE and stays 0
         composer = self.normal("aX\nbX", 0)
-        typed(composer, "tX")
-        self.assertEqual(composer.caret, 0)
-        typed(composer, ";")
-        self.assertEqual(composer.caret, 0)
-        self.cleared(composer)
+        self.assert_motion(composer, "tX", 0)
+        self.assert_complete_motion(composer, ";", 0)
 
         # Mirror counted failure on XcXbXa at 5 after TX: 3; stays 5
         composer = self.normal("XcXbXa", 5)
-        typed(composer, "TX")
-        self.assertEqual(composer.caret, 5)
+        self.assert_motion(composer, "TX", 5)
         before = self.snapshot(composer)
 
         typed(composer, "3;")
@@ -1762,30 +1639,24 @@ class VimCharSearchTests(unittest.TestCase):
             self.assertEqual((composer.text, composer.caret, composer.normal), ("abc", expected_caret, False))
             self.cleared(composer)
 
-        composer = self.normal("one two", 4)
-        typed(composer, "rZ")
+        composer = self.normal("one two", 4, command="rZ")
         self.assertEqual((composer.text, composer.caret), ("one Zwo", 4))
         self.cleared(composer)
 
         composer = self.normal("one two", 4)
-        typed(composer, "gg")
-        self.assertEqual(composer.caret, 0)
-        self.cleared(composer)
+        self.assert_complete_motion(composer, "gg", 0)
 
         # Word objects iw/aw
-        composer = self.normal("alpha beta gamma", 8)
-        typed(composer, "diw")
+        composer = self.normal("alpha beta gamma", 8, command="diw")
         self.assertEqual(composer.text, "alpha  gamma")
         self.cleared(composer)
 
-        composer = self.normal("alpha beta gamma", 8)
-        typed(composer, "daw")
+        composer = self.normal("alpha beta gamma", 8, command="daw")
         self.assertEqual(composer.text, "alpha gamma")
         self.cleared(composer)
 
         # Leader followers
-        composer = self.normal("one two", 0)
-        typed(composer, " ")
+        composer = self.normal("one two", 0, command=" ")
         self.assertTrue(composer.leader)
         composer.handle(Key(ESCAPE))
         self.assertFalse(composer.leader)
@@ -1799,8 +1670,7 @@ class VimCharSearchTests(unittest.TestCase):
         self.assertEqual(composer.caret, 3)
 
         # Undo / redo
-        composer = self.normal("abc", 0)
-        typed(composer, "x")
+        composer = self.normal("abc", 0, command="x")
         self.assertEqual(composer.text, "bc")
         typed(composer, "u")
         self.assertEqual(composer.text, "abc")

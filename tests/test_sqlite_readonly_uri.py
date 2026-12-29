@@ -20,9 +20,8 @@ from typing import Any, Callable
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
+from _policy_ast import parse_source, policy_nodes
 
 from omh.plugin_bundle.omh.sqlite_readonly import connect_readonly  # noqa: E402
 
@@ -62,7 +61,7 @@ def quoted_uri(node: ast.expr) -> bool:
 def _uri_opens(source: str) -> list[tuple[int, ast.expr | None]]:
     """Each `sqlite3.connect(...)` that enables URI parsing, with the expression it opens."""
     opens: list[tuple[int, ast.expr | None]] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in policy_nodes(parse_source(source)):
         if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)

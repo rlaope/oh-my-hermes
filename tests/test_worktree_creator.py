@@ -4,9 +4,10 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _assertions import FALSY, TRUTHY, assert_field_checks
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_clean, run_cli
 
 from omh.commands.main import build_parser
 from omh.paths import expand_path, resolve_paths
@@ -44,6 +45,13 @@ def _seed_observed_worktree(home: Path, target: Path, *, branch: str = "omh/seed
     _append_worktree_record(resolve_paths(str(home)), record)
 
 
+def _bind_args(home: str, path: str, executor: str, session: str, *options: str) -> list[str]:
+    return [
+        "--omh-home", home, "worktree", "bind", "--path", path, "--executor", executor, "--session",
+        session, *options,
+    ]
+
+
 class WorktreeParserTests(unittest.TestCase):
     def test_worktree_prepare_subcommand_is_absent(self) -> None:
         parser = build_parser()
@@ -76,49 +84,27 @@ class WorktreeParserTests(unittest.TestCase):
 
 class WorktreeObservationTests(unittest.TestCase):
     def test_worktree_list_returns_observed_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "listed"
             _seed_observed_worktree(home, target)
 
-            status, stdout, stderr = run_cli(["--omh-home", str(home), "worktree", "list", "--limit", "1"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(["--omh-home", str(home), "worktree", "list", "--limit", "1"]))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_worktree_observations/v1")
             records = payload["records"]
-            self.assertEqual(records[0]["schema_version"], "omh_worktree_observation/v1")
-            self.assertTrue(records[0]["created"])
+            assert_field_checks(self, records, 0, schema_version="omh_worktree_observation/v1", created=TRUTHY)
             self.assertEqual(records[0]["worktree_path"], str(target.resolve()))
 
     def test_worktree_bind_builds_codex_launch_recipe_for_observed_worktree(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "codex-bind"
             _seed_observed_worktree(home, target, branch="omh/codex-binding-test")
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(home),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "codex",
-                    "--session",
-                    "session-1",
-                    "--prompt-ref",
-                    "handoff:abc",
-                ]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(
+                _bind_args(str(home), str(target), "codex", "session-1", "--prompt-ref", "handoff:abc"),
+            ))
             payload = json.loads(stdout)["binding"]
             self.assertEqual(payload["schema_version"], "worktree_executor_binding/v1")
             self.assertEqual(payload["status"], "ready_observed_worktree")
@@ -149,24 +135,10 @@ class WorktreeObservationTests(unittest.TestCase):
             self.assertIn("executor_dispatch", payload["not_evidence_until_observed"])
 
     def test_worktree_bind_blocks_missing_path_without_claiming_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             target = root / "missing" / "worktree"
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "claude-code",
-                    "--session",
-                    "session-2",
-                ]
-            )
+            status, stdout, stderr = run_cli(_bind_args(str(root / ".omh"), str(target), "claude-code", "session-2"))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 1)
@@ -179,32 +151,14 @@ class WorktreeObservationTests(unittest.TestCase):
             self.assertIn("not proof of execution", payload["launch"]["claim_boundary"])
 
     def test_worktree_bind_runtime_profile_adds_runtime_observation_recipe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "runtime-bind"
             _seed_observed_worktree(home, target, branch="omh/runtime-binding-test")
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(home),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "omx-runtime",
-                    "--session",
-                    "session-3",
-                ]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(_bind_args(str(home), str(target), "omx-runtime", "session-3")))
             payload = json.loads(stdout)["binding"]
-            self.assertEqual(payload["executor"]["profile"], "omx-runtime")
-            self.assertFalse(payload["executor"]["terminal_launch_available"])
+            assert_field_checks(self, payload, "executor", profile="omx-runtime", terminal_launch_available=FALSY)
             self.assertEqual(payload["session_binding"]["runtime_profile"], "omx-runtime")
             actions = {action["id"]: action for action in payload["wrapper_actions"]}
             self.assertIn("record_worktree_runtime_observation", actions)
@@ -237,6 +191,26 @@ def _journal_events(paths: OmhPaths) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _ensure_core_worktree(
+    paths: OmhPaths,
+    repo: Path,
+    sha: str,
+    *,
+    branch: str = "agent/core",
+    source_ref: str = "main",
+    **options,
+) -> dict:
+    return ensure_fanout_unit_worktree(
+        paths,
+        repo_root=repo,
+        unit_id="core",
+        branch=branch,
+        base_sha=sha,
+        source_ref=source_ref,
+        **options,
+    )
+
+
 class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
     """The opt-in fanout worktree path must fail closed on drifted or colliding state.
 
@@ -251,71 +225,43 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
         return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
     def test_happy_add_creates_worktree_and_records_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
-            self.assertEqual(result["status"], "created")
-            self.assertTrue(result["created"])
+            assert_field_checks(self, result, status="created", created=TRUTHY)
             self.assertTrue(Path(result["worktree_path"]).is_dir())
             self.assertEqual(_git(repo, "rev-parse", "agent/core"), sha)
             cleanup = [event for event in _journal_events(paths) if event["event"] == "worktree_cleanup"]
             self.assertEqual(cleanup, [])
 
     def test_happy_add_leaves_an_uncommitted_source_file_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             dirty = repo / "uncommitted.txt"
             dirty.write_text("work in progress\n", encoding="utf-8")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertTrue(result["created"])
             self.assertEqual(dirty.read_text(encoding="utf-8"), "work in progress\n")
             self.assertIn("uncommitted.txt", _git(repo, "status", "--porcelain"))
 
     def test_base_sha_that_no_longer_matches_the_source_ref_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             (repo / "seed.txt").write_text("moved on\n", encoding="utf-8")
             _git(repo, "add", "seed.txt")
             _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "drift")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
             self.assertEqual(result["status"], "failed")
-            self.assertFalse(result["created"])
-            self.assertEqual(result["refusal"], "base_sha_drifted_from_source_ref")
+            assert_field_checks(self, result, created=FALSY, refusal="base_sha_drifted_from_source_ref")
             self.assertIn("main", result["reason"])
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
             cleanup = [event for event in _journal_events(paths) if event["event"] == "worktree_cleanup"]
@@ -323,84 +269,51 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertIn("base_sha_drifted_from_source_ref", cleanup[0]["summary"])
 
     def test_unresolvable_source_ref_is_refused_before_worktree_add(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="no-such-branch",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, source_ref="no-such-branch")
 
             self.assertEqual(result["refusal"], "source_ref_unresolvable")
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_existing_branch_is_refused_before_worktree_add(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             _git(repo, "branch", "agent/core")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertEqual(result["refusal"], "branch_already_exists")
             self.assertIn("agent/core", result["reason"])
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_branch_checked_out_in_another_registered_worktree_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
             # `main` is checked out in the primary worktree, so a unit that asks
             # for it collides with a worktree git already registers.
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="main",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, branch="main")
 
             self.assertEqual(result["refusal"], "branch_checked_out_in_worktree")
             self.assertIn("main", result["reason"])
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_malformed_branch_name_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent//bad branch~1",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, branch="agent//bad branch~1")
 
             self.assertEqual(result["refusal"], "branch_name_malformed")
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_partial_failure_appends_a_cleanup_receipt_naming_what_was_left(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
@@ -410,16 +323,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
                     return completed
                 return subprocess.run(argv, **kwargs)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-                runner=runner,
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core", runner=runner)
 
             self.assertEqual(result["status"], "failed")
             self.assertEqual(result["refusal"], "worktree_add_failed")
@@ -429,22 +333,14 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertIn(str(repo.parent / "repo-fanout-core"), cleanup[0]["summary"])
 
     def test_existing_worktree_path_is_never_auto_deleted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
             squatter = repo.parent / "repo-fanout-core"
             squatter.mkdir()
             (squatter / "salvage.txt").write_text("unmerged work\n", encoding="utf-8")
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertEqual(result["refusal"], "worktree_path_already_exists")
             self.assertIn("already exists", result["reason"])

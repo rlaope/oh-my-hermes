@@ -2,6 +2,7 @@
 // control under a finger, nothing wider than the screen. The stand-in for remote/phone.js answers only the commands the
 // allow list (remote/phone-allow.json) names and fails the test's `refused` check for any other.
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import fs from "node:fs";
 
 const PORT = Number(process.env.OMHER_PORT || 5307);
@@ -12,23 +13,7 @@ const ALLOW = JSON.parse(fs.readFileSync(new URL("../remote/phone-allow.json", i
 const COMMANDS: string[] = ALLOW.commands.flatMap((g: { names: string[] }) => g.names);
 const OPS: string[] = ALLOW.ops.flatMap((g: { names: string[] }) => g.names);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ph1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ph1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "ph1", "checked-result");
 
 type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object>; init?: () => void; route?: (page: Page) => Promise<void> };
 async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; sent: Record<string, unknown>[]; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
@@ -139,8 +124,7 @@ for (const [width, height, lang, theme] of [[390, 844, "en", "light"], [390, 844
     await expect(page.getByTestId("phone-room")).toContainText("Is the build ready?");
     await shot(page, `room-${at}`);
     await fits(page, "room");
-    await page.getByTestId("phone-back").tap();
-    await page.getByTestId("phone-bot-kami").tap();
+    for (const id of ["phone-back", "phone-bot-kami"]) await page.getByTestId(id).tap();
     await expect(page.getByTestId("composer")).toBeVisible();
     await page.waitForTimeout(400);
     await shot(page, `chat-${at}`);
@@ -161,8 +145,7 @@ for (const [width, height, lang, theme] of [[390, 844, "en", "light"], [390, 844
       await page.getByTestId("phone-back").tap(); // the thread's Back is the bot's chat
       await expect(page.getByTestId("header")).toBeVisible();
     } else await page.getByTestId("phone-threads-close").tap();
-    await page.getByTestId("phone-back").tap();
-    await page.getByTestId("phone-tab-needs").tap();
+    for (const id of ["phone-back", "phone-tab-needs"]) await page.getByTestId(id).tap();
     await page.waitForTimeout(200);
     await shot(page, `needs-${at}`);
     await fits(page, "needs");
@@ -184,8 +167,7 @@ test("send words and a picture, answer from Needs you, and use only ops on the a
   await expect(page.getByText("ls", { exact: true })).toBeVisible();
   await page.locator(".ph-needs").getByRole("button", { name: "Allow once" }).tap();
   await expect(page.getByTestId("phone-tab-needs").locator(".ph-n")).toHaveCount(0);
-  await page.getByTestId("phone-tab-bots").tap();
-  await page.getByTestId("phone-bot-kami").tap();
+  for (const id of ["phone-tab-bots", "phone-bot-kami"]) await page.getByTestId(id).tap();
   const box = page.getByTestId("composer");
   await expect(box).not.toBeFocused(); // opening a chat does not raise the keyboard
   await page.locator("input[type=file]").first().setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
@@ -710,8 +692,7 @@ test("a thread opens at the tap on a slow link, and what is typed right after go
   await mock("thread.create", { bot: "kami", title: "Release notes" });
   const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
   const page = await open(browser, { slow: SIDE });
-  await page.getByTestId("phone-bot-kami").tap();
-  await page.getByTestId("phone-threads").tap();
+  for (const id of ["phone-bot-kami", "phone-threads"]) await page.getByTestId(id).tap();
   await page.getByTestId(`phone-thread-${thread}`).tap();
   await expect(page.getByTestId("thread-chat")).toBeVisible({ timeout: 1500 });
   await page.getByTestId("composer").fill("only for the thread");
@@ -728,8 +709,7 @@ test("a late answer does not bring back the chat the person left", async ({ brow
   await mock("thread.create", { bot: "kami", title: "Release notes" });
   const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
   const page = await open(browser, { slow: [...SIDE, "thread.open"] });
-  await page.getByTestId("phone-bot-kami").tap();
-  await page.getByTestId("phone-threads").tap();
+  for (const id of ["phone-bot-kami", "phone-threads"]) await page.getByTestId(id).tap();
   await page.getByTestId(`phone-thread-${thread}`).tap();
   while (await page.getByTestId("phone-back").isVisible()) await page.getByTestId("phone-back").tap();
   await page.getByTestId("phone-bot-friren").tap();
@@ -837,8 +817,7 @@ test("the app's icon counts what waits, and is cleared when nothing does", async
   await expect.poll(icon).toBe(2);
   await page.getByTestId("phone-bot-kami").tap();
   await expect.poll(icon).toBe(1);
-  await page.getByTestId("phone-back").tap();
-  await page.getByTestId("phone-tab-needs").tap();
+  for (const id of ["phone-back", "phone-tab-needs"]) await page.getByTestId(id).tap();
   await page.locator(".ph-needs").getByRole("button", { name: "Allow once" }).tap();
   await expect.poll(icon).toBe(0);
   await expect(page).toHaveTitle("omher");
@@ -1096,8 +1075,7 @@ test("the phone's Back leaves a thread, then the chat, then stays in omher's lis
   await mock("thread.create", { bot: "kami", title: "Release notes" });
   const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
   const page = await open(browser);
-  await page.getByTestId("phone-bot-kami").tap();
-  await page.getByTestId("phone-threads").tap();
+  for (const id of ["phone-bot-kami", "phone-threads"]) await page.getByTestId(id).tap();
   await page.goBack(); // the sheet
   await expect(page.getByTestId("phone-thread-main")).toHaveCount(0);
   await page.getByTestId("phone-threads").tap();
@@ -1152,8 +1130,7 @@ test("text size, notices and sounds chosen on an older omher can be changed on t
   await row("sounds", "Off").tap();
   await expect(page.locator("html")).toHaveAttribute("data-text", "medium");
   expect(await kept()).toEqual(["medium", "on", "off"]);
-  await page.getByTestId("phone-tab-bots").tap();
-  await page.getByTestId("phone-tab-settings").tap();
+  for (const id of ["phone-tab-bots", "phone-tab-settings"]) await page.getByTestId(id).tap();
   await expect(row("text", "Medium")).toBeChecked();
   await expect(row("notify", "On")).toBeChecked();
   await expect(row("sounds", "Off")).toBeChecked();

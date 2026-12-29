@@ -10,9 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main as omh_main  # noqa: E402
 from omh.hud import build_hud_payload  # noqa: E402
@@ -100,8 +100,7 @@ class CacheReportTests(unittest.TestCase):
         self.assertEqual((cron["sessions"], cron["model_runs"], cron["write_tokens"]), (6, 4, 470))
         brief = next(job for job in cron["jobs"] if job["job"] == "brief")
         self.assertEqual((brief["runs"], brief["model_runs"], brief["write_tokens"]), (4, 4, 470))
-        self.assertEqual(brief["prompt_hashes"], 2)
-        self.assertEqual(brief["prefix_estimate"], 100)
+        assert_fields(self, brief, prompt_hashes=2, prefix_estimate=100)
         self.assertEqual(brief["median_gap_minutes"], 40.0)  # gaps 30m, 40m, 5h
         gated = next(job for job in cron["jobs"] if job["job"] == "?")
         self.assertEqual((gated["runs"], gated["model_runs"], gated["write_tokens"]), (2, 0, 0))
@@ -203,9 +202,7 @@ class CacheReportTests(unittest.TestCase):
 
     def test_render_explains_the_split(self) -> None:
         text = render_cache_report(build_cache_report(self.home, days=7, now=NOW))
-        self.assertIn("cold 200", text)
-        self.assertIn("churn = prefix write", text)
-        self.assertIn("first differing line 2", text)
+        assert_contains(self, text, "cold 200", "churn = prefix write", "first differing line 2")
 
 
 class HudCacheFieldTests(unittest.TestCase):
@@ -218,8 +215,7 @@ class HudCacheFieldTests(unittest.TestCase):
         self.assertEqual(field, {"window_hours": 24, "sessions": 1, "read_share": round(900 / 1000, 4)})
 
     def test_hud_payload_carries_the_cache_field(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _state_db(root / ".hermes")
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             with mock.patch.object(cache_report.time, "time", return_value=NOW):
@@ -227,8 +223,7 @@ class HudCacheFieldTests(unittest.TestCase):
         self.assertEqual(payload["cache"]["read_share"], 0.9)
 
     def test_hud_payload_skips_the_field_on_any_error(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             (root / ".hermes" / "state.db").write_bytes(b"not a database")
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
@@ -244,23 +239,20 @@ class HudCacheFieldTests(unittest.TestCase):
         return out.getvalue()
 
     def test_plain_hud_text_shows_the_cache_segment(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _state_db(root / ".hermes")
             line = self._hud_text(root).splitlines()[0]
         self.assertIn(" | cache:90%", line)
 
     def test_plain_hud_text_leaves_the_segment_out_without_the_field(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             text = self._hud_text(root)
         self.assertTrue(text.startswith("[omh] v"))
         self.assertNotIn("cache:", text)
 
     def test_hud_cache_read_gives_up_at_once_on_a_locked_state_db(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             db_path = _state_db(root / ".hermes")
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             writer = sqlite3.connect(db_path, isolation_level=None)

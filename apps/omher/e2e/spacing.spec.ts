@@ -3,28 +3,12 @@
 // measure: list area, whole bot / thread rows and whole session cards at 900 and 760pt windows, with the few-rows
 // seed and the many-rows seed (12 bots x 6 threads, 15 terminals); OMHER_MEASURE=<file> appends them as JSON lines.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { appendFileSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const MEASURE = process.env.OMHER_MEASURE || "";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/api-server";
@@ -51,17 +35,7 @@ async function open(page: Page, o: { roster?: string[] } = {}) {
 
 async function newTerm(page: Page, agent: string, folder: string): Promise<string> {
   const before = await page.evaluate(() => (window as any).__omherSessions.getState().list.map((r: { id: string }) => r.id));
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, agent, folder);
   await expect.poll(() => page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id))?.id ?? null, before)).not.toBeNull();
   const id = await page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id)).id as string, before);
   await expect.poll(() => pty(page, id)).not.toBeNull();
@@ -118,9 +92,7 @@ function record(label: string, m: unknown) {
   if (MEASURE) appendFileSync(MEASURE, line + "\n");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("measure", () => {
   test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
@@ -317,14 +289,12 @@ test("footer: Automations, Plugins, Apps and Settings in one row of icon buttons
   await page.getByTestId("nav-automations").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("nav-automations")).toHaveAttribute("aria-current", "page");
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("nav-plugins")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("nav-plugins")).toHaveAttribute("aria-current", "page");
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("nav-apps")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("nav-apps")).toHaveAttribute("aria-current", "page");
+  for (const id of ["nav-plugins", "nav-apps"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId(id)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(id)).toHaveAttribute("aria-current", "page");
+  }
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("nav-settings")).toBeFocused();
   await page.keyboard.press("Enter");

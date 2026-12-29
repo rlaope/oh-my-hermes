@@ -44,6 +44,7 @@ import { RoomAsk } from "./roomWorkspace/RoomAsk";
 import { RoomBoard } from "./roomWorkspace/RoomBoard";
 import { RoomWorkbenches } from "./roomWorkspace/RoomWorkbenches";
 import "./roomWorkspace/roomWorkspace.css";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -143,14 +144,7 @@ const RoomMessage = memo(function RoomMessage({
           )}
           {subThread && <span className="rm-round-tag">{t("rooms.threadTag", undefined, language)}</span>}
           <span className="rm-msg-acts">
-            <button
-              type="button"
-              className="rm-copy-btn"
-              onClick={() => startReplyTo(ev)}
-              data-testid={`room-reply-${ev.seq}`}
-            >
-              {t("rooms.reply", undefined, language)}
-            </button>
+            {actionButton("rm-copy-btn", () => startReplyTo(ev), `room-reply-${ev.seq}`, t("rooms.reply", undefined, language))}
             {!user && (
               <button
                 type="button"
@@ -1171,15 +1165,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         <div key={key} className="rm-sys-pill warn" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{t("rooms.bounded")}</span>
           {did && !alreadyContinued && !driverAlive && (
-            <button
-              type="button"
-              className="rm-continue-btn"
-              disabled={continuingId === did}
-              onClick={() => void continueDiscussion(did)}
-              data-testid="room-continue-btn"
-            >
-              {t("rooms.continue")}
-            </button>
+            guardedButton(
+              "rm-continue-btn", continuingId === did,
+              () => void continueDiscussion(did),
+              "room-continue-btn", t("rooms.continue"),
+            )
           )}
         </div>
       );
@@ -1788,14 +1778,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                     );
                   })}
                   {extraBotsCount > 0 && (
-                    <button
-                      type="button"
-                      className="rm-bot-more"
-                      onClick={() => setShowAllBots((v) => !v)}
-                      data-testid="room-members-more"
-                    >
-                      {showAllBots ? "−" : `+${extraBotsCount}`}
-                    </button>
+                    actionButton(
+                      "rm-bot-more",
+                      () => setShowAllBots((v) => !v),
+                      "room-members-more", showAllBots ? "−" : `+${extraBotsCount}`,
+                    )
                   )}
                 </div>
 
@@ -1809,15 +1796,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       {t("page.cancel")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="pg-btn pri rm-create-submit"
-                    disabled={!canCreate}
-                    onClick={() => void create(firstMsgDraft)}
-                    data-testid="room-create-btn"
-                  >
-                    {t("rooms.create")}
-                  </button>
+                  {guardedButton(
+                    "pg-btn pri rm-create-submit", !canCreate,
+                    () => void create(firstMsgDraft),
+                    "room-create-btn", t("rooms.create"),
+                  )}
                 </div>
               </div>
             </div>
@@ -1853,15 +1836,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
                     />
-                    <button
-                      type="button"
-                      className="rm-send-btn"
-                      disabled={!canCreate || !firstMsgDraft.trim()}
-                      onClick={() => void create(firstMsgDraft)}
-                      data-testid="room-send-btn"
-                    >
-                      {t("rooms.send")}
-                    </button>
+                    {guardedButton(
+                      "rm-send-btn", !canCreate || !firstMsgDraft.trim(),
+                      () => void create(firstMsgDraft),
+                      "room-send-btn", t("rooms.send"),
+                    )}
                   </div>
                 </div>
               </div>
@@ -2029,25 +2008,17 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       </div>
                       {!isApproval && (
                         <div className="rm-pending-acts">
-                          <button
-                            type="button"
-                            className="pg-btn pri"
-                            disabled={actionBusy}
-                            onClick={() => void resolvePendingTask(pa, "retry")}
-                            data-testid="room-retry-btn"
-                          >
-                            {t("rooms.retry")}
-                          </button>
+                          {guardedButton(
+                            "pg-btn pri", actionBusy,
+                            () => void resolvePendingTask(pa, "retry"),
+                            "room-retry-btn", t("rooms.retry"),
+                          )}
                           {!pa.task_id.startsWith("prepare:") && (
-                            <button
-                              type="button"
-                              className="pg-btn"
-                              disabled={actionBusy}
-                              onClick={() => void resolvePendingTask(pa, "discard")}
-                              data-testid="room-discard-btn"
-                            >
-                              {t("rooms.discard")}
-                            </button>
+                            guardedButton(
+                              "pg-btn", actionBusy,
+                              () => void resolvePendingTask(pa, "discard"),
+                              "room-discard-btn", t("rooms.discard"),
+                            )
                           )}
                         </div>
                       )}
@@ -2139,15 +2110,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
                     />
-                    <button
-                      type="button"
-                      className="rm-send-btn"
-                      disabled={sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0)}
-                      onClick={() => void send()}
-                      data-testid="room-send-btn"
-                    >
-                      {t("rooms.send")}
-                    </button>
+                    {guardedButton(
+                      "rm-send-btn", sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0),
+                      () => void send(),
+                      "room-send-btn", t("rooms.send"),
+                    )}
                   </div>
                 </div>
               </div>

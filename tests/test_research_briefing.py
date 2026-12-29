@@ -15,6 +15,7 @@ one.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.skills.catalog import builtin_definitions
@@ -333,9 +334,7 @@ class ResearchBriefingRenderTests(unittest.TestCase):
 
     def test_page_is_self_contained_and_print_ready(self) -> None:
         page = render_research_briefing_page(_briefing())
-        self.assertIn("<!DOCTYPE html>", page)
-        self.assertIn("@page", page)
-        self.assertIn("@media print", page)
+        assert_contains(self, page, "<!DOCTYPE html>", "@page", "@media print")
         # Nothing may fetch when the page is opened.
         for forbidden in ("<link", "<script", "@import", "src=", "//fonts."):
             self.assertNotIn(forbidden, page, forbidden)
@@ -353,8 +352,7 @@ class ResearchBriefingRenderTests(unittest.TestCase):
         )
         page = render_research_briefing_page(payload)
         self.assertNotIn("<script>alert(1)</script>", page)
-        self.assertIn("&lt;script&gt;", page)
-        self.assertIn("A &amp; B", page)
+        assert_contains(self, page, "&lt;script&gt;", "A &amp; B")
         self.assertEqual(page, render_research_briefing_page(payload))
 
 
@@ -453,8 +451,7 @@ class ResearchBriefingLanguageTests(unittest.TestCase):
                     if kind == "live_page":
                         self.assertIn("현재 페이지", output)
                     else:
-                        self.assertIn("과거 캡처", output)
-                        self.assertIn("제공자 archive", output)
+                        assert_contains(self, output, "과거 캡처", "제공자 archive")
                         self.assertIn(captured_at or "캡처 시각 미상", output)
 
     def test_scaffolding_labels_travel_with_the_payload(self) -> None:
@@ -474,14 +471,12 @@ class ResearchBriefingLanguageTests(unittest.TestCase):
         )
         markdown = render_research_briefing_markdown(payload)
         self.assertIn("## 문제 - 입력 증가로 인한 부하 증가", markdown)
-        self.assertIn("질문:", markdown)
-        self.assertIn("기준 시점:", markdown)
+        assert_contains(self, markdown, "질문:", "기준 시점:")
         self.assertIn("## 개념 사전", markdown)
         self.assertIn("## 출처", markdown)
         self.assertNotIn("Appendix", markdown)
         page = render_research_briefing_page(payload)
-        self.assertIn('lang="ko"', page)
-        self.assertIn("문제 - 입력 증가로 인한 부하 증가", page)
+        assert_contains(self, page, 'lang="ko"', "문제 - 입력 증가로 인한 부하 증가")
 
     def test_translated_enum_labels_follow_the_validators_whitespace_policy(self) -> None:
         payload = _briefing(
@@ -492,9 +487,7 @@ class ResearchBriefingLanguageTests(unittest.TestCase):
         )
         for render in (render_research_briefing_markdown, render_research_briefing_page):
             output = render(payload)
-            self.assertIn("문제 - 부하", output)
-            self.assertIn("계산", output)
-            self.assertIn("공식 자료", output)
+            assert_contains(self, output, "문제 - 부하", "계산", "공식 자료")
 
     def test_unknown_label_keys_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -509,12 +502,9 @@ class ResearchSkillBranchTests(unittest.TestCase):
     def test_the_research_skill_asks_the_audience_before_retrieval(self) -> None:
         definition = next(item for item in builtin_definitions() if item.name == "research")
         inputs = " ".join(definition.required_inputs)
-        self.assertIn("output audience", inputs)
-        self.assertIn("output format", inputs)
-        self.assertIn("output language", inputs)
+        assert_contains(self, inputs, "output audience", "output format", "output language")
         bar = " ".join(definition.quality_bar)
-        self.assertIn("Ask who the output is for before retrieval", bar)
-        self.assertIn("references/briefing-format.md", bar)
+        assert_contains(self, bar, "Ask who the output is for before retrieval", "references/briefing-format.md")
         self.assertIn(RESEARCH_BRIEFING_SCHEMA_VERSION, " ".join(definition.expected_outputs))
         self.assertIn(RESEARCH_BRIEFING_SCHEMA_VERSION, " ".join(definition.safety_rules))
 

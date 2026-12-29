@@ -15,6 +15,7 @@ from pathlib import Path
 import tracemalloc
 import unittest
 
+from _assertions import assert_each_field, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 from five_issue_process_fixture import process_fixture
 
@@ -136,9 +137,7 @@ class FailureDiagnosticsFoundation(unittest.TestCase):
 
     def test_d3_safe_line_limit_and_sanitized_digest(self):
         stream = self.capture(b'compiler failed\n' * 21).streams()[0]
-        self.assertEqual(stream['state'], 'retained')
-        self.assertEqual(stream['kept_lines'], 20)
-        self.assertEqual(stream['original_lines'], 21)
+        assert_fields(self, stream, state='retained', kept_lines=20, original_lines=21)
         self.assertTrue(stream['truncated'])
         self.assertEqual(stream['truncation_reason'], 'line_limit')
         self.assert_bounded(stream)
@@ -176,8 +175,7 @@ class FailureDiagnosticsFoundation(unittest.TestCase):
             with self.subTest(raw=raw):
                 stream = self.capture(raw).streams()[0]
                 self.assertIn(stream['state'], ['redacted', 'withheld'])
-                self.assertTrue(stream['reason'])
-                self.assertTrue(stream['text'])
+                assert_each_field(self.assertTrue, stream, 'reason', 'text')
                 self.assertNotIn(raw.decode('utf-8'), json.dumps(stream, ensure_ascii=False))
                 self.assertFalse(stream['truncated'])
                 self.assert_bounded(stream)
@@ -192,8 +190,7 @@ class FailureDiagnosticsFoundation(unittest.TestCase):
         self.assertEqual((stderr['stream'], stderr['state'], stderr['reason']),
                          ('stderr', 'retained', 'safe_template'))
         self.assertEqual(stderr['text'], template)
-        self.assertNotIn('thread/start', stderr['text'])
-        self.assertNotIn('-32600', stderr['text'])
+        assert_excludes_at(self, stderr, ('text',), 'thread/start', '-32600')
         self.assert_bounded(stderr)
         self.assertIsNotNone(self.diagnostic(capture, owner='codex'))
         withheld = {
@@ -271,8 +268,7 @@ class FailureDiagnosticsFoundation(unittest.TestCase):
     def test_d6_invalid_utf8_split_valid_utf8_and_controls(self):
         for raw in [b'\xff\xfe\x80err\n', b'\xf0\x9f', b'good\n\xff']:
             stream = self.capture(raw).streams()[0]
-            self.assertEqual(stream['state'], 'withheld')
-            self.assertEqual(stream['reason'], 'invalid_utf8')
+            assert_fields(self, stream, state='withheld', reason='invalid_utf8')
             self.assertEqual(stream['original_bytes'], len(raw))
         capture = output.FanoutOutput()
         for byte in '\uac00\U0001f642'.encode():
@@ -570,8 +566,7 @@ class FailureDiagnosticsDispatch(unittest.TestCase):
         capture.feed_legacy('stdout', None)
         capture.feed_legacy('stderr', object())
         for stream in capture.streams():
-            self.assertIsNone(stream['original_bytes'])
-            self.assertIsNone(stream['original_lines'])
+            assert_each_field(self.assertIsNone, stream, 'original_bytes', 'original_lines')
 
     def test_d6_sidecar_input_rejects_duplicates_symlinks_and_oversize(self):
         from tempfile import TemporaryDirectory

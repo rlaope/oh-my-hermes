@@ -7,22 +7,21 @@ from pathlib import Path
 from typing import TypedDict
 
 from ..catalogs.roles import roles_reference_markdown
-from ..installer import OmhError
-from ..install.manifest import read_manifest
+from ..core.errors import OmhError
 from ..local_store import atomic_write_text
-from ..skill_pack import builtin_skill_reference_templates, builtin_skill_templates
-from ..skills.catalog import omh_skill_display_name
-from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
-from ..skills.render import workflow_reference_markdown, workflow_reference_payload
-from ..skills.validation import harness_inspection_payload, harness_summary_payload, validate_catalog_contract
 from .common import (
     _paths,
+    _json_ok,
     _print_json,
     _print_label_value,
     _print_wrapped,
     _terminal_columns,
     _wants_legacy_pipe_json,
     add_text_or_json_arguments,
+    add_command,
+    add_flag,
+    add_group,
+    command_errors,
 )
 
 
@@ -89,12 +88,14 @@ def cmd_docs_agent_skills(args: argparse.Namespace) -> int:
             atomic_write_text(root.parent / relative, content)
     except OSError as exc:
         raise OmhError(f"Agent Skills docs projection failed: {exc}") from exc
-    _print_json({"written": str(root), "file_count": len(files), "adapter_file_count": len(adapters),
+    return _json_ok({"written": str(root), "file_count": len(files), "adapter_file_count": len(adapters),
                  "host_pack_file_count": len(host_packs)})
-    return 0
 
 
 def _installed_workflow_reference_markdown(args: argparse.Namespace) -> str:
+    from ..install.manifest import read_manifest
+    from ..skills.render import workflow_reference_payload
+
     paths = _paths(args)
     manifest = read_manifest(paths.manifest_path)
     if not manifest:
@@ -127,6 +128,8 @@ def _installed_workflow_reference_markdown(args: argparse.Namespace) -> str:
 
 
 def cmd_docs_workflows(args: argparse.Namespace) -> int:
+    from ..skills.render import workflow_reference_markdown, workflow_reference_payload
+
     if args.installed:
         if args.json or args.check:
             raise OmhError("docs workflows --installed cannot be combined with --json or --check")
@@ -134,8 +137,7 @@ def cmd_docs_workflows(args: argparse.Namespace) -> int:
         if args.output:
             output = Path(args.output).expanduser().resolve()
             atomic_write_text(output, content)
-            _print_json({"written": str(output), "scope": "installed"})
-            return 0
+            return _json_ok({"written": str(output), "scope": "installed"})
         print(content.rstrip())
         return 0
     if args.json:
@@ -143,72 +145,45 @@ def cmd_docs_workflows(args: argparse.Namespace) -> int:
             raise OmhError("docs workflows --json cannot be combined with --check")
         if args.output:
             raise OmhError("docs workflows --json cannot be combined with --output")
-        _print_json(workflow_reference_payload())
-        return 0
-    content = workflow_reference_markdown()
-    output = Path(args.output).expanduser().resolve() if args.output else Path("docs/WORKFLOWS.md").resolve()
-    if args.check:
-        try:
-            current = output.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise OmhError(f"workflow docs check failed: {exc}") from exc
-        if current != content:
-            raise OmhError(f"workflow docs are stale: {output}")
-        tap_skills = _tap_skills_check_payload(Path("skills"))
-        if not tap_skills["ok"]:
-            stale = ", ".join(tap_skills["missing"] + tap_skills["stale"] + tap_skills["extra"])
-            raise OmhError(f"tap skills are stale: {stale}")
-        _print_json({"ok": True, "checked": str(output), "tap_skills": tap_skills})
-        return 0
-    if args.output:
-        atomic_write_text(output, content)
-        _print_json({"written": str(output)})
-        return 0
-    print(content.rstrip())
-    return 0
+        return _json_ok(workflow_reference_payload())
+    return _sync_reference(args, workflow_reference_markdown(), "docs/WORKFLOWS.md", "workflow", check_skills=True)
 
 
 def cmd_docs_roles(args: argparse.Namespace) -> int:
-    content = roles_reference_markdown()
-    output = Path(args.output).expanduser().resolve() if args.output else Path("docs/ROLES.md").resolve()
+    return _sync_reference(args, roles_reference_markdown(), "docs/ROLES.md", "role")
+
+
+def _sync_reference(
+    args: argparse.Namespace, content: str, default: str, name: str, *, check_skills: bool = False,
+) -> int:
+    output = Path(args.output).expanduser().resolve() if args.output else Path(default).resolve()
     if args.check:
         try:
             current = output.read_text(encoding="utf-8")
         except OSError as exc:
-            raise OmhError(f"role docs check failed: {exc}") from exc
+            raise OmhError(f"{name} docs check failed: {exc}") from exc
         if current != content:
-            raise OmhError(f"role docs are stale: {output}")
-        _print_json({"ok": True, "checked": str(output)})
-        return 0
-    if args.output:
+            raise OmhError(f"{name} docs are stale: {output}")
+        result: dict[str, object] = {"ok": True, "checked": str(output)}
+        if check_skills:
+            tap_skills = _tap_skills_check_payload(Path("skills"))
+            if not tap_skills["ok"]:
+                stale = ", ".join(tap_skills["missing"] + tap_skills["stale"] + tap_skills["extra"])
+                raise OmhError(f"tap skills are stale: {stale}")
+            result["tap_skills"] = tap_skills
+        _print_json(result)
+    elif args.output:
         atomic_write_text(output, content)
         _print_json({"written": str(output)})
-        return 0
-    print(content.rstrip())
+    else:
+        print(content.rstrip())
     return 0
 
 
 def cmd_docs_capability_families(args: argparse.Namespace) -> int:
     from ..capabilities.families import standalone_capability_families_json
 
-    content = standalone_capability_families_json()
-    output = (
-        Path(args.output).expanduser().resolve()
-        if args.output
-        else _default_capability_families_path()
-    )
-    if args.check:
-        try:
-            current = output.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise OmhError(f"capability families sidecar check failed: {exc}") from exc
-        if current != content:
-            raise OmhError(f"capability families sidecar is stale: {output}")
-        _print_json({"ok": True, "checked": str(output)})
-        return 0
-    atomic_write_text(output, content)
-    _print_json({"written": str(output)})
-    return 0
+    return _sync_sidecar(args, standalone_capability_families_json(), "capability_families.json", "capability families")
 
 
 def cmd_docs_ulw_inventory(args: argparse.Namespace) -> int:
@@ -217,8 +192,7 @@ def cmd_docs_ulw_inventory(args: argparse.Namespace) -> int:
     if args.json:
         if args.check:
             raise OmhError("docs ulw-inventory --json cannot be combined with --check")
-        _print_json(ulw_inventory_payload())
-        return 0
+        return _json_ok(ulw_inventory_payload())
     return _sync_ulw_region(
         path=Path(args.path).expanduser().resolve(),
         check=args.check,
@@ -250,12 +224,10 @@ def _sync_ulw_region(*, path: Path, check: bool, label: str, site: bool = False)
     if check:
         if current != updated:
             raise OmhError(f"{label} is stale: {path}")
-        _print_json({"ok": True, "checked": str(path)})
-        return 0
+        return _json_ok({"ok": True, "checked": str(path)})
     if updated != current:
         atomic_write_text(path, updated)
-    _print_json({"written": str(path)})
-    return 0
+    return _json_ok({"written": str(path)})
 
 
 def cmd_docs_chain_table(args: argparse.Namespace) -> int:
@@ -287,12 +259,10 @@ def cmd_docs_chain_table(args: argparse.Namespace) -> int:
                 f"{label} is stale: {path}: {'; '.join(findings)}. "
                 "Regenerate with: uv run python -m omh.cli docs chain-table"
             )
-        _print_json({"ok": True, "checked": str(path)})
-        return 0
+        return _json_ok({"ok": True, "checked": str(path)})
     if updated != current:
         atomic_write_text(path, updated)
-    _print_json({"written": str(path), "rewritten": updated != current})
-    return 0
+    return _json_ok({"written": str(path), "rewritten": updated != current})
 
 
 def cmd_docs_skill_trigger_report(args: argparse.Namespace) -> int:
@@ -300,14 +270,14 @@ def cmd_docs_skill_trigger_report(args: argparse.Namespace) -> int:
 
     if args.format != "json":
         raise OmhError(f"unsupported skill-trigger-report format: {args.format}")
-    _print_json(skill_trigger_review_payload())
-    return 0
+    return _json_ok(skill_trigger_review_payload())
 
 
 def cmd_docs_skill_context_cost(args: argparse.Namespace) -> int:
+    from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
+
     if args.json:
-        _print_json(skill_context_cost_payload())
-        return 0
+        return _json_ok(skill_context_cost_payload())
     print(skill_context_cost_markdown().rstrip())
     return 0
 
@@ -365,28 +335,23 @@ def _print_internal_error(exc: BaseException) -> None:
 def cmd_docs_skill_shortlist(args: argparse.Namespace) -> int:
     from ..routing.skill_shortlist_sidecar import standalone_skill_shortlist_json
 
-    content = standalone_skill_shortlist_json()
-    output = (
-        Path(args.output).expanduser().resolve()
-        if args.output
-        else _default_plugin_tools_path("skill_shortlist.json")
-    )
+    return _sync_sidecar(args, standalone_skill_shortlist_json(), "skill_shortlist.json", "skill shortlist")
+
+
+def _sync_sidecar(args: argparse.Namespace, content: str, filename: str, name: str) -> int:
+    output = Path(args.output).expanduser().resolve() if args.output else _default_plugin_tools_path(filename)
     if args.check:
         try:
             current = output.read_text(encoding="utf-8")
         except OSError as exc:
-            raise OmhError(f"skill shortlist sidecar check failed: {exc}") from exc
+            raise OmhError(f"{name} sidecar check failed: {exc}") from exc
         if current != content:
-            raise OmhError(f"skill shortlist sidecar is stale: {output}")
+            raise OmhError(f"{name} sidecar is stale: {output}")
         _print_json({"ok": True, "checked": str(output)})
-        return 0
-    atomic_write_text(output, content)
-    _print_json({"written": str(output)})
+    else:
+        atomic_write_text(output, content)
+        _print_json({"written": str(output)})
     return 0
-
-
-def _default_capability_families_path() -> Path:
-    return _default_plugin_tools_path("capability_families.json")
 
 
 def _default_plugin_tools_path(name: str) -> Path:
@@ -406,6 +371,8 @@ class TapSkillsCheckPayload(TypedDict):
 
 
 def _tap_skills_check_payload(skills_root: Path) -> TapSkillsCheckPayload:
+    from ..skill_pack import builtin_skill_reference_templates, builtin_skill_templates
+    from ..skills.catalog import omh_skill_display_name
     from ..skills.support_files import builtin_skill_support_templates
     templates = {omh_skill_display_name(template.name): template for template in builtin_skill_templates()}
     reference_templates = {
@@ -479,6 +446,8 @@ def _print_harness_list_text(payload: dict[str, object]) -> None:
 
 
 def cmd_harness_list(args: argparse.Namespace) -> int:
+    from ..skills.validation import harness_summary_payload
+
     payload = harness_summary_payload()
     if _wants_legacy_pipe_json(args):
         _print_json(payload)
@@ -488,6 +457,8 @@ def cmd_harness_list(args: argparse.Namespace) -> int:
 
 
 def cmd_harness_inspect(args: argparse.Namespace) -> int:
+    from ..skills.validation import harness_inspection_payload
+
     try:
         _print_json(harness_inspection_payload(args.name))
     except KeyError as exc:
@@ -498,6 +469,8 @@ def cmd_harness_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_harness_validate(args: argparse.Namespace) -> int:
+    from ..skills.validation import validate_catalog_contract
+
     result = validate_catalog_contract()
     _print_json(result)
     return 0 if result["ok"] else 1
@@ -506,13 +479,11 @@ def cmd_harness_validate(args: argparse.Namespace) -> int:
 def cmd_docs_claims(args: argparse.Namespace) -> int:
     from ..maintenance.documentation_claims import documentation_claims_report, format_documentation_claims
 
-    try:
+    with command_errors(ValueError):
         payload = documentation_claims_report(
             root=Path(args.root), claim_ids=tuple(args.claim) if args.claim else None,
             enable_model=args.enable_model, model_run_cap=args.model_run_cap, timeout=args.timeout,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if args.json:
         _print_json(payload)
     else:
@@ -560,131 +531,112 @@ def cmd_docs_hermes_skill_parity(args: argparse.Namespace) -> int:
 
 
 def _add_docs_commands(sub) -> None:
-    docs = sub.add_parser("docs", help="Render or check generated OMH workflow reference docs.")
-    docs_sub = docs.add_subparsers(dest="docs_command", required=True)
+    docs_sub = add_group(sub, "docs", help="Render or check generated OMH workflow reference docs.")
 
-    claims = docs_sub.add_parser("claims", help="Audit reviewed public claims against bounded local implementation probes (maintainers).")
-    claims.add_argument("--check", action="store_true", help="Exit 1 for selected deterministic stale or unresolved claims; model judgments are advisory.")
-    claims.add_argument("--json", action="store_true")
+    claims = add_command(
+        docs_sub, "claims", cmd_docs_claims,
+        "Audit reviewed public claims against bounded local implementation probes (maintainers).",
+    )
+    add_flag(claims, "--check", "Exit 1 for selected deterministic stale or unresolved claims; model judgments are advisory.")
+    add_flag(claims, "--json")
     claims.add_argument("--claim", action="append", help="Select a reviewed claim ID; repeat for multiple claims. Default: enrolled deterministic set.")
     claims.add_argument("--root", default=".", help="Trusted source tree containing enrolled pages and implementation anchors.")
     claims.add_argument("--timeout", type=float, default=10, help="Per-check deadline in seconds (maximum 30).")
-    claims.add_argument("--enable-model", action="store_true", help="Explicit advisory opt-in, requires --claim. Core CLI has no provider adapter: reports not_run.")
+    add_flag(claims, "--enable-model", "Explicit advisory opt-in, requires --claim. Core CLI has no provider adapter: reports not_run.")
     claims.add_argument("--model-run-cap", type=int, default=1, help="Advisory run cap (0-3); never a release gate.")
-    claims.set_defaults(func=cmd_docs_claims)
 
-    navigation = docs_sub.add_parser(
-        "navigation",
+    navigation = add_command(
+        docs_sub, "navigation", cmd_docs_navigation,
         help=(
             "Check public documentation structure offline: reachability from declared roots, "
             "local link targets, navigation-root uniqueness, public-path collisions, and "
             "classification of every intentionally non-public page (maintainers)."
         ),
     )
-    navigation.add_argument("--check", action="store_true", help="Exit 1 when any structural finding is reported; anchor advisories never block.")
-    navigation.add_argument("--json", action="store_true", help="Print the machine-readable documentation_navigation_audit/v1 payload.")
+    add_flag(navigation, "--check", "Exit 1 when any structural finding is reported; anchor advisories never block.")
+    add_flag(navigation, "--json", "Print the machine-readable documentation_navigation_audit/v1 payload.")
     navigation.add_argument("--root", default=".", help="Repository tree to audit.")
-    navigation.set_defaults(func=cmd_docs_navigation)
 
-    skill_sources = docs_sub.add_parser(
-        "skill-sources",
+    skill_sources = add_command(
+        docs_sub, "skill-sources", cmd_docs_skill_sources,
         help=(
             "Check recurring-watch closure continuity offline: every docs/SKILL-SOURCES.md row is "
             "closed by a terminal receipt chain, held at a named failure, or not applicable at its "
             "pre-receipt baseline. Never contacts a watched repository (maintainers)."
         ),
     )
-    skill_sources.add_argument("--check", action="store_true", help="Exit 1 when any closure finding is reported.")
-    skill_sources.add_argument("--json", action="store_true", help="Print the machine-readable skill_source_closure_audit/v1 payload.")
+    add_flag(skill_sources, "--check", "Exit 1 when any closure finding is reported.")
+    add_flag(skill_sources, "--json", "Print the machine-readable skill_source_closure_audit/v1 payload.")
     skill_sources.add_argument("--root", default=".", help="Repository tree holding the registry and the receipt ledger.")
-    skill_sources.set_defaults(func=cmd_docs_skill_sources)
 
-    hermes_parity = docs_sub.add_parser(
-        "hermes-skill-parity",
+    hermes_parity = add_command(
+        docs_sub, "hermes-skill-parity", cmd_docs_hermes_skill_parity,
         help=(
             "Audit OMH skill value mechanisms and upstream Hermes bundled/optional skill boundaries "
             "offline against the pinned upstream snapshot (maintainers)."
         ),
     )
-    hermes_parity.add_argument("--check", action="store_true", help="Exit 1 when any parity or value-mechanism finding is reported.")
-    hermes_parity.add_argument("--json", action="store_true", help="Print the machine-readable omh_hermes_skill_parity/v1 payload.")
-    hermes_parity.set_defaults(func=cmd_docs_hermes_skill_parity)
+    add_flag(hermes_parity, "--check", "Exit 1 when any parity or value-mechanism finding is reported.")
+    add_flag(hermes_parity, "--json", "Print the machine-readable omh_hermes_skill_parity/v1 payload.")
 
-    docs_agents = docs_sub.add_parser("agent-skills", help="Generate or byte-check the portable Agent Skills tree (maintainers).")
+    docs_agents = add_command(
+        docs_sub, "agent-skills", cmd_docs_agent_skills,
+        "Generate or byte-check the portable Agent Skills tree (maintainers).",
+    )
     docs_agents.add_argument("--output", default=None, help="Projection root (default: agent-skills).")
-    docs_agents.add_argument("--check", action="store_true")
-    docs_agents.set_defaults(func=cmd_docs_agent_skills)
+    add_flag(docs_agents, "--check")
 
-    docs_workflows = docs_sub.add_parser("workflows")
+    docs_workflows = add_command(docs_sub, "workflows", cmd_docs_workflows)
     docs_workflows.add_argument("--output", default=None)
-    docs_workflows.add_argument("--installed", action="store_true", help="Render workflows recorded in the local OMH install manifest.")
-    docs_workflows.add_argument("--check", action="store_true")
-    docs_workflows.add_argument("--json", action="store_true", help="Print machine-readable workflow and harness catalog metadata.")
-    docs_workflows.set_defaults(func=cmd_docs_workflows)
+    add_flag(docs_workflows, "--installed", "Render workflows recorded in the local OMH install manifest.")
+    add_flag(docs_workflows, "--check")
+    add_flag(docs_workflows, "--json", "Print machine-readable workflow and harness catalog metadata.")
 
-    docs_roles = docs_sub.add_parser("roles")
+    docs_roles = add_command(docs_sub, "roles", cmd_docs_roles)
     docs_roles.add_argument("--output", default=None)
-    docs_roles.add_argument("--check", action="store_true")
-    docs_roles.set_defaults(func=cmd_docs_roles)
+    add_flag(docs_roles, "--check")
 
-    docs_capability_families = docs_sub.add_parser(
-        "capability-families",
-        help="Write or check the generated plugin-bundle capability-family sidecar JSON.",
+    docs_capability_families = add_command(
+        docs_sub, "capability-families", cmd_docs_capability_families,
+        "Write or check the generated plugin-bundle capability-family sidecar JSON.",
     )
     docs_capability_families.add_argument("--output", default=None)
-    docs_capability_families.add_argument("--check", action="store_true")
-    docs_capability_families.set_defaults(func=cmd_docs_capability_families)
+    add_flag(docs_capability_families, "--check")
 
-    docs_skill_shortlist = docs_sub.add_parser(
-        "skill-shortlist",
-        help="Write or check the generated plugin-bundle lexical skill shortlist index JSON.",
+    docs_skill_shortlist = add_command(
+        docs_sub, "skill-shortlist", cmd_docs_skill_shortlist,
+        "Write or check the generated plugin-bundle lexical skill shortlist index JSON.",
     )
     docs_skill_shortlist.add_argument("--output", default=None)
-    docs_skill_shortlist.add_argument("--check", action="store_true")
-    docs_skill_shortlist.set_defaults(func=cmd_docs_skill_shortlist)
+    add_flag(docs_skill_shortlist, "--check")
 
-    docs_ulw_inventory = docs_sub.add_parser(
-        "ulw-inventory",
-        help="Write or check the generated ULW table region of the English README, or print the inventory payload.",
+    docs_ulw_inventory = add_command(
+        docs_sub, "ulw-inventory", cmd_docs_ulw_inventory,
+        "Write or check the generated ULW table region of the English README, or print the inventory payload.",
     )
     docs_ulw_inventory.add_argument("--path", default="README.md")
-    docs_ulw_inventory.add_argument("--check", action="store_true")
-    docs_ulw_inventory.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the machine-readable omh_ulw_inventory/v1 payload.",
-    )
-    docs_ulw_inventory.set_defaults(func=cmd_docs_ulw_inventory)
+    add_flag(docs_ulw_inventory, "--check")
+    add_flag(docs_ulw_inventory, "--json", "Print the machine-readable omh_ulw_inventory/v1 payload.")
 
-    docs_ulw_site = docs_sub.add_parser(
-        "ulw-site",
-        help="Write or check the generated ULW region of site/index.html.",
-    )
+    docs_ulw_site = add_command(docs_sub, "ulw-site", cmd_docs_ulw_site, "Write or check the generated ULW region of site/index.html.")
     docs_ulw_site.add_argument("--path", default="site/index.html")
-    docs_ulw_site.add_argument("--check", action="store_true")
-    docs_ulw_site.set_defaults(func=cmd_docs_ulw_site)
+    add_flag(docs_ulw_site, "--check")
 
-    docs_chain_table = docs_sub.add_parser(
-        "chain-table",
-        help="Write or check the generated shipped model-chain table region of docs/INSTALLATION.md.",
+    docs_chain_table = add_command(
+        docs_sub, "chain-table", cmd_docs_chain_table,
+        "Write or check the generated shipped model-chain table region of docs/INSTALLATION.md.",
     )
     docs_chain_table.add_argument("--path", default="docs/INSTALLATION.md")
-    docs_chain_table.add_argument("--check", action="store_true")
-    docs_chain_table.set_defaults(func=cmd_docs_chain_table)
+    add_flag(docs_chain_table, "--check")
 
-    docs_skill_context_cost = docs_sub.add_parser(
-        "skill-context-cost",
-        help="Report skill-body size (loaded per skill view) and cross-skill repetition for the core and full profiles.",
+    docs_skill_context_cost = add_command(
+        docs_sub, "skill-context-cost", cmd_docs_skill_context_cost,
+        "Report skill-body size (loaded per skill view) and cross-skill repetition for the core and full profiles.",
     )
-    docs_skill_context_cost.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the machine-readable omh_skill_context_cost/v1 payload.",
-    )
-    docs_skill_context_cost.set_defaults(func=cmd_docs_skill_context_cost)
+    add_flag(docs_skill_context_cost, "--json", "Print the machine-readable omh_skill_context_cost/v1 payload.")
 
-    docs_skill_lint = docs_sub.add_parser(
-        "skill-lint",
+    docs_skill_lint = add_command(
+        docs_sub, "skill-lint", cmd_docs_skill_lint,
         help=(
             "Check every tracked skill for structure only: parsed frontmatter, machine-consumed "
             "fields, resolvable harness, generated parity, trigger format, executable consumers, "
@@ -697,10 +649,9 @@ def _add_docs_commands(sub) -> None:
         choices=("json",),
         help="Output format for the omh_skill_structure_lint/v1 report.",
     )
-    docs_skill_lint.set_defaults(func=cmd_docs_skill_lint)
 
-    docs_skill_trigger_report = docs_sub.add_parser(
-        "skill-trigger-report",
+    docs_skill_trigger_report = add_command(
+        docs_sub, "skill-trigger-report", cmd_docs_skill_trigger_report,
         help=(
             "Report which defined triggers reached picker frontmatter, why the rest did not, "
             "and which normalized trigger identities are shared across skills."
@@ -712,23 +663,18 @@ def _add_docs_commands(sub) -> None:
         choices=("json",),
         help="Output format for the skill_trigger_review/v1 payload.",
     )
-    docs_skill_trigger_report.set_defaults(func=cmd_docs_skill_trigger_report)
 
 
 def _add_harness_commands(sub) -> None:
     from .mcp_tool_name_compatibility import add_harness_mcp_tool_name_compatibility_command
 
-    harness = sub.add_parser("harness", help="List, inspect, and validate workflow harness contracts.")
-    harness_sub = harness.add_subparsers(dest="harness_command", required=True)
+    harness_sub = add_group(sub, "harness", help="List, inspect, and validate workflow harness contracts.")
 
-    harness_list = harness_sub.add_parser("list", help="List built-in workflow harness contracts.")
+    harness_list = add_command(harness_sub, "list", cmd_harness_list, "List built-in workflow harness contracts.")
     add_text_or_json_arguments(harness_list)
-    harness_list.set_defaults(func=cmd_harness_list)
 
-    harness_inspect = harness_sub.add_parser("inspect")
+    harness_inspect = add_command(harness_sub, "inspect", cmd_harness_inspect)
     harness_inspect.add_argument("name")
-    harness_inspect.set_defaults(func=cmd_harness_inspect)
 
-    harness_validate = harness_sub.add_parser("validate")
-    harness_validate.set_defaults(func=cmd_harness_validate)
+    add_command(harness_sub, "validate", cmd_harness_validate)
     add_harness_mcp_tool_name_compatibility_command(harness_sub)

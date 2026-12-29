@@ -5,9 +5,7 @@ import hashlib
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.workflows.web_qa_observation import WebQaObservationError, build_web_qa_observation
 from omh.workflows.web_qa_observation_plan import build_web_qa_observation_plan

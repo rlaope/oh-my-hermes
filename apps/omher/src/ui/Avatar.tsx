@@ -1,3 +1,4 @@
+import { saveLocalJson } from "../lib/localPrefs";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import blob from "../assets/avatars/face-blob.svg";
 import ghost from "../assets/avatars/face-ghost.svg";
@@ -76,11 +77,8 @@ function readSeed(): FaceSeed | null {
 }
 
 function writeSeed(seed: FaceSeed): void {
-  try {
-    localStorage.setItem(FACE_SEED_KEY, JSON.stringify(seed));
-  } catch {
-    /* storage refused: the faces still follow the name, only not written down */
-  }
+  /* storage refused: the faces still follow the name, only not written down */
+  saveLocalJson(FACE_SEED_KEY, seed);
 }
 
 /** The faces written down so far, seeded from the store's bot list once it has one. */

@@ -10,9 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.skills.support_files import (
     agent_skill_support_templates,
@@ -28,6 +26,26 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESIDUAL_SCAN = REPO_ROOT / "src/skills/data_share_review_toolkit/scripts/residual_scan.py"
 MERGE_DANGER_SCAN = REPO_ROOT / "src/skills/commit_pr_authoring_toolkit/scripts/merge_danger_scan.py"
 VRAM_KV_CALC = REPO_ROOT / "src/skills/inference_serving_toolkit/scripts/vram_kv_calc.py"
+
+
+def _run_tool(script: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(script), *options, "--json"],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def _vram_70b(precision: str, *options: str) -> subprocess.CompletedProcess[str]:
+    return _run_tool(
+        VRAM_KV_CALC,
+        "--params-b", "70",
+        "--precision", precision,
+        "--layers", "80",
+        "--attention-heads", "64",
+        "--kv-heads", "8",
+        "--head-dim", "128",
+        *options,
+    )
 
 
 class OfflineSkillToolkitsTests(unittest.TestCase):
@@ -75,12 +93,7 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
                 f"2,Leak {secret_key} from {secret_path} and 900101-1234567\n",
                 encoding="utf-8",
             )
-            proc = subprocess.run(
-                [sys.executable, str(RESIDUAL_SCAN), "--input", str(dirty), "--json"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc = _run_tool(RESIDUAL_SCAN, "--input", str(dirty))
             self.assertEqual(proc.returncode, 1, proc.stderr)
             payload = json.loads(proc.stdout)
             self.assertEqual(payload["schema_version"], "residual_scan/v1")
@@ -99,21 +112,11 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
 
             clean = Path(tmp) / "clean.csv"
             clean.write_text("id,region,count\n1,KR,42\n2,US,19\n", encoding="utf-8")
-            proc_unsampled = subprocess.run(
-                [sys.executable, str(RESIDUAL_SCAN), "--input", str(clean), "--json"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc_unsampled = _run_tool(RESIDUAL_SCAN, "--input", str(clean))
             self.assertEqual(proc_unsampled.returncode, 0)
             self.assertEqual(json.loads(proc_unsampled.stdout)["verdict"], "needs_free_text_sample")
 
-            proc_sampled = subprocess.run(
-                [sys.executable, str(RESIDUAL_SCAN), "--input", str(clean), "--free-text-sampled", "--json"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc_sampled = _run_tool(RESIDUAL_SCAN, "--input", str(clean), "--free-text-sampled")
             self.assertEqual(proc_sampled.returncode, 0)
             self.assertEqual(json.loads(proc_sampled.stdout)["verdict"], "redacted")
 
@@ -143,12 +146,7 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             patch_path = Path(tmp) / "change.patch"
             patch_path.write_text(diff, encoding="utf-8")
-            proc = subprocess.run(
-                [sys.executable, str(MERGE_DANGER_SCAN), "--diff-file", str(patch_path), "--json"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc = _run_tool(MERGE_DANGER_SCAN, "--diff-file", str(patch_path))
             self.assertEqual(proc.returncode, 1, proc.stderr)
             payload = json.loads(proc.stdout)
             self.assertEqual(payload["schema_version"], "merge_danger_scan/v1")
@@ -223,27 +221,14 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
 
     def test_vram_kv_calc_handles_fit_oom_and_invalid_tp(self) -> None:
         # 70B FP8 on 2x80GB H100 (tp=2): fits cleanly.
-        proc_fit = subprocess.run(
-            [
-                sys.executable,
-                str(VRAM_KV_CALC),
-                "--params-b", "70",
-                "--precision", "fp8",
-                "--layers", "80",
-                "--attention-heads", "64",
-                "--kv-heads", "8",
-                "--head-dim", "128",
-                "--kv-dtype", "bf16",
-                "--max-model-len", "8192",
-                "--concurrency", "16",
-                "--gpu-vram-gb", "80",
-                "--gpu-count", "2",
-                "--tp", "2",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+        proc_fit = _vram_70b(
+            "fp8",
+            "--kv-dtype", "bf16",
+            "--max-model-len", "8192",
+            "--concurrency", "16",
+            "--gpu-vram-gb", "80",
+            "--gpu-count", "2",
+            "--tp", "2",
         )
         self.assertEqual(proc_fit.returncode, 0, proc_fit.stderr)
         fit_payload = json.loads(proc_fit.stdout)
@@ -253,49 +238,14 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
         self.assertGreater(fit_payload["capacity"]["max_safe_concurrency_at_max_len"], 16)
 
         # 70B BF16 on 1x80GB: OOM likely.
-        proc_oom = subprocess.run(
-            [
-                sys.executable,
-                str(VRAM_KV_CALC),
-                "--params-b", "70",
-                "--precision", "bf16",
-                "--layers", "80",
-                "--attention-heads", "64",
-                "--kv-heads", "8",
-                "--head-dim", "128",
-                "--gpu-vram-gb", "80",
-                "--gpu-count", "1",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc_oom = _vram_70b("bf16", "--gpu-vram-gb", "80", "--gpu-count", "1")
         self.assertEqual(proc_oom.returncode, 1)
         oom_payload = json.loads(proc_oom.stdout)
         self.assertEqual(oom_payload["capacity"]["verdict"], "oom_likely")
         self.assertFalse(oom_payload["capacity"]["fits"])
 
         # Invalid TP divisibility (tp=3 does not divide 64 attention heads).
-        proc_tp = subprocess.run(
-            [
-                sys.executable,
-                str(VRAM_KV_CALC),
-                "--params-b", "70",
-                "--precision", "fp8",
-                "--layers", "80",
-                "--attention-heads", "64",
-                "--kv-heads", "8",
-                "--head-dim", "128",
-                "--gpu-vram-gb", "80",
-                "--gpu-count", "3",
-                "--tp", "3",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc_tp = _vram_70b("fp8", "--gpu-vram-gb", "80", "--gpu-count", "3", "--tp", "3")
         self.assertEqual(proc_tp.returncode, 1)
         self.assertEqual(json.loads(proc_tp.stdout)["capacity"]["verdict"], "invalid_tp_divisibility")
 

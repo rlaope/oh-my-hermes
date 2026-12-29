@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.knowledge_connections import (
     KnowledgeConnectionOptions,
     build_knowledge_connection_intent,
@@ -36,8 +35,7 @@ class KnowledgeConnectionTests(unittest.TestCase):
                 self.assertEqual(connection["kind"], connection_kind)
                 self.assertEqual(connection["vendor_hint"], vendor_hint)
                 self.assertEqual(connection["legacy_store_type"], legacy_store_type)
-                self.assertFalse(connection["write_observed"])
-                self.assertFalse(connection["query_observed"])
+                assert_each_field(self.assertFalse, connection, "write_observed", "query_observed")
                 self.assertTrue(connection["requires_observed_write_evidence"])
                 self.assertIn("not write evidence", connection["boundary"])
                 self.assertNotEqual(connection["kind"], "synthesis_workspace")
@@ -62,8 +60,7 @@ class KnowledgeConnectionTests(unittest.TestCase):
             },
         )
         self.assertEqual(store["schema_version"], "knowledge_store_intent/v1")
-        self.assertEqual(store["type"], "notion_workspace")
-        self.assertEqual(store["vendor_hint"], "notion")
+        assert_fields(self, store, type="notion_workspace", vendor_hint="notion")
         self.assertFalse(store["write_observed"])
 
     def test_research_department_uses_store_adapter_without_schema_churn(self) -> None:
@@ -73,8 +70,7 @@ class KnowledgeConnectionTests(unittest.TestCase):
         )
 
         self.assertEqual(plan["knowledge_store"]["schema_version"], "knowledge_store_intent/v1")
-        self.assertEqual(plan["knowledge_store"]["type"], "google_drive")
-        self.assertEqual(plan["knowledge_store"]["vendor_hint"], "google")
+        assert_fields(self, plan, "knowledge_store", type="google_drive", vendor_hint="google")
         self.assertEqual(plan["optional_integrations"]["knowledge_store"], plan["knowledge_store"])
         self.assertNotIn("knowledge_connection", plan)
         self.assertEqual(validate_research_department_plan(plan), [])

@@ -1,26 +1,9 @@
 // The Room header and the New bot dialog on a phone (a 390px and a 320px touch window): every control is on the screen,
 // takes a tap at its own centre and lies on no other control.
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "pp1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "pp1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "pp1", "checked-result");
 
 async function phone(browser: Browser, page: Page, width: number, lang: string): Promise<Page> {
   await page.goto("/");
@@ -61,9 +44,7 @@ const faults = (page: Page, sel: string) =>
     return out;
   }, sel);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
   test(`the Room header fits a ${width}px phone (${lang}): every action is reachable`, async ({ page, browser }) => {
@@ -92,8 +73,7 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
 
     await p.getByTestId("room-narrow-board").tap();
     await expect(p.getByTestId("room-board")).toBeVisible();
-    await p.getByTestId("room-narrow-chat").tap();
-    await p.getByTestId("room-settings-btn").tap();
+    for (const id of ["room-narrow-chat", "room-settings-btn"]) await p.getByTestId(id).tap();
     await expect(p.getByTestId("room-settings-pop")).toBeInViewport({ ratio: 1 });
     await p.getByTestId("room-settings-btn").tap();
 
@@ -164,8 +144,7 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
   test(`Settings › Usage on a ${width}px phone (${lang}): a quota source keeps its words on one line, clear of the edges`, async ({ page, browser }) => {
     const p = await phone(browser, page, width, lang);
     await p.locator(".menu-b").tap();
-    await p.getByTestId("nav-settings").tap();
-    await p.getByTestId("settings-nav-usage").tap();
+    for (const id of ["nav-settings", "settings-nav-usage"]) await p.getByTestId(id).tap();
     const buttons = p.locator("[data-testid^='usage-source-row-'] .mseg button");
     await expect(buttons.first()).toBeAttached();
     const words = await buttons.evaluateAll((els) =>

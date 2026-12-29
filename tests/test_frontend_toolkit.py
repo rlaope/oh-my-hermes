@@ -18,6 +18,7 @@ import types
 import unittest
 from unittest import mock
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
@@ -576,8 +577,7 @@ class ResourceTests(unittest.TestCase):
             digest = hashlib.sha256((TOOLKIT / name).read_bytes()).hexdigest()
             self.assertEqual(entry["local_sha256"], digest, name)
             self.assertEqual(entry["source_sha256"], digest, name)
-            self.assertEqual(entry["classification"], "original_omh")
-            self.assertEqual(entry["upstream"], [])
+            assert_fields(self, entry, classification="original_omh", upstream=[])
         self.assertEqual(support.frontend_toolkit_provenance_manifest()["files"], manifest["files"])
 
     def test_every_file_on_disk_is_a_declared_resource(self):
@@ -619,8 +619,7 @@ class BrowserTests(Fixture):
     def test_overflow_fixture(self):
         report = self.measure(OVERFLOW, "--data", ".row", "--measure", "header,.wide")
         self.assertEqual(report["schema"], "omh_phone_check/v1")
-        self.assertEqual(report["emulation"]["mobile"], True)
-        self.assertEqual(report["emulation"]["touch"], True)
+        assert_fields(self, report, "emulation", mobile=True, touch=True)
         self.assertEqual(report["viewport"], {"width": 390, "height": 844, "device_scale_factor": 3})
         self.assertEqual(report["horizontal_overflow_px"], 130)
         self.assertEqual(report["elements_past_right_edge"]["count"], 1)
@@ -678,11 +677,9 @@ class BrowserTests(Fixture):
         page.write_text('<!doctype html><meta name="viewport" content="width=device-width">'
                         f'<style>body{{margin:0}} button,input{{display:block}}</style>{buttons}{fields}{wide}')
         report = self.measure(page, "--timeout", "120")
-        self.assertEqual(report["small_targets"]["checked"], 10002)
-        self.assertEqual(report["small_targets"]["count"], 1)
+        assert_fields(self, report, "small_targets", checked=10002, count=1)
         self.assertEqual(report["small_targets"]["first"][0]["width"], 43)
-        self.assertEqual(report["small_inputs"]["checked"], 5001)
-        self.assertEqual(report["small_inputs"]["count"], 1)
+        assert_fields(self, report, "small_inputs", checked=5001, count=1)
         self.assertEqual(report["small_inputs"]["first"][0]["font_px"], 15)
         self.assertEqual(report["elements_past_right_edge"]["count"], 25)
         self.assertEqual(len(report["elements_past_right_edge"]["first"]), 20)
@@ -694,8 +691,7 @@ class BrowserTests(Fixture):
                         + '<input type="radio" name="r">' * 6
                         + '<input type="checkbox"><input type="range"><input type="text">')
         report = self.measure(page)
-        self.assertEqual(report["small_inputs"]["checked"], 1)
-        self.assertEqual(report["small_inputs"]["count"], 1)
+        assert_fields(self, report, "small_inputs", checked=1, count=1)
         self.assertEqual(report["small_inputs"]["first"][0]["font_px"], 13.3)
 
     def test_skip_link_parked_above_the_page_is_not_the_first_action(self):
@@ -758,8 +754,7 @@ class BrowserTests(Fixture):
         # was reported at its viewport position.
         page = self.contained_page("contained-low.html", "transform:translateZ(0)", 350)
         report = self.measure(page, "--data", "div > button")
-        self.assertEqual(report["first_action_y"], 350)
-        self.assertEqual(report["first_data_y"], 350)
+        assert_fields(self, report, first_action_y=350, first_data_y=350)
 
     def test_fixed_ancestor_inside_a_containing_ancestor_is_followed_to_the_top(self):
         # The control's own fixed ancestor is fixed to a transformed box, and
@@ -803,8 +798,7 @@ class BrowserTests(Fixture):
                 report = self.measure(self.left_overflow_page(f"rtl-{label}.html", first=first, scroll=scroll),
                                       "--data", "#first")
                 self.assertEqual(report["first_action_y"], action)
-                self.assertEqual(report["first_data_y"], 50)
-                self.assertEqual(report["horizontal_overflow_px"], 130)
+                assert_fields(self, report, first_data_y=50, horizontal_overflow_px=130)
                 past = report["elements_past_right_edge"]
                 self.assertIn({"path": "body > div", "left": -130}, past["first"])
                 self.assertIn("left edge", past["note"])
@@ -853,8 +847,7 @@ class BrowserTests(Fixture):
                          '<button id="real">real</button>'
                          '<script>addEventListener("load", () => scrollTo(0, 200))</script>')
         report = self.measure(page)
-        self.assertEqual(report["first_action_y"], 600)
-        self.assertEqual(report["horizontal_overflow_px"], 130)
+        assert_fields(self, report, first_action_y=600, horizontal_overflow_px=130)
 
     def test_vertical_rl_page_starts_at_the_right(self):
         # Vertical-rl text starts at the right edge: its overflow is measured
@@ -864,8 +857,7 @@ class BrowserTests(Fixture):
                          "body{height:auto} .wide{width:520px;height:10px}",
                          '<div class="wide"></div><button id="first">first</button>')
         report = self.measure(page)
-        self.assertEqual(report["first_action_y"], "not_found")
-        self.assertEqual(report["horizontal_overflow_px"], 250)
+        assert_fields(self, report, first_action_y="not_found", horizontal_overflow_px=250)
 
     def parked_left_page(self, name, style, body):
         # Standards mode, right-to-left: a skip link parked at left:-9999px,
@@ -915,8 +907,7 @@ class BrowserTests(Fixture):
             '<div class="wide"></div><div class="box"><a id="skip" href="#">Skip</a></div>'
             '<button id="first">first</button>')
         report = self.measure(page)
-        self.assertEqual(report["first_action_y"], 300)
-        self.assertEqual(report["horizontal_overflow_px"], 130)
+        assert_fields(self, report, first_action_y=300, horizontal_overflow_px=130)
 
     def test_rtl_link_the_browser_has_not_rendered_yet_counts_when_scrolling_reaches_it(self):
         # `content-visibility: auto` leaves off-screen content unrendered.
@@ -987,8 +978,7 @@ class BrowserTests(Fixture):
                 'content-visibility:auto;overflow-clip-margin:1000px">'
                 '<a id="first" href="#" style="position:absolute;left:-1000px;top:600px">first</a></div>')
         report = self.measure(self.parked_left_page("painted-left.html", "", body))
-        self.assertEqual(report["horizontal_overflow_px"], 0)
-        self.assertEqual(report["first_action_y"], 300)
+        assert_fields(self, report, horizontal_overflow_px=0, first_action_y=300)
 
     def no_scrolling_element_page(self, name, body, rules=""):
         # Quirks mode with `overflow-x: auto` on both <html> and <body>: the
@@ -1063,8 +1053,7 @@ class BrowserTests(Fixture):
                     if mode == "standards":
                         path.write_text("<!doctype html>" + path.read_text(encoding="utf-8"), encoding="utf-8")
                     report = self.measure(path)
-                    self.assertEqual(report["first_action_y"], 100)
-                    self.assertEqual(report["horizontal_overflow_px"], 0)
+                    assert_fields(self, report, first_action_y=100, horizontal_overflow_px=0)
 
     def test_a_field_named_id_does_not_stand_in_for_the_form_id(self):
         # <input name="id"> makes its <form> answer `id` with that input.
@@ -1317,8 +1306,7 @@ class BrowserTests(Fixture):
                 ' for (const type of ["scroll", "scrollend"]) {'
                 ' document.addEventListener(type, () => console.error("event " + type), true); }</script>')
         report = self.measure(self.parked_left_page("no-scroll.html", "", body))
-        self.assertEqual(report["first_action_y"], 152)
-        self.assertEqual(report["console_errors"], [])
+        assert_fields(self, report, first_action_y=152, console_errors=[])
 
     def test_left_to_right_neighbours_are_unchanged(self):
         # These pass on the code before the right-to-left change as well; they

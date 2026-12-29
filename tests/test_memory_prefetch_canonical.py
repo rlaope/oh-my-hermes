@@ -25,6 +25,8 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+from _assertions import assert_contains, assert_each_field, assert_fields
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from memory_recall_fixture import reviewed, selection
@@ -114,8 +116,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
         self.assertEqual(section.omissions["render_budget_exhausted"], 2)
 
     def test_foreign_scopes_and_perspectives_never_reach_the_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             approve(root, "global reply preference is polite", scope_kind="user-global", scope_ref="default")
             approve(root, "thread note for this session", scope_kind="thread", scope_ref=SESSION)
@@ -151,8 +152,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
         self.assertEqual(memory_records.prefetch_scope_allowlist(project_identity="", session_id="s1", include_legacy_personal=False), [])
         self.assertEqual(memory_records.prefetch_required_scope_kinds("repo"), ("project",))
         self.assertEqual(memory_records.prefetch_required_scope_kinds("  "), ())
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             (repo / ".git").mkdir(parents=True)
             approve(root, "project record labelled for this repository", home="repo/.omh")
@@ -160,8 +160,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             unlabelled = approve(root, "user store record still labelled project default", scope_ref="default")
             live = provider(root, cwd=repo)
             pack = serve(live, "record labelled, global user store")
-            self.assertIn("labelled for this repository", pack)
-            self.assertIn("global record from the user store", pack)
+            assert_contains(self, pack, "labelled for this repository", "global record from the user store")
             self.assertNotIn(unlabelled["summary"], pack)
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
@@ -171,8 +170,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual(len(receipt["store"]["home_digests"]), 2)
 
     def test_selection_matches_the_canonical_selector_under_one_policy_clock_and_budget(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             # the default review cadence: the later clock below stales every record (each `now` here is explicit)
             strong = approve(root, "release tests run before the staging checklist", tags=["release", "tests"], stale_after_days=None)
@@ -266,8 +264,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual(prepared_off.section.text, "")
 
     def test_rendering_reports_actual_rendered_records_not_the_selected_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for index in range(8):
                 approve(root, f"release detail {index} " + ("checklist step repeated " * 19).strip())
             live = provider(root)
@@ -297,8 +294,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertLessEqual(len(section), memory_records.DEFAULT_RECORD_RENDER_BUDGET_CHARS)
 
     def test_status_and_receipt_follow_the_current_rendering_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             first = approve(root, "first fact about the build")
             second = approve(root, "second fact about the tests")
             live = provider(root)
@@ -335,8 +331,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertIsNone(live.latest_prefetch_receipt())
 
     def test_receipt_is_redacted_bounded_and_bound_to_its_identities(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = approve(root, "sentinel summary phrase quokka lantern")
             query = "quokka lantern question"
             live = provider(root)
@@ -361,8 +356,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             )
             self.assertEqual(receipt["store"]["home_digests"], [sha256(str((root / ".omh").resolve()))])
             self.assertEqual(receipt["render_configuration"], {"budget_chars": 2400, "summary_limit_chars": 500})
-            self.assertIsNone(receipt["delivery_observed"])
-            self.assertIsNone(receipt["model_use_observed"])
+            assert_each_field(self.assertIsNone, receipt, "delivery_observed", "model_use_observed")
             self.assertEqual(receipt["proves"], "local_provider_preparation_and_return")
             self.assertEqual(receipt["redaction_policy"], "metadata_only")
             serialized = json.dumps(receipt)
@@ -374,8 +368,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual(receipts.prefetch_receipt_path(root / ".omh"), root / ".omh" / "memory" / "prefetch_receipt.json")
 
     def test_an_empty_or_unresolved_lens_fails_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = approve(root, "record that must stay hidden under an unresolved lens")
             with patch("omh.plugin_bundle.omh.memory_provider.prefetch_scope_allowlist", return_value=[]):
                 live = provider(root)
@@ -384,8 +377,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertIsNone(live.recall_status())
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
-            self.assertEqual(receipt["lens"]["scope_status"], "unresolved")
-            self.assertEqual(receipt["lens"]["scope_allowlist"], [])
+            assert_fields(self, receipt, "lens", scope_status="unresolved", scope_allowlist=[])
             self.assertEqual(receipt["selection"]["exclusion_reason_counts"], {"scope_unresolved": 1})
             self.assertEqual(receipt["selection"]["selected_record_ids"], [])
             self.assertEqual(receipt["rendering"]["rendered_count"], 0)
@@ -400,8 +392,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
                     self.assertEqual(prepared.section.rendered, ())
 
     def test_incompatible_input_is_refused_not_guessed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = approve(root, "compatible record")
             snapshot = memory_records.read_record_store_snapshot((root / ".omh",))
             allowlist = memory_records.prefetch_scope_allowlist(project_identity=PROJECT_IDENTITY, session_id=SESSION)
@@ -442,12 +433,10 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertIsNone(receipts.read_prefetch_receipt(root / ".omh"), "a count that contradicts its records is not a receipt")
             path.write_text(json.dumps(good), encoding="utf-8")
             self.assertEqual(receipts.read_prefetch_receipt(root / ".omh"), good)
-            self.assertEqual(good["state"], "prepared")
-            self.assertEqual(good["served_at"], "")
+            assert_fields(self, good, state="prepared", served_at="")
 
     def test_blocks_and_consolidation_keep_their_behaviour_beside_record_receipts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_memory = root / ".hermes" / "memories" / "MEMORY.md"
             hermes_memory.parent.mkdir(parents=True)
             hermes_memory.write_text("one fact", encoding="utf-8")
@@ -467,8 +456,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH))
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
-            self.assertEqual(receipt["rendering"]["rendered_count"], 1)
-            self.assertEqual(receipt["rendering"]["rendered_block_count"], 1)
+            assert_fields(self, receipt, "rendering", rendered_count=1, rendered_block_count=1)
             self.assertEqual([item["record_id"] for item in receipt["rendering"]["rendered_records"]], [record["record_id"]])
             self.assertNotIn("consolidation", json.dumps(receipt))
             self.assertNotIn("OMH wraps Hermes", json.dumps(receipt))

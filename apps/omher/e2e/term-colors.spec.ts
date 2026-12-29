@@ -2,9 +2,10 @@
 // is open, stays after a reload, and Reset goes back. The dark and the light app theme keep their own set. The pane
 // border colour shows on a split's divider. Shots of the editor (dark and light) when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalSettings as settings } from "./terminal-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mock } from "./term-find-helpers";
+import { mock, mockResetHook } from "./term-find-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
 
@@ -48,12 +49,6 @@ const cellColour = (page: Page, text: string) =>
     return `#${[m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
   }, text);
 
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
-}
-
 type Sessions = { startTerminal(a: string, cwd: string): string };
 const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
 
@@ -63,9 +58,7 @@ async function setHex(page: Page, key: string, hex: string) {
   await f.press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const mode of ["dark", "light"] as const) {
   test(`${mode} app theme: red edited shows in the preview and an open terminal, stays after a reload, and Reset goes back`, async ({ page }) => {

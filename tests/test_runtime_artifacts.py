@@ -9,15 +9,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_each_field, assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
 
 load_local_package()
-from omh.paths import resolve_paths
+from omh.paths import OmhPaths, resolve_paths
 from omh.chat_router import route_chat_message, routing_record_payload
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.coding.executor_local_workflow import build_executor_local_workflow
 from omh.executor_progress import build_progress_binding, build_safe_progress_signal, observe_executor_progress, write_progress_binding
+from _executor_progress_fixtures import explicit_signal, write_run_binding
 from omh.runtime_artifacts import (
     DEFAULT_RUN_HISTORY_LIMIT,
     append_journal_observation,
@@ -49,6 +52,7 @@ from omh.runtime_artifacts import (
     write_runtime_observation,
     write_wrapper_contract,
 )
+from _runtime_test_records import record_completed_delegation
 from omh.runtime import records as runtime_records
 from omh.runtime.records import (
     OPTIONAL_RUNTIME_STORE_VALIDATORS,
@@ -62,6 +66,46 @@ from omh.runtime.records import (
 )
 
 
+def _prepared_cleaner_run(paths: OmhPaths) -> dict[str, object]:
+    return create_prepared_coding_delegation_run(
+        paths,
+        {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
+    )
+
+
+def _ultrawork_delegation(target):
+    return build_coding_delegation_payload("$ultrawork complete the goal", executor_target=target)
+
+
+def _runtime_record(run_id, **fields):
+    return {"schema_version": 1, "run_id": run_id, "updated_at": "now", **fields}
+
+
+def _run_observation(run, **details):
+    return {"target_type": "run", "target_id": run["run_id"], **details}
+
+
+def _local_ultrawork(profile, *, parent_handoff_dispatchable):
+    return build_executor_local_workflow(
+        profile=profile, routed_workflow="ultrawork", parent_handoff_dispatchable=parent_handoff_dispatchable,
+    )
+
+
+def _prepared_handoff(paths):
+    return create_prepared_coding_delegation_run(
+        paths,
+        {
+            "skill": "coding",
+            "harness": "delegate",
+            "trigger": "test",
+            "privacy": "metadata_only",
+            "inputs_summary": "prepared handoff",
+            "outputs_summary": "prepared",
+            "verification_summary": "prepared_not_observed",
+        },
+    )
+
+
 class RuntimeArtifactTests(unittest.TestCase):
     def test_executor_local_workflow_round_trips_all_handoff_lanes(self) -> None:
         cases = (
@@ -71,16 +115,9 @@ class RuntimeArtifactTests(unittest.TestCase):
 
         for profile, handoff_key, parent_dispatchable in cases:
             with self.subTest(profile=profile):
-                payload = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )
+                payload = _ultrawork_delegation(profile)
                 handoff = payload[handoff_key]
-                binding = build_executor_local_workflow(
-                    profile=profile,
-                    routed_workflow="ultrawork",
-                    parent_handoff_dispatchable=parent_dispatchable,
-                )
+                binding = _local_ultrawork(profile, parent_handoff_dispatchable=parent_dispatchable)
                 self.assertIsNotNone(binding)
                 handoff["executor_local_workflow"] = binding
 
@@ -95,10 +132,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 validator = validate_coding_executor_handoff if handoff_key == "executor_handoff" else validate_coding_runtime_handoff
                 self.assertEqual(validator(replayed[handoff_key]), [])
 
-        prompt = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="claude-code",
-        )
+        prompt = _ultrawork_delegation("claude-code")
         compacted_prompt = build_coding_delegation_record(
             coding_delegation_record_payload(prompt, "$ultrawork complete the goal")
         )["prompt_handoff"]
@@ -106,15 +140,8 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertEqual(validate_coding_prompt_handoff(compacted_prompt), [])
 
     def test_executor_local_workflow_compaction_is_idempotent(self) -> None:
-        payload = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )
-        binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-        )
+        payload = _ultrawork_delegation("codex")
+        binding = _local_ultrawork("codex", parent_handoff_dispatchable=True)
         self.assertIsNotNone(binding)
         payload["executor_handoff"]["executor_local_workflow"] = binding
 
@@ -144,15 +171,8 @@ class RuntimeArtifactTests(unittest.TestCase):
                 self.assertEqual(validator(handoff), [])
 
     def test_executor_local_workflow_rejects_cross_field_forgery(self) -> None:
-        executor = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
-        executor_binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-        )
+        executor = _ultrawork_delegation("codex")["executor_handoff"]
+        executor_binding = _local_ultrawork("codex", parent_handoff_dispatchable=True)
         self.assertIsNotNone(executor_binding)
         executor["executor_local_workflow"] = executor_binding
 
@@ -190,15 +210,8 @@ class RuntimeArtifactTests(unittest.TestCase):
                 mutate(forged)
                 self.assertIn(expected_path, json.dumps(validate_coding_executor_handoff(forged)))
 
-        runtime = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="omx-runtime",
-        )["runtime_handoff"]
-        runtime_binding = build_executor_local_workflow(
-            profile="omx-runtime",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=False,
-        )
+        runtime = _ultrawork_delegation("omx-runtime")["runtime_handoff"]
+        runtime_binding = _local_ultrawork("omx-runtime", parent_handoff_dispatchable=False)
         self.assertIsNotNone(runtime_binding)
         runtime["executor_local_workflow"] = runtime_binding
         runtime["executor_local_workflow"]["dispatchability"]["candidate_invocation_dispatchable"] = True
@@ -206,10 +219,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         runtime_errors = json.dumps(validate_coding_runtime_handoff(runtime))
         self.assertIn("executor_local_workflow.dispatchability.candidate_invocation_dispatchable", runtime_errors)
 
-        prompt = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="claude-code",
-        )["prompt_handoff"]
+        prompt = _ultrawork_delegation("claude-code")["prompt_handoff"]
         prompt["executor_local_workflow"] = deepcopy(executor_binding)
         self.assertIn(
             "executor_local_workflow.profile",
@@ -217,10 +227,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         )
 
     def test_executor_handoff_rejects_dispatch_template_when_candidate_is_not_dispatchable(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
+        handoff = _ultrawork_delegation("codex")["executor_handoff"]
         self.assertFalse(
             handoff["executor_local_workflow"]["dispatchability"]["candidate_invocation_dispatchable"]
         )
@@ -231,10 +238,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertTrue(any("codex_invocation.dispatch_text_template" in error for error in errors), errors)
 
     def test_executor_handoff_rejects_observed_binding_without_matching_snapshot_evidence(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
+        handoff = _ultrawork_delegation("codex")["executor_handoff"]
         binding = build_executor_local_workflow(
             profile="codex",
             routed_workflow="ultrawork",
@@ -272,15 +276,8 @@ class RuntimeArtifactTests(unittest.TestCase):
         for profile, handoff_key, parent_dispatchable, validator in cases:
             for field, forged_value in mutations:
                 with self.subTest(profile=profile, field=field):
-                    handoff = build_coding_delegation_payload(
-                        "$ultrawork complete the goal",
-                        executor_target=profile,
-                    )[handoff_key]
-                    binding = build_executor_local_workflow(
-                        profile=profile,
-                        routed_workflow="ultrawork",
-                        parent_handoff_dispatchable=parent_dispatchable,
-                    )
+                    handoff = _ultrawork_delegation(profile)[handoff_key]
+                    binding = _local_ultrawork(profile, parent_handoff_dispatchable=parent_dispatchable)
                     self.assertIsNotNone(binding)
                     binding["dispatchability"][field] = forged_value
                     handoff["executor_local_workflow"] = binding
@@ -292,20 +289,14 @@ class RuntimeArtifactTests(unittest.TestCase):
     def test_descriptor_only_runtime_profiles_allow_no_executable_templates(self) -> None:
         for profile in ("pi-family-runtime", "omc-runtime"):
             with self.subTest(profile=profile):
-                handoff = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )["runtime_handoff"]
+                handoff = _ultrawork_delegation(profile)["runtime_handoff"]
 
                 self.assertEqual(handoff["runtime_templates"], [])
                 self.assertEqual(validate_coding_runtime_handoff(handoff), [])
 
         for profile in ("hermes", "omx-runtime"):
             with self.subTest(profile=profile):
-                handoff = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )["runtime_handoff"]
+                handoff = _ultrawork_delegation(profile)["runtime_handoff"]
                 handoff["runtime_templates"] = []
 
                 self.assertIn(
@@ -319,8 +310,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertEqual(new_run_id(now, "Coding Handling!"), "20260604T120102000000Z-coding-handling")
 
     def test_create_run_writes_run_events_and_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
 
@@ -333,18 +323,15 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(validate_run_record(run), [])
 
     def test_create_prepared_coding_delegation_run_has_explicit_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             run = create_prepared_coding_delegation_run(
                 paths,
                 {"skill": "ai-slop-cleaner", "harness": "coding-handling", "trigger": "coding:discord:delegate"},
             )
 
-            self.assertEqual(run["status"], "prepared")
-            self.assertEqual(run["artifact_kind"], "prepared_coding_delegation")
-            self.assertEqual(run["phase"], "prepared")
-            self.assertEqual(run["observation_status"], "prepared_not_observed")
+            assert_fields(self, run, status="prepared", artifact_kind="prepared_coding_delegation")
+            assert_fields(self, run, phase="prepared", observation_status="prepared_not_observed")
             self.assertEqual(validate_run_record(run), [])
             shown = show_run(paths, run["run_id"])
             self.assertTrue(shown["lifecycle"]["prepared_handoff"])
@@ -352,8 +339,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(shown["lifecycle"]["latest_event"]["event"], "prepared_handoff_created")
 
     def test_create_run_does_not_collide_for_rapid_same_harness_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             first = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             second = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
@@ -362,8 +348,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(len(list_runs(paths)), 2)
 
     def test_show_and_export_report_malformed_jsonl_without_crashing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             events_path = paths.runtime_runs_dir / run["run_id"] / "events.jsonl"
             with events_path.open("a", encoding="utf-8") as handle:
@@ -384,20 +369,16 @@ class RuntimeArtifactTests(unittest.TestCase):
         for index in range(count):
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch" if index == 0 else "runtime_start",
-                    "status": "observed",
-                    "summary": f"observation {index}",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"],
+                    event="executor_dispatch" if index == 0 else "runtime_start", status="observed",
+                    summary=f"observation {index}",
+                ),
             )
         return run
 
     def test_show_run_tail_bounds_history_and_reports_totals(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = self._run_with_journal_history(paths, 25)
 
             shown = show_run(paths, run["run_id"])
@@ -411,22 +392,17 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("journal", shown["history"]["full_history_artifacts"]["journal_events"])
 
     def test_show_run_repeated_calls_cost_the_same_bounded_output(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = self._run_with_journal_history(paths, 40)
             first = len(json.dumps(show_run(paths, run["run_id"]), sort_keys=True))
 
             for index in range(40):
                 append_journal_observation(
                     paths,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "run_id": run["run_id"],
-                        "event": "runtime_start",
-                        "status": "observed",
-                        "summary": f"later observation {index}",
-                    },
+                    _run_observation(
+                        run, run_id=run["run_id"], event="runtime_start", status="observed",
+                        summary=f"later observation {index}",
+                    ),
                 )
             second_shown = show_run(paths, run["run_id"])
 
@@ -436,8 +412,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertLess(len(json.dumps(second_shown, sort_keys=True)), first * 2)
 
     def test_show_run_full_history_is_available_through_explicit_opt_out(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = self._run_with_journal_history(paths, 25)
 
             shown = show_run(paths, run["run_id"], history_limit=None)
@@ -447,8 +422,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIsNone(shown["history"]["limit"])
 
     def test_bounded_show_run_never_changes_lifecycle_conclusions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = self._run_with_journal_history(paths, 40)
 
             bounded = show_run(paths, run["run_id"])
@@ -463,8 +437,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(bounded["lifecycle"]["journal_event_count"], 40)
 
     def test_summary_surfaces_keep_reading_full_history(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = self._run_with_journal_history(paths, 40)
 
             exported = export_runtime(paths, redacted=False)
@@ -476,8 +449,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertFalse(exported_run["history"]["truncated"])
 
     def test_runtime_listing_and_summary_export_can_be_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             runs = [
                 create_run(paths, {"run_id": "20260604T000001000000Z-one", "skill": "oh-my-hermes", "harness": "coding-handling"}),
                 create_run(paths, {"run_id": "20260604T000002000000Z-two", "skill": "oh-my-hermes", "harness": "coding-handling"}),
@@ -510,8 +482,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((run_dir / "events.jsonl").stat().st_mode), 0o600)
 
     def test_write_delegation_preserves_observed_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "critic", "status": "completed"})
 
             delegation = write_delegation(
@@ -525,8 +496,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(shown["delegation"]["result"], "not_observed")
 
     def test_write_delegation_rejects_contradictory_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "critic", "status": "completed"})
 
             with self.assertRaises(ValueError):
@@ -535,8 +505,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 write_delegation(paths.runtime_runs_dir / run["run_id"], {"observed": False, "result": "completed"})
 
     def test_write_wrapper_contract_records_observed_boundaries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
 
             wrapper = write_wrapper_contract(
@@ -557,8 +526,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("wrapper_contract_recorded", {event["event"] for event in shown["events"]})
 
     def test_write_routing_decision_records_pre_dispatch_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "ai-slop-cleaner", "harness": "coding-handling", "status": "started"})
             message = "Research current install friction, make a reviewed plan, implement with Codex, and run code review."
             decision = route_chat_message(message, source="discord")
@@ -568,8 +536,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 routing_record_payload(decision, message, source_event_id="m1"),
             )
 
-            self.assertEqual(routing["selected_skill"], "ultrawork")
-            self.assertEqual(routing["source_event_id"], "m1")
+            assert_fields(self, routing, selected_skill="ultrawork", source_event_id="m1")
             self.assertEqual(routing["workflow_route_plan"]["schema_version"], "workflow_route_plan/v1")
             # The persisted plan records the canonical public labels (#1249);
             # `selected_skill` above stays the catalog key the router resolved.
@@ -589,8 +556,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("routing_decision_recorded", {event["event"] for event in shown["events"]})
 
     def test_write_routing_decision_sanitizes_full_route_decision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "ai-slop-cleaner", "harness": "coding-handling", "status": "started"})
             secret_message = "risky refactor with private-token-123"
 
@@ -614,8 +580,7 @@ class RuntimeArtifactTests(unittest.TestCase):
     def test_a_recorded_direct_answer_keeps_its_reason_code(self) -> None:
         # `route_decision` carries the fallback's `reason_code`; the record's
         # key whitelist has to admit it or the run stops validating.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             message = "thanks!"
 
@@ -629,8 +594,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths, run["run_id"])["ok"])
 
     def test_write_coding_delegation_sanitizes_full_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "ai-slop-cleaner", "harness": "coding-handling", "status": "started"})
             secret_message = "risky refactor with private-token-123"
             payload = build_coding_delegation_payload(
@@ -645,9 +609,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             serialized = json.dumps(coding_delegation)
             self.assertNotIn(secret_message, serialized)
-            self.assertNotIn("delegation_prompt", serialized)
-            self.assertNotIn("suggested_prompt", serialized)
-            self.assertNotIn("drop-me", serialized)
+            assert_excludes(self, serialized, "delegation_prompt", "suggested_prompt", "drop-me")
             self.assertEqual(coding_delegation["message_length"], len(secret_message))
             self.assertEqual(coding_delegation["source_metadata"], {"source_event_id": "m1"})
             self.assertEqual(
@@ -668,13 +630,11 @@ class RuntimeArtifactTests(unittest.TestCase):
                 coding_delegation["harness_quality"]["wrapper_actions"],
                 ["show_prompt_handoff", "copy_prompt_handoff", "choose_executor", "show_status"],
             )
-            self.assertTrue(coding_delegation["acceptance_criteria"])
-            self.assertTrue(coding_delegation["verification"])
+            assert_each_field(self.assertTrue, coding_delegation, "acceptance_criteria", "verification")
             self.assertTrue(validate_runtime(paths, run["run_id"])["ok"])
 
     def test_write_coding_delegation_preserves_prompting_contract_across_profiles(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cases = (
                 ("codex", "executor_handoff"),
                 ("claude-code", "prompt_handoff"),
@@ -713,12 +673,8 @@ class RuntimeArtifactTests(unittest.TestCase):
                     )
 
     def test_validate_coding_delegation_rejects_top_level_raw_prompt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             record = write_coding_delegation(
                 paths.runtime_runs_dir / run["run_id"],
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
@@ -776,12 +732,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("host_observed capability requires", json.dumps(validator(unobserved_claim)))
 
     def test_write_coding_delegation_preserves_legacy_executor_handoff_without_local_capability_strategy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             payload = build_coding_delegation_payload(
                 "risky refactor",
                 source="discord",
@@ -934,12 +886,8 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertIn("final_answer_rule must reject truncated previews", json.dumps(validate_coding_executor_handoff(truncated_final)))
 
     def test_validate_runtime_accepts_legacy_executor_handoff_without_local_capability_strategy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex")
             record = write_coding_delegation(
@@ -1052,22 +1000,16 @@ class RuntimeArtifactTests(unittest.TestCase):
         )
 
     def test_runtime_observation_records_status_ladder_without_claiming_missing_steps(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             run_dir = paths.runtime_runs_dir / run["run_id"]
 
             observation = write_runtime_observation(
                 run_dir,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "participants": ["leader"],
-                    "summary": "operator started the selected runtime",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="runtime_start", status="observed",
+                    participants=["leader"], summary="operator started the selected runtime",
+                ),
             )
 
             self.assertEqual(validate_runtime_observation_record(observation), [])
@@ -1080,39 +1022,27 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             blocked_worktree = write_runtime_observation(
                 run_dir,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worktree_creation",
-                    "status": "blocked",
-                    "summary": "worktree creation blocked before allocation",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="worktree_creation", status="blocked",
+                    summary="worktree creation blocked before allocation",
+                ),
             )
             self.assertEqual(blocked_worktree["status"], "blocked")
 
             with self.assertRaises(ValueError):
                 write_runtime_observation(
                     run_dir,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "runtime_profile": "omx-runtime",
-                        "event_type": "worktree_creation",
-                        "status": "observed",
-                        "summary": "missing worktree ref",
-                    },
+                    _run_observation(
+                        run, runtime_profile="omx-runtime", event_type="worktree_creation",
+                        status="observed", summary="missing worktree ref",
+                    ),
                 )
 
             all_not_observed = [
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": event_type,
-                    "status": "not_observed",
-                    "summary": "",
-                }
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type=event_type, status="not_observed",
+                    summary="",
+                )
                 for event_type in RUNTIME_OBSERVATION_EVENTS
             ]
             not_observed_summary = summarize_runtime_observation_status(all_not_observed)
@@ -1121,12 +1051,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("runtime_start", not_observed_summary["unsatisfied_events"])
 
     def test_journal_events_project_run_lifecycle_without_legacy_observation_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(
@@ -1141,27 +1067,18 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch",
-                    "status": "observed",
-                    "summary": "wrapper dispatched the accepted handoff",
-                    "evidence_refs": ["executor-session.json"],
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_dispatch", status="observed",
+                    summary="wrapper dispatched the accepted handoff",
+                    evidence_refs=["executor-session.json"],
+                ),
             )
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_result",
-                    "status": "observed",
-                    "summary": "executor reported completion",
-                    "evidence_refs": ["executor-result.json"],
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_result", status="observed",
+                    summary="executor reported completion", evidence_refs=["executor-result.json"],
+                ),
             )
 
             shown = show_run(paths, run["run_id"])
@@ -1181,20 +1098,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths, run["run_id"])["ok"])
 
     def test_delegated_status_uses_journal_lifecycle_for_runtime_observation_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {
-                    "skill": "coding",
-                    "harness": "delegate",
-                    "trigger": "test",
-                    "privacy": "metadata_only",
-                    "inputs_summary": "prepared handoff",
-                    "outputs_summary": "prepared",
-                    "verification_summary": "prepared_not_observed",
-                },
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_handoff(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
@@ -1207,42 +1112,21 @@ class RuntimeArtifactTests(unittest.TestCase):
             ):
                 append_journal_observation(
                     paths,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "run_id": run["run_id"],
-                        "event": event,
-                        "status": "observed",
-                        "summary": summary,
-                    },
+                    _run_observation(run, run_id=run["run_id"], event=event, status="observed", summary=summary),
                 )
 
             status = summarize_delegated_coding_status(paths, run["run_id"])
 
             self.assertEqual(status["next_action"], "record_review_evidence")
-            self.assertEqual(status["runtime_observation"]["source"], "lifecycle_projection")
-            self.assertEqual(status["runtime_observation"]["next_action"], "record_review_evidence")
-            self.assertEqual(
-                status["runtime_observation"]["observed_events"],
-                ["worker_dispatch", "worker_result", "verification"],
+            assert_fields(self, status, "runtime_observation",
+                source="lifecycle_projection", next_action="record_review_evidence",
+                observed_events=["worker_dispatch", "worker_result", "verification"],
             )
             self.assertNotIn("runtime_start", status["runtime_observation"]["missing_events"])
 
     def test_validate_runtime_rejects_out_of_order_journal_lifecycle_events(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {
-                    "skill": "coding",
-                    "harness": "delegate",
-                    "trigger": "test",
-                    "privacy": "metadata_only",
-                    "inputs_summary": "prepared handoff",
-                    "outputs_summary": "prepared",
-                    "verification_summary": "prepared_not_observed",
-                },
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_handoff(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
@@ -1250,25 +1134,17 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch",
-                    "status": "observed",
-                    "summary": "dispatch observed",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_dispatch", status="observed",
+                    summary="dispatch observed",
+                ),
             )
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_result",
-                    "status": "observed",
-                    "summary": "executor result observed",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_result", status="observed",
+                    summary="executor result observed",
+                ),
             )
             with paths.runtime_journal_events_path.open("a", encoding="utf-8") as handle:
                 handle.write(
@@ -1305,12 +1181,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("merge_observed requires verification_result_observed", errors)
 
     def test_validate_runtime_rejects_malformed_journal_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(
                 message,
@@ -1349,12 +1221,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("observation_event event is unsupported", "\n".join(result["journal"]["errors"]))
 
     def test_validate_runtime_requires_coding_delegation_for_prepared_runs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
 
             result = validate_runtime(paths, run["run_id"])
 
@@ -1362,19 +1230,14 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertTrue(any("missing coding_delegation.json" in error for error in result["runs"][0]["errors"]))
 
     def test_validate_runtime_rejects_runtime_observations_on_plain_runs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             write_runtime_observation(
                 paths.runtime_runs_dir / run["run_id"],
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "manually injected observation",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="runtime_start", status="observed",
+                    summary="manually injected observation",
+                ),
             )
 
             result = validate_runtime(paths, run["run_id"])
@@ -1384,8 +1247,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("runtime observations are not valid for a non-runtime coding delegation run", errors)
 
     def test_validate_runtime_rejects_run_observation_target_mismatch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_runtime_observation(
@@ -1408,12 +1270,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn(f"target_id must match containing target '{run['run_id']}'", errors)
 
     def test_validate_runtime_rejects_prompt_only_handoff_in_prepared_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="claude-code")
             write_coding_delegation(
@@ -1427,12 +1285,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("prompt-only handoff must not be stored as a prepared runtime run", "\n".join(result["runs"][0]["errors"]))
 
     def test_validate_runtime_rejects_choice_required_payload_in_prepared_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="choose")
             write_coding_delegation(
@@ -1453,12 +1307,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("selected_executor_profile in (codex)", errors)
 
     def test_validate_runtime_rejects_raw_top_level_coding_delegation_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
@@ -1475,8 +1325,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertTrue(any("unsupported keys" in error and "message" in error for error in result["runs"][0]["errors"]))
 
     def test_validate_runtime_rejects_missing_and_invalid_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             good = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
 
             self.assertTrue(validate_runtime(paths, good["run_id"])["ok"])
@@ -1542,8 +1391,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertTrue(any("source_metadata has unsupported keys" in error for error in coding_errors))
 
     def test_review_ci_merge_records_validate_and_show_under_runtime_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             run_dir = paths.runtime_runs_dir / run["run_id"]
 
@@ -1572,24 +1420,14 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("merge_recorded", {event["event"] for event in shown["events"]})
 
     def test_show_run_includes_executor_progress_without_gate_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, run["run_id"], "codex",
+                codex_session_ref="codex-session-1",
+                now="2026-06-24T00:00:00Z",
             )
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="diff_started",
-                explicit_summary="Codex started editing files.",
-            )
+            signal = explicit_signal("codex", "diff_started", "Codex started editing files.")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:01:00Z")
 
             shown = show_run(paths, run["run_id"])
@@ -1601,8 +1439,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("not result", shown["executor_progress"]["latest_event"]["claim_boundary"])
 
     def test_redacted_export_removes_executor_progress_refs_and_summaries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -1654,18 +1491,9 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("[redacted]", rendered)
 
     def test_show_run_and_export_drop_invalid_executor_progress_payloads(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
             progress_dir = paths.runtime_runs_dir / run["run_id"] / "executor_progress"
             (progress_dir / "events.jsonl").write_text(
                 json.dumps(
@@ -1707,16 +1535,12 @@ class RuntimeArtifactTests(unittest.TestCase):
             exported = export_runtime(paths, redacted=True)
             rendered = json.dumps({"shown": shown, "exported": exported})
 
-            self.assertEqual(shown["executor_progress"]["latest_event"], {})
-            self.assertEqual(shown["executor_progress"]["latest_report"], {})
-            self.assertNotIn("secret raw executor output", rendered)
-            self.assertNotIn("secret hidden executor reasoning", rendered)
-            self.assertNotIn("unsafe progress summary", rendered)
-            self.assertNotIn("unsafe report summary", rendered)
+            assert_fields(self, shown, "executor_progress", latest_event={}, latest_report={})
+            assert_excludes(self, rendered, "secret raw executor output", "secret hidden executor reasoning")
+            assert_excludes(self, rendered, "unsafe progress summary", "unsafe report summary")
 
     def test_show_run_and_export_report_malformed_executor_progress_binding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             progress_dir = paths.runtime_runs_dir / run["run_id"] / "executor_progress"
             progress_dir.mkdir(parents=True)
@@ -1726,8 +1550,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             exported = export_runtime(paths, redacted=True, run_id=run["run_id"])
             rendered = json.dumps({"shown": shown, "exported": exported})
 
-            self.assertEqual(shown["executor_progress"]["state"], "diagnostic_error")
-            self.assertEqual(shown["executor_progress"]["binding"], {})
+            assert_fields(self, shown, "executor_progress", state="diagnostic_error", binding={})
             self.assertIn("binding_errors", shown["executor_progress"])
             self.assertIn("binding_errors", rendered)
             self.assertNotIn("{not json", rendered)
@@ -1736,111 +1559,54 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertIn(
             "review observed=false requires pending or not_observed",
             validate_review_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": True,
-                    "observed": False,
-                    "status": "passed",
-                    "reviewer": "code-review",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=True, observed=False, status="passed", reviewer="code-review",
+                    evidence_refs=[], summary="",
+                )
             ),
         )
         self.assertIn(
             "ci passed status requires all checks to be passed",
             validate_ci_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": True,
-                    "observed": True,
-                    "status": "passed",
-                    "provider": "local",
-                    "checks": [{"name": "unit", "status": "failed"}],
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=True, observed=True, status="passed", provider="local",
+                    checks=[{"name": "unit", "status": "failed"}], evidence_refs=[], summary="",
+                )
             ),
         )
         self.assertIn(
             "ci not_required status requires checks to be empty or not_required",
             validate_ci_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": False,
-                    "observed": True,
-                    "status": "not_required",
-                    "provider": "local",
-                    "checks": [{"name": "unit", "status": "failed"}],
-                    "evidence_refs": [],
-                    "summary": "",
-                }
-            ),
-        )
-        self.assertIn(
-            "merge merged status requires merge_commit or evidence_refs",
-            validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": True,
-                    "ready": True,
-                    "merged": True,
-                    "status": "merged",
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
-            ),
-        )
-        self.assertIn(
-            "merge not_ready status requires ready=false",
-            validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": False,
-                    "ready": True,
-                    "merged": False,
-                    "status": "not_ready",
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
-            ),
-        )
-        self.assertIn(
-            "merge blocked status requires merged=false",
-            validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": True,
-                    "ready": False,
-                    "merged": True,
-                    "status": "blocked",
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=False, observed=True, status="not_required", provider="local",
+                    checks=[{"name": "unit", "status": "failed"}], evidence_refs=[], summary="",
+                )
             ),
         )
 
+        def invalid_merge(status: str, *, observed: bool, ready: bool, merged: bool):
+            return validate_merge_record(
+                _runtime_record(
+                    "run-1", observed=observed, ready=ready, merged=merged, status=status,
+                    target_branch="main", merge_commit="", evidence_refs=[], summary="",
+                )
+            )
+
+        self.assertIn(
+            "merge merged status requires merge_commit or evidence_refs",
+            invalid_merge("merged", observed=True, ready=True, merged=True),
+        )
+        self.assertIn(
+            "merge not_ready status requires ready=false",
+            invalid_merge("not_ready", observed=False, ready=True, merged=False),
+        )
+        self.assertIn(
+            "merge blocked status requires merged=false",
+            invalid_merge("blocked", observed=True, ready=False, merged=True),
+        )
+
     def test_runtime_validation_rejects_merge_ready_before_upstream_gates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main"})
@@ -1853,46 +1619,24 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("merge ready requires verification evidence", errors)
 
     def test_status_reader_does_not_overclaim_contradictory_merge_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
 
             for status, ready, merged in (("ready", False, False), ("merged", True, False)):
                 (run_dir / "merge.json").write_text(
                     json.dumps(
-                        {
-                            "schema_version": 1,
-                            "run_id": run["run_id"],
-                            "updated_at": "now",
-                            "observed": True,
-                            "ready": ready,
-                            "merged": merged,
-                            "status": status,
-                            "target_branch": "main",
-                            "merge_commit": "abc123",
-                            "evidence_refs": [],
-                            "summary": "",
-                        },
+                        _runtime_record(
+                            run["run_id"], observed=True, ready=ready, merged=merged, status=status,
+                            target_branch="main", merge_commit="abc123", evidence_refs=[], summary="",
+                        ),
                         sort_keys=True,
                     ),
                     encoding="utf-8",
@@ -1904,40 +1648,20 @@ class RuntimeArtifactTests(unittest.TestCase):
                 self.assertFalse(summary["merge"]["satisfied"])
 
     def test_status_reader_preserves_required_review_and_ci_gates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             (run_dir / "review.json").write_text(
                 json.dumps(
-                    {
-                        "schema_version": 1,
-                        "run_id": run["run_id"],
-                        "updated_at": "now",
-                        "required": False,
-                        "observed": True,
-                        "status": "not_required",
-                        "reviewer": "code-review",
-                        "evidence_refs": [],
-                        "summary": "",
-                    },
+                    _runtime_record(
+                        run["run_id"], required=False, observed=True, status="not_required",
+                        reviewer="code-review", evidence_refs=[], summary="",
+                    ),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
@@ -1955,18 +1679,11 @@ class RuntimeArtifactTests(unittest.TestCase):
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             (run_dir / "ci.json").write_text(
                 json.dumps(
-                    {
-                        "schema_version": 1,
-                        "run_id": run["run_id"],
-                        "updated_at": "now",
-                        "required": False,
-                        "observed": True,
-                        "status": "not_required",
-                        "provider": "local",
-                        "checks": [{"name": "unit", "status": "failed"}],
-                        "evidence_refs": [],
-                        "summary": "",
-                    },
+                    _runtime_record(
+                        run["run_id"], required=False, observed=True, status="not_required",
+                        provider="local", checks=[{"name": "unit", "status": "failed"}], evidence_refs=[],
+                        summary="",
+                    ),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
@@ -1984,12 +1701,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertIn("ci not_required status requires checks to be empty or not_required", errors)
 
     def test_status_reader_calculates_harness_quality_ladder_progress(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
@@ -2001,24 +1714,14 @@ class RuntimeArtifactTests(unittest.TestCase):
             states = {step["id"]: step["state"] for step in progress["steps"]}
 
             self.assertEqual(progress["schema_version"], "harness_progress/v1")
-            self.assertEqual(progress["harness"], "coding-handling")
-            self.assertEqual(progress["completed"], 1)
+            assert_fields(self, progress, harness="coding-handling", completed=1)
             self.assertFalse(progress["complete"])
             self.assertEqual(progress["next_step"], "executor_dispatch_observed")
             self.assertEqual(states["coding_delegation_prepared"], "complete")
             self.assertEqual(states["executor_dispatch_observed"], "pending")
             self.assertEqual(states["review_ci_merge_recorded_when_required"], "pending")
 
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["ci"], "summary": "ready"})
@@ -2031,13 +1734,11 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(progress["completed"], progress["total"])
             self.assertEqual(progress["next_step"], "")
             self.assertEqual(states["executor_dispatch_observed"], "complete")
-            self.assertEqual(states["executor_result_observed"], "complete")
-            self.assertEqual(states["verification_recorded"], "complete")
+            assert_fields(self, states, executor_result_observed="complete", verification_recorded="complete")
             self.assertEqual(states["review_ci_merge_recorded_when_required"], "complete")
 
     def test_export_runtime_redacts_sensitive_text_and_preserves_evidence_booleans(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             write_wrapper_contract(
                 paths.runtime_runs_dir / run["run_id"],
@@ -2059,25 +1760,20 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             self.assertTrue(exported["redacted"])
             wrapper = exported["runs"][0]["wrapper"]
-            self.assertEqual(wrapper["message"], "[redacted]")
-            self.assertEqual(wrapper["prompt_body"], "[redacted]")
-            self.assertTrue(wrapper["prompt_dispatched"])
-            self.assertTrue(wrapper["hermes_response_observed"])
+            assert_fields(self, wrapper, message="[redacted]", prompt_body="[redacted]")
+            assert_each_field(self.assertTrue, wrapper, "prompt_dispatched", "hermes_response_observed")
             self.assertFalse(wrapper["verification_observed"])
             self.assertEqual(wrapper["completion_status"], "completed")
             serialized = json.dumps(exported)
-            self.assertNotIn("private-token-123", serialized)
-            self.assertNotIn("do not export", serialized)
+            assert_excludes(self, serialized, "private-token-123", "do not export")
 
     def test_update_state_merges_patch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             update_state(paths, {"installed_skills": 18})
             state = update_state(paths, {"last_run_id": "r1"})
 
-            self.assertEqual(state["installed_skills"], 18)
-            self.assertEqual(state["last_run_id"], "r1")
+            assert_fields(self, state, installed_skills=18, last_run_id="r1")
 
 
 _STORE_SCHEMA_VERSIONS = {
@@ -2146,8 +1842,7 @@ class OptionalRuntimeStoreValidatorRegistryTests(unittest.TestCase):
                         self.assertNotIn(sibling.store_name, error)
 
     def test_a_malformed_record_in_one_store_leaves_an_unrelated_run_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             faulted = create_run(paths, {"skill": "plan"})["run_id"]
             clean = create_run(paths, {"skill": "plan"})["run_id"]
             self.assertNotEqual(faulted, clean)

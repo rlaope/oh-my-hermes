@@ -9,9 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.tui.app import IDLE_READ_SECONDS, TICK_SECONDS  # noqa: E402
 from omh.tui.aura import AURA_RULE, RULE_GLINT_CELLS, aura_ranges  # noqa: E402

@@ -38,9 +38,7 @@ SESSION_CONFIG = (
 
 class WireModelProviderConflictTest(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.hermes_home = root / "hermes"
         self.omh_home = root / "omh"
         self.hermes_home.mkdir()

@@ -11,11 +11,9 @@
 //      marks the row as the bell does (and raises no notification); done without working first marks nothing.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, modKey, newTerminal, openApp } from "./term-find-helpers";
+import { mock, modKey, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const OSC = (body: string) => `\x1b]${body}\x07`;
 

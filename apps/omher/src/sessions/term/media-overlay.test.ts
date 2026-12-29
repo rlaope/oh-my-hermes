@@ -8,9 +8,7 @@ describe("termMedia helpers", () => {
     expect(termMediaKind("/tmp/hero.png")).toBe("image");
     expect(termMediaKind("out/photo.JPEG")).toBe("image");
     expect(termMediaKind("./anim.gif")).toBe("gif");
-    expect(termMediaKind("~/videos/demo.mp4")).toBe("video");
-    expect(termMediaKind("clip.mov")).toBe("video");
-    expect(termMediaKind("clip.webm")).toBe("video");
+    for (const path of ["~/videos/demo.mp4", "clip.mov", "clip.webm"]) expect(termMediaKind(path)).toBe("video");
     for (const bad of ["icon.svg", "page.html", "run.sh", ".png", "README", "notes.txt"]) {
       expect(isTermMediaPath(bad), bad).toBe(false);
     }

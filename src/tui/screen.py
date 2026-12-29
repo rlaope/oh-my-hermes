@@ -228,7 +228,12 @@ def without_controls(line: Line) -> Line:
     and is removed whole rather than leaving its parameters on screen.
     """
     return tuple(
-        Span("".join(ch for ch in strip_escapes(span.text) if not is_unpainted(ch)), span.style) for span in line
+        Span(
+            span.text if type(span.text) is str and span.text.isprintable()
+            else "".join(ch for ch in strip_escapes(span.text) if not is_unpainted(ch)),
+            span.style,
+        )
+        for span in line
     )
 
 

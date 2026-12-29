@@ -8,41 +8,14 @@
 // 5. ko: no raw keys.
 // Shots: OMHER_SHOTS=<dir> (lost-turn-<what>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
+import { openLocalizedKami as setup } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-async function setup(page: Page, theme: "dark" | "light" = "dark", lang = "en") {
-  await page.addInitScript(
-    ([t, l]) => {
-      localStorage.setItem("omher.theme", t as string);
-      localStorage.setItem("omher.lang", l as string);
-    },
-    [theme, lang] as const,
-  );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 async function shot(page: Page, what: string, theme: string) {
   if (!SHOTS) return;
@@ -97,8 +70,7 @@ test("Korean shows no raw keys", async ({ page }) => {
   // polite 해요 style, the bot's name without a 이(가) fallback particle
   const note = page.getByTestId("lost-turn");
   await expect(page.getByTestId("lost-turn-text")).toHaveText(/^Kami의 턴이 도중에 끊겨서/);
-  await expect(note).not.toContainText("(가)");
-  await expect(note).not.toContainText("니다");
+  for (const text of ["(가)", "니다"]) await expect(note).not.toContainText(text);
 });
 
 test("a thread whose turn Hermes lost is paused there only, and Discard runs the message that waited", async ({ page }) => {

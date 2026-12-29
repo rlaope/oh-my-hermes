@@ -15,6 +15,7 @@ paths.
 
 from __future__ import annotations
 
+from _assertions import assert_excludes
 import unittest
 
 from omh.coding.context_safety import (
@@ -30,8 +31,7 @@ class ProgressPathRedactionTest(unittest.TestCase):
             "/Users/someone@example.com/work/oh-my-hermes/src/skills/render.py"
         )
         cleaned = sanitize_user_facing_progress_text(line)
-        self.assertNotIn("someone@example.com", cleaned)
-        self.assertNotIn("/Users/", cleaned)
+        assert_excludes(self, cleaned, "someone@example.com", "/Users/")
         self.assertIn("src/skills/render.py", cleaned)
 
     def test_redaction_keeps_a_bounded_identifying_tail(self) -> None:
@@ -49,8 +49,7 @@ class ProgressPathRedactionTest(unittest.TestCase):
             r"and C:\Users\demo.user@example.com\work\repo\b.py"
         )
         redacted = redact_absolute_paths(line)
-        self.assertNotIn("demo.user@example.com", redacted)
-        self.assertNotIn(r"C:\Users", redacted)
+        assert_excludes(self, redacted, "demo.user@example.com", r"C:\Users")
         self.assertEqual(redacted, r"Edited ...\work\repo\a.py and ...\work\repo\b.py")
 
     def test_windows_path_does_not_bridge_prose_into_relative_backslash_path(self) -> None:
@@ -62,8 +61,7 @@ class ProgressPathRedactionTest(unittest.TestCase):
     def test_windows_path_with_spaced_intermediate_directory_is_redacted(self) -> None:
         line = r"Ran C:\Users\demo@example.com\Program Files\repo\app.py"
         redacted = redact_absolute_paths(line)
-        self.assertNotIn("demo@example.com", redacted)
-        self.assertNotIn(r"C:\Users", redacted)
+        assert_excludes(self, redacted, "demo@example.com", r"C:\Users")
         self.assertEqual(redacted, r"Ran ...\Program Files\repo\app.py")
 
     def test_windows_path_preserves_trailing_prose(self) -> None:
@@ -96,8 +94,7 @@ class ProgressPathRedactionTest(unittest.TestCase):
             "/Users/someone/work/repo/src/skills/render.py changed"
         )
         cleaned = sanitize_user_facing_progress_text(line)
-        self.assertNotIn("/Users/", cleaned)
-        self.assertNotIn("Background process", cleaned)
+        assert_excludes(self, cleaned, "/Users/", "Background process")
 
 
 if __name__ == "__main__":

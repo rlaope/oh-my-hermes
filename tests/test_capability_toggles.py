@@ -9,7 +9,6 @@ so both the positive routes and the overroute guards are locked.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +32,8 @@ from omh.profiles.setup import write_setup_profile
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import CORE_SKILLS, installable_skill_names
 from omh.workflows.memory import read_project_memory_policy
+from _assertions import FALSY, TRUTHY, assert_field_checks
+from _test_temp_root import temporary_project
 from _route_owner import route_owner
 
 
@@ -130,16 +131,14 @@ class CapabilityPolicyEnforcementTests(unittest.TestCase):
 
 class CapabilityPolicyPersistenceTests(_PathsMixin, unittest.TestCase):
     def test_round_trip_through_the_setup_profile(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             self.assertEqual(disabled_family_ids(read_capability_policy(paths)), ())
             write_capability_policy(paths, ["memory"])
             self.assertEqual(disabled_family_ids(read_capability_policy(paths)), ("retain_knowledge",))
 
     def test_writing_the_policy_preserves_every_other_profile_field(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             before = write_setup_profile(paths)
             write_capability_policy(paths, ["memory"])
             after = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
@@ -150,13 +149,11 @@ class CapabilityPolicyPersistenceTests(_PathsMixin, unittest.TestCase):
                     self.assertEqual(after[key], value)
 
     def test_a_missing_profile_reads_as_all_enabled_rather_than_raising(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             self.assertEqual(disabled_family_ids(read_capability_policy(paths)), ())
 
     def test_a_hand_edited_contradiction_resolves_in_favour_of_the_disable_list(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             profile = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
             profile["capability_policy"] = {
@@ -178,33 +175,26 @@ class MemoryFamilyEnforcementTests(_PathsMixin, unittest.TestCase):
     """Disabling `retain_knowledge` must stop memory, not just hide it."""
 
     def test_disabling_the_family_turns_capture_and_recall_off(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             enabled = read_project_memory_policy(paths)
-            self.assertTrue(enabled["capture_enabled"])
-            self.assertTrue(enabled["recall_enabled"])
+            assert_field_checks(self, enabled, capture_enabled=TRUTHY, recall_enabled=TRUTHY)
 
             write_capability_policy(paths, ["retain_knowledge"])
             disabled = read_project_memory_policy(paths)
-            self.assertEqual(disabled["mode"], "off")
-            self.assertFalse(disabled["capture_enabled"])
-            self.assertFalse(disabled["recall_enabled"])
+            assert_field_checks(self, disabled, mode="off", capture_enabled=FALSY, recall_enabled=FALSY)
 
     def test_re_enabling_restores_the_previous_behaviour(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             write_capability_policy(paths, ["retain_knowledge"])
             write_capability_policy(paths, [])
             restored = read_project_memory_policy(paths)
             # The profile named no mode, so re-enabling returns to the default.
-            self.assertEqual(restored["mode"], "auto-safe")
-            self.assertTrue(restored["capture_enabled"])
+            assert_field_checks(self, restored, mode="auto-safe", capture_enabled=TRUTHY)
 
     def test_disabling_a_different_family_leaves_memory_alone(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._paths(Path(tmp))
+        with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             write_capability_policy(paths, ["create_materials_and_visuals"])
             self.assertTrue(read_project_memory_policy(paths)["capture_enabled"])

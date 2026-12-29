@@ -10,7 +10,7 @@ import type { Bot, BotInfo } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t, tx } from "../i18n";
 import { Spinner } from "../ui";
-import { isTopDialog } from "../lib/topDialog";
+import { captureBotDialogKeys } from "../lib/topDialog";
 import { useReturnFocus } from "../lib/returnFocus";
 import { useServerMode } from "../app/remote";
 import { botRead, platformName } from "../platforms/platforms";
@@ -18,8 +18,6 @@ import { withBridge } from "../addbot/bots";
 import { confirmMatches, deleteBlock, type DeleteBlock } from "./spec";
 import { afterDelete } from "./remove";
 import "./bots.css";
-
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** Hermes' own command, as the dialog shows it (the bridge builds the argv itself). */
 export const deleteCmd = (bot: string) => `hermes -p default profile delete -y ${bot}`;
@@ -85,29 +83,7 @@ export function DeleteBotDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.name]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "Escape" && e.key !== "Tab") || !isTopDialog(box.current)) return;
-      e.stopImmediatePropagation();
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (!busy) close.current();
-        return;
-      }
-      const els = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-      if (!els.length) return;
-      const at = document.activeElement;
-      if (e.shiftKey && at === els[0]) {
-        e.preventDefault();
-        els[els.length - 1]!.focus();
-      } else if (!e.shiftKey && at === els[els.length - 1]) {
-        e.preventDefault();
-        els[0]!.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [busy]);
+  useEffect(() => captureBotDialogKeys(box, close, busy), [busy]);
 
   const platforms = (botRead(s.platforms, bot.name).entry?.platforms ?? []).filter((p) => p.status !== "disabled");
   const folder = profileFolder(s.hello?.hermes.home, bot.name);

@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import awareness as awareness_module
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call

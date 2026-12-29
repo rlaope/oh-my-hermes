@@ -11,6 +11,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -73,8 +74,7 @@ class ChatWorker(unittest.TestCase):
     def test_one_chat_owns_one_worker_with_verifiable_bounded_progress(self):
         start = self.send("start", "Private objective")
         self.assertIn("🟢 Persistent · queued", start)
-        self.assertNotIn("t_00000001", start)
-        self.assertNotIn("Private objective", start)
+        assert_excludes(self, start, "t_00000001", "Private objective")
         task = self.cards["t_00000001"]
         self.assertEqual((task.assignee, task.goal_mode, task.goal_max_turns, task.max_retries), ("writer", True, 50, 2))
         self.assertEqual((task.workspace_kind, task.max_runtime_seconds), ("scratch", 7200))
@@ -196,8 +196,7 @@ class ChatWorker(unittest.TestCase):
         with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
             row.update(state="paused", reason="Private credentials must not appear", strategy="secret")
         reply = self.send("status")
-        self.assertIn("your input is needed", reply)
-        self.assertIn("/persistent resume", reply)
+        assert_contains(self, reply, "your input is needed", "/persistent resume")
         for value in ("Private", "secret", task.id, "Do not publish"):
             self.assertNotIn(value, reply)
         with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
@@ -231,8 +230,7 @@ class ChatWorker(unittest.TestCase):
         self.source.platform.value = "slack"
         self.source.scope_id = "T123"
         result = self.send("start", "Check the build")
-        self.assertIn("queued", result)
-        self.assertIn("Check /persistent status", result)
+        assert_contains(self, result, "queued", "Check /persistent status")
         self.assertNotIn("notifications enabled", result)
         self.notify.add_notify_sub.assert_not_called()
         self.assertIn("No persistent task", self.send("status", scope=ledger.digest("T456")))

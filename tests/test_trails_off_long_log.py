@@ -14,9 +14,7 @@ import re
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import dag_ulw_cues as cues  # noqa: E402
 
@@ -63,6 +61,31 @@ class TrailsOffLongLogTest(unittest.TestCase):
             folded = cues._folded(message)
             with self.subTest(message=message[:60]):
                 self.assertEqual(cues._trails_off(folded), clause_by_clause(folded))
+
+    def test_english_request_shortcuts_match_each_full_pattern(self) -> None:
+        messages = (
+            *MESSAGES,
+            "migrate my files across all repos", "review across the services",
+            "implement search and billing pages concurrently", "rebase each open PR",
+            "for every PR, review it", "tasks, split the work into parts",
+            "check files and then upgrade them", "move services,then migrate",
+            "this is a task, fan out", "do it in parallel, then integrate",
+            "look at these PRs and fix them all", "split the migration into parts",
+            "implement search and billing pages in parallel", "turn this into parallel work",
+            "open PRs: label them all", "이 작업은 issues: review THEM ALL",
+            "check all files and update each", "the tests failed: fix them separately",
+        )
+        for message in messages:
+            for prefix in ("", LOG[:2000]):
+                text = cues._folded(prefix + message)
+                expected = bool(
+                    cues._EN_CHANGE_ON_BREADTH.search(text)
+                    or cues._EN_OFFER.search(text)
+                    or cues._EN_PARTS_IN_PARALLEL.search(text)
+                    or (cues._EN_SPLIT_REQUEST.search(text) and cues._EN_SPLIT_EVIDENCE.search(text))
+                )
+                with self.subTest(message=message[:60], prefix=len(prefix)):
+                    self.assertEqual(cues._reads_as_an_english_request(text), expected)
 
     def test_a_long_log_takes_a_few_passes_not_one_per_clause(self) -> None:
         folded = cues._folded(f"fix all the failing tests, here is the log: {LOG}")

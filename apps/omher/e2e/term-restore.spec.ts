@@ -10,23 +10,12 @@
 // page's storage) and written back, dimmed, under a "--- restored <time> ---" line before the new output; closing
 // removes it; Settings > Terminal turns it off. The bottom panel's tabs come back with their folders and scrollback.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; sessionId?: string; account?: string; key?: string; data?: string; keep?: string[] };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -44,25 +33,21 @@ async function open(page: Page) {
     w.__omherMockAgents = ["claude", "codex", "grok", "omh", "pi", "agy", "omp", "copilot", "gemini"];
     if (sessionStorage.getItem("__oldGemini")) w.__omherMockNoSessionId = ["gemini"];
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Start `agent` from the TERMINALS + menu in FOLDER; its session id. */
 async function newTerm(page: Page, agent: string): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
   return (await page.getByTestId("terminal").getAttribute("data-session"))!;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code terminal starts under an id omher made and continues it after a restart, once", async ({ page }) => {
   await open(page);
@@ -510,8 +495,7 @@ test("the scrollback comes back dimmed, under a divider, before the program's ne
 test("Keep terminal history off: one clear, and no history call after it", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "claude");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const sw = page.getByTestId("term-keep-history");
   await expect(page.getByTestId("term-keep-history-row")).toContainText("Keep history across restarts");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
@@ -549,8 +533,7 @@ test("a save already on its way when history is turned off does not make the fil
     window.dispatchEvent(new Event("pagehide"));
   });
   await expect.poll(() => page.evaluate(() => !!(window as unknown as { __savePending?: boolean }).__savePending)).toBe(true);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await page.getByTestId("term-keep-history").getByRole("radio", { name: "Off" }).click();
   await expect.poll(async () => (await history(page)).some((c) => c.op === "history.clear")).toBe(true);
   await page.evaluate(() => (window as unknown as { __releaseSave(): void }).__releaseSave());

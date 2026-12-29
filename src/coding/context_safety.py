@@ -171,9 +171,7 @@ def sanitize_user_facing_progress_text(value: Any, *, max_chars: int | None = No
     clean_lines: list[str] = []
     for raw_line in text.splitlines() or [text]:
         line = raw_line.strip()
-        if not line:
-            continue
-        if _raw_jsonl_or_self_review_noise_line(line):
+        if not line or _raw_jsonl_or_self_review_noise_line(line):
             continue
         line = _BACKGROUND_PROCESS_WRAPPER_RE.sub(" ", line).strip()
         line = _FINAL_OUTPUT_HEADER_PREFIX_RE.sub("", line).strip()
@@ -218,9 +216,7 @@ def compact_context_refs(
     omitted = 0
     for value in values:
         text = compact_visible_text(value, max_chars=max_chars)
-        if not text:
-            continue
-        if text in seen:
+        if not text or text in seen:
             continue
         if len(seen) >= max_items:
             omitted += 1

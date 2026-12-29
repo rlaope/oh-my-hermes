@@ -1,4 +1,5 @@
 """Workspace windows on the native DAG lane, offline with real delegation hooks."""
+from _assertions import TRUTHY, assert_field_checks
 import hashlib
 import os
 from pathlib import Path
@@ -7,9 +8,12 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 import zlib
+import sys
 
-from test_dag_tool import PARENT, call, child_started, dag_run, handoff, homes, node
+from test_dag_tool import PARENT, call, child_started, dag_run, handoff, homes, node, dag_tool, oneshot_config
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop
+from omh.plugin_bundle.omh import dag_workspace
+from omh.plugin_bundle.omh.tools import evidence_tool
 
 
 def checkout(root, content=b"original\n", *, gitlink=None, head_gitlink="1" * 40):
@@ -119,8 +123,7 @@ class WorkspaceTests(unittest.TestCase):
                           settles=[dict(node=n, outcome="accepted") for n in ("a", "b")])
             self.assertEqual(result["status"], "ok", result)
             for row in result["nodes"][:2]:
-                self.assertEqual(row["workspace"]["paths"], ["c/y"])
-                self.assertTrue(row["workspace"]["overlap"])
+                assert_field_checks(self, row, "workspace", paths=["c/y"], overlap=TRUTHY)
             self.assertIn("c/y", result["calls"][0]["tasks"][0]["context"])
             record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "window"))
             self.assertIn("workspace_changes_unverified", dag_run.goal_verdict(record, dag_run.derive(record, [], 0))[1])
@@ -286,7 +289,6 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_unavailable(self):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
-        from omh.plugin_bundle.omh.tools import evidence_tool
         with homes() as home:
             root = (home.omh.parent / "repo").resolve()
             root.mkdir()
@@ -355,7 +357,6 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(result["nodes"][0]["workspace"]["paths"], ["b"])
 
     def test_git_failure_at_settle_and_legacy_view(self):
-        from omh.plugin_bundle.omh.tools import evidence_tool
         with homes() as home, patch.dict(os.environ, TERMINAL_CWD=str(home.omh.parent / "repo")):
             root = Path(os.environ["TERMINAL_CWD"])
             root.mkdir()
@@ -423,7 +424,6 @@ class WorkspaceTests(unittest.TestCase):
                         self.assertEqual(result["nodes"][0]["workspace"]["state"], "clean")
 
     def test_shared_baseline_cannot_block_failed_settle(self):
-        from omh.plugin_bundle.omh import dag_workspace
         before = {"head": "", "files": {f"{i:035}": "u" * 23 for i in range(3790)}}
         paths = [("a" * 180 + "/") * 9 + str(i) for i in range(8)]
         after = {"head": "", "files": {**before["files"], **dict.fromkeys(paths, "u1")}}
@@ -449,8 +449,6 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_bounded_runner_limits_both_streams_and_reaps(self):
         import subprocess
-        import sys
-        from omh.plugin_bundle.omh.tools import evidence_tool
         with homes() as home:
             popen = subprocess.Popen
             children = []
@@ -487,7 +485,6 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["max_output_bytes"], 32)
 
     def test_exhausted_budget_parent_writers_overlap(self):
-        from test_dag_tool import dag_tool, oneshot_config
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=True):
             oneshot_config(home, 3)
             root = home.omh.parent / "repo"
@@ -505,12 +502,9 @@ class WorkspaceTests(unittest.TestCase):
                 done = call(action="settle", run="window", node="b", outcome="accepted")
                 self.assertEqual(done["status"], "ok", done)
                 workspace = next(n["workspace"] for n in done["nodes"] if n["id"] == "b")
-                self.assertEqual(workspace["paths"], [])
-                self.assertEqual(workspace["state"], "clean")
-                self.assertTrue(workspace["overlap"])
+                assert_field_checks(self, workspace, paths=[], state="clean", overlap=TRUTHY)
 
     def test_exhausted_budget_parent_verify_brief(self):
-        from test_dag_tool import dag_tool, oneshot_config
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=True):
             oneshot_config(home, 2)
             root = home.omh.parent / "repo"
@@ -526,7 +520,6 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIn('paths shown as data): "noise"', result["say"])
 
     def test_record_pressure_keeps_changed_verdict_and_plan(self):
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
             record = dag_run.new_record(PARENT, "window", "", "", [node("a")], 1)
             item = record["nodes"][0]
@@ -555,7 +548,6 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(dag_run.read_run(path)["nodes"][0]["id"], "a")
 
     def test_record_limit_needs_both_baseline_eviction_and_sample_trimming(self):
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home, patch.object(dag_run, "MAX_RECORD_BYTES", 24000):
             record = dag_run.new_record(PARENT, "window", "", "", [node(k) for k in "abc"], 1)
             baseline = {"head": "", "files": {f"{i:035}": "u" * 23 for i in range(100)}}
@@ -574,7 +566,6 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(saved["nodes"][2]["attempts"][0]["outcome"], "failed")
 
     def test_record_limit_releases_all_shared_references(self):
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
             record = dag_run.new_record(PARENT, "window", "", "", [node("a"), node("b")], 1)
             baseline = {"head": "", "files": {f"{i:035}": "u" * 23 for i in range(3790)}}
@@ -599,8 +590,6 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(dag_workspace.view(attempt), {"state": "unobserved", "reason": "record_limit"})
 
     def test_runner_joint_byte_boundary(self):
-        import sys
-        from omh.plugin_bundle.omh.tools import evidence_tool
         with homes() as home:
             argv = [sys.executable, "-c", "import os; os.write(2, b'err'); os.write(1, b'out')"]
             for cap, outcome, output in ((6, "exited", "outerr"), (5, "output_limit", "")):
@@ -609,7 +598,6 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual((result["outcome"], result["output"]), (outcome, output))
 
     def test_covered_confines_glob_scope_to_workspace_and_handles_windows_paths(self):
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
             root = home.omh.parent / "workspace"
             base = dag_workspace._lexical(str(root))
@@ -634,7 +622,6 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_an_absolute_glob_through_a_link_covers_no_more_than_the_relative_one(self):
         """A link inside the workspace (`sub -> ..`) once turned `<workspace>/src/api/sub/*.py` into `src/*.py`."""
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
             real = (home.omh.parent / "ws").resolve()
             (real / "src" / "api").mkdir(parents=True)
@@ -658,7 +645,6 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_an_absolute_glob_inside_the_workspace_covers_the_nodes_own_files(self):
         """su-depth (2026-12-08): `<workspace>/src/ported_*.rs` matched nothing, so the guard refused its own files."""
-        from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
             spelled = home.omh.parent / "ws"  # unresolved: /var/folders/... -> /private/var/... on macOS
             (spelled / "src").mkdir(parents=True)

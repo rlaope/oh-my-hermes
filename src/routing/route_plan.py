@@ -12,6 +12,7 @@ from ..plugin_bundle.omh.text_fold import message_cache
 from ..skills.catalog import routable_definitions
 from ..skills.catalog_types import omh_skill_display_name
 from ..quality.specialist_work import build_specialist_work_quality_contract
+from . import _int_value
 from .localization import normalized_phrase, prepare_routing_text, routing_tokens
 from .reference_regions import executable_routing_text
 
@@ -637,18 +638,3 @@ def _fallback_skill_for_stage(
         if skill in by_skill or skill in definition_names:
             return skill
     return None
-
-
-def _int_value(value: object, default: int = 0) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default

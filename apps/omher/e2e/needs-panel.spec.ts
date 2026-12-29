@@ -4,6 +4,8 @@
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,31 +14,13 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 const CONTEXT = "Staging matches production since Friday.\nThe migration is reversible there.";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "np1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "np1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "np1", "checked-result");
 
 const responds = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.respond");
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
 async function openPanel(page: Page) {
@@ -45,9 +29,7 @@ async function openPanel(page: Page) {
   await dockPanel(page);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("one question: the open panel turns to Needs you, option 1 is Recommended, a click answers and the chat card folds", async ({ page }) => {
   await open(page);
@@ -81,8 +63,7 @@ test("one question: the open panel turns to Needs you, option 1 is Recommended, 
   await expect(tl.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→staging");
   await expect(tl.getByTestId("card-clarify")).toHaveCount(0);
   // the panel keeps it, folded to the same line as the chat card
-  await expect(page.getByTestId("needs-card")).toHaveCount(0);
-  await expect(page.getByTestId("needs-panel-empty")).toHaveCount(0);
+  for (const id of ["needs-card", "needs-panel-empty"]) await expect(page.getByTestId(id)).toHaveCount(0);
   const folded = page.getByTestId("needs-answered");
   await expect(folded).toHaveCount(1);
   await expect(folded.getByTestId("needs-answered-line")).toHaveText(["✓Which environment should I deploy to? → staging"]);

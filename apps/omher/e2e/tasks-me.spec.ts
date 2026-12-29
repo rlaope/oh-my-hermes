@@ -10,56 +10,17 @@
 // 7. the sidebar's Tasks row counts the review requests of the shown accounts.
 // Shots (OMHER_SHOTS=<dir>): tasks-me-dark, tasks-me-light, accounts-github.
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { taskRow, now } from "./task-host";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "octo@github.com";
 const B = "octo-work@github.com";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "m1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-const now = () => Math.floor(Date.now() / 1000);
 const D = 86_400;
-type Row = Record<string, unknown>;
-function item(repo: string, number: number, p: Row = {}): Row {
-  return {
-    repo,
-    number,
-    title: `Item ${repo}#${number}`,
-    url: `https://github.com/${repo}/pull/${number}`,
-    pr: true,
-    draft: false,
-    state: "open",
-    author: "octo",
-    labels: [],
-    created: now() - 10 * D,
-    updated: now() - number * 60,
-    asked: false,
-    ci: "",
-    review: "",
-    conflict: false,
-    requested: 0,
-    ...p,
-  };
-}
+const item = taskRow({ title: "Item", author: "octo", age: 10 * D });
 
 function ghData(opts: { failB?: "auth" | "rate" } = {}) {
   const accounts = [
@@ -125,12 +86,7 @@ async function setup(page: Page, opts: { chosen?: boolean; scope?: "me" | "repo"
 
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function openMe(page: Page) {
   await page.getByTestId("tasks-open").click();
@@ -142,35 +98,27 @@ async function openMe(page: Page) {
 /** The row test ids of a section, top to bottom. */
 const order = (page: Page, sec: string) => page.getByTestId(`me-sec-${sec}`).locator(".tk-me-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with no GitHub account chosen, 나 shows one Connect GitHub button that opens Settings › Accounts", async ({ page }) => {
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
+  for (const id of ["tasks-open", "tasks-scope-me"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("me-connect")).toBeVisible();
   await expect(page.getByTestId("me-connect").getByRole("button")).toHaveCount(1);
   await expect(page.getByTestId("tasks-badge")).toHaveCount(0);
   await page.getByTestId("me-connect-btn").click();
-  await expect(page.getByTestId("accounts-page")).toBeVisible();
-  await expect(page.getByTestId("accounts-github")).toBeVisible();
+  for (const id of ["accounts-page", "accounts-github"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("Settings › Accounts › GitHub adds gh's accounts and runs gh's own sign-in in a terminal tab", async ({ page }) => {
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
-  await page.getByTestId("me-connect-btn").click();
+  for (const id of ["tasks-open", "tasks-scope-me", "me-connect-btn"]) await page.getByTestId(id).click();
   const rows = page.getByTestId("gh-account-row");
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0).getByTestId("gh-active")).toBeVisible();
   await shot(page, "accounts-github");
-  await page.getByTestId("gh-add-octo").click();
-  await page.getByTestId("gh-add-octo-work").click();
-  await expect(page.getByTestId("gh-remove-octo")).toBeVisible();
-  await expect(page.getByTestId("gh-remove-octo-work")).toBeVisible();
+  for (const id of ["gh-add-octo", "gh-add-octo-work"]) await page.getByTestId(id).click();
+  for (const id of ["gh-remove-octo", "gh-remove-octo-work"]) await expect(page.getByTestId(id)).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.tasks") ?? "{}").accounts);
   expect(saved).toEqual([
     { host: "github.com", login: "octo", color: "#4c8dff" },
@@ -198,9 +146,7 @@ test("a GitHub account row's button is as wide as its label, in Korean, at any w
   // font broke it into 추 / 가 and clipped it. The label must set the width, whatever the font.
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
-  await page.getByTestId("me-connect-btn").click();
+  for (const id of ["tasks-open", "tasks-scope-me", "me-connect-btn"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("gh-add-octo")).toHaveText("추가");
   for (const width of [1280, 900]) { // the window's own range (tauri.conf minWidth 900)
     await page.setViewportSize({ width, height: 720 });
@@ -273,8 +219,7 @@ test("the account chips filter to one account, the badge follows, and the list g
   // the repository holding a CI failure comes first; each repository is one group
   const groups = await page.locator(".tk-me-sec").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(groups.slice(0, 2)).toEqual(["me-sec-octo/app", "me-sec-work/api"]);
-  expect(groups).toContain("me-sec-other/lib");
-  expect(groups).toContain("me-sec-acme/site");
+  for (const text of ["me-sec-other/lib", "me-sec-acme/site"]) expect(groups).toContain(text);
 });
 
 test("keys: j / k move, Enter opens the drawer as that row's account, o opens the browser", async ({ page }) => {
@@ -297,8 +242,7 @@ test("keys: j / k move, Enter opens the drawer as that row's account, o opens th
   const views = (await taskCalls(page)).filter((c) => c.op === "view");
   expect(views.at(-1)).toEqual({ op: "view", source: "github", repo: "other/lib", kind: "prs", number: 31, account: A });
   // read-only: the drawer's actions are Start in thread, Open terminal here and Open in browser
-  await expect(page.getByTestId("tasks-start")).toBeVisible();
-  await expect(page.getByTestId("tasks-browser")).toBeVisible();
+  for (const id of ["tasks-start", "tasks-browser"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("one account that must sign in again leaves the other's rows", async ({ page }) => {
@@ -314,8 +258,7 @@ test("one account that must sign in again leaves the other's rows", async ({ pag
 test("GitHub's rate limit says try again soon instead of failing", async ({ page }) => {
   await setup(page, { failB: "rate", theme: "light" });
   await openMe(page);
-  await expect(page.getByTestId("me-rate")).toBeVisible();
-  await expect(page.getByTestId("me-row-octo/app#12")).toBeVisible();
+  for (const id of ["me-rate", "me-row-octo/app#12"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("me-relogin-octo-work")).toHaveCount(0);
   await expect(page.locator(".tk-err")).toHaveCount(0);
   await shot(page, "tasks-me-light");

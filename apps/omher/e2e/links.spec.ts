@@ -2,53 +2,17 @@
 // their channel when the bot knows it), a link with its own text keeps it after the mark, a lookalike host
 // stays a plain link, clicks go through the opener, and a chip never makes its line taller.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open, catchOpens } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import LINKS from "./fixtures/links.json" with { type: "json" };
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "lk1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "lk1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-/** Records what the app asked the opener to open (window.open in the browser build). */
-async function catchOpens(page: Page): Promise<string[]> {
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
-  return opened;
-}
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const mock = mockReply(mockPort(), "lk1", "checked-result");
 
 const slackBubble = (page: Page) => page.getByTestId("bubble-bot").filter({ hasText: "항목별 Slack 스레드 링크입니다." });
 const servicesBubble = (page: Page) => page.getByTestId("bubble-bot").filter({ hasText: "Links from today's work:" });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("six bare Slack thread URLs become Slack chips named by their channel, the URL in the tooltip", async ({ page }) => {
   await open(page);

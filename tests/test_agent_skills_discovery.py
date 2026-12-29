@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _platform_support import requires_posix, requires_posix_permissions, requires_symlinks
@@ -414,8 +415,7 @@ class ObservationTests(Roots):
         self.assertEqual(tree(self.project), before)
         claude = row(payload, "claude", "repo")
         self.assertEqual(claude["evidence_class"], "observed_through_installed")
-        self.assertEqual(claude["highest_observed_stage"], "installed")
-        self.assertEqual(claude["freshness"], "current")
+        assert_fields(self, claude, highest_observed_stage="installed", freshness="current")
         # The `.agents/skills` hosts scan a different path: the Claude copy is
         # not their installation.
         self.assertEqual(row(payload, "codex", "repo")["installed"], "not_observed")
@@ -640,8 +640,7 @@ class CommandTests(Roots):
         self.assertEqual(payload["unread_scan_paths"], [])
         self.assertNotIn(str(self.project), stdout)
         self.assertNotIn(str(self.home), stdout)
-        self.assertIn("observed_through_installed", text_stdout)
-        self.assertIn("Boundary:", text_stdout)
+        assert_contains(self, text_stdout, "observed_through_installed", "Boundary:")
         self.assertEqual(text_stdout.strip(), format_agent_skills_evidence(payload).strip())
 
     def test_one_scope(self):
@@ -939,6 +938,17 @@ assert not sys.stdin.read()
                 probe.run_codex_listing(self.project / "slow", str(binary))
 
 
+def _probe_repo_opencode(case, version_probe):
+    return evidence(case.project, case.home, scopes=("repo",), probe_opencode=True, version_probe=version_probe)
+
+
+def _assert_discovery_status(case, receipt, outcome, reason, cleanup):
+    return case.assertEqual(
+        (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
+        (outcome, reason, cleanup),
+    )
+
+
 class OpencodeDiscoveryProbeTests(Roots):
     """`opencode debug skill`: the parse, the child run, and the receipt that carries it."""
 
@@ -984,12 +994,7 @@ class OpencodeDiscoveryProbeTests(Roots):
         with patch.object(probe, "run_listing", new=child), patch.object(
             asd.shutil, "which", return_value=self.executable
         ):
-            return evidence(
-                self.project,
-                self.home,
-                scopes=("repo",),
-                probe_opencode=True, version_probe=lambda host: ("observed", "1.19.0"),
-            )
+            return _probe_repo_opencode(self, lambda host: ("observed", "1.19.0"))
 
     def test_parse_classifies_listed_absent_partial_outside_and_bad_output(self):
         parse = _parse_opencode_skill_list
@@ -1095,26 +1100,16 @@ class OpencodeDiscoveryProbeTests(Roots):
     def test_no_probe_runs_when_the_binary_the_version_or_the_pack_is_missing(self):
         spawned = AssertionError("spawned")
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(asd.shutil, "which", return_value=None):
-            payload = evidence(
-                self.project, self.home, scopes=("repo",), probe_opencode=True, version_probe=lambda host: ("observed", "1.19.0")
-            )
+            payload = _probe_repo_opencode(self, lambda host: ("observed", "1.19.0"))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "executable_missing", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "executable_missing", "nothing_created")
         self.assertEqual(payload["unobserved_probes"], [])
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(
             asd.shutil, "which", return_value=self.executable
         ):
-            payload = evidence(
-                self.project, self.home, scopes=("repo",), probe_opencode=True, version_probe=lambda host: ("executable_missing", None)
-            )
+            payload = _probe_repo_opencode(self, lambda host: ("executable_missing", None))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "host_version_unobserved", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "host_version_unobserved", "nothing_created")
         bare = Path(self.project.parent) / "bare-project"
         bare.mkdir()
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(
@@ -1122,10 +1117,7 @@ class OpencodeDiscoveryProbeTests(Roots):
         ):
             payload = evidence(bare, self.home, scopes=("repo",), probe_opencode=True, version_probe=lambda host: ("observed", "1.19.0"))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "pack_not_installed", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "pack_not_installed", "nothing_created")
 
     def test_a_failed_cleanup_holds_and_is_named(self):
         created: list[str] = []
@@ -1142,10 +1134,7 @@ class OpencodeDiscoveryProbeTests(Roots):
         ):
             payload = self.run_observed(Mock(return_value=self.completed(self.listing())))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("hold", "probe_failed", "probe_temp_roots_left"),
-        )
+        _assert_discovery_status(self, receipt, "hold", "probe_failed", "probe_temp_roots_left")
         self.assertEqual(
             payload["unobserved_probes"], [{"host": "opencode", "scope": "repo", "reason": "probe_failed"}]
         )
@@ -1267,10 +1256,7 @@ class OpencodeDiscoveryProbeTests(Roots):
 
     def run_observed_with_fence(self):
         with patch.object(asd.shutil, "which", return_value=self.executable):
-            return evidence(
-                self.project, self.home, scopes=("repo",), probe_opencode=True,
-                version_probe=lambda _: ("observed", "1.19.0"),
-            )
+            return _probe_repo_opencode(self, lambda _: ("observed", "1.19.0"))
 
     def test_only_the_fenced_listing_receives_the_scrubbed_environment(self):
         fence = Mock(allow_network=False)
@@ -1289,8 +1275,7 @@ class OpencodeDiscoveryProbeTests(Roots):
             ("fenced",), cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-        self.assertNotIn("TEST_TOKEN", env)
-        self.assertNotIn("OPENCODE_CONFIG", env)
+        assert_excludes(self, env, "TEST_TOKEN", "OPENCODE_CONFIG")
         self.assertEqual(env["OPENCODE_DISABLE_DEFAULT_PLUGINS"], "1")
         for key in ("HOME", "USERPROFILE", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             self.assertTrue(Path(env[key]).is_relative_to(project))

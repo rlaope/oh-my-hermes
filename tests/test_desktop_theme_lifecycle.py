@@ -15,9 +15,7 @@ BUNDLE = Path(__file__).resolve().parents[1] / "src" / "install" / "desktop" / "
 
 class DesktopThemeLifecycleTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory(prefix="omh-desktop-theme-")
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-desktop-theme-"))).resolve()
         self.hermes = self.root / "custom-hermes"
         self.store = self.root / "store"
         self.theme = self.hermes / "desktop-plugins" / "omh-celestials"

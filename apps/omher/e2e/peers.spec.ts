@@ -8,36 +8,17 @@
 // 4. errors in plain words: key refused (with ssh-copy-id), unreachable, Hermes missing;
 // 5. folder chats and Restart refuse a bot on another computer; Settings › Remote machines removes one after asking.
 // Shots (dark and light, animations off): OMHER_SHOTS=<dir>.
+import { captureStillShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { openSshCard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "envelope");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).result.calls;
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
-}
+const shot = captureStillShots(SHOTS);
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
@@ -49,9 +30,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
 
 /** The whole attach flow through the sidebar `+`, ending with the remote bot in the list. */
 async function attachMini(page: Page, label = "Mac mini") {
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await expect(card).toBeVisible();
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill(label);
@@ -62,9 +41,7 @@ async function attachMini(page: Page, label = "Mac mini") {
   await expect(page.locator('button.bot[data-testid$=":mini"]')).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar + → Connect over SSH: suggestions, Check, the exact command, Cancel first, then Connect", async ({ page }) => {
   await open(page);
@@ -77,8 +54,7 @@ test("sidebar + → Connect over SSH: suggestions, Check, the exact command, Can
   // suggestions from ~/.ssh/config (the mock host's: no wildcard patterns)
   await expect(card.getByTestId("peer-suggestions")).toContainText("mini");
   await card.getByRole("button", { name: "build-box" }).click();
-  await expect(card.getByTestId("peer-host")).toHaveValue("build-box");
-  await expect(card.getByTestId("peer-label")).toHaveValue("build-box");
+  for (const id of ["peer-host", "peer-label"]) await expect(card.getByTestId(id)).toHaveValue("build-box");
   // a host the shell refuses cannot be checked
   await card.getByTestId("peer-host").fill("-oProxyCommand=sh");
   await expect(card.getByTestId("peer-host-bad")).toBeVisible();
@@ -115,8 +91,7 @@ test("the SSH marker: sidebar row, chat header, bot card and page; link state on
   await open(page);
   await attachMini(page);
   const row = page.getByTestId("ssh-mark-mac-mini:mini");
-  await expect(row).toContainText("SSH");
-  await expect(row).toContainText("Mac mini");
+  for (const text of ["SSH", "Mac mini"]) await expect(row).toContainText(text);
   await expect(row).toHaveAttribute("title", /demo@host\.example/);
   // the local bots carry none
   await expect(page.getByTestId("ssh-mark-kami")).toHaveCount(0);
@@ -187,8 +162,7 @@ test(`a bot asked to connect the Mac mini drafts it (${theme}): the chip opens t
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText("맥미니 헤르메스 붙여줘");
   const chip = page.getByTestId("peer-chip");
   await expect(chip).toBeVisible();
-  await expect(chip).toContainText("Connect over SSH");
-  await expect(chip).toContainText("Mac mini");
+  for (const text of ["Connect over SSH", "Mac mini"]) await expect(chip).toContainText(text);
   // the chip stands for the block: no raw JSON and no user@host in the bubble above it
   const reply = page.getByTestId("bubble-bot").last();
   await expect(reply.locator(".b")).toContainText("SSH");
@@ -257,9 +231,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("connecting a computer without Hermes saves it as an SSH-only terminal peer", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("bare");
   await card.getByTestId("peer-label").fill("Lab Mac");
   await card.getByTestId("peer-check").click();
@@ -269,8 +241,7 @@ test("connecting a computer without Hermes saves it as an SSH-only terminal peer
   // Available in the New terminal device picker as an SSH-only machine
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await page.getByTestId("session-device-trigger").click();
-  await expect(page.getByTestId("session-device-lab-mac")).toContainText("Lab Mac");
-  await expect(page.getByTestId("session-device-lab-mac")).toContainText("SSH");
+  for (const text of ["Lab Mac", "SSH"]) await expect(page.getByTestId("session-device-lab-mac")).toContainText(text);
 });
 
 test("a remote bot: folder chats and Restart refuse it; Settings removes the computer after asking once", async ({ page }) => {
@@ -344,9 +315,7 @@ test("Settings › Remote machines shows when the link was up, the next try, and
 
 test("the card warns when the host names this computer, and not for another one", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   const warn = card.getByTestId("peer-this-computer");
   for (const host of ["localhost", "me@127.0.0.1", "mybox", "MyBox.local"]) {
     await card.getByTestId("peer-host").fill(host);
@@ -437,8 +406,7 @@ test("removing the computer whose bot is open leaves a bot open, not Pick a bot"
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await page.getByTestId("settings-nav-general").click();
   const section = page.getByTestId("remote-machines");
-  await section.getByTestId("remote-remove-mac-mini").click();
-  await section.getByTestId("remote-remove-yes-mac-mini").click();
+  for (const id of ["remote-remove-mac-mini", "remote-remove-yes-mac-mini"]) await section.getByTestId(id).click();
   await expect(page.getByTestId("bot-mac-mini:mini")).toHaveCount(0);
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await expect(page.getByTestId("chat-empty")).toHaveCount(0);
@@ -454,22 +422,17 @@ test("cancelling the card while Check runs closes the tunnel the check opened", 
     const orig = h.checkClose.bind(h);
     h.checkClose = (id: string) => (closed.push(id), orig(id));
   });
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
-  await card.getByTestId("peer-check").click();
-  await card.getByTestId("peer-cancel").click();
+  for (const id of ["peer-check", "peer-cancel"]) await card.getByTestId(id).click();
   await expect(card).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __closed: string[] }).__closed.length)).toBe(1);
 });
 
 test("Windows OpenSSH never offers a POSIX terminal when Hermes is missing", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   const windows = card.getByRole("checkbox", { name: /Windows OpenSSH/ });
   await expect(windows).toBeVisible();
   await expect(windows).not.toBeChecked();
@@ -568,9 +531,7 @@ test("a stalled bot lookup times out and releases the Check exactly once", async
 
 test("a computer that finishes connecting does not take the chat the person went on to", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
   await card.getByTestId("peer-check").click();
@@ -578,8 +539,7 @@ test("a computer that finishes connecting does not take the chat the person went
   await mock("mock.attachDelay", { ms: 1200 });
   await card.getByTestId("peer-connect").click();
   await expect(card).toHaveCount(0);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("composer").click();
+  for (const id of ["bot-friren", "composer"]) await page.getByTestId(id).click();
   await page.keyboard.type("words for Friren");
   await expect(page.getByTestId("bot-mac-mini:mini")).toBeVisible({ timeout: 5000 }); // listed all the same
   await page.waitForTimeout(300);
@@ -596,8 +556,7 @@ test("the open bot's computer is removed while the person types: Home, and the w
   await page.getByTestId("composer").click();
   await page.keyboard.type("private words");
   await mock("peers.detach", { peer: "mac-mini" });
-  await expect(page.getByTestId("header")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveCount(0);
+  for (const id of ["header", "composer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("home-computer-gone")).toContainText("Mac mini was removed from omher");
   await page.keyboard.type(" and more");
   await page.keyboard.press("Enter");

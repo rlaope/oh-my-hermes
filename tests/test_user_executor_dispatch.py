@@ -32,9 +32,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _fanout_fixtures import _git, _make_repo
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_readiness import probe_executor_readiness  # noqa: E402
 from omh.coding.fanout import (  # noqa: E402
@@ -63,16 +64,18 @@ _GOAL = "hand one bounded unit to a user-declared executor"
 
 # A fake harness CLI: `--version` answers, `run -- <prompt>` does exactly one
 # of the three things the dispatcher must tell apart.
-_FAKE_CLI = '''#!{python}
-import pathlib
-import subprocess
+_FAKE_AGENT_PROBE = '''#!{python}
 import sys
 
-MODE = {mode!r}
 args = sys.argv[1:]
 if args[:1] == ["--version"]:
     print("fake-agent 2.3.4")
     raise SystemExit(0)
+'''
+
+
+_FAKE_CLI = _FAKE_AGENT_PROBE + '''
+MODE = {mode!r}
 prompt = args[-1]
 if MODE == "fail":
     print("everything passed and the work is complete")
@@ -80,6 +83,9 @@ if MODE == "fail":
 if MODE == "prose":
     print("Committed the change. All checks pass.")
     raise SystemExit(0)
+import pathlib
+import subprocess
+
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/agent_output.txt").write_text("worked: " + prompt.splitlines()[0] + "\\n", encoding="utf-8")
 subprocess.run(["git", "add", "src/agent_output.txt"], check=True)
@@ -98,15 +104,10 @@ print("done")
 '''
 
 
-_FAKE_PROMPT_FILE_CLI = '''#!{python}
+_FAKE_PROMPT_FILE_CLI = _FAKE_AGENT_PROBE + '''
 import pathlib
 import subprocess
-import sys
 
-args = sys.argv[1:]
-if args[:1] == ["--version"]:
-    print("fake-agent 2.3.4")
-    raise SystemExit(0)
 text = pathlib.Path(args[1]).read_text(encoding="utf-8")
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/prompt_copy.txt").write_text(text, encoding="utf-8")
@@ -118,23 +119,6 @@ subprocess.run(
 )
 print("done")
 '''
-
-
-def _git(repo: Path, *argv: str) -> str:
-    completed = subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    )
-    return completed.stdout.strip()
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    return repo, _git(repo, "rev-parse", "HEAD")
 
 
 def _bin_dir(root: Path, name: str, mode: str, template: str = _FAKE_CLI) -> Path:
@@ -278,8 +262,7 @@ class UserExecutorArgvTests(unittest.TestCase):
     def test_fake_agy_receives_the_prompt_as_one_literal_argument(self) -> None:
         from omh.coding.user_executors import add_executor_preset
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "agy", "", "#!{python}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
             spec = add_executor_preset(root / ".omh", "agy")
             prompt = "line one\n$(id); `pwd` 'quote' {brace} --flag"
@@ -414,14 +397,12 @@ class ReadinessTests(unittest.TestCase):
             empty.mkdir()
             with mock.patch.dict(os.environ, {"PATH": str(empty)}):
                 result = probe_executor_readiness(paths, "my-agent")
-        self.assertEqual(result["status"], "missing")
-        self.assertEqual(result["reason"], "not_installed")
+        assert_fields(self, result, status="missing", reason="not_installed")
         self.assertFalse(result["available"])
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_the_declared_version_argv_is_probed_through_the_shim_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             binaries = _bin_dir(root, "my-agent", "commit")
             with mock.patch.dict(os.environ, {"PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}"}):
@@ -437,8 +418,7 @@ class ReadinessTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_failing_version_probe_is_blocked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             binaries = root / "bin-broken"
             binaries.mkdir()
@@ -494,8 +474,7 @@ class PlatformGateTests(unittest.TestCase):
         from omh.coding.fanout_dispatch import fanout_dispatch_preflight
 
         reason = "user_executor_platform_unsupported"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             user_executors.add_executor_preset(paths.omh_home, "devin")
             registry = load_user_executors(paths.omh_home)
@@ -533,9 +512,7 @@ class PlatformGateTests(unittest.TestCase):
 
 class DispatchGuardTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = _home(self.root, {"my-agent": ("my-agent", "")})
         self.repo, self.base = _make_repo(self.root)
         self.bin = _bin_dir(self.root, "my-agent", "prose")
@@ -778,6 +755,14 @@ class DispatchGuardTests(unittest.TestCase):
         self.assertEqual(load.call_count, 1)
 
 
+def _dispatch_in_environment(paths, contract, repo, sha, env):
+    return dispatch_fanout(paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, env=env)
+
+
+def _binary_environment(binaries):
+    return {**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
 class ExternalDispatchTests(unittest.TestCase):
     """Real spawns of a fake CLI on a temporary PATH, judged from git."""
 
@@ -790,19 +775,9 @@ class ExternalDispatchTests(unittest.TestCase):
         contract = write_fanout_contract(
             paths, build_fanout_contract(_GOAL, [_unit(executor_id)], registry=registry)
         )
-        environment = {
-            **os.environ,
-            "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-        }
+        environment = _binary_environment(binaries)
         with mock.patch.dict(os.environ, environment):
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                env=environment,
-            )
+            summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
         unit = summary["units"][0]
         return paths, repo, sha, unit, summary
 
@@ -864,8 +839,7 @@ class ExternalDispatchTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_prompt_file_declaration_receives_the_exact_prompt_privately(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent", "file", template=_FAKE_PROMPT_FILE_CLI)
             paths = _home_with_argv(
                 root, "my-agent", '["my-agent", "read", "{prompt_file}"]'
@@ -875,15 +849,9 @@ class ExternalDispatchTests(unittest.TestCase):
             contract = write_fanout_contract(
                 paths, build_fanout_contract(_GOAL, [_unit("my-agent")], registry=registry)
             )
-            environment = {
-                **os.environ,
-                "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-            }
+            environment = _binary_environment(binaries)
             with mock.patch.dict(os.environ, environment):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    env=environment,
-                )
+                summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]
             worktree = repo.parent / "repo-fanout-core"
             head = _git(worktree, "rev-parse", "HEAD")
@@ -892,16 +860,14 @@ class ExternalDispatchTests(unittest.TestCase):
             leftovers = list(worktree.glob(".omh-executor-tmp-*"))
         self.assertEqual(unit["status"], "completed", unit)
         # The file transport carried the assembled prompt verbatim ...
-        self.assertIn("Work unit: Core work", copied)
-        self.assertIn("Stay strictly inside these paths: src/", copied)
+        assert_contains(self, copied, "Work unit: Core work", "Stay strictly inside these paths: src/")
         # ... its scratch was private and is gone, and only the executor's own
         # file was committed -- never the prompt.
         self.assertEqual(committed, ["src/prompt_copy.txt"])
         self.assertEqual(leftovers, [])
 
     def test_a_changed_definition_is_refused_before_any_spawn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent", "commit")
             paths = _home(root, {"my-agent": ("my-agent", "")})
             repo, sha = _make_repo(root)
@@ -918,15 +884,9 @@ class ExternalDispatchTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            environment = {
-                **os.environ,
-                "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-            }
+            environment = _binary_environment(binaries)
             with mock.patch.dict(os.environ, environment):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    env=environment,
-                )
+                summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]
             worktree = repo.parent / "repo-fanout-core"
         self.assertEqual(unit["status"], "user_executor_binding_refused", unit)
@@ -934,8 +894,7 @@ class ExternalDispatchTests(unittest.TestCase):
         self.assertFalse(worktree.exists(), "a refused unit never allocates a worktree")
 
     def test_an_unknown_owner_keeps_the_prepared_prompt_fallback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             repo, sha = _make_repo(root)
             # A contract frozen for a built-in handoff-only owner still says
@@ -943,10 +902,7 @@ class ExternalDispatchTests(unittest.TestCase):
             contract = write_fanout_contract(
                 paths, build_fanout_contract(_GOAL, [_unit("generic")])
             )
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                env=dict(os.environ),
-            )
+            summary = _dispatch_in_environment(paths, contract, repo, sha, dict(os.environ))
             unit = summary["units"][0]
         self.assertEqual(unit["status"], "unsupported_for_local_dispatch", unit)
 
@@ -962,9 +918,7 @@ class ShellFreeLaunchTests(unittest.TestCase):
         assert argv is not None
         self.assertEqual(argv[0], "my-agent")
         # No shell launcher and no `-c` anywhere the worker could read as one.
-        self.assertNotIn("sh", argv)
-        self.assertNotIn("bash", argv)
-        self.assertNotIn("-c", argv)
+        assert_excludes(self, argv, "sh", "bash", "-c")
 
 
 if __name__ == "__main__":

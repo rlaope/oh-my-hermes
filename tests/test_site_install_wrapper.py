@@ -54,9 +54,7 @@ exit "${FAKE_RC:-0}"
 @unittest.skipIf(sys.platform == "win32", "site/install is the POSIX wrapper; site/install.ps1 covers Windows")
 class ShortInstallWrapperTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.bin = root / "bin"
         self.log = root / "log"
         self.net = root / "net"

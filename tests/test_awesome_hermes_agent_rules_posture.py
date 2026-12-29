@@ -2,29 +2,9 @@ from __future__ import annotations
 
 import unittest
 
-from omh.catalogs.awesome_hermes_agent import AwesomeHermesItem, PLUGIN_SUBSECTION
+from _awesome_hermes_fixture import synthetic_item as _synthetic_item
+from omh.catalogs.awesome_hermes_agent import PLUGIN_SUBSECTION
 from omh.catalogs.awesome_hermes_agent_rules import coverage_for_item
-
-
-def _synthetic_item(
-    *,
-    item_id: str,
-    summary: str,
-    section: str = "Candidate Shelf",
-    subsection: str = "Unmapped Shelf",
-) -> AwesomeHermesItem:
-    return AwesomeHermesItem(
-        id=item_id,
-        name=item_id.replace("-", " ").title(),
-        url=f"https://example.invalid/{item_id}",
-        author="Synthetic",
-        author_url="https://example.invalid",
-        maturity="experimental",
-        section=section,
-        subsection=subsection,
-        summary=summary,
-        readme_line=999,
-    )
 
 
 class DynamicOrchestrationRulePostureTests(unittest.TestCase):

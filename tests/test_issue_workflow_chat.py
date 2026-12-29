@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_primer_payload, workflow_context_card_for_workflow
 from omh.quality.chat_card_coverage import CHAT_CARD_COVERAGE_CASES, build_chat_card_coverage_demo

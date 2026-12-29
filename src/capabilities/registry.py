@@ -19,6 +19,7 @@ from .schema import (
 )
 from .skills import skill_capabilities
 from .tools import tool_requirements_manifest
+from ..plugin_bundle.omh import metadata as _metadata
 from ..plugin_bundle.omh.awareness import awareness_lane_examples, awareness_primer_payload
 
 LANE_OWNER_ROLES = {
@@ -273,20 +274,7 @@ def _summary_lane(
     }
 
 
-def _compact_playbook(playbook: dict[str, object]) -> dict[str, object]:
-    first_stage = playbook.get("first_stage")
-    return {
-        "id": str(playbook.get("id") or ""),
-        "display_name": str(playbook.get("display_name") or playbook.get("id") or ""),
-        "summary": str(playbook.get("summary") or ""),
-        "owner_role": str(playbook.get("primary_owner_role") or "guide"),
-        "first_stage": first_stage if isinstance(first_stage, dict) else {},
-        "available_wrapper_actions": [
-            str(action)
-            for action in playbook.get("available_wrapper_actions", [])
-            if str(action)
-        ][:8],
-    }
+_compact_playbook = _metadata.compact_playbook
 
 
 def _section_ids(section: str, payload: object) -> list[str]:

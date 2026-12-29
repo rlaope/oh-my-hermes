@@ -5,10 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_project
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.context_safety import coding_progress_policy_enforcement  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
@@ -49,13 +49,9 @@ def _write_fanout(
 ) -> None:
     fanout_dir = paths.fanout_contracts_dir / fanout_id
     fanout_dir.mkdir(parents=True, exist_ok=True)
-    (fanout_dir / "fanout_contract.json").write_text(
-        json.dumps({"fanout_id": fanout_id, "units": units}), encoding="utf-8"
-    )
+    write_json_fixture(fanout_dir / "fanout_contract.json", {"fanout_id": fanout_id, "units": units})
     if dispatched is not None:
-        (fanout_dir / "dispatch_summary.json").write_text(
-            json.dumps({"fanout_id": fanout_id, "units": dispatched}), encoding="utf-8"
-        )
+        write_json_fixture(fanout_dir / "dispatch_summary.json", {"fanout_id": fanout_id, "units": dispatched})
 
 
 def _write_journal(paths: OmhPaths, events: list[dict]) -> None:
@@ -115,8 +111,7 @@ class CoordinationBoardDeterminismTests(unittest.TestCase):
     """Acceptance criterion 1: identical artifacts, identical ordered board and digest."""
 
     def test_identical_artifacts_produce_the_same_ordered_board_and_digest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             first = build_coordination_board(paths, now=_NOW)
             second = build_coordination_board(paths, now=_LATER)
@@ -132,8 +127,7 @@ class CoordinationBoardDeterminismTests(unittest.TestCase):
 
     def test_digest_changes_when_a_recorded_artifact_changes(self) -> None:
         """A digest that never moves proves nothing, so pin that it does."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             before = build_coordination_board(paths, now=_NOW)
             record_goal_checkpoint(
@@ -145,8 +139,7 @@ class CoordinationBoardDeterminismTests(unittest.TestCase):
         self.assertEqual(after["item_count"], before["item_count"] + 1)
 
     def test_board_order_follows_the_declared_lane_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             payload = build_coordination_board(paths, now=_NOW)
 
@@ -156,8 +149,7 @@ class CoordinationBoardDeterminismTests(unittest.TestCase):
         self.assertEqual(payload["lane_order"], list(COORDINATION_BOARD_LANES))
 
     def test_limit_truncates_the_view_without_changing_count_or_digest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             full = build_coordination_board(paths, now=_NOW)
             capped = build_coordination_board(paths, limit=2, now=_NOW)
@@ -173,8 +165,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
     """Acceptance criterion 2: a generic done never satisfies the evidence ladder."""
 
     def test_generic_done_cannot_satisfy_verification_review_ci_or_merge(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "close the loop", ["AC1 loop closes"], goal_id="g-claimed")
             record_goal_checkpoint(
                 paths,
@@ -209,8 +200,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
         self.assertEqual(validate_coordination_board(payload), [])
 
     def test_observed_ladder_is_the_only_route_to_evidence_complete(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "alpha", "title": "extract the parser", "run_ref": "run-alpha"}],
@@ -231,8 +221,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
         self.assertEqual(payload["sources_used"], ["fanout_contracts", "runtime_observations"])
 
     def test_partial_ladder_stays_active_and_names_what_is_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "alpha", "title": "extract the parser", "run_ref": "run-alpha"}],
@@ -248,13 +237,11 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
             payload = build_coordination_board(paths, now=_NOW)
 
         unit = _item_by_id(payload, f"{_FANOUT_ID}/alpha")
-        self.assertEqual(unit["lane"], "active")
-        self.assertEqual(unit["evidence_observed"], ["execution", "verification"])
+        assert_fields(self, unit, lane="active", evidence_observed=["execution", "verification"])
         self.assertEqual(unit["missing_evidence"], ["review", "ci", "merge"])
 
     def test_a_journal_event_that_was_not_observed_is_not_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "alpha", "title": "extract the parser", "run_ref": "run-alpha"}],
@@ -276,8 +263,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
         self.assertEqual(_item_by_id(payload, f"{_FANOUT_ID}/alpha")["evidence_observed"], [])
 
     def test_evidence_belonging_to_another_run_never_leaks_across_items(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[
@@ -294,8 +280,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
 
         self.assertEqual(_item_by_id(payload, f"{_FANOUT_ID}/alpha")["lane"], "evidence_complete")
         gamma = _item_by_id(payload, f"{_FANOUT_ID}/gamma")
-        self.assertEqual(gamma["evidence_observed"], [])
-        self.assertEqual(gamma["lane"], "active")
+        assert_fields(self, gamma, evidence_observed=[], lane="active")
 
     def test_claims_completion_accepts_the_ledger_vocabulary_and_nothing_else(self) -> None:
         for word in ("done", "completed", "already_completed", "merge_ready", "PASSED"):
@@ -310,8 +295,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
     """Acceptance criterion 3: the four question lanes render from one projection."""
 
     def test_board_renders_active_blocked_dependency_gated_and_next_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             payload = build_coordination_board(paths, now=_NOW)
 
@@ -348,8 +332,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
         )
 
     def test_a_satisfied_dependency_opens_the_gate_without_becoming_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[
@@ -361,8 +344,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
             payload = build_coordination_board(paths, now=_NOW)
 
         beta = _item_by_id(payload, f"{_FANOUT_ID}/beta")
-        self.assertEqual(beta["unmet_dependencies"], [])
-        self.assertEqual(beta["lane"], "next_ready")
+        assert_fields(self, beta, unmet_dependencies=[], lane="next_ready")
         # The gate opened; the ladder did not.
         self.assertEqual(beta["missing_evidence"], list(COORDINATION_BOARD_EVIDENCE_KINDS))
         self.assertEqual(
@@ -371,8 +353,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
         )
 
     def test_dry_run_planned_dependency_does_not_open_the_gate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[
@@ -386,8 +367,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
         self.assertEqual(_item_by_id(payload, f"{_FANOUT_ID}/beta")["lane"], "dependency_gated")
 
     def test_dependency_on_an_unknown_unit_stays_unmet(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "beta", "title": "rewire callers", "depends_on": ["ghost"]}],
@@ -400,8 +380,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
         self.assertEqual(beta["unmet_dependencies"], [f"{_FANOUT_ID}/ghost"])
 
     def test_recorded_dependency_gate_without_a_contract_edge_still_names_a_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "beta", "title": "rewire callers"}],
@@ -417,8 +396,7 @@ class CoordinationBoardLaneTests(unittest.TestCase):
         self.assertEqual(validate_coordination_board(payload), [])
 
     def test_failed_dispatch_is_blocked_and_not_selected_is_only_prepared(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[
@@ -433,13 +411,11 @@ class CoordinationBoardLaneTests(unittest.TestCase):
             payload = build_coordination_board(paths, now=_NOW)
 
         alpha = _item_by_id(payload, f"{_FANOUT_ID}/alpha")
-        self.assertEqual(alpha["lane"], "blocked")
-        self.assertEqual(alpha["blocked_by"], ["dispatch status worktree_failed"])
+        assert_fields(self, alpha, lane="blocked", blocked_by=["dispatch status worktree_failed"])
         self.assertEqual(_item_by_id(payload, f"{_FANOUT_ID}/gamma")["lane"], "prepared")
 
     def test_invalid_capability_snapshot_is_a_blocking_dispatch_status(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"unit_id": "alpha", "title": "extract the parser"}],
@@ -448,27 +424,19 @@ class CoordinationBoardLaneTests(unittest.TestCase):
             payload = build_coordination_board(paths, now=_NOW)
 
         alpha = _item_by_id(payload, f"{_FANOUT_ID}/alpha")
-        self.assertEqual(alpha["lane"], "blocked")
-        self.assertEqual(
-            alpha["blocked_by"],
-            ["dispatch status capability_snapshot_invalid"],
-        )
+        assert_fields(self, alpha, lane="blocked", blocked_by=["dispatch status capability_snapshot_invalid"])
 
     def test_a_goal_without_checkpoints_still_shows_as_startable_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "ship the gateway", ["AC1 gateway ships"], goal_id="g-fresh")
             payload = build_coordination_board(paths, now=_NOW)
 
         objective = _item_by_id(payload, "g-fresh/objective")
-        self.assertEqual(objective["source"], "goal_objective")
-        self.assertEqual(objective["lane"], "next_ready")
-        self.assertEqual(objective["owner"], "unassigned")
+        assert_fields(self, objective, source="goal_objective", lane="next_ready", owner="unassigned")
         self.assertEqual(payload["sources_used"], ["goal_ledgers"])
 
     def test_a_cancelled_goal_is_recorded_not_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "abandon the port", ["AC1 port lands"], goal_id="g-cancelled")
             record_goal_checkpoint(
                 paths, "g-cancelled", "start the port", status="pending", mutation_id="cp-start"
@@ -485,18 +453,15 @@ class CoordinationBoardResilienceTests(unittest.TestCase):
             payload = build_coordination_board(_paths(Path(tmp)), now=_NOW)
 
         self.assertEqual(validate_coordination_board(payload), [])
-        self.assertEqual(payload["item_count"], 0)
-        self.assertEqual(payload["items"], [])
-        self.assertEqual(payload["sources_used"], [])
-        self.assertEqual(payload["summary"], "No coordinated work recorded.")
+        assert_fields(self, payload,
+            item_count=0, items=[], sources_used=[], summary="No coordinated work recorded.",
+        )
         self.assertEqual(payload["claim_boundary"], COORDINATION_BOARD_CLAIM_BOUNDARY)
         text = render_coordination_board_text(payload)
-        self.assertIn("No coordinated work recorded.", text)
-        self.assertIn("Coordination board (0 items)", text)
+        assert_contains(self, text, "No coordinated work recorded.", "Coordination board (0 items)")
 
     def test_unreadable_artifacts_are_skipped_instead_of_failing_the_board(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "ship the gateway", ["AC1 gateway ships"], goal_id="g-good")
             broken_goal = paths.goals_dir / "g-broken"
             broken_goal.mkdir(parents=True, exist_ok=True)
@@ -514,8 +479,7 @@ class CoordinationBoardResilienceTests(unittest.TestCase):
         )
 
     def test_units_and_checkpoints_without_an_id_are_dropped(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 units=[{"title": "nameless"}, {"unit_id": "alpha", "title": "extract the parser"}],
@@ -525,20 +489,15 @@ class CoordinationBoardResilienceTests(unittest.TestCase):
             # disk, so the shape it must survive is the one it never wrote.
             goal_dir = paths.goals_dir / "g-partial"
             goal_dir.mkdir(parents=True, exist_ok=True)
-            (goal_dir / "goal.json").write_text(
-                json.dumps(
-                    {
-                        "goal_id": "g-partial",
-                        "status": "active",
-                        "objective_summary": "ship the gateway",
-                        "checkpoints": [
-                            {"status": "pending", "summary": "nameless"},
-                            {"checkpoint_id": "cp-wire", "status": "pending", "summary": "wire it"},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(goal_dir / "goal.json", {
+                "goal_id": "g-partial",
+                "status": "active",
+                "objective_summary": "ship the gateway",
+                "checkpoints": [
+                    {"status": "pending", "summary": "nameless"},
+                    {"checkpoint_id": "cp-wire", "status": "pending", "summary": "wire it"},
+                ],
+            })
             payload = build_coordination_board(paths, now=_NOW)
 
         self.assertEqual(
@@ -565,8 +524,7 @@ class CoordinationBoardValidationTests(unittest.TestCase):
     def test_missing_digest_and_claim_boundary_are_refused(self) -> None:
         payload = {**self._valid_payload(), "board_digest": "", "claim_boundary": " "}
         errors = validate_coordination_board(payload)
-        self.assertIn("board_digest is required", errors)
-        self.assertIn("claim_boundary is required", errors)
+        assert_contains(self, errors, "board_digest is required", "claim_boundary is required")
 
     def test_an_unknown_lane_is_refused(self) -> None:
         payload = self._valid_payload()
@@ -623,11 +581,10 @@ class CoordinationBoardValidationTests(unittest.TestCase):
                 "sources_used": ["telepathy"],
             }
         )
-        self.assertIn("item_count must be an integer", errors)
-        self.assertIn("lane_order must list every board lane in board order", errors)
-        self.assertIn("lane_counts must be an object", errors)
-        self.assertIn("items must be a list", errors)
-        self.assertIn("sources_used carries an unsupported source", errors)
+        assert_contains(self, errors,
+            "item_count must be an integer", "lane_order must list every board lane in board order",
+            "lane_counts must be an object", "items must be a list", "sources_used carries an unsupported source",
+        )
 
     def test_a_non_object_item_is_refused(self) -> None:
         payload = {**self._valid_payload(), "items": ["not an item"]}
@@ -636,17 +593,14 @@ class CoordinationBoardValidationTests(unittest.TestCase):
 
 class CoordinationBoardCliTests(unittest.TestCase):
     def test_goal_board_defaults_to_text_and_opts_into_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _four_lane_store(paths)
             home = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             text_status, text_out, _ = run_cli([*home, "goal", "board"], output_json=False)
             json_status, json_out, _ = run_cli([*home, "goal", "board", "--json"], output_json=False)
 
         self.assertEqual(text_status, 0)
-        self.assertIn("Coordination board (4 items)", text_out)
-        self.assertIn("BLOCKED (1)", text_out)
-        self.assertIn("NEXT READY (1)", text_out)
+        assert_contains(self, text_out, "Coordination board (4 items)", "BLOCKED (1)", "NEXT READY (1)")
         self.assertNotIn('"schema_version"', text_out)
 
         self.assertEqual(json_status, 0)
@@ -656,8 +610,7 @@ class CoordinationBoardCliTests(unittest.TestCase):
         self.assertEqual(validate_coordination_board(payload), [])
 
     def test_goal_board_refuses_a_non_positive_limit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             home = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             status, _stdout, stderr = run_cli([*home, "goal", "board", "--limit", "0"], output_json=False)
 

@@ -27,7 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import provider_entitlements as writer_module
 from omh.plugin_bundle.omh import provider_detection as detection
@@ -409,8 +409,7 @@ class OneWriterTests(unittest.TestCase):
             with self.subTest(argv=argv), TemporaryDirectory() as tmp, patch.object(
                 writer_module, "write_provider_entitlements", wraps=writer_module.write_provider_entitlements
             ) as producer:
-                status, _out, stderr = run_cli([*_homes(Path(tmp)), "model-chains", "provider", *argv])
-                self.assertEqual(status, 0, stderr)
+                assert_cli_ok(self, run_cli([*_homes(Path(tmp)), "model-chains", "provider", *argv]))
                 producer.assert_called_once()
 
     def test_the_producer_refuses_what_the_reader_would_drop(self) -> None:
