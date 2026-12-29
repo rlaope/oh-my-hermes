@@ -478,6 +478,9 @@ def _opens_with_frame(text: str, frames: tuple[HostFrame, ...] = _FOLDED_FRAMES)
 def _after_gateway_material(text: str) -> str:
     """`text` after the backfill and host blocks a gateway prepends; a block that
     never closes, or that cannot be split, is left in place."""
+    # Bot Chat rule 130: the reply envelope is model context, not routing input.
+    # Strip before looking for host markers a quoted message could itself contain.
+    text = text.partition("\n\n[omher] Reply to one earlier Bot Chat answer. Only the words above are new user input. ")[0]
     if BACKFILL_SEPARATOR in text:
         text = text.rsplit(BACKFILL_SEPARATOR, 1)[1]
     text = _GATEWAY_ORIGIN_BLOCK.sub("", text.lstrip()).lstrip()

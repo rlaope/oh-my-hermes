@@ -3,6 +3,7 @@ import type { Bot, Skill, VoiceSendOptions, WorkspaceFileEntry } from "../../lib
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
+import { ReplyTag } from "./MessageReply";
 import { ComposerAura } from "./ComposerAura";
 import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone } from "./Attach";
 import "./attach.css";
@@ -222,6 +223,12 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
+  const target = onClearReply ? store.chats[bot.name]?.target : undefined;
+  const clearTarget = () => {
+    store.targetReply(bot.name);
+    ref.current?.focus();
+  };
+  useLayoutEffect(() => { if (target) ref.current?.focus(); }, [target]);
   const tooLong = text.length > MAX_LEN;
   const blocked = tooLong ? t("cmp.draftTooLong") : good.length > 0 && !onSendFiles ? t("cmp.filesUnavailable") : null;
   const textOnly = !sending && !chips.length && !designElements.length && !tooLong;
@@ -502,6 +509,10 @@ export function Composer({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || appliedDrafts.has(draft)) return;
     appliedDrafts.add(draft);
+    if (draft.files?.length) {
+      const restored = draft.files.map(file => ({ ...file, id: crypto.randomUUID(), reason: null }));
+      setChips(current => [...current, ...restored]);
+    }
     prefilledText.current = draft.text;
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
@@ -626,7 +637,7 @@ export function Composer({
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
-  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !target && !running && !asking && !offline && !mic.busy
     ? suggestion
     : "";
   // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)
@@ -642,6 +653,18 @@ export function Composer({
 
   const send = async (forceQueue = false) => {
     if (!has || blocked || offline || sending || transfer.pending) return;
+    if (target) {
+      if (!text.trim() || text.trimStart().startsWith("/") || tokens.length || reply || designElements.length) return setErr(t("mr.invalid"));
+      try {
+        store.sendReply(bot.name, target, text.trim(), good);
+        setChips(() => []);
+        setErr(null);
+        edit("");
+      } catch {
+        setErr(t("mr.invalid"));
+      }
+      return;
+    }
     const btwQuestion = onBtw && good.length === 0 ? parseBtwCommand(text) : null;
     if (btwQuestion !== null && onBtw) {
       edit(recall.current?.draft ?? "");
@@ -766,6 +789,10 @@ export function Composer({
           if (mic.busy) mic.cancel();
           else if (call.active) call.end();
           else call.closeCard();
+        } else if (e.key === "Escape" && !e.defaultPrevented && (target || e.repeat || imeComposing(e))) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (target && !e.repeat && !imeComposing(e)) clearTarget();
         }
       }}
     >
@@ -793,6 +820,7 @@ export function Composer({
           />
         )}
         <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
+        {target && <ReplyTag bot={bot.name} target={target} clear={clearTarget} />}
         {call.strip}
         {mic.line}
         <Chips chips={chips} onRemove={remove} onPasteAsText={pasteChipAsText} />
@@ -946,6 +974,7 @@ export function Composer({
               }}
               onKeyDown={(e) => {
                 const composing = imeComposing(e);
+                if (e.repeat && e.key === "Enter") { e.preventDefault(); return; }
                 if (offline) {
                   // nothing to send to yet: Enter does nothing, not even a line break
                   if (mayType && e.key === "Enter" && !e.shiftKey && !composing && !phone) e.preventDefault();
@@ -1064,6 +1093,9 @@ export function Composer({
                 } else if (e.key === "Enter" && !e.shiftKey && !composing && !phone) {
                   e.preventDefault();
                   void send();
+                } else if (target && e.key === "Backspace" && !e.currentTarget.value && !composing && !e.repeat && !mic.busy && !call.active) {
+                  e.preventDefault();
+                  clearTarget();
                 } else if (e.key === "Backspace" && !text && designElements.length > 0) {
                   e.preventDefault();
                   removeDesignElement(bot.name, designElements[designElements.length - 1].selector);

@@ -102,6 +102,7 @@ import type {
   DiffFile,
   PlanItem,
   Msg,
+  MessageReply,
   WorkLog,
   LostTurn,
   BotIncoming,
@@ -256,6 +257,8 @@ export interface Fanout {
 
 /** Timeline items. `ts` is seconds since epoch so chat rows and away lines sort together. */
 export type MessageItem = {
+  replyStamp?: string;
+  target?: MessageReply;
   kind: "user" | "assistant";
   id: string;
   ts: number;
@@ -771,6 +774,7 @@ type ModelRestore = OpMap["chat.set_model"]["result"]["restore"];
 type ModelRoute = ModelCurrent & { restore?: ModelRestore; reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
 
 export interface Chat {
+  target?: MessageReply;
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
   /** The user/assistant subset of `items`, as plain messages. */
@@ -893,7 +897,7 @@ export interface Ui {
    *  (still mounted). Closing the panel restores it. */
   panelMax: boolean;
   /** Text put into a bot's composer for the person to edit and send (never sent by omher). */
-  draft: { bot: string; text: string; n: number } | null;
+  draft: { bot: string; text: string; files?: OutFile[]; n: number } | null;
   theme: Theme;
   look: Look;
   /** "home" = mobile summary overview; "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
@@ -1682,10 +1686,10 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
   const admissions = new Map<string, MessageItem>();
   for (const row of available) if (row.admissionKey) admissions.set(row.admissionKey, row);
   const claim = (i: MessageItem, s: MessageItem | undefined) => {
-    if (!s || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
+    if (!s || i.target?.request !== s.target?.request || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
     if (available.delete(s)) matched.set(i, s);
   };
-  for (const i of sent) claim(i, byId.get(i.id));
+  for (const i of sent) claim(i, i.target ? server.find(m => m.target?.request === i.target?.request) : byId.get(i.id));
   for (const i of sent) {
     if (matched.has(i)) continue;
     if (i.admissionKey) claim(i, admissions.get(i.admissionKey));
@@ -1697,6 +1701,7 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
     const typed = i.files?.length ? typedOf(wire) : undefined;
     let closest: MessageItem | undefined;
     for (const row of available) {
+      if (row.target || i.target) continue;
       if ((i.admissionKey && row.admissionKey) || row.ts < i.ts - 120) continue;
       if (row.text !== wire && !(row.files?.length && row.text === typed)) continue;
       if (!closest || Math.abs(row.ts - i.ts) < Math.abs(closest.ts - i.ts)) closest = row;
@@ -1830,6 +1835,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ts: m.ts,
     text: m.text,
     ...(m.work_log ? { workLog: savedWork(m) } : {}),
+    ...(m.reply_stamp ? { replyStamp: m.reply_stamp } : {}),
+    ...(m.message_reply ? { target: m.message_reply } : {}),
     ...(m.reply_to ? { reply: replyOf(m.reply_to) } : {}),
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
@@ -2101,6 +2108,7 @@ export type Action =
       id: string;
       text: string;
       now: number;
+      target?: MessageReply;
       reply?: { source: string; label: string };
       files?: SentFile[];
       sent?: string;
@@ -2114,6 +2122,7 @@ export type Action =
       /** Sent into Hermes' queue behind the running turn: that turn's answer stays above it, as for a held one. */
       queued?: boolean;
     }
+  | { type: "target.set"; bot: string; target?: MessageReply }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | { type: "suggestion.drop"; bot: string }
   | QueueAction
@@ -2168,7 +2177,7 @@ export type Action =
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
   | { type: "ui.panelMax"; open: boolean; tab?: PanelTabId }
-  | { type: "ui.draft"; bot: string; text: string }
+  | { type: "ui.draft"; bot: string; text: string; files?: OutFile[] }
   | { type: "ui.theme"; theme: Theme }
   | { type: "ui.look"; look: Partial<Look> }
   | { type: "ui.settings"; page?: string }
@@ -2712,7 +2721,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const cleared = patchTurn({ ...withoutPreview, steeredUnread: undefined, steerAck: null }, (t) => ({
           ...t, streaming: "", cut: undefined, lastProgress: undefined, answerId: ev.id,
         }));
-        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
+        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(ev.reply_stamp ? { replyStamp: ev.reply_stamp } : {}), ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
         const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
         added = !exists;
         const slot = answerSlot(cleared);
@@ -3287,6 +3296,7 @@ function reduceAction(state: AppState, a: Action): AppState {
             id: a.id,
             ts: a.now / 1000,
             text: a.text,
+            ...(a.target ? { target: a.target } : {}),
             ...(a.reply ? { reply: a.reply } : {}),
             ...(a.files?.length ? { files: a.files } : {}),
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
@@ -3301,7 +3311,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
+    case "target.set":
+      return touchChat({ ...state, replyTo: { ...state.replyTo, [a.bot]: null } }, a.bot, c => ({ ...c, target: a.target }));
     case "reply.set":
+      if (a.chip) state = touchChat(state, a.bot, c => ({ ...c, target: undefined }));
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "suggestion.drop":
       return state.chats[a.bot]?.suggestion === undefined ? state : touchChat(state, a.bot, (c) => ({ ...c, suggestion: undefined }));
@@ -3635,7 +3648,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         },
       };
     case "ui.draft":
-      return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
+      return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, ...(a.files?.length ? { files: a.files } : {}), n: (state.ui.draft?.n ?? 0) + 1 } } };
     case "ui.theme":
       return { ...state, ui: { ...state.ui, theme: a.theme } };
     case "ui.look":
@@ -3887,7 +3900,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
       return { ...joined, queue: without, steering: null, steeredUnread: [...(c.steeredUnread ?? []), a.id] };
     }
     case "queue.drop": {
-      if (!queue.includes(a.id)) return c;
+      if (!queue.includes(a.id) && !c.items.some(i => i.id === a.id && i.kind === "user" && i.error && i.target && !i.unsure)) return c;
       const base = withItems(c, c.items.filter((i) => i.id !== a.id));
       const patched = c.turn?.before === a.id ? patchTurn(base, (t) => ({ ...t, before: without[0] })) : base;
       return { ...patched, queue: without, ...(c.steering === a.id ? { steering: null } : {}) };
@@ -3919,7 +3932,7 @@ export function heldDrafts(
     // by stripSavedHeldFromDrafts and have not yet moved into state.chats[key].queue.
     // File-bearing items stay in drafts directly and must not be prepended again.
     const pendingTexts = (pending[key] ?? [])
-      .filter((item) => !item.files?.length)
+      .filter((item) => !item.target && !item.files?.length)
       .map((item) => item.text.trim())
       .filter(Boolean);
     const c = state.chats[key];
@@ -3932,7 +3945,7 @@ export function heldDrafts(
               ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id),
             ]),
           ];
-          return waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+          return waiting.filter(id => !byId.get(id)?.target).map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
         })()
       : [];
     const texts = [...pendingTexts, ...liveTexts];
@@ -3981,6 +3994,7 @@ export interface SavedHeldItem {
   wire: string;
   tsMs: number;
   afterId?: string;
+  target?: MessageReply;
   reply_to?: string;
   reply?: { source: string; label: string };
   skills?: string[];
@@ -4026,6 +4040,11 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
         // a picture sent on its own has no text: its file names are what it holds
         if (!files.length && (!text.trim() || !wire.trim())) continue;
         const item: SavedHeldItem = { text, wire, tsMs: e.tsMs, ...(files.length ? { files } : {}) };
+        if ("target" in e) {
+          const ref = e.target as MessageReply;
+          if (!ref || e.reply_to || typeof ref.id !== "string" || typeof ref.stamp !== "string" || typeof ref.request !== "string") continue;
+          item.target = { id: ref.id, stamp: ref.stamp, request: ref.request };
+        }
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
         if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;
         if (e.reply && typeof e.reply === "object" && !Array.isArray(e.reply)) {
@@ -4082,7 +4101,7 @@ export function stripSavedHeldFromDrafts(
     for (const item of items) {
       // one held with files comes back as a row that was not sent (its files cannot cross a reload): its words stay
       // in the box, to go again with the files attached once more
-      if (item.files?.length) continue;
+      if (item.target || item.files?.length) continue;
       const needle = item.text.trim();
       if (!needle) continue;
       let idx = cur.indexOf(needle, cursor);
@@ -4348,6 +4367,8 @@ export interface Actions {
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
+  targetReply(bot: string, target?: MessageReply): void;
+  sendReply(bot: string, target: MessageReply, text: string, files: OutFile[]): void;
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
   dropSuggestion(key: string): void;
@@ -4883,7 +4904,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
+  const held = new Map<string, { bot: string; text: string; wire: string; target?: MessageReply; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
   // A sent row's file -> its bytes, for as long as the row is here: "Send there" attaches it again in the thread
   const sentBytes = new WeakMap<SentFile, OutFile>();
@@ -5010,6 +5031,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           wire: p.wire,
           tsMs: Math.round(row.ts * 1000),
           ...(afterId ? { afterId } : {}),
+          ...(p.target ? { target: p.target } : {}),
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(row.reply ? { reply: row.reply } : {}),
           ...(row.skills?.length ? { skills: row.skills } : {}),
@@ -5040,7 +5062,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const item of saved) {
         const anchor = item.afterId ? existing.findIndex((i) => i.id === item.afterId) : -1;
         const scope = anchor >= 0 ? existing.slice(anchor + 1) : existing;
-        const dup = !!item.text.trim() && scope.some(
+        const dup = item.target ? existing.some(i => i.kind === "user" && i.target?.request === item.target?.request) : !!item.text.trim() && scope.some(
           (i) =>
             i.kind === "user" &&
             !i.held &&
@@ -5060,13 +5082,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             text: item.text.trim(),
             now: Math.max(item.tsMs, now()),
             files: item.files.map((f) => ({ ...f, url: null })),
+            target: item.target,
             ...(item.reply ? { reply: item.reply } : {}),
             silent: true,
           });
+          if (item.target) held.set(id, { bot: key, text: item.text, wire: item.wire, target: item.target });
           dispatch({ type: "send.failed", bot: key, id, error: tr("sq.filesLost") });
           continue;
         }
-        held.set(id, { bot: key, text: item.text, wire: item.wire, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
+        held.set(id, { bot: key, text: item.text, wire: item.wire, target: item.target, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
         dispatch({
           type: "local.user",
           bot: key,
@@ -5074,6 +5098,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           text: item.text,
           now: Math.max(item.tsMs, now()),
           sent: item.wire,
+          target: item.target,
           ...(item.reply ? { reply: item.reply } : {}),
           ...(item.skills?.length ? { skills: item.skills } : {}),
           held: true,
@@ -5168,6 +5193,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!p) return;
       const to = chatTarget(bot, botNames(state));
       try {
+        if (p.target && !state.chats[bot]?.items.some(i => i.kind === "assistant" && i.id === p.target?.id && i.replyStamp === p.target.stamp)) {
+          throw new Error(tr("mr.invalid"));
+        }
         let wire = p.wire;
         let attachment_ids: string[] = [];
         if (p.files?.length) {
@@ -5186,6 +5214,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const r = await sendChat({
           ...to,
           text: wire,
+          ...(p.target ? { message_reply: p.target } : {}),
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(attachment_ids.length ? { attachment_ids } : {}),
           ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
@@ -5195,7 +5224,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (r?.reset || r?.rewound) held.delete(id);
         else idleLater(bot, id);
       } catch (e) {
-        dispatch(sendFailed(bot, id, e));
+        const failure = sendFailed(bot, id, e);
+        if (p.target && !failure.unsure) failure.error += ` ${tr("mr.invalid")}`;
+        dispatch(failure);
       }
     } finally {
       flushing.delete(bot);
@@ -5283,6 +5314,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     for (const [id, p] of held) {
       if (p.bot !== bot) continue;
       const row = c?.items.find((i) => i.kind === "user" && i.id === id);
+      if (p.target && row?.kind === "user" && !row.readAt) continue;
       if (!row || (row.kind === "user" && !row.held && !row.steerUnknown && !row.steerPending && !row.error)) held.delete(id);
     }
   };
@@ -5313,7 +5345,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     void bridge.request("chat.command", session ? { bot, session, text: text.trim() } : { bot, text: text.trim() }).catch(fail);
     return true;
   };
-  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, forceQueue = false) => {
+  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; target?: MessageReply; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, forceQueue = false) => {
     if (!mustHold(state, key)) return false;
     held.set(id, { bot: key, ...p });
     const c = state.chats[key];
@@ -6354,7 +6386,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           let recovered = false;
           for (const row of state.chats[key]?.items ?? []) {
             if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id)) {
-              held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
+              held.set(row.id, { bot: key, text: row.text, target: row.target, wire: row.sent ?? row.text });
               recovered = true;
             }
           }
@@ -6645,6 +6677,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return result;
     },
+    targetReply(bot, target) {
+      dispatch({ type: "target.set", bot, target });
+    },
+    sendReply(bot, target, text, files) {
+      if (state.selectedBot !== bot || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
+      const id = `local-${++localSeq}`;
+      held.set(id, { bot, text, wire: text, target, files });
+      dispatch({ type: "local.user", bot, id, text, target, files: shownFiles(files), now: now(), held: true });
+      if (state.chats[bot]?.target === target) dispatch({ type: "target.set", bot });
+      flushQueues();
+    },
     send: (text, opts) => sendMain(state.selectedBot, text, opts, true),
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -6676,7 +6719,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!bot || !p || state.chats[bot]?.steering) return;
       // no turn to steer (it ended), or a message Hermes cannot take as a steer (slash command, files, a Reply there
       // target): it goes out next as a normal message
-      if (!state.chats[bot]?.turn || p.files?.length || p.reply_to || p.wire.trimStart().startsWith("/")) {
+      if (!state.chats[bot]?.turn || p.target || p.files?.length || p.reply_to || p.wire.trimStart().startsWith("/")) {
         dispatch({ type: "queue.front", bot, id });
         return;
       }
@@ -6724,12 +6767,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     queueEdit(id, which) {
       const bot = botArg(which);
-      const p = bot ? heldRow(bot, id) : null;
-      if (!bot || !p || p.reply_to || p.files?.length || state.chats[bot]?.steering === id) return;
+      const p = held.get(id);
+      if (!bot || !p || p.bot !== bot || p.reply_to || (!p.target && p.files?.length) || state.chats[bot]?.steering === id) return;
+      const failed = p.target && state.chats[bot]?.items.some(i => i.id === id && i.kind === "user" && i.error && !i.unsure);
+      if (!heldRow(bot, id) && !failed) return;
       const typed = getDraft(bot);
+      if (state.chats[bot]?.target || state.replyTo[bot] || (p.target && typed)) return;
+      if (p.target) dispatch({ type: "target.set", bot, target: { ...p.target, request: crypto.randomUUID() } });
       held.delete(id);
       dispatch({ type: "queue.drop", bot, id });
-      dispatch({ type: "ui.draft", bot, text: typed ? `${p.text}\n${typed}` : p.text });
+      dispatch({ type: "ui.draft", bot, files: p.files, text: typed ? `${p.text}\n${typed}` : p.text });
       persistHeldQueues();
     },
     async interrupt() {
@@ -6917,8 +6964,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (chatReads.get(key) === reads) return;
       }
       const row = find();
-      if (!row || (!row.error && !row.steerUnknown) || row.files?.length) return;
-      const p = held.get(id) ?? { bot: key, text: row.text, wire: row.sent ?? row.text };
+      if (!row || (!row.error && !row.steerUnknown) || (row.files?.length && !held.get(id)?.files?.length)) return;
+      const p = held.get(id) ?? { bot: key, text: row.text, target: row.target, wire: row.sent ?? row.text };
       held.set(id, p);
       dispatch({ type: "send.retry", bot: key, id });
     },
