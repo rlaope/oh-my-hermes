@@ -3,12 +3,10 @@
 // pattern shows the field in an error state and finds nothing; the count and previous / next keep working; the
 // toggles hold for the page load, in the next bar too.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const LINES = "\r\nFoo alpha\r\nfoo beta\r\nfooo gamma\r\nFOO delta\r\nfo epsilon\r\n";
 
@@ -93,8 +91,7 @@ test("an invalid pattern (an open bracket) shows the field in an error state and
   await expect(input(page)).toHaveClass(/tfind-bad/);
   await expect(count(page)).toHaveText("Invalid pattern");
   await expect(page.getByTestId("term-find-next")).toBeDisabled();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Shift+Enter");
+  for (const key of ["Enter", "Shift+Enter"]) await page.keyboard.press(key);
   await expect.poll(() => activeText(page)).toBe("");
   // the highlights of the last valid search are gone too
   await expect(page.locator('[data-testid="terminal"] .xterm-decoration-container > *')).toHaveCount(0);

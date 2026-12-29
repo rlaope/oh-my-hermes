@@ -17,8 +17,6 @@ def explicit_loop_invocation_signal(goal_summary: str) -> bool:
     normalized = goal_summary.strip().casefold()
     if not normalized:
         return False
-    if LOOP_COMMAND_RE.match(normalized):
-        return True
-    if OMH_LOOP_COMMAND_RE.match(normalized):
+    if LOOP_COMMAND_RE.match(normalized) or OMH_LOOP_COMMAND_RE.match(normalized):
         return True
     return False

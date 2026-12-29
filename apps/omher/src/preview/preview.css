@@ -154,23 +154,21 @@
   text-overflow: ellipsis;
   max-width: 55%;
 }
-.pv-pick-meta {
+.pv-pick-meta,
+.pv-pick-src {
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--quiet);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pv-pick-meta {
+  color: var(--quiet);
   min-width: 0;
   flex: 1;
 }
 .pv-pick-src {
-  font-family: var(--mono);
-  font-size: 11px;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .pv-pick-actions {
   display: flex;
@@ -205,7 +203,8 @@
   color: var(--ok-text);
   margin-left: auto;
 }
-.pv-pick-note.err {
+.pv-pick-note.err,
+.pv-status.err {
   color: var(--danger);
 }
 .pv-frame-wrap {
@@ -237,9 +236,6 @@
   color: var(--muted);
   text-align: center;
   max-width: 340px;
-}
-.pv-status.err {
-  color: var(--danger);
 }
 .pv-btn:disabled {
   opacity: 0.45;

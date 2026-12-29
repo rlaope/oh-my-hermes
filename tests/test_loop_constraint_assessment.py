@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+from _assertions import assert_contains_at, assert_fields
 import copy
 import unittest
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.goal_loop import (
     LOOP_ACTIONS,
     LOOP_CONSTRAINT_ASSESSMENT_CLAIM_BOUNDARY,
@@ -74,8 +73,7 @@ class LoopConstraintAssessmentTests(unittest.TestCase):
 
         payload = assess_loop_constraint(card)
 
-        self.assertEqual(payload["binding_constraint"]["constraint_class"], "capacity_exhausted")
-        self.assertEqual(payload["binding_constraint"]["rank"], 1)
+        assert_fields(self, payload, "binding_constraint", constraint_class="capacity_exhausted", rank=1)
         self.assertIn("context_exhausted", payload["binding_constraint"]["summary"])
         self.assertGreater(len(payload["candidates"]), 1)
 
@@ -175,8 +173,7 @@ class LoopConstraintAssessmentTests(unittest.TestCase):
 
         binding = payload["binding_constraint"]
         self.assertEqual(binding["constraint_class"], "unsatisfied_runtime_check")
-        self.assertIn("run-gap", binding["summary"])
-        self.assertIn("Linked runtime run was not found.", binding["summary"])
+        assert_contains_at(self, binding, ("summary",), "run-gap", "Linked runtime run was not found.")
         self.assertIn("2 unsatisfied runtime checks", binding["summary"])
 
     def test_only_the_first_entry_of_a_list_source_becomes_a_candidate(self) -> None:
@@ -192,8 +189,7 @@ class LoopConstraintAssessmentTests(unittest.TestCase):
         classes = [candidate["constraint_class"] for candidate in payload["candidates"]]
         self.assertEqual(classes.count("unsatisfied_required_criterion"), 1)
         binding = payload["binding_constraint"]
-        self.assertIn("crit-1", binding["summary"])
-        self.assertIn("3 missing required criteria", binding["summary"])
+        assert_contains_at(self, binding, ("summary",), "crit-1", "3 missing required criteria")
 
     def test_missing_goal_link_is_named_as_a_constraint(self) -> None:
         card = _clean_card(

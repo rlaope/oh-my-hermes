@@ -3,27 +3,23 @@
 // In the composer the same keys leave the draft intact without scrolling the chat. The arrows on the pinned-message
 // header do the same as the keys, and Settings › General lists the shortcut. A thread does it the same way as the main chat.
 import { expect, test, type Page } from "@playwright/test";
-import { mock } from "./term-find-helpers";
+import { openKamiWithHistory, sendComposer } from "./chat-actions";
+import { mock, mockResetHook } from "./term-find-helpers";
 
 const LONG = (n: number) =>
   Array.from({ length: 24 }, (_, i) => `Answer ${n}, paragraph ${i + 1}: the retry layer keeps one budget per upstream.`).join("\n\n");
 const ASKS = ["first question about retries", "second question about budgets", "third question about jitter"];
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 
 async function longChat(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   for (const [i, ask] of ASKS.entries()) {
     await mock("mock.answer", { bot: "kami", text: LONG(i + 1) });
-    await page.getByTestId("composer").fill(ask);
-    await page.getByTestId("composer").press("Enter");
+    await sendComposer(page, ask);
     await expect(tl(page).getByText(`Answer ${i + 1}, paragraph 24:`)).toBeVisible();
     await expect(page.getByTestId("stop")).toHaveCount(0);
   }

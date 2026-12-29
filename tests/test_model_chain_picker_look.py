@@ -9,6 +9,7 @@ tests read the SGR the frame carries, never a terminal.
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_root
 from dataclasses import replace
 import io
 import os
@@ -132,8 +133,7 @@ class CommandThemeTests(unittest.TestCase):
             return _picker_theme(OmhPaths(root / ".omh", root / ".hermes"))
 
     def test_the_saved_launch_look_paints_the_picker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             skin = default_theme()
             ember = with_launch_look(build_theme(skin), skin, None, "ember")
@@ -148,16 +148,14 @@ class CommandThemeTests(unittest.TestCase):
             self.assertEqual(theme.rule, spectrum.rule)
 
     def test_a_light_colorfgbg_measures_against_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             dark, _ = self.theme(root, {"COLORTERM": "truecolor"})
             light, _ = self.theme(root, {"COLORTERM": "truecolor", "COLORFGBG": "0;15"})
             self.assertNotEqual(dark.muted, light.muted)
 
     def test_no_color_and_a_pipe_paint_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             theme, depth = self.theme(root, {"COLORTERM": "truecolor", "NO_COLOR": "1"})
             self.assertEqual(depth, NO_COLOR)
@@ -167,8 +165,7 @@ class CommandThemeTests(unittest.TestCase):
             self.assertEqual(piped, NO_COLOR)
 
     def test_an_unreadable_hermes_config_still_opens_in_the_default_skin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             (root / ".hermes" / "config.yaml").write_bytes(b"display:\n  skin: \xff\xfe\n")
             theme, _ = self.theme(root, {"COLORTERM": "truecolor"})
@@ -185,8 +182,7 @@ class TuiThemeTests(unittest.TestCase):
         assert amber is not None
         theme = with_launch_look(build_theme(amber, "#FFFFFF"), amber, "#FFFFFF", "ember")
         self.assertNotEqual(theme.menu_current.sgr(), DEFAULT_THEME.menu_current.sgr())
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             environ = {"OMH_HOME": str(root / "omh"), "HERMES_HOME": str(root / "hermes"), "COLORTERM": "truecolor"}
             keys = iter(["down", "quit"])
             written: list[str] = []
@@ -200,8 +196,7 @@ class TuiThemeTests(unittest.TestCase):
     def test_a_256_colour_environment_paints_at_that_depth(self) -> None:
         from omh.tui.app import run_model_chain_picker
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             environ = {"OMH_HOME": str(root / "omh"), "HERMES_HOME": str(root / "hermes"), "TERM": "xterm-256color"}
             keys = iter(["quit"])
             written: list[str] = []

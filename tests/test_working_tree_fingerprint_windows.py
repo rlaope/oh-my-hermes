@@ -299,9 +299,7 @@ class WindowsObservationBoundaryTests(unittest.TestCase):
 
     @cached_property
     def root(self) -> Path:
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        return Path(temporary.name)
+        return Path(self.enterContext(TemporaryDirectory()))
 
     @cached_property
     def path(self) -> Path:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..visual_summary import (
     ASPECT_RATIO_CHOICES,
     CAPABILITY_STATES,
@@ -40,11 +40,11 @@ from ..workflows.visual_generation_receipts import (
     route_evidence,
     route_status_warnings,
 )
-from .common import _paths, _print_json
+from .common import _paths, _print_json, add_command, add_flag, command_errors
 
 
 def cmd_visual_prompt_card(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         source_text = _source_text_from_args(args)
         sections = [parse_section_arg(value) for value in args.section or []]
         card = build_visual_prompt_card(
@@ -61,8 +61,6 @@ def cmd_visual_prompt_card(args: argparse.Namespace) -> int:
             source_text=source_text,
             capability_state=args.capability_state,
         )
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if args.json:
         _print_json(card)
     else:
@@ -72,7 +70,7 @@ def cmd_visual_prompt_card(args: argparse.Namespace) -> int:
 
 def cmd_visual_observe(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    try:
+    with command_errors(OSError, ValueError):
         observation = build_visual_observation(
             card_id=args.card_id,
             observation_type=args.type,
@@ -101,8 +99,6 @@ def cmd_visual_observe(args: argparse.Namespace) -> int:
                 )
             observation = bind_visual_generation_receipt(observation, receipt)
         written = write_visual_observation(paths, observation)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if args.json:
         _print_json(written)
     else:
@@ -149,14 +145,12 @@ def cmd_visual_receipt(args: argparse.Namespace) -> int:
 def cmd_visual_status(args: argparse.Namespace) -> int:
     """Show requested versus observed route for one card's recorded attempts."""
     paths = _paths(args)
-    try:
+    with command_errors(OSError, ValueError):
         receipts = read_visual_generation_receipts(paths, card_id=args.card_id)
         observations = [
             summarize_visual_observation(record)
             for record in list_visual_observations(paths, card_id=args.card_id)
         ]
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     # A retracted report stays in the store, so the render says which receipt
     # still speaks for each attempt rather than showing two and letting a reader
     # pick the flattering one.
@@ -389,9 +383,9 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
         sub._choices_actions = [action for action in sub._choices_actions if action.dest != name]
     visual_sub = visual.add_subparsers(dest=f"{name.replace('-', '_')}_command", required=True)
 
-    prompt_card = visual_sub.add_parser(
-        "prompt-card",
-        help="Prepare a visual_prompt_card/v1 for a meeting, PR, issue, research, or release summary image.",
+    prompt_card = add_command(
+        visual_sub, "prompt-card", cmd_visual_prompt_card,
+        "Prepare a visual_prompt_card/v1 for a meeting, PR, issue, research, or release summary image.",
     )
     prompt_card.add_argument("source_text", nargs="*", help="Raw source text for extractive draft mode.")
     prompt_card.add_argument("--kind", required=True, help=f"Source kind or strict alias. Canonical values: {', '.join(SOURCE_KINDS)}.")
@@ -402,20 +396,17 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
     prompt_card.add_argument("--visual-format", choices=VISUAL_FORMAT_CHOICES, default="auto")
     prompt_card.add_argument("--poster-archetype", choices=POSTER_ARCHETYPE_CHOICES, default="auto",
                              help="Name a visual style. The default, auto, leaves the look to the image model.")
-    prompt_card.add_argument("--minimal", action="store_true",
-                             help="Shorten the prompt to the copy, format, ratio and the name of any requested archetype.")
-    prompt_card.add_argument("--brand-mark", action="store_true",
-                             help="Add a small 'OMH generated' mark to the image. Off by default.")
+    add_flag(prompt_card, "--minimal", "Shorten the prompt to the copy, format, ratio and the name of any requested archetype.")
+    add_flag(prompt_card, "--brand-mark", "Add a small 'OMH generated' mark to the image. Off by default.")
     prompt_card.add_argument("--section", action="append", metavar="ROLE:TITLE:TEXT",
                              help="Only the first two colons separate fields. TEXT may contain more.")
     prompt_card.add_argument("--from-file", default="")
     prompt_card.add_argument("--capability-state", choices=CAPABILITY_STATES, default="unknown")
-    prompt_card.add_argument("--json", action="store_true")
-    prompt_card.set_defaults(func=cmd_visual_prompt_card)
+    add_flag(prompt_card, "--json")
 
-    observe = visual_sub.add_parser(
-        "observe",
-        help="Record supplied visual_observation/v1 metadata for generated image, visual QA, or delivery evidence.",
+    observe = add_command(
+        visual_sub, "observe", cmd_visual_observe,
+        "Record supplied visual_observation/v1 metadata for generated image, visual QA, or delivery evidence.",
     )
     observe.add_argument("--card-id", required=True)
     observe.add_argument(
@@ -435,11 +426,10 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
             "Only a succeeded receipt for the same card can bind generated-image evidence."
         ),
     )
-    observe.add_argument("--json", action="store_true")
-    observe.set_defaults(func=cmd_visual_observe)
+    add_flag(observe, "--json")
 
-    receipt = visual_sub.add_parser(
-        "receipt",
+    receipt = add_command(
+        visual_sub, "receipt", cmd_visual_receipt,
         help=(
             "Record a visual_generation_receipt/v1 for one image attempt, keeping requested route "
             "separate from the route the producer attested."
@@ -495,12 +485,11 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
     receipt.add_argument("--external-effect-ref", default="", help="Reuse an identity the wrapper already minted for this action.")
     receipt.add_argument("--evidence-ref", action="append")
     receipt.add_argument("--summary", default="", help="Short bounded metadata line.")
-    receipt.add_argument("--json", action="store_true")
-    receipt.set_defaults(func=cmd_visual_receipt)
+    add_flag(receipt, "--json")
 
-    status = visual_sub.add_parser(
-        "status",
-        help="Show requested versus observed route, unknown route fields, and route warnings for one card.",
+    status = add_command(
+        visual_sub, "status", cmd_visual_status,
+        "Show requested versus observed route, unknown route fields, and route warnings for one card.",
     )
     status.add_argument("--card-id", required=True)
     status.add_argument(
@@ -508,8 +497,7 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
         default="",
         help="Current card digest, so receipts filed against an earlier revision are reported as stale.",
     )
-    status.add_argument("--json", action="store_true")
-    status.set_defaults(func=cmd_visual_status)
+    add_flag(status, "--json")
 
 
 __all__ = [

@@ -15,7 +15,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_project, temporary_root
+from _cli_harness import assert_cli_json, cli_homes, run_cli
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
     recorded_executor_capability_snapshot,
@@ -70,8 +71,7 @@ class LegacyProfileIdReadTests(unittest.TestCase):
         self.assertNotIn(LEGACY_RUNTIME_PROFILE_ID, EXECUTOR_PROFILES)
 
     def test_a_setup_profile_stored_with_the_legacy_id_reads_as_the_current_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.setup_profile_path.parent.mkdir(parents=True)
             paths.setup_profile_path.write_text(
                 json.dumps({"schema_version": "setup_profile/v1", "default_executor": LEGACY_RUNTIME_PROFILE_ID}),
@@ -81,8 +81,7 @@ class LegacyProfileIdReadTests(unittest.TestCase):
         self.assertEqual(profile["default_executor"], _PROFILE)
 
     def test_a_capability_snapshot_recorded_under_the_legacy_id_loads_for_the_current_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+        with temporary_root() as directory:
             snapshot = build_executor_capability_snapshot(
                 executor=LEGACY_RUNTIME_PROFILE_ID,
                 capabilities={"visual_qa": {"status": "unknown"}},
@@ -143,23 +142,18 @@ class LegacyProfileIdReadTests(unittest.TestCase):
 
 class CurrentIdWriteTests(unittest.TestCase):
     def test_setup_given_the_legacy_id_stores_the_current_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_setup_profile(paths, default_executor=LEGACY_RUNTIME_PROFILE_ID)
             stored = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
         self.assertEqual(stored["default_executor"], _PROFILE)
 
     def test_a_snapshot_recorded_with_the_legacy_executor_argument_is_written_under_the_current_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capabilities = root / "capabilities.json"
             capabilities.write_text(json.dumps({"visual_qa": {"status": "unknown"}}), encoding="utf-8")
-            status, stdout, stderr = run_cli(
+            recorded = assert_cli_json(self, run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "coding",
                     "capability-snapshot",
                     "record",
@@ -168,9 +162,7 @@ class CurrentIdWriteTests(unittest.TestCase):
                     "--capabilities-json",
                     str(capabilities),
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
-            recorded = json.loads(stdout)
+            ))
             stored = json.loads(Path(recorded["snapshot_path"]).read_text(encoding="utf-8"))
         self.assertEqual(Path(recorded["snapshot_path"]).name, f"{_PROFILE}.json")
         self.assertEqual(stored["executor"], _PROFILE)
@@ -196,8 +188,7 @@ class ExternalSpellingDetectionTests(unittest.TestCase):
             self.assertEqual(build_dispatch_argv(_PROFILE, "do the work")[0], _HOST)
 
     def test_the_distribution_host_state_dir_and_env_vars_are_its_own(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             with (
                 mock.patch("omh.coding.fanout_confinement.Path.home", return_value=home),
                 mock.patch("omh.coding.fanout_dispatch.pi_family_host", return_value=_HOST),
@@ -210,8 +201,7 @@ class ExternalSpellingDetectionTests(unittest.TestCase):
         self.assertNotIn(f"{_HOST.upper()}_BRAND", child_env)
 
     def test_the_distribution_host_credential_store_marks_the_profile_logged_in(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             store = home / f".{_HOST}" / "agent" / "auth.json"
             store.parent.mkdir(parents=True)
             store.write_text(json.dumps({"provider": {"key": "x"}}), encoding="utf-8")
@@ -219,8 +209,7 @@ class ExternalSpellingDetectionTests(unittest.TestCase):
         self.assertEqual(marker, "present")
 
     def test_the_runtime_home_config_is_read_for_discovery_and_category_import(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             config = home / f".{_SHORT}" / f"{_SHORT}.json"
             config.parent.mkdir(parents=True)
             config.write_text(
@@ -236,8 +225,7 @@ class ExternalSpellingDetectionTests(unittest.TestCase):
         self.assertIn((RUNTIME_CONFIG_SOURCE, "claude-opus-4-1", "confirmed_active"), observed)
 
     def test_the_opencode_runtime_config_is_the_model_catalog_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             config = home / ".config" / "opencode" / f"{_FULL}.json"
             config.parent.mkdir(parents=True)
             config.write_text(json.dumps({"agents": {"main": {"model": "openai/gpt-5.6-sol"}}}), encoding="utf-8")
@@ -290,7 +278,7 @@ class LegacyStoredRecordTests(unittest.TestCase):
     """A wrapper session an older release wrote still validates, reports, and observes."""
 
     def _cli(self, root: Path, *argv: str) -> tuple[int, str, str]:
-        return run_cli(["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), *argv])
+        return run_cli([*cli_homes(root / ".omh", root / ".hermes"), *argv])
 
     def test_the_fixture_holds_the_legacy_id(self) -> None:
         self.assertIn(LEGACY_RUNTIME_PROFILE_ID, _legacy_text("wrapper_session_session.json"))
@@ -310,8 +298,7 @@ class LegacyStoredRecordTests(unittest.TestCase):
         self.assertEqual(executor_label(LEGACY_RUNTIME_PROFILE_ID), "Pi-family runtime")
 
     def test_runtime_validate_accepts_a_legacy_wrapper_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             session_id = _install_legacy_wrapper_session(_paths(root))
             status, stdout, stderr = self._cli(root, "runtime", "validate")
         self.assertEqual(status, 0, stderr)
@@ -319,8 +306,7 @@ class LegacyStoredRecordTests(unittest.TestCase):
         self.assertEqual(sessions, [{"errors": [], "ok": True, "session_id": session_id}])
 
     def test_session_status_reports_the_current_profile_for_a_legacy_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             session_id = _install_legacy_wrapper_session(_paths(root))
             status, stdout, stderr = self._cli(root, "chat", "session", "status", session_id)
         self.assertEqual(status, 0, stderr)
@@ -328,8 +314,7 @@ class LegacyStoredRecordTests(unittest.TestCase):
         self.assertEqual(json.loads(stdout)["selected_executor_profile"], _PROFILE)
 
     def test_runtime_observe_accepts_the_current_profile_for_a_legacy_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             session_id = _install_legacy_wrapper_session(_paths(root))
             status, stdout, stderr = self._cli(
                 root, "runtime", "observe", "--session", session_id,
@@ -393,7 +378,7 @@ class LegacyInputAndRecordTests(unittest.TestCase):
     """Review M1-M5, M7 and L2: each old-id input or record reads as the current profile."""
 
     def _cli(self, root: Path, *argv: str) -> tuple[int, str, str]:
-        return run_cli(["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), *argv])
+        return run_cli([*cli_homes(root / ".omh", root / ".hermes"), *argv])
 
     def test_m1_language_diagnostics_owner_and_on_failure_retarget_accept_the_old_id(self) -> None:
         from omh.coding.dispatch_failure_recovery import parse_on_failure
@@ -420,8 +405,7 @@ class LegacyInputAndRecordTests(unittest.TestCase):
     def test_m3_an_old_per_owner_cap_is_still_enforced(self) -> None:
         from omh.coding.parallelism_policy import read_parallelism_policy
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.setup_profile_path.parent.mkdir(parents=True)
             paths.setup_profile_path.write_text(
                 json.dumps({"schema_version": "setup_profile/v1", "parallelism": {"per_owner": {LEGACY_RUNTIME_PROFILE_ID: 1, "codex": 2}}}),
@@ -432,8 +416,7 @@ class LegacyInputAndRecordTests(unittest.TestCase):
         self.assertNotIn(LEGACY_RUNTIME_PROFILE_ID, policy["per_owner"])
 
     def test_m4_snapshot_inspect_and_validate_read_an_old_snapshot_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             directory = _paths(root).executor_capability_snapshots_dir
             directory.mkdir(parents=True)
             legacy_file = directory / f"{LEGACY_RUNTIME_PROFILE_ID}.json"
@@ -452,8 +435,7 @@ class LegacyInputAndRecordTests(unittest.TestCase):
 
         envelope = build_authority_envelope(permission_profile="custom", allowed_executors=[LEGACY_RUNTIME_PROFILE_ID])
         self.assertEqual(envelope["allowed_executors"], [_PROFILE])
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             loop_dir = _paths(root).loops_dir / "loop-legacy"
             loop_dir.mkdir(parents=True)
             (loop_dir / "cycle.json").write_text(_legacy_text("loop_cycle.json"), encoding="utf-8")
@@ -471,8 +453,7 @@ class LegacyInputAndRecordTests(unittest.TestCase):
         )
         from omh.plugin_bundle.omh.runtime_reader import _progress_bindings
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_legacy_progress(paths)
             binding = read_progress_binding(paths, "run", "run-legacy-1")
             self.assertEqual(binding["executor_profile"], "pi_family_runtime")

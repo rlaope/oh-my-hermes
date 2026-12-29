@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_fields
 from _hermes_session_rows import compacted, row, write_sessions
 from omh.plugin_bundle.omh.delegation_route_restore import (
     LEFTOVER_MATCH,
@@ -276,8 +277,7 @@ class FallbackOwnershipTest(FallbackPositionTestCase):
 
         result = self.fallback("A", category="deep")
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["position_source"], "none")
+        assert_fields(self, result, status="error", position_source="none")
 
     def test_a_caller_the_host_did_not_name_has_no_position(self) -> None:
         self.call(None, action="set", category="deep")
@@ -285,8 +285,7 @@ class FallbackOwnershipTest(FallbackPositionTestCase):
 
         result = self.call(None, action="fallback", category="deep")
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["position_source"], "none")
+        assert_fields(self, result, status="error", position_source="none")
         self.assertEqual(self.current()["model"], "deep-head")
 
     def test_a_model_supplied_session_id_cannot_claim_a_position(self) -> None:
@@ -296,8 +295,7 @@ class FallbackOwnershipTest(FallbackPositionTestCase):
 
         result = self.call("C", action="fallback", category="deep", session_id="A")
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["position_source"], "none")
+        assert_fields(self, result, status="error", position_source="none")
 
     def test_the_leftover_check_still_reads_every_conversations_records(self) -> None:
         # The `delegation.*` keys are profile-wide, so recognising a leaked
@@ -497,8 +495,7 @@ class FallbackAcrossCompressionTest(FallbackPositionTestCase):
 
         result = self.fallback("A-branch", category="deep")
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["position_source"], "none")
+        assert_fields(self, result, status="error", position_source="none")
 
 
 
@@ -536,8 +533,7 @@ class FallbackAcrossADelegateChildsCompressionTest(FallbackPositionTestCase):
 
         result = self.fallback("P", category="deep")
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["position_source"], "none")
+        assert_fields(self, result, status="error", position_source="none")
 
 
 if __name__ == "__main__":

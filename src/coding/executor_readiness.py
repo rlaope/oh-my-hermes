@@ -137,6 +137,16 @@ def negotiate_session_capability(owner: str, binary: str, *, env: Mapping[str, s
 
 EXECUTOR_READINESS_SCHEMA_VERSION = "executor_readiness/v1"
 EXECUTOR_READINESS_PROFILES = EXECUTOR_PROFILES
+_READINESS_NOT_EVIDENCE = (
+    "executor dispatch",
+    "executor result",
+    "execution",
+    "implementation",
+    "verification",
+    "review",
+    "CI",
+    "merge",
+)
 _PROBE_TIMEOUT_SECONDS = 3
 
 # How many PATH resolutions of one command get their version observed. Users
@@ -249,16 +259,7 @@ def _executor_readiness_contract_cached(normalized: str) -> dict[str, object]:
                 "continue_in_hermes",
             ],
         },
-        "not_evidence": [
-            "executor dispatch",
-            "executor result",
-            "execution",
-            "implementation",
-            "verification",
-            "review",
-            "CI",
-            "merge",
-        ],
+        "not_evidence": [*_READINESS_NOT_EVIDENCE],
         "claim_boundary": "Readiness is not dispatch, execution, verification, review, CI, or merge evidence; it only checks whether the selected executor path appears available.",
     }
 
@@ -663,16 +664,7 @@ def _user_executor_readiness(spec: object, *, dry_run: bool, environment: Mappin
             "retry_limit": 1,
             "suggested_actions": ["choose_executor", "continue_in_hermes"],
         },
-        "not_evidence": [
-            "executor dispatch",
-            "executor result",
-            "execution",
-            "implementation",
-            "verification",
-            "review",
-            "CI",
-            "merge",
-        ],
+        "not_evidence": [*_READINESS_NOT_EVIDENCE],
         "claim_boundary": READINESS_BINARY_ONLY_CLAIM_BOUNDARY,
     }
     if not user_executors.USER_EXECUTOR_LAUNCH_SUPPORTED:

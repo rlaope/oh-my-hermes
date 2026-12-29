@@ -2,24 +2,15 @@
 // terminal and outlives a restart, a font size changes how many columns fit (and the program is told), the search
 // field filters the list, the preview is a real terminal, and the page fits a 900x700 window.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { feed } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; cols?: number; rows?: number };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -60,23 +51,20 @@ async function open(page: Page) {
     // the Option row is macOS's: the same page on every machine that runs this spec
     Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A Claude Code session opened as a terminal, its program's first output on screen. */
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 }
 
@@ -86,9 +74,7 @@ async function session(page: Page) {
   await expect(page.getByTestId("terminal")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Terminal is a Settings page after General; omher's own two themes lead the list and are picked", async ({ page }) => {
   await open(page);
@@ -459,8 +445,7 @@ test("the preview is a real terminal that shows the pick: sample output, all 16 
   await open(page);
   await settings(page);
   const pv = page.getByTestId("term-preview");
-  await expect(pv.locator(".xterm-rows")).toContainText("git status --short");
-  await expect(pv.locator(".xterm-rows")).toContainText("42 passed");
+  for (const text of ["git status --short", "42 passed"]) await expect(pv.locator(".xterm-rows")).toContainText(text);
   await expect(pv).toHaveAttribute("data-theme-id", "omher-dark");
   const read = () =>
     page.evaluate(() => {

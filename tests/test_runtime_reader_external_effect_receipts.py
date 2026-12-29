@@ -25,9 +25,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, assert_each_field, assert_field_checks
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.conformance.checker import check_runtime_run
@@ -38,11 +38,10 @@ from omh.runtime_artifacts import (
     create_prepared_coding_delegation_run,
     write_ci_record,
     write_coding_delegation,
-    write_delegation,
     write_merge_record,
     write_review_record,
-    write_wrapper_contract,
 )
+from _runtime_test_records import record_completed_delegation
 
 
 def _executed_run(paths: OmhPaths) -> str:
@@ -52,16 +51,7 @@ def _executed_run(paths: OmhPaths) -> str:
     message = "implement safe conformance adapter without overclaiming"
     payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
     write_coding_delegation(run_dir, coding_delegation_record_payload(payload, message))
-    write_wrapper_contract(
-        run_dir,
-        {
-            "prompt_dispatched": True,
-            "hermes_response_observed": True,
-            "verification_observed": True,
-            "completion_status": "completed",
-        },
-    )
-    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+    record_completed_delegation(run_dir)
     write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review-comment"]})
     return run_id
 
@@ -83,8 +73,7 @@ def _run_summary(paths: OmhPaths, run_id: str) -> dict[str, object]:
 class VendoredReaderReceiptRuleTests(unittest.TestCase):
     def test_review_ci_and_merge_success_is_not_claimed_without_a_receipt(self) -> None:
         """The pre-#836 store shape: local records claim success, nothing observed it."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             _pass_ci_and_merge(paths, run_id)
             # Every store written before this feature existed looks like this.
@@ -92,30 +81,25 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, run_id)
 
-            self.assertFalse(summary["ci_observed"])
-            self.assertFalse(summary["merge_observed"])
+            assert_each_field(self.assertFalse, summary, "ci_observed", "merge_observed")
             # Review joined the receipt-backed rungs in #844.
             self.assertFalse(summary["review_observed"])
             self.assertNotIn(
                 summary["observation_status"], {"review_observed", "ci_observed", "merge_observed"}
             )
-            self.assertFalse(summary["lifecycle"]["ci_observed"])
-            self.assertFalse(summary["lifecycle"]["merge_observed"])
+            assert_each_field(self.assertFalse, summary, "ci_observed", "merge_observed", path=("lifecycle",))
             self.assertFalse(summary["lifecycle"]["review_observed"])
             self.assertEqual(summary["external_effect_claims"]["unreceipted"], ["ci", "merge", "review"])
             self.assertEqual(summary["external_effect_claims"]["receipt_backed"], [])
 
     def test_review_ci_and_merge_success_is_claimed_when_receipts_name_the_acting_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             _pass_ci_and_merge(paths, run_id)
 
             summary = _run_summary(paths, run_id)
 
-            self.assertTrue(summary["ci_observed"])
-            self.assertTrue(summary["merge_observed"])
-            self.assertTrue(summary["review_observed"])
+            assert_each_field(self.assertTrue, summary, "ci_observed", "merge_observed", "review_observed")
             self.assertEqual(
                 summary["external_effect_claims"]["receipt_backed"], ["ci", "merge", "review"]
             )
@@ -139,20 +123,17 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
     def test_an_unnamed_ci_success_is_not_a_ci_claim(self) -> None:
         """A CI record with nothing naming the system that ran it mints `unknown`."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             write_ci_record(paths.runtime_runs_dir / run_id, {"status": "passed", "checks": ["unit:passed"]})
 
             summary = _run_summary(paths, run_id)
 
-            self.assertFalse(summary["ci_observed"])
-            self.assertEqual(summary["ci_status"], "passed")
+            assert_field_checks(self, summary, ci_observed=FALSY, ci_status="passed")
             self.assertEqual(summary["external_effect_claims"]["unreceipted"], ["ci", "merge"])
 
     def test_a_superseding_failure_withdraws_the_earlier_success_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "passed", "provider": "github-actions", "checks": ["unit:passed"]})
@@ -167,8 +148,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
             self.assertEqual(summary["external_effect_claims"]["receipt_backed"], ["review"])
 
     def test_another_runs_receipt_does_not_back_this_runs_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             receipted = _executed_run(paths)
             _pass_ci_and_merge(paths, receipted)
             bare = _executed_run(paths)
@@ -180,16 +160,14 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, bare)
 
-            self.assertEqual(summary["ci_status"], "passed")
-            self.assertFalse(summary["ci_observed"])
+            assert_field_checks(self, summary, ci_status="passed", ci_observed=FALSY)
 
 
 class VendoredReaderParityTests(unittest.TestCase):
     def test_only_the_latest_nonblank_string_id_can_back_each_claim(self) -> None:
         claims = {"review": "review_observed", "ci": "ci_observed", "merge": "merged"}
         for kind, claim in claims.items():
-            with TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with temporary_omh_paths(resolve_paths) as paths:
                 run_id = _executed_run(paths)
                 _pass_ci_and_merge(paths, run_id)
                 store = paths.runtime_external_effect_receipts_path

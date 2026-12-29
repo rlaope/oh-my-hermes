@@ -9,9 +9,8 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_attributes, assert_contains, assert_excludes
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import graph as make_graph, lane, root  # noqa: E402
 from _delegation_state import PARENT, homes  # noqa: E402
@@ -160,6 +159,23 @@ class LaneBLazyImportTests(unittest.TestCase):
         self.assertEqual(done.stdout.splitlines(), ["after import: []", "read: None", "after read: True"])
 
 
+def _seed_api_run(home, session_id, **details):
+    return _seed_record(home, session_id, "r1", node_id="api", **details)
+
+
+def _accepted_handoff(reason, token):
+    return [
+        {
+            "n": 1,
+            "outcome": "accepted",
+            "reason": reason,
+            "token": token,
+            "handoff_checked": True,
+            "criteria": {"c1": "met"},
+        }
+    ]
+
+
 class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
     def test_three_tier_parity_in_basic_catalog_and_markdown_fallback(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -172,16 +188,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 "r1",
                 node_id="api",
                 criteria=[{"id": "c1", "text": "API schema matches spec"}],
-                attempts=[
-                    {
-                        "n": 1,
-                        "outcome": "accepted",
-                        "reason": "tests passed",
-                        "token": "tok999",
-                        "handoff_checked": True,
-                        "criteria": {"c1": "met"},
-                    }
-                ],
+                attempts=_accepted_handoff("tests passed", "tok999"),
             )
             step = read_step_evidence(omh_home, "sess-1", "d:r1:api", hermes_home=hermes_home)
             self.assertIsInstance(step, StepEvidence)
@@ -194,19 +201,17 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 surface = message if label == "Basic Catalog" else {**message, "version": "9.0"}
                 rendered = _rendered(evidence_lines(surface, fallback, 100, THEME))
                 with self.subTest(path=label):
-                    self.assertIn("Worker lifecycle", rendered)
-                    self.assertIn("sess-1", rendered)
-                    self.assertIn("Attempt 1", rendered)
-                    self.assertIn("Attempt criteria", rendered)
-                    self.assertIn("self-reported attempt prose, not structured receipt proof", rendered)
+                    assert_contains(self, rendered,
+                        "Worker lifecycle", "sess-1", "Attempt 1", "Attempt criteria",
+                        "self-reported attempt prose, not structured receipt proof",
+                    )
                     self.assertIn("c1: met (#tok999)", rendered)
-                    self.assertIn("Structured receipts", rendered)
-                    self.assertIn("Unavailable / Not emitted", rendered)
-                    self.assertIn("Unverified", rendered)
-                    self.assertIn("Diff unavailable · no attempt revision endpoints recorded", rendered)
-                    self.assertIn("Handoff", rendered)
-                    self.assertIn("Node-level mutable handoff (not bound to an attempt; may be from an earlier attempt)", rendered)
-                    self.assertIn("Contract passed", rendered)
+                    assert_contains(self, rendered,
+                        "Structured receipts", "Unavailable / Not emitted", "Unverified",
+                        "Diff unavailable · no attempt revision endpoints recorded", "Handoff",
+                        "Node-level mutable handoff (not bound to an attempt; may be from an earlier attempt)",
+                        "Contract passed",
+                    )
                     self.assertNotIn("example.invalid", rendered)
 
     def test_structured_receipts_stay_unverified_even_with_invented_fields(self) -> None:
@@ -264,27 +269,19 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             corrupt = read_step_evidence(omh_home, "sess-1", "d:r1:api")
             assert corrupt is not None
-            self.assertEqual(corrupt.attempt_count, 2)
-            self.assertEqual(corrupt.attempt_n, 0)
-            self.assertEqual(corrupt.token, "")
-            self.assertEqual(corrupt.attempt_criteria, ())
+            assert_attributes(self, corrupt, attempt_count=2, attempt_n=0, token="", attempt_criteria=())
             corrupt_text = _rendered(evidence_lines(*evidence(node, corrupt.handoff, step=corrupt), 100, THEME))
             self.assertIn("Attempt unavailable of 2 (malformed latest attempt)", corrupt_text)
             self.assertIn("Not recorded for this attempt", corrupt_text)
-            self.assertNotIn("old111", corrupt_text)
-            self.assertNotIn("c1: met", corrupt_text)
+            assert_excludes(self, corrupt_text, "old111", "c1: met")
 
             # 2. Missing token or invalid boolean attempt number fails closed for criteria.
             for bad_latest in (
                 {"n": 2, "outcome": "accepted", "token": "   ", "criteria": {"c1": "met"}},
                 {"n": True, "outcome": "accepted", "token": "tok2", "criteria": {"c1": "met"}},
             ):
-                _seed_record(
-                    omh_home,
-                    "sess-1",
-                    "r1",
-                    node_id="api",
-                    criteria=[{"id": "c1", "text": "Schema verified"}],
+                _seed_api_run(
+                    omh_home, "sess-1", criteria=[{"id": "c1", "text": "Schema verified"}],
                     attempts=[bad_latest],
                 )
                 bad = read_step_evidence(omh_home, "sess-1", "d:r1:api")
@@ -295,12 +292,8 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 self.assertNotIn("c1: met", bad_text)
 
             # 3. Undeclared criterion IDs are never shown.
-            _seed_record(
-                omh_home,
-                "sess-1",
-                "r1",
-                node_id="api",
-                criteria=[{"id": "c1", "text": "Schema verified"}],
+            _seed_api_run(
+                omh_home, "sess-1", criteria=[{"id": "c1", "text": "Schema verified"}],
                 attempts=[{"n": 1, "outcome": "accepted", "token": "tok1", "criteria": {"c1": "met", "undeclared": "met"}}],
             )
             declared_only = read_step_evidence(omh_home, "sess-1", "d:r1:api")
@@ -327,10 +320,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             step = read_step_evidence(omh_home, "sess-1", "d:r1:api")
             assert step is not None
-            self.assertEqual(step.attempt_n, 2)
-            self.assertEqual(step.attempt_count, 2)
-            self.assertEqual(step.token, "new222")
-            self.assertEqual(step.attempt_criteria, ())
+            assert_attributes(self, step, attempt_n=2, attempt_count=2, token="new222", attempt_criteria=())
             rendered = _rendered(evidence_lines(
                 *evidence({"id": "d:r1:api", "dag_node": "api", "title": "Export API", "state": "done"}, step.handoff, step=step),
                 100,
@@ -346,20 +336,13 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             home.session("seg-old", SOL)
             home.rotate("seg-old", PARENT, at=10.0)
             home.session("foreign-chat", SOL)
-            _seed_record(
-                home.omh,
-                "seg-old",
-                "r1",
-                node_id="api",
+            _seed_api_run(
+                home.omh, "seg-old",
                 attempts=[{"n": 1, "outcome": "accepted", "token": "seg1", "handoff_checked": True}],
                 handoff_text="Rotated owner handoff body",
             )
-            _seed_record(
-                home.omh,
-                "foreign-chat",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "for1"}],
+            _seed_api_run(
+                home.omh, "foreign-chat", attempts=[{"n": 1, "outcome": "accepted", "token": "for1"}],
                 handoff_text="FOREIGN SECRET",
             )
             ok = read_step_evidence(
@@ -431,8 +414,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             _lines, _pos = pager._page(60, 24, DEFAULT_THEME)
             footer_text = _rendered(pager.footer("1-10/20", DEFAULT_THEME))
-            self.assertIn("Esc Back", footer_text)
-            self.assertIn("node evidence", footer_text)
+            assert_contains(self, footer_text, "Esc Back", "node evidence")
 
 
 def _close_history_reader(app) -> None:
@@ -460,16 +442,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
         )
         for row in record["nodes"]:
             if row["id"] == "api":
-                row["attempts"] = [
-                    {
-                        "n": 1,
-                        "outcome": "accepted",
-                        "reason": "api complete",
-                        "token": "tok1",
-                        "handoff_checked": True,
-                        "criteria": {"c1": "met"},
-                    }
-                ]
+                row["attempts"] = _accepted_handoff("api complete", "tok1")
             elif row["id"] == "ui":
                 row["attempts"] = [{"n": 1, "outcome": "", "token": "tok2"}]
         record_path = dag_run.record_path(omh_home, "sess-1", "r1")
@@ -517,12 +490,9 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             app._on_input(Key(ENTER))
             self.assertIsInstance(app.pager, DagPager)
             rows = "\n".join(screen(app))
-            self.assertIn("Evidence · Export API", rows)
-            self.assertIn("Worker lifecycle", rows)
-            self.assertIn("Attempt criteria", rows)
+            assert_contains(self, rows, "Evidence · Export API", "Worker lifecycle", "Attempt criteria")
             self.assertIn("c1: met (#tok1)", rows)
-            self.assertIn("Unavailable / Not emitted", rows)
-            self.assertIn("Exported JSON schema", rows)
+            assert_contains(self, rows, "Unavailable / Not emitted", "Exported JSON schema")
             self.assertEqual(client.calls, [])
             app._on_input(Key(ESCAPE))
             self.assertIsNone(app.pager)
@@ -538,8 +508,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             app._on_input(Key(CHAR, "e"))
             self.assertIsInstance(app.pager, DagPager)
             rows = "\n".join(screen(app))
-            self.assertIn("Evidence · Export UI", rows)
-            self.assertIn("UI in progress handoff", rows)
+            assert_contains(self, rows, "Evidence · Export UI", "UI in progress handoff")
             self.assertEqual(client.calls, [])
             app._on_input(Key(CHAR, "q"))
             self.assertIsNone(app.pager)
@@ -582,12 +551,8 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
     def test_retired_settled_run_evidence_stays_reachable_via_dag_slash_command(self) -> None:
         with homes() as home:
             home.session("sess-1", SOL)
-            _seed_record(
-                home.omh,
-                "sess-1",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "tok1"}],
+            _seed_api_run(
+                home.omh, "sess-1", attempts=[{"n": 1, "outcome": "accepted", "token": "tok1"}],
                 handoff_text="Settled /dag handoff",
             )
             app, client = make_app(
@@ -606,8 +571,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
                 app._take_dag_history()
                 screen(app)
                 rows = "\n".join(press(app, Key(CHAR, "e")))
-                self.assertIn("Evidence · Export API", rows)
-                self.assertIn("Settled /dag handoff", rows)
+                assert_contains(self, rows, "Evidence · Export API", "Settled /dag handoff")
                 self.assertEqual(client.calls, [])
             finally:
                 # `/dag` started the real history reader's thread, which reads this home's state.db. Close it and wait
@@ -620,20 +584,12 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             home.session("seg-old", SOL)
             home.rotate("seg-old", "seg-new", at=10.0)
             home.rotate("seg-new", PARENT, at=20.0)
-            _seed_record(
-                home.omh,
-                "seg-old",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "oldtok"}],
+            _seed_api_run(
+                home.omh, "seg-old", attempts=[{"n": 1, "outcome": "accepted", "token": "oldtok"}],
                 handoff_text="Old owner r1 handoff",
             )
-            _seed_record(
-                home.omh,
-                "seg-new",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "newtok"}],
+            _seed_api_run(
+                home.omh, "seg-new", attempts=[{"n": 1, "outcome": "accepted", "token": "newtok"}],
                 handoff_text="DIFFERENT OWNER SECRET",
             )
             app, client = make_app(
@@ -648,21 +604,17 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             screen(app)
             self.assertTrue(app._open_dag_evidence("d:r1:api"))
             rows = "\n".join(screen(app))
-            self.assertIn("Old owner r1 handoff", rows)
-            self.assertIn("seg-old", rows)
+            assert_contains(self, rows, "Old owner r1 handoff", "seg-old")
 
             # Background HUD update with same node key under a different owner or run must not replace it.
             with_hud(app, _tree_hud_graph(run_id="r1", owner_session_id="seg-new"), received_at=20.0)
             rows_after_owner = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Old owner r1 handoff", rows_after_owner)
-            self.assertIn("seg-old", rows_after_owner)
-            self.assertNotIn("DIFFERENT OWNER SECRET", rows_after_owner)
-            self.assertNotIn("seg-new", rows_after_owner)
+            assert_contains(self, rows_after_owner, "Old owner r1 handoff", "seg-old")
+            assert_excludes(self, rows_after_owner, "DIFFERENT OWNER SECRET", "seg-new")
 
             with_hud(app, _tree_hud_graph(run_id="r2", owner_session_id="seg-old"), received_at=30.0)
             rows_after_run = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Old owner r1 handoff", rows_after_run)
-            self.assertIn("r1", rows_after_run)
+            assert_contains(self, rows_after_run, "Old owner r1 handoff", "r1")
             self.assertEqual(client.calls, [])
 
 

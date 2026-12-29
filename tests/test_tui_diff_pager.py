@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
 from _test_temp_root import make_test_tempdir
 from omh.tui.app import App
 from omh.tui.diff_pager import (
@@ -129,8 +130,7 @@ class SlashDiffRoutingTests(unittest.TestCase):
         parsed = parse_slash("/diff staged")
         self.assertIsNotNone(parsed)
         assert parsed is not None
-        self.assertEqual(parsed.name, "diff")
-        self.assertEqual(parsed.arg, "staged")
+        assert_attributes(self, parsed, name="diff", arg="staged")
 
     def test_parse_diff_arg_accepts_only_unstaged_staged_and_bare(self) -> None:
         self.assertEqual(parse_diff_arg(""), "unstaged")
@@ -274,8 +274,7 @@ class WorkspaceProvenanceTests(unittest.TestCase):
 
             # Gap resume migrates session_id without info.cwd -> fail-closed empty cwd + invalidated pager.
             resume_after_gap({"session_id": "s2", "running": False})
-            self.assertEqual(app.sid, "s2")
-            self.assertEqual(app.session_cwd, "")
+            assert_attributes(self, app, sid="s2", session_cwd="")
             self.assertIn("session changed", _pager_text(app.pager))
             self.assertTrue(app.pager.handle_key(Key(CHAR, "s"), 30))
             self.assertIn("session changed", _pager_text(app.pager))
@@ -305,8 +304,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
             (repo / "untracked_secret.txt").write_text("SECRET_UNTRACKED_CONTENT\n", encoding="utf-8")
 
             unstaged = read_git_diff(DiffContext("s1", str(repo), "unstaged"), 1)
-            self.assertEqual(unstaged.status, "ok")
-            self.assertEqual(unstaged.branch, "main")
+            assert_attributes(self, unstaged, status="ok", branch="main")
             u_text = "\n".join(line.text for line in unstaged.lines)
             self.assertIn("+unstaged_line  ", u_text)
             self.assertNotIn("SECRET_UNTRACKED_CONTENT", u_text)
@@ -331,8 +329,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
             (wt_repo / "tracked.py").write_text("LINKED_WT_STAGED\nLINKED_WT_UNSTAGED\n", encoding="utf-8")
 
             wt_staged = read_git_diff(DiffContext("s1", str(wt_repo), "staged"), 1)
-            self.assertEqual(wt_staged.status, "ok")
-            self.assertEqual(wt_staged.branch, "wt-branch")
+            assert_attributes(self, wt_staged, status="ok", branch="wt-branch")
             self.assertEqual(Path(wt_staged.root).resolve(), wt_repo.resolve())
             s_text = "\n".join(line.text for line in wt_staged.lines)
             self.assertIn("LINKED_WT_STAGED", s_text)
@@ -352,8 +349,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
             (unborn / "new.txt").write_text("hello\n", encoding="utf-8")
             _git(unborn, "add", "new.txt")
             snap = read_git_diff(DiffContext("s1", str(unborn), "staged"), 1)
-            self.assertEqual(snap.status, "ok")
-            self.assertEqual(snap.branch, "unborn HEAD")
+            assert_attributes(self, snap, status="ok", branch="unborn HEAD")
             self.assertIn("+hello", "\n".join(line.text for line in snap.lines))
 
             repo = Path(tmp) / "repo"
@@ -442,13 +438,11 @@ class GitSafetyAndModesTests(unittest.TestCase):
             "GIT_CONFIG_PARAMETERS": "'diff.external=false'",
             "GIT_DIR": "/bogus",
         })
-        self.assertNotIn("GIT_EXTERNAL_DIFF", env)
-        self.assertNotIn("GIT_CONFIG_PARAMETERS", env)
-        self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
-        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
-        self.assertEqual(env["GIT_NO_LAZY_FETCH"], "1")
-        self.assertEqual(env["GIT_ATTR_NOSYSTEM"], "1")
-        self.assertEqual(env["LC_ALL"], "C")
+        assert_excludes(self, env, "GIT_EXTERNAL_DIFF", "GIT_CONFIG_PARAMETERS")
+        assert_fields(self, env,
+            GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_ATTR_NOSYSTEM="1",
+            LC_ALL="C",
+        )
 
         with make_test_tempdir("diff-pager-") as tmp:
             repo = Path(tmp) / "repo"
@@ -474,8 +468,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
     def test_expired_snapshot_budget_does_not_launch_git(self) -> None:
         with make_test_tempdir("diff-pager-") as tmp, patch("omh.tui.diff_pager.subprocess.Popen") as popen:
             snap = read_git_diff(DiffContext("s1", str(tmp), "unstaged"), 1, timeout_seconds=0)
-        self.assertEqual(snap.status, "unavailable")
-        self.assertEqual(snap.error, "git timed out")
+        assert_attributes(self, snap, status="unavailable", error="git timed out")
         popen.assert_not_called()
 
     def test_git_calls_share_the_remaining_snapshot_budget(self) -> None:
@@ -489,8 +482,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
                 ]) as run,
             ):
                 snap = read_git_diff(DiffContext("s1", str(tmp), "staged"), 1, timeout_seconds=3)
-        self.assertEqual(snap.status, "unavailable")
-        self.assertEqual(snap.error, "git timed out")
+        assert_attributes(self, snap, status="unavailable", error="git timed out")
         first, second = run.call_args_list
         self.assertAlmostEqual(first.kwargs["timeout_seconds"], 2.9)
         self.assertAlmostEqual(second.kwargs["timeout_seconds"], 2.0)
@@ -568,8 +560,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
         fail_snap = DiffSnapshot(ctx, 2, "unavailable", 100.0, error="\x1b[31mboom\x1b]0;pwn\x07")
         self.assertTrue(pager.apply_snapshot(fail_snap))
         text = _pager_text(pager)
-        self.assertIn("Last seen", text)
-        self.assertIn("refresh failed: boom", text)
+        assert_contains(self, text, "Last seen", "refresh failed: boom")
         self.assertNotIn("\x1b", text)
         self.assertIn("Clean · no unstaged changes", text)
 

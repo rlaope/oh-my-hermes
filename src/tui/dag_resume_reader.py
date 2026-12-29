@@ -230,79 +230,45 @@ def resolve_dag_resume_anchors(
     for anchor in bounded:
         if is_cancelled is not None and is_cancelled():
             return None
+        target_pin: DagRunPin | None = None
         if (
             not anchor.run_id
             or not _valid_dag_id(anchor.run_id)
             or anchor.action not in DAG_RUN_CHANGING_ACTIONS
         ):
-            items.append(
-                DagResumeItem(
-                    anchor=anchor,
-                    status="unavailable",
-                    reason="invalid_anchor",
-                    resolved_pin=None,
-                    graph=None,
-                )
-            )
-            continue
-
-        target_pin: DagRunPin | None = None
-        if anchor.owner_session_id:
+            status, reason = "unavailable", "invalid_anchor"
+        elif anchor.owner_session_id:
             target_pin = DagRunPin(
                 omh_home=listed_omh_home if needs_list and list_status == "ok" else "",
                 canonical_root=listed_root if needs_list and list_status == "ok" else "",
                 owner_session_id=anchor.owner_session_id,
                 run_id=anchor.run_id,
             )
+        elif list_status != "ok":
+            status, reason = "unavailable", list_error or "unavailable"
+        elif not lineage_complete:
+            status, reason = "indeterminate", "incomplete_lineage"
         else:
-            if list_status != "ok":
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="unavailable",
-                        reason=list_error or "unavailable",
-                        resolved_pin=None,
-                        graph=None,
-                    )
-                )
-                continue
-            if not lineage_complete:
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="indeterminate",
-                        reason="incomplete_lineage",
-                        resolved_pin=None,
-                        graph=None,
-                    )
-                )
-                continue
             matches = owners_by_run.get(anchor.run_id, ())
             if not matches:
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="missing",
-                        reason="not_found",
-                        resolved_pin=None,
-                        graph=None,
-                    )
-                )
-                continue
-            distinct_owners = {pin.owner_session_id for pin in matches}
-            if len(distinct_owners) > 1 or len(matches) > 1:
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="ambiguous",
-                        reason="duplicate_run_id",
-                        resolved_pin=None,
-                        graph=None,
-                    )
-                )
-                continue
-            target_pin = matches[0]
+                status, reason = "missing", "not_found"
+            elif len(matches) > 1:
+                # Repeated entries are ambiguous even if their owners agree.
+                status, reason = "ambiguous", "duplicate_run_id"
+            else:
+                target_pin = matches[0]
 
+        if target_pin is None:
+            items.append(DagResumeItem(
+                anchor=anchor,
+                status=status,
+                reason=reason,
+                resolved_pin=None,
+                graph=None,
+            ))
+            continue
+
+        resolved_graph: dict[str, Any] | None = None
         try:
             graph = build_fn(
                 omh_path,
@@ -315,76 +281,40 @@ def resolve_dag_resume_anchors(
                 exact=True,
             )
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
-            items.append(
-                DagResumeItem(
-                    anchor=anchor,
-                    status="unavailable",
-                    reason=f"unreadable:{type(error).__name__}",
-                    resolved_pin=target_pin,
-                    graph=None,
-                )
-            )
-            continue
-
-        if is_cancelled is not None and is_cancelled():
-            return None
-
-        if graph.get("missing"):
-            items.append(
-                DagResumeItem(
-                    anchor=anchor,
-                    status="missing",
-                    reason=str(graph.get("unavailable_reason") or "not_found"),
-                    resolved_pin=target_pin,
-                    graph=None,
-                )
-            )
-        elif graph.get("unavailable"):
-            items.append(
-                DagResumeItem(
-                    anchor=anchor,
-                    status="unavailable",
-                    reason=str(graph.get("unavailable_reason") or "unavailable"),
-                    resolved_pin=target_pin,
-                    graph=None,
-                )
-            )
-        elif graph.get("status") in ("active", "settled"):
-            graph_pin = pin_from_graph(
-                graph,
-                default_omh_home=target_pin.omh_home,
-                default_root=target_pin.canonical_root,
-            )
-            if not pins_match(target_pin, graph_pin):
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="unavailable",
-                        reason="pin_mismatch",
-                        resolved_pin=target_pin,
-                        graph=None,
-                    )
-                )
-            else:
-                items.append(
-                    DagResumeItem(
-                        anchor=anchor,
-                        status="ok",
-                        reason="",
-                        resolved_pin=graph_pin or target_pin,
-                        graph=dict(graph),
-                    )
-                )
+            status, reason = "unavailable", f"unreadable:{type(error).__name__}"
         else:
-            items.append(
-                DagResumeItem(
-                    anchor=anchor,
-                    status="unavailable",
-                    reason=str(graph.get("unavailable_reason") or graph.get("status") or "unavailable"),
-                    resolved_pin=target_pin,
-                    graph=None,
+            if is_cancelled is not None and is_cancelled():
+                return None
+
+            if graph.get("missing"):
+                status = "missing"
+                reason = str(graph.get("unavailable_reason") or "not_found")
+            elif graph.get("unavailable"):
+                status = "unavailable"
+                reason = str(graph.get("unavailable_reason") or "unavailable")
+            elif graph.get("status") in ("active", "settled"):
+                graph_pin = pin_from_graph(
+                    graph,
+                    default_omh_home=target_pin.omh_home,
+                    default_root=target_pin.canonical_root,
                 )
-            )
+                if pins_match(target_pin, graph_pin):
+                    status, reason = "ok", ""
+                    target_pin = graph_pin or target_pin
+                    resolved_graph = dict(graph)
+                else:
+                    status, reason = "unavailable", "pin_mismatch"
+            else:
+                status = "unavailable"
+                reason = str(graph.get("unavailable_reason") or graph.get("status") or "unavailable")
+
+        items.append(DagResumeItem(
+            anchor=anchor,
+            status=status,
+            reason=reason,
+            resolved_pin=target_pin,
+            graph=resolved_graph,
+        ))
 
     return DagResumeSnapshot(
         generation=generation,

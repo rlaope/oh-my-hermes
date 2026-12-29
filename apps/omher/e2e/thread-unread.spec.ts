@@ -3,26 +3,9 @@
 // opening it clears the mark and brings the count back to 0. A thread past "Show N more" counts on the bot row and on
 // the "Show N more" line until its row shows.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const badge = (page: Page) => page.evaluate(() => (window as unknown as { __omherBadge?: number }).__omherBadge ?? 0);
 
@@ -37,9 +20,7 @@ async function seed(page: Page, n: number): Promise<string[]> {
   return threads as string[];
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a thread that finished while not open shows a count; opening it clears the count and the Dock total", async ({ page }) => {
   const [done, other] = await seed(page, 2);

@@ -4,48 +4,25 @@
 // text line, and goes out after the turn, in order.
 // Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, manualKamiHook } from "./bridge-client";
+import { sendComposer as say, openKamiWithHistory, openKami } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  // the mock also broadcasts events to this socket: wait for the reply to this request
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
+// the mock also broadcasts events to this socket: wait for the reply to this request
+const mock = mockReply(mockPort(), "x1", "result");
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
 const sent = async () => (await calls("chat.send")).map((c) => c.params.text as string);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 /** kami's chat with a turn running (the mock runs no script: the test ends it). */
 async function running(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await say(page, "Refactor the gateway retry code");
   await expect(page.getByTestId("stop")).toBeVisible();
-}
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
 }
 const held = (page: Page, text: string) => page.locator("[data-testid=bubble-user][data-held]", { hasText: text });
 const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcome });
@@ -92,10 +69,8 @@ test("steer refused: it waits with queue actions and no text line under it, then
   await say(page, "and add a test for it");
   const b = held(page, "and add a test for it");
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("queue-acts")).toBeVisible();
-  await expect(b.getByTestId("queue-send")).toBeVisible();
-  await expect(b.getByTestId("queue-edit")).toBeVisible();
-  await expect(b.getByTestId("queue-drop")).toBeVisible();
+  for (const id of ["queue-acts", "queue-send", "queue-edit", "queue-drop"])
+    await expect(b.getByTestId(id)).toBeVisible();
   await expect(b.getByTestId("queue-mark")).toHaveCount(0);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.getByTestId("bubble-read")).toHaveCount(0);
@@ -109,8 +84,7 @@ test("steer refused: it waits with queue actions and no text line under it, then
 
 test("Ctrl+Enter while running queues without steering; FIFO, edit, delete, send-now, and idle Ctrl+Enter work", async ({ page }) => {
   // Idle: Ctrl+Enter sends normally.
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("composer").fill("Refactor the gateway retry code");
   await page.getByTestId("composer").press("Control+Enter");
   await expect(page.getByTestId("stop")).toBeVisible();
@@ -335,9 +309,7 @@ test.describe("steer ack shots", () => {
         localStorage.setItem("omher.theme", t);
         localStorage.setItem("omher.lang", "ko");
       }, [theme]);
-      await page.goto("/");
-      await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-      await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+      await openKamiWithHistory(page);
       await say(page, "게이트웨이 재시도 코드 리팩터링해줘");
       await expect(page.getByTestId("stop")).toBeVisible();
       await say(page, "기존 타임아웃 값은 그대로 둬");

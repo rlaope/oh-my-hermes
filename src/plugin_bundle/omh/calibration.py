@@ -251,6 +251,14 @@ MAIN_AGENT_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
 }
 
 
+_ASTRA_HIGH_EFFORT = (
+    "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
+    "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
+    "question only when a missing input would materially change the result; otherwise state the "
+    "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
+    "its implementation needs no new test, and a green check is re-run only when its inputs changed."
+)
+
 # Exact-model overrides, resolved BEFORE the family tables. A generation whose
 # documented traits differ from its family's (GPT-6 Astra against the GPT-5.6
 # guidance) gets its own counter here without touching the family block, so
@@ -265,26 +273,14 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
     # broadly than a change needs. Each sentence counters one of those; the
     # universal echo-back, criteria, one-pass verification, and repair caps
     # are not restated. No monitoring language, no chain-of-thought requests.
-    "gpt-6-astra": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
-    ),
+    "gpt-6-astra": _ASTRA_HIGH_EFFORT,
     # GPT-6 Cyber: Astra's wording, byte for byte. The system card calls it
     # "a cyber-specialized variant of GPT-6 Astra", and its model page,
     # changelog entry, and system card give no prompting guidance, so the
     # nearest documented traits are Astra's. Editorial and unmeasured: no
     # route this repo can reach serves the id (Daybreak Red only), and it is
     # in no shipped chain.
-    "gpt-6-cyber": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
-    ),
+    "gpt-6-cyber": _ASTRA_HIGH_EFFORT,
     # GPT-6.1 Sol: Astra's wording, byte for byte. The vendor's Codex client
     # gives 6.1 Sol GPT-6 Astra's base prompt (GPT-6 Sol keeps an older one),
     # and the latest-model guide states every countered trait for the GPT-6
@@ -292,13 +288,7 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
     # (2026-09-05), editorial and unmeasured for 6.1 Sol until a `family` vs
     # `optimized` pair runs. The guide's keep-working prompts are not
     # imported. GPT-6 Sol keeps the family block.
-    "gpt-6.1-sol": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
-    ),
+    "gpt-6.1-sol": _ASTRA_HIGH_EFFORT,
     # GPT-6.2 Astra retains Astra's wording, byte for byte (owner
     # decision, 2026-11-18: no new sentence). The latest-model guide's 6.2
     # traits are that writing is more concise by default, that the model may
@@ -311,13 +301,7 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
     # and "verify that it has completed the requested work" prompts push the
     # model to keep working and are not imported. Editorial and unmeasured
     # for 6.2 Astra. Sol has its own measured worker calibration.
-    "gpt-6.2-astra": (
-        "High-effort calibration: the user's instructions outrank any skill or guideline text, and "
-        "the numbered criteria are the complete task — nothing outside them is owed. Ask one focused "
-        "question only when a missing input would materially change the result; otherwise state the "
-        "assumption and proceed. Size tests to the change: a reversible, low-impact edit that mirrors "
-        "its implementation needs no new test, and a green check is re-run only when its inputs changed."
-    ),
+    "gpt-6.2-astra": _ASTRA_HIGH_EFFORT,
     # Sol workers only need a lookup when context is missing. The
     # composer and the other GPT workers keep their previous text.
     "gpt-6.2-sol": (
@@ -407,75 +391,33 @@ MODEL_HIGH_EFFORT_CALIBRATIONS: Final[dict[str, str]] = {
         "failures using observed tool output and stop after one passing verification run."
     ),
 }
+
+_ASTRA_COMPOSITION = (
+    "Composition calibration: write the user's intent into each unit prompt above any skill "
+    "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
+    "pausing. Delegate every unit that is independent of the work you keep — this model "
+    "delegates less than a fanout expects, and an undelegated independent unit is latency you "
+    "chose. Set each unit's effort from its task state: the documented floor for routine "
+    "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
+    "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
+    "mid-conversation switch."
+)
+
 MODEL_COMPOSITION_CALIBRATIONS: Final[dict[str, str]] = {
-    "gpt-6-astra": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
+    "gpt-6-astra": _ASTRA_COMPOSITION,
     # GPT-6 Cyber: Astra's composer wording, byte for byte, on the evidence
     # above; its inherited floor is `low`, as Astra's is.
-    "gpt-6-cyber": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
+    "gpt-6-cyber": _ASTRA_COMPOSITION,
     # GPT-6.1 Sol: Astra's composer wording, byte for byte, on the evidence
     # above; its documented floor is `low`, as Astra's is.
-    "gpt-6.1-sol": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
+    "gpt-6.1-sol": _ASTRA_COMPOSITION,
     # GPT-6.2 Astra and GPT-6.2 Sol: Astra's composer wording, byte for byte,
     # on the evidence above; the documented floor of both is `low`.
-    "gpt-6.2-astra": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
-    "gpt-6.2-sol": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
+    "gpt-6.2-astra": _ASTRA_COMPOSITION,
+    "gpt-6.2-sol": _ASTRA_COMPOSITION,
     # GPT-6.3 Astra: Astra's composer wording, byte for byte, on the evidence
     # above; its documented floor is `low`.
-    "gpt-6.3-astra": (
-        "Composition calibration: write the user's intent into each unit prompt above any skill "
-        "text, so a delegate that meets conflicting guidance follows the unit contract rather than "
-        "pausing. Delegate every unit that is independent of the work you keep — this model "
-        "delegates less than a fanout expects, and an undelegated independent unit is latency you "
-        "chose. Set each unit's effort from its task state: the documented floor for routine "
-        "follow-ups, deeper only while a criterion holds unresolved hard reasoning or contradictory "
-        "evidence, and a change of effort lands on the next prepared unit rather than on a claimed "
-        "mid-conversation switch."
-    ),
+    "gpt-6.3-astra": _ASTRA_COMPOSITION,
     "deepseek-v4.1-flash": (
         "Composition calibration: the composer runs on DeepSeek V4.1 Flash with thinking on by "
         "default and its reasoning returned on every tool turn, so the visible composition is the "

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _platform_support import requires_posix
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,9 +18,7 @@ TEST = 'from value import value\nassert value == 2, "wrong value"\n'
 
 class WitnessTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q")
@@ -157,8 +156,7 @@ class WitnessTests(unittest.TestCase):
             'unittest.main()\n'
         )})
         receipt = self.invoke(2, "--expect", "wrong value")
-        self.assertEqual(receipt["fix_exit"], 0)
-        self.assertEqual(receipt["fix_reason"], "all_tests_skipped")
+        assert_fields(self, receipt, fix_exit=0, fix_reason="all_tests_skipped")
 
     def test_a_skipped_class_does_not_hide_that_every_test_was_skipped(self):
         # A skipped `setUpClass` adds a skip and no test: "Ran 1 test", "skipped=2".
@@ -272,12 +270,10 @@ class WitnessTests(unittest.TestCase):
     def test_timeout_is_red_and_cleaned_up(self):
         self.commit({"test_value.py": "import time\ntime.sleep(10)\n"})
         receipt = self.invoke(3, "--timeout", "0.2")
-        self.assertEqual(receipt["fix_reason"], "timeout")
-        self.assertEqual(receipt["base_reason"], "timeout")
+        assert_fields(self, receipt, fix_reason="timeout", base_reason="timeout")
 
     def test_only_base_times_out(self):
         self.commit({"value.py": "value = 2\n", "test_value.py":
                      "from value import value\nimport time\nif value == 1: time.sleep(10)\n"})
         receipt = self.invoke(2, "--timeout", "1")
-        self.assertEqual(receipt["base_reason"], "timeout")
-        self.assertEqual(receipt["fix_exit"], 0)
+        assert_fields(self, receipt, base_reason="timeout", fix_exit=0)

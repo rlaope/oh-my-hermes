@@ -11,9 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import _verification_python  # noqa: E402
 from _verification_python import SHORT_INTERPRETER_CHARS, verification_python_path  # noqa: E402

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -46,15 +47,12 @@ class McpToolNameCompatibilityTests(unittest.TestCase):
         self.assertEqual(report["schema_version"], "mcp_tool_name_compatibility/v1")
         self.assertEqual(report["adapter"], value["adapter"])
         row = report["rows"][0]
-        self.assertEqual(row["state"], "exact")
-        self.assertEqual(row["evidence_refs"], ["run:required", "session:observed-0"])
-        self.assertEqual(row["candidates"], [])
+        assert_fields(self, row, state="exact", evidence_refs=["run:required", "session:observed-0"], candidates=[])
 
     def test_exact_precedence_short_circuits_derivation(self) -> None:
         with patch("omh.workflows.mcp_tool_name_compatibility.NamingRules.normalize", side_effect=AssertionError):
             row = self.row(snapshot("omh_status", "omh-status", "omh.status"))
-        self.assertEqual(row["state"], "exact")
-        self.assertEqual(row["candidates"], [])
+        assert_fields(self, row, state="exact", candidates=[])
 
     def test_separator_difference_is_one_to_one_in_both_directions(self) -> None:
         for logical_name, name in (
@@ -70,22 +68,18 @@ class McpToolNameCompatibilityTests(unittest.TestCase):
 
     def test_punctuation_difference_is_one_to_one(self) -> None:
         row = self.row(snapshot("omh.status"))
-        self.assertEqual(row["state"], "compatible_one_to_one")
-        self.assertEqual(row["candidates"], ["omh.status"])
+        assert_fields(self, row, state="compatible_one_to_one", candidates=["omh.status"])
 
     def test_sanitized_name_collision_is_ambiguous_never_selected(self) -> None:
         row = self.row(snapshot("omh/status", "omh.status"))
-        self.assertEqual(row["state"], "ambiguous")
-        self.assertEqual(row["candidates"], ["omh.status", "omh/status"])
+        assert_fields(self, row, state="ambiguous", candidates=["omh.status", "omh/status"])
         self.assertFalse(row["auto_selected"])
-        self.assertNotIn("selected_name", row)
-        self.assertNotIn("recommended", row)
+        assert_excludes(self, row, "selected_name", "recommended")
 
     def test_overlength_name_is_reported_without_truncation_even_if_exact(self) -> None:
         name = "x" * 129
         row = self.row(snapshot(name, logical_name=name))
-        self.assertEqual(row["state"], "unobserved")
-        self.assertEqual(row["reason"], "name_exceeds_audit_limit")
+        assert_fields(self, row, state="unobserved", reason="name_exceeds_audit_limit")
         self.assertEqual(row["logical_name"], name)
         self.assertEqual(row["candidates"], [])
 
@@ -101,8 +95,7 @@ class McpToolNameCompatibilityTests(unittest.TestCase):
         for name in ("omh_status", "omh.status", "omh-status"):
             with self.subTest(name=name):
                 row = self.row(snapshot(name, observation="config_only"))
-                self.assertEqual(row["state"], "unobserved")
-                self.assertEqual(row["reason"], "config_only")
+                assert_fields(self, row, state="unobserved", reason="config_only")
                 self.assertEqual(row["evidence_refs"], ["run:required", "session:observed-0"])
         value = snapshot("omh.status")
         value["advertised_tools"] += snapshot("omh_status", observation="config_only")["advertised_tools"]
@@ -254,8 +247,7 @@ class McpToolNameCompatibilityCliTests(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertEqual(stdout, "")
                 self.assertLess(len(stderr), 250)
-                self.assertNotIn("AKIA", stderr)
-                self.assertNotIn("Traceback", stderr)
+                assert_excludes(self, stderr, "AKIA", "Traceback")
 
     def test_cli_literal_brief_dash_candidates(self) -> None:
         for fixture, state, candidates, evidence_refs in (
@@ -278,8 +270,7 @@ class McpToolNameCompatibilityCliTests(unittest.TestCase):
                 self.assertEqual(row["candidates"], candidates)
                 self.assertEqual(row["evidence_refs"], evidence_refs)
                 self.assertFalse(row["auto_selected"])
-                self.assertNotIn("selected_name", row)
-                self.assertNotIn("recommended", row)
+                assert_excludes(self, row, "selected_name", "recommended")
                 value["advertised_tools"].reverse()
                 self.assertEqual(payload, build_mcp_tool_name_compatibility_report((value,)))
 

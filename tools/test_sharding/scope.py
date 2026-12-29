@@ -44,7 +44,7 @@ _OMHER_ONLY_FILES: Final = frozenset({
 # repository root.
 _OMHER_RELEVANT: Final = re.compile(
     r"omher|CHANGELOG|apps/|\"apps\"|ls-files|documentation_navigation"
-    r"|(?:REPO_ROOT|PROJECT_ROOT|ROOT)\.(?:rglob|iterdir)\("
+    r"|(?:REPO_ROOT|PROJECT_ROOT|ROOT)\.(?:(?:rglob|iterdir)\(|glob\([\"']\*[\"']\))"
     r"|os\.walk\((?:REPO_ROOT|PROJECT_ROOT|ROOT)"
 )
 

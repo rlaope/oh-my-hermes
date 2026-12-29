@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import codecs
 import json
 import unittest
@@ -7,6 +8,8 @@ from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph.selection import _resolve_changed_path
 from omh.codegraph import (
@@ -124,11 +127,16 @@ def _symlink(link: Path, target: str, test: unittest.TestCase) -> None:
         test.skipTest(f"symlink creation unavailable: {exc}")
 
 
+@contextmanager
+def _sample_checkout():
+    with temporary_root() as root:
+        _sample_repo(root)
+        yield root
+
+
 class TestSelectionTests(unittest.TestCase):
     def test_leaf_change_selects_direct_and_transitive_tests_with_distances(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
 
@@ -145,55 +153,37 @@ class TestSelectionTests(unittest.TestCase):
         )
         self.assertEqual(payload["selected_test_paths"], ["tests/test_importer.py", "tests/test_leaf.py"])
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
-        self.assertEqual(payload["unreferenced_paths"], [])
-        self.assertEqual(payload["unscanned_paths"], [])
-        self.assertEqual(payload["scanner_warnings"], [])
+        assert_fields(self, payload, unreferenced_paths=[], unscanned_paths=[], scanner_warnings=[])
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["path"], "src/pkg/leaf.py")
-        self.assertEqual(entry["resolved_path"], "src/pkg/leaf.py")
-        self.assertEqual(entry["status"], "scanned")
+        assert_fields(self, entry, path="src/pkg/leaf.py", resolved_path="src/pkg/leaf.py", status="scanned")
         self.assertFalse(entry["is_test_module"])
-        self.assertEqual(entry["direct_importer_count"], 3)
-        self.assertEqual(entry["reached_file_count"], 4)
-        self.assertEqual(entry["selected_test_count"], 2)
-        self.assertEqual(entry["reason"], "")
+        assert_fields(self, entry, direct_importer_count=3, reached_file_count=4, selected_test_count=2, reason="")
         self.assertEqual(payload["stats"]["selected_test_count"], 2)
-        self.assertEqual(payload["stats"]["reached_source_file_count"], 2)
-        self.assertEqual(payload["stats"]["scanner_warning_count"], 0)
+        assert_fields(self, payload, "stats", reached_source_file_count=2, scanner_warning_count=0)
         self.assertIn("under a directory named tests or test", payload["test_module_rule"])
         self.assertIn("run a selected path by file", payload["test_module_rule"])
         self.assertIn("never a substitute for the full suite", payload["claim_boundary"])
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", payload["claim_boundary"])
 
     def test_module_nothing_imports_is_reported_plainly_not_expanded_to_the_suite(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/orphan.py"])
 
-        self.assertEqual(payload["selected_tests"], [])
-        self.assertEqual(payload["selected_test_paths"], [])
-        self.assertEqual(payload["reached_source_files"], [])
+        assert_fields(self, payload, selected_tests=[], selected_test_paths=[], reached_source_files=[])
         self.assertEqual(payload["unreferenced_paths"], ["src/pkg/orphan.py"])
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["status"], "scanned")
-        self.assertEqual(entry["direct_importer_count"], 0)
-        self.assertEqual(entry["selected_test_count"], 0)
+        assert_fields(self, entry, status="scanned", direct_importer_count=0, selected_test_count=0)
         self.assertEqual(entry["reason"], "nothing in the graph imports this module")
-        self.assertEqual(payload["stats"]["selected_test_count"], 0)
-        self.assertEqual(payload["stats"]["unreferenced_path_count"], 1)
+        assert_fields(self, payload, "stats", selected_test_count=0, unreferenced_path_count=1)
 
         text = render_test_selection_text(payload)
         self.assertIn("src/pkg/orphan.py: nothing in the graph imports this module", text)
         self.assertIn("Selected tests (0)\n  - none", text)
-        self.assertNotIn("tests/test_leaf.py", text)
-        self.assertNotIn("tests/test_importer.py", text)
+        assert_excludes(self, text, "tests/test_leaf.py", "tests/test_importer.py")
 
     def test_package_init_is_credited_with_the_importers_of_its_modules(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             graph = _graph(root)
 
             # No test imports omh.pkg itself; every test that imports a module
@@ -215,17 +205,13 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
         self.assertEqual(payload["unreferenced_paths"], [])
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["direct_importer_count"], 4)
-        self.assertEqual(entry["reached_file_count"], 4)
-        self.assertEqual(entry["selected_test_count"], 2)
-        self.assertEqual(
-            entry["reason"],
-            "a package __init__.py, credited with the importers of the 4 scanned files under src/pkg/",
+        assert_fields(self, entry,
+            direct_importer_count=4, reached_file_count=4, selected_test_count=2,
+            reason="a package __init__.py, credited with the importers of the 4 scanned files under src/pkg/",
         )
 
         # An empty package is still never given the "nothing imports" verdict.
-        self.assertEqual(empty["selected_tests"], [])
-        self.assertEqual(empty["unreferenced_paths"], [])
+        assert_fields(self, empty, selected_tests=[], unreferenced_paths=[])
         [empty_entry] = empty["changed_paths"]
         self.assertEqual(empty_entry["direct_importer_count"], 0)
         self.assertEqual(
@@ -236,8 +222,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertNotIn("nothing in the graph imports", render_test_selection_text(empty))
 
     def test_change_reaches_submodule_importers_through_package_init(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "shop/__init__.py", "from .rates import TAX\n")
             _write(root / "shop/rates.py", "TAX = 1\n")
             _write(root / "shop/api.py", "def price(): return 5\n")
@@ -259,8 +244,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(payload["changed_paths"][0]["direct_importer_count"], 2)
 
     def test_package_init_credit_follows_nested_imports_without_crossing_into_siblings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "settings.py", "TAX = 1\n")
             _write(root / "shop/__init__.py", "from settings import TAX\n")
             _write(root / "shop/catalog/__init__.py", "")
@@ -289,11 +273,9 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(payload["blind_spots"], list(TEST_SELECTION_BLIND_SPOTS))
         self.assertEqual(len(payload["blind_spots"]), 7)
         joined = "\n".join(payload["blind_spots"])
-        self.assertIn("spec_from_file_location", joined)
-        self.assertIn("fixtures loaded by path", joined)
-        self.assertIn("byte comparison", joined)
-        self.assertIn("PYTHONPATH=tests", joined)
-        self.assertIn("__path__", joined)
+        assert_contains(self, joined,
+            "spec_from_file_location", "fixtures loaded by path", "byte comparison", "PYTHONPATH=tests", "__path__",
+        )
         # The block is fixed: an empty selection carries exactly the same list.
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -303,9 +285,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(empty["claim_boundary"], payload["claim_boundary"])
 
     def test_non_python_directory_missing_and_test_module_paths_are_classified(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             (root / ".venv").mkdir()
             _write(root / ".venv" / "excluded.py", "def excluded():\n    return 0\n")
 
@@ -327,27 +307,19 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("excluded directory", by_path[".venv/excluded.py"]["reason"])
         self.assertNotIn("symlink", by_path[".venv/excluded.py"]["reason"])
         self.assertEqual(by_path["tests/test_leaf.py"]["status"], "scanned")
-        self.assertTrue(by_path["tests/test_leaf.py"]["is_test_module"])
-        self.assertEqual(by_path["tests/test_leaf.py"]["selected_test_count"], 1)
-        self.assertEqual(
-            payload["unscanned_paths"],
-            [".venv/excluded.py", "docs/notes.md", "src/pkg", "src/pkg/gone.py"],
+        assert_field_checks(self, by_path, "tests/test_leaf.py", is_test_module=TRUTHY, selected_test_count=1)
+        assert_fields(self, payload,
+            unscanned_paths=[".venv/excluded.py", "docs/notes.md", "src/pkg", "src/pkg/gone.py"],
+            selected_tests=[{"path": "tests/test_leaf.py", "distance": 0, "changed_paths": ["tests/test_leaf.py"]}],
         )
-        self.assertEqual(
-            payload["selected_tests"],
-            [{"path": "tests/test_leaf.py", "distance": 0, "changed_paths": ["tests/test_leaf.py"]}],
-        )
-        self.assertEqual(payload["stats"]["scanned_changed_path_count"], 1)
-        self.assertEqual(payload["stats"]["unscanned_path_count"], 4)
+        assert_fields(self, payload, "stats", scanned_changed_path_count=1, unscanned_path_count=4)
 
         text = render_test_selection_text(payload)
         self.assertIn("docs/notes.md: not a Python module; no import edge can reach it; no test selected", text)
         self.assertIn("tests/test_leaf.py (distance 0)", text)
 
     def test_changed_paths_keep_the_callers_spelling_with_the_resolved_path_beside_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             graph = _graph(root)
             absolute = str((root / "src" / "pkg" / "leaf.py").resolve())
 
@@ -372,27 +344,22 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("not the repository root", str(repo_root.exception))
 
     def test_symlink_input_keeps_its_spelling_and_names_the_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _symlink(root / "src" / "pkg" / "link.py", "leaf.py", self)
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/link.py"])
 
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["path"], "src/pkg/link.py")
-        self.assertEqual(entry["resolved_path"], "src/pkg/leaf.py")
-        self.assertEqual(entry["status"], "scanned")
-        self.assertEqual(entry["reason"], "resolved through a symlink to src/pkg/leaf.py")
-        self.assertEqual(entry["selected_test_count"], 2)
+        assert_fields(self, entry,
+            path="src/pkg/link.py", resolved_path="src/pkg/leaf.py", status="scanned",
+            reason="resolved through a symlink to src/pkg/leaf.py", selected_test_count=2,
+        )
         self.assertEqual(payload["selected_tests"][0]["changed_paths"], ["src/pkg/link.py"])
         self.assertIn("src/pkg/link.py: resolved through a symlink to src/pkg/leaf.py; ", render_test_selection_text(payload))
         self.assertTrue(any("skipped_symlink: src/pkg/link.py" in warning for warning in payload["scanner_warnings"]))
 
     def test_symlink_loop_is_classified_missing_without_a_traceback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _symlink(root / "src" / "pkg" / "loop.py", "loop.py", self)
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/loop.py"])
@@ -402,9 +369,7 @@ class TestSelectionTests(unittest.TestCase):
             )
 
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["path"], "src/pkg/loop.py")
-        self.assertEqual(entry["resolved_path"], "src/pkg/loop.py")
-        self.assertEqual(entry["status"], "missing")
+        assert_fields(self, entry, path="src/pkg/loop.py", resolved_path="src/pkg/loop.py", status="missing")
         self.assertEqual(payload["unscanned_paths"], ["src/pkg/loop.py"])
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
@@ -415,9 +380,7 @@ class TestSelectionTests(unittest.TestCase):
         # Windows' Path.resolve() returns the on-disk letter case, so a
         # case-variant spelling resolves to a different string without any
         # symlink on the way; the note must say so instead of claiming one.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             repo = root.resolve()
             canonical = (root / "src" / "pkg" / "leaf.py").resolve()
             original = Path.resolve
@@ -440,23 +403,17 @@ class TestSelectionTests(unittest.TestCase):
             self.assertEqual(entry["notes"], ["resolved through a symlink to src/pkg/leaf.py"])
 
     def test_case_variant_and_backslash_spellings_map_to_the_scanned_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             case_insensitive = (root / "SRC" / "pkg" / "leaf.py").is_file()
 
             payload = select_tests_for_changes(_graph(root), ["src\\pkg\\leaf.py", "SRC/pkg/leaf.py"])
 
         by_path = {entry["path"]: entry for entry in payload["changed_paths"]}
         backslash = by_path["src\\pkg\\leaf.py"]
-        self.assertEqual(backslash["status"], "scanned")
-        self.assertEqual(backslash["resolved_path"], "src/pkg/leaf.py")
-        self.assertEqual(backslash["selected_test_count"], 2)
+        assert_fields(self, backslash, status="scanned", resolved_path="src/pkg/leaf.py", selected_test_count=2)
         variant = by_path["SRC/pkg/leaf.py"]
         if case_insensitive:
-            self.assertEqual(variant["status"], "scanned")
-            self.assertEqual(variant["resolved_path"], "src/pkg/leaf.py")
-            self.assertEqual(variant["selected_test_count"], 2)
+            assert_fields(self, variant, status="scanned", resolved_path="src/pkg/leaf.py", selected_test_count=2)
             self.assertIn("spelled differently from the scanned path src/pkg/leaf.py", variant["reason"])
             self.assertEqual(payload["selected_tests"][0]["changed_paths"], ["SRC/pkg/leaf.py", "src\\pkg\\leaf.py"])
         else:
@@ -464,9 +421,7 @@ class TestSelectionTests(unittest.TestCase):
             self.assertEqual(payload["selected_tests"][0]["changed_paths"], ["src\\pkg\\leaf.py"])
 
     def test_utf8_bom_preserves_test_selection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             test = root / "tests" / "test_leaf.py"
             test.write_bytes(codecs.BOM_UTF8 + test.read_bytes())
 
@@ -476,9 +431,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_leaf.py", payload["selected_test_paths"])
 
     def test_truncated_utf8_bom_still_warns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             (root / "tests" / "test_leaf.py").write_bytes(codecs.BOM_UTF8[:2])
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
@@ -487,9 +440,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_leaf.py: UnicodeDecodeError", payload["scanner_warnings"][0])
 
     def test_unparseable_test_module_surfaces_as_a_scanner_warning(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _write(root / "tests" / "test_broken.py", "from omh.pkg.leaf import leaf\n\n\ndef test_x(:\n    pass\n")
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
@@ -502,23 +453,18 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("Scanner warnings (1)\n  - parse_error: tests/test_broken.py", text)
 
     def test_two_changed_paths_merge_by_minimum_distance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py", "src/pkg/importer.py"])
 
         by_path = {item["path"]: item for item in payload["selected_tests"]}
         self.assertEqual(by_path["tests/test_importer.py"]["distance"], 1)
         self.assertEqual(by_path["tests/test_importer.py"]["changed_paths"], ["src/pkg/importer.py", "src/pkg/leaf.py"])
-        self.assertEqual(by_path["tests/test_leaf.py"]["distance"], 1)
-        self.assertEqual(by_path["tests/test_leaf.py"]["changed_paths"], ["src/pkg/leaf.py"])
+        assert_fields(self, by_path, "tests/test_leaf.py", distance=1, changed_paths=["src/pkg/leaf.py"])
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
 
     def test_source_module_named_like_a_test_is_reached_but_not_selected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py", "src/pkg/test_support.py"])
 
@@ -532,9 +478,7 @@ class TestSelectionTests(unittest.TestCase):
 
 class TestSelectionCliTests(unittest.TestCase):
     def test_json_payload_and_text_output(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             status, stdout, stderr = run_cli(
                 ["codegraph", "tests", "--repo", str(root), "--changed", "src/pkg/leaf.py", "--json"],
@@ -557,27 +501,20 @@ class TestSelectionCliTests(unittest.TestCase):
 
         self.assertEqual(text_status, 0, text_stderr)
         self.assertEqual(text_stderr, "")
-        self.assertIn("OMH codegraph test selection", text)
-        self.assertIn("Changed paths (2)", text)
-        self.assertIn(
+        assert_contains(self, text,
+            "OMH codegraph test selection", "Changed paths (2)",
             "src/pkg/leaf.py: direct importers 3, files reached 4, tests selected 2",
-            text,
+            "src/pkg/orphan.py: nothing in the graph imports this module", "Selected tests (2)",
+            "tests/test_leaf.py (distance 1)", "tests/test_importer.py (distance 2)",
+            "Reached source files (2)\n  - src/pkg/importer.py\n  - src/pkg/test_support.py",
         )
-        self.assertIn("src/pkg/orphan.py: nothing in the graph imports this module", text)
-        self.assertIn("Selected tests (2)", text)
-        self.assertIn("tests/test_leaf.py (distance 1)", text)
-        self.assertIn("tests/test_importer.py (distance 2)", text)
-        self.assertIn("Reached source files (2)\n  - src/pkg/importer.py\n  - src/pkg/test_support.py", text)
         self.assertNotIn("Scanner warnings", text)
         self.assertIn("Blind spots", text)
-        self.assertIn("spec_from_file_location", text)
-        self.assertIn("never a substitute for the full suite", text)
+        assert_contains(self, text, "spec_from_file_location", "never a substitute for the full suite")
         self.assertIn("For machine-readable output, rerun with `--json`.", text)
 
     def test_missing_and_non_python_paths_still_exit_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             status, stdout, stderr = run_cli(
                 ["codegraph", "tests", "--repo", str(root), "--changed", "src/pkg/gone.py", "docs/notes.md", "--json"],
@@ -588,8 +525,7 @@ class TestSelectionCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         payload = json.loads(stdout)
         self.assertEqual([entry["status"] for entry in payload["changed_paths"]], ["not_python", "missing"])
-        self.assertEqual(payload["selected_tests"], [])
-        self.assertEqual(payload["unscanned_paths"], ["docs/notes.md", "src/pkg/gone.py"])
+        assert_fields(self, payload, selected_tests=[], unscanned_paths=["docs/notes.md", "src/pkg/gone.py"])
 
     def test_path_outside_the_repository_is_a_cli_error_not_a_traceback(self) -> None:
         with TemporaryDirectory() as tmp, TemporaryDirectory() as elsewhere:
@@ -605,8 +541,7 @@ class TestSelectionCliTests(unittest.TestCase):
 
         self.assertNotEqual(status, 0)
         self.assertEqual(stdout, "")
-        self.assertIn("omh:", stderr)
-        self.assertIn("outside the repository root", stderr)
+        assert_contains(self, stderr, "omh:", "outside the repository root")
         self.assertNotIn("Traceback", stderr)
 
 

@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_each_field, assert_fields
+from _fanout_fixtures import _commit_all, _git, _prompted_sidecar, _ready, _write
+import _load_local_omh  # noqa: F401
 
 from _verification_python import verification_python  # noqa: E402
 
@@ -59,12 +58,6 @@ _INDIRECT_TEST = (
 )
 
 
-def _write(root: Path, rel: str, text: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
 def _seed_tree(root: Path) -> None:
     _write(root, "pkg/__init__.py", "")
     _write(root, "pkg/mod.py", _MODULE)
@@ -73,18 +66,6 @@ def _seed_tree(root: Path) -> None:
     _write(root, "tests/test_mod.py", _DIRECT_TEST)
     _write(root, "tests/test_indirect.py", _INDIRECT_TEST)
     _write(root, "README.md", "sample\n")
-
-
-def _git(repo: Path, *argv: str) -> str:
-    return subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _commit_all(repo: Path, message: str) -> str:
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
 
 
 class ResolverTests(unittest.TestCase):
@@ -112,15 +93,12 @@ class ResolverTests(unittest.TestCase):
             self.graph, ["pkg/lonely.py", "README.md"], "python -m unittest"
         )
 
-        self.assertEqual(record["status"], "no_reachable_tests")
-        self.assertEqual(record["selected_test_paths"], [])
-        self.assertEqual(record["command"], "")
+        assert_fields(self, record, status="no_reachable_tests", selected_test_paths=[], command="")
 
     def test_an_empty_change_set_adds_no_command(self) -> None:
         record = resolve_task_linked_postcondition(self.graph, [], "python -m unittest")
 
-        self.assertEqual(record["status"], "no_reachable_tests")
-        self.assertEqual(record["command"], "")
+        assert_fields(self, record, status="no_reachable_tests", command="")
 
     def test_excluded_tests_are_recorded_and_left_out_of_the_command(self) -> None:
         record = resolve_task_linked_postcondition(
@@ -184,17 +162,6 @@ class ContractTests(unittest.TestCase):
             unit["integration_checks"],
             ["unit tests covering the unit's file_scope pass", "no edits outside boundary.file_scope"],
         )
-
-
-def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]:
-    return {"status": "ready", "profile": profile}
-
-
-def _prompted_sidecar(argv: list[str]) -> Path:
-    match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
-    if match is None:
-        raise AssertionError("missing invocation sidecar path")
-    return Path(match[1])
 
 
 class DispatcherTests(unittest.TestCase):
@@ -279,18 +246,15 @@ class DispatcherTests(unittest.TestCase):
 
         linked = core["task_linked_postcondition"]
         self.assertEqual(linked["status"], "tests_selected")
-        self.assertEqual(linked["changed_paths"], ["pkg/mod.py"])
-        self.assertEqual(linked["selected_test_paths"], ["tests/test_mod.py"])
+        assert_fields(self, linked, changed_paths=["pkg/mod.py"], selected_test_paths=["tests/test_mod.py"])
         self.assertEqual(
             [(row["command"], row["status"]) for row in core["verification_checks"]],
             [(_PASSING_COMMAND, "passed"), (linked["command"], "failed")],
         )
         self.assertEqual(core["verification_checks"][1]["observed_by"], "dispatcher")
         self.assertEqual(core["verification_status"], "failed")
-        self.assertEqual(core["unit_state"], "failed")
-        self.assertEqual(core["unit_state_reason"], "verification_failed")
-        self.assertFalse(core["unit_verification_observed"])
-        self.assertFalse(core["integration_ready"])
+        assert_fields(self, core, unit_state="failed", unit_state_reason="verification_failed")
+        assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
         self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
 
     def test_a_passing_task_linked_test_lets_the_unit_verify(self) -> None:
@@ -300,8 +264,7 @@ class DispatcherTests(unittest.TestCase):
         )
 
         self.assertEqual(core["task_linked_postcondition"]["status"], "tests_selected")
-        self.assertEqual(core["verification_status"], "passed")
-        self.assertEqual(core["unit_state"], "verified")
+        assert_fields(self, core, verification_status="passed", unit_state="verified")
         self.assertTrue(core["integration_ready"])
         # Only the direct importer ran; the indirect test would have failed.
         self.assertEqual([argv[-1] for argv in checks], ["tests/test_mod.py"])
@@ -329,8 +292,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertTrue(core["scope_failed"])
         self.assertFalse(core["result_schema_valid"])
         self.assertEqual(checks, [])
-        self.assertEqual(core["verification_status"], "failed")
-        self.assertEqual(core["unit_state"], "failed")
+        assert_fields(self, core, verification_status="failed", unit_state="failed")
         self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
 
     def test_an_earlier_attempts_pass_does_not_outlive_a_failure_in_this_one(self) -> None:
@@ -343,8 +305,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertTrue(_unit_verification_is_observed(paths, core["run_ref"]))
         self.assertEqual(core["verification_status"], "failed")
         self.assertFalse(core["unit_verification_observed"])
-        self.assertEqual(core["unit_state"], "failed")
-        self.assertEqual(core["unit_state_reason"], "verification_failed")
+        assert_fields(self, core, unit_state="failed", unit_state_reason="verification_failed")
 
     def test_a_unit_without_a_runner_carries_no_task_linked_record(self) -> None:
         _paths, core, _checks = self._dispatch(

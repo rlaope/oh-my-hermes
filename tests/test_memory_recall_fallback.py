@@ -13,9 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import Json, included_ids, mapping, payload, reviewed, selection, text  # noqa: E402
 from omh.plugin_bundle.omh.memory_provider import DEFAULT_RECALL_GLYPH, RecallStatus  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_support import normalized_summary_key  # noqa: E402

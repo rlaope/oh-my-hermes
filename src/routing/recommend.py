@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 import re
 
+from . import operator_cues as _cues
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..plugin_bundle.omh.data_share_cues import DATA_SHARE_REVIEW_KOREAN_PHRASES, data_share_request_admitted
 from ..coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_SHORT_NAME, RUNTIME_USER_PHRASE, SCORING_ONLY_TRIGGERS
@@ -57,7 +58,7 @@ from .skill_eval_cues import (
 )
 from .path_signal import PATH_GLOB_SCORE, matching_path_glob, path_mentions
 from .query import RoutingQuery
-from ..plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_NONE
+from ..plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_NONE as LOOP_TIMER_NONE
 from .policy import (
     RETIRED_SKILL_TARGETS,
     appearance_edit_request,
@@ -72,6 +73,7 @@ from .policy import (
     SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES,
     SKILL_SCOUT_CANDIDATE_INTENT_PHRASES,
     _UI_BUILD_SURFACES,
+    _normalized_phrase_options,
     _explicit_skill_candidate_is_negated,
     active_routing_guard_rules,
     context_query_is_budget_sense,
@@ -284,36 +286,40 @@ _RISKY_REFACTOR_FOLLOWUP_GUIDANCE_PREFIX = (
     "Treat this as a follow-up only after an accepted reviewed plan; do not present cleanup "
     "as the first action for risk-marked refactoring language. "
 )
+
+
+def _normalized_phrases(*phrases: str) -> tuple[str, ...]:
+    """Fold each trigger once at import while retaining phrase order and duplicates."""
+    return tuple(map(normalized_phrase, phrases))
+
+
 # Complete phrases that mean the adversarial round explicitly. Without the
 # direct match these lose to `plan`, which scores 18 on any sentence containing
 # the word: "adversarial planning for the redis migration" gave `plan` +5 name,
 # +2 phase, +3 trigger token and +6 metadata against this workflow's +6 phrase.
 # The boost is sized above that band and below the guard rules', so an explicit
 # adversarial request wins while a bare planning request is untouched.
-_ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "adversarial-consensus",
-        "adversarial consensus",
-        "adversarial planning",
-        "adversarial plan review",
-        "red team this plan",
-        "red-team this plan",
-        "red team the proposal",
-        "red-team the proposal",
-        "multi-perspective review",
-        "multiple perspectives",
-        "independent perspectives",
-        "attack this proposal",
-        "poke holes in this",
-        "hyperplan",
-        "적대적 검토",
-        "다관점 검토",
-        "여러 관점에서 검토",
-        "레드팀 검토",
-        "이 계획 반박",
-        "허점 찾아",
-    )
+_ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = _normalized_phrases(
+    "adversarial-consensus",
+    "adversarial consensus",
+    "adversarial planning",
+    "adversarial plan review",
+    "red team this plan",
+    "red-team this plan",
+    "red team the proposal",
+    "red-team the proposal",
+    "multi-perspective review",
+    "multiple perspectives",
+    "independent perspectives",
+    "attack this proposal",
+    "poke holes in this",
+    "hyperplan",
+    "적대적 검토",
+    "다관점 검토",
+    "여러 관점에서 검토",
+    "레드팀 검토",
+    "이 계획 반박",
+    "허점 찾아",
 )
 # Complete phrases that mean building an LLM feature, not discussing one. The
 # workflow's own tokens are held back by `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`
@@ -342,20 +348,17 @@ _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = tuple(
 # `todo` and `checklist` are deliberately absent: boosted, they would take "add
 # a TODO comment" and "make a checklist of the files you changed" back again,
 # which is what the token guard exists to prevent.
-_TODO_CHECKLIST_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "todo-checklist",
-        "$todo",
-        "plan checklist",
-        "todo checklist",
-        "phase checklist",
-        "declare a plan checklist",
-        "declare the plan todo",
-        "show the plan todo",
-        "clear the plan todo",
-        "plan todo",
-    )
+_TODO_CHECKLIST_EXPLICIT_PHRASES = _normalized_phrases(
+    "todo-checklist",
+    "$todo",
+    "plan checklist",
+    "todo checklist",
+    "phase checklist",
+    "declare a plan checklist",
+    "declare the plan todo",
+    "show the plan todo",
+    "clear the plan todo",
+    "plan todo",
 )
 
 # Match the entire original turn. A phrase also hits "close the story book",
@@ -392,28 +395,25 @@ _WHOLE_REQUEST_TRIGGERS: dict[str, frozenset[str]] = {
 # already dropped this skill for a sentence in which none of the words beside
 # them is code. "race condition" is not: "watch out for the race condition in
 # this handler" is a warning, not a request, and stays a clarify.
-_APP_DEBUGGING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "app-debugging",
-        "application debugging",
-        "root cause",
-        "root-cause",
-        "flaky test",
-        "flaky tests",
-        "test is flaky",
-        "intermittent test failure",
-        "fails intermittently",
-        "fails one run in",
-        "passes locally but fails in ci",
-        "heisenbug",
-        "bug disappears",
-        "disappears when i add a print",
-        "lost update",
-        "update is lost",
-        "wrong return value",
-        "returns the wrong value",
-    )
+_APP_DEBUGGING_EXPLICIT_PHRASES = _normalized_phrases(
+    "app-debugging",
+    "application debugging",
+    "root cause",
+    "root-cause",
+    "flaky test",
+    "flaky tests",
+    "test is flaky",
+    "intermittent test failure",
+    "fails intermittently",
+    "fails one run in",
+    "passes locally but fails in ci",
+    "heisenbug",
+    "bug disappears",
+    "disappears when i add a print",
+    "lost update",
+    "update is lost",
+    "wrong return value",
+    "returns the wrong value",
 )
 
 # `relational-db` holds back every token its phrases are built from, which
@@ -425,37 +425,34 @@ _APP_DEBUGGING_EXPLICIT_PHRASES = tuple(
 # ("what index", "alter table", "took a lock", "need to shard", "partition the
 # table") are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when no database word stands beside them.
-_RELATIONAL_DB_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "relational-db",
-        "online migration",
-        "migration for a large table",
-        "lock-safe ddl",
-        "alter table",
-        "took a lock",
-        "table lock",
-        "lock during deploy",
-        "create index concurrently",
-        "which index",
-        "what index",
-        "missing index",
-        "seq scan",
-        "seq-scans",
-        "sequential scan",
-        "explain analyze",
-        "n+1",
-        "n+1 query",
-        "n+1 queries",
-        "need to shard",
-        "shard the database",
-        "database sharding",
-        "table partitioning",
-        "partition the table",
-        "index bloat",
-        "postgres lock",
-        "mysql online ddl",
-    )
+_RELATIONAL_DB_EXPLICIT_PHRASES = _normalized_phrases(
+    "relational-db",
+    "online migration",
+    "migration for a large table",
+    "lock-safe ddl",
+    "alter table",
+    "took a lock",
+    "table lock",
+    "lock during deploy",
+    "create index concurrently",
+    "which index",
+    "what index",
+    "missing index",
+    "seq scan",
+    "seq-scans",
+    "sequential scan",
+    "explain analyze",
+    "n+1",
+    "n+1 query",
+    "n+1 queries",
+    "need to shard",
+    "shard the database",
+    "database sharding",
+    "table partitioning",
+    "partition the table",
+    "index bloat",
+    "postgres lock",
+    "mysql online ddl",
 )
 
 # `release-cut` holds back every token its phrases are built from, which left
@@ -466,32 +463,29 @@ _RELATIONAL_DB_EXPLICIT_PHRASES = tuple(
 # phrases that are also ordinary English ("cut a release", "release
 # candidate") are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when no word of shipping software stands beside them.
-_RELEASE_CUT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "release-cut",
-        "release cut",
-        "cut a release",
-        "cut the release",
-        "cut a new release",
-        "tag a release",
-        "tag the release",
-        "release candidate",
-        "version the release",
-        "semver bump",
-        "roll back the last deploy",
-        "roll back the deploy",
-        "roll back the release",
-        "roll back to the previous version",
-        "rollback trigger",
-        "rollback command",
-        "canary release",
-        "canary deploy",
-        "set up a canary",
-        "staged rollout",
-        "progressive rollout",
-        "percentage rollout",
-    )
+_RELEASE_CUT_EXPLICIT_PHRASES = _normalized_phrases(
+    "release-cut",
+    "release cut",
+    "cut a release",
+    "cut the release",
+    "cut a new release",
+    "tag a release",
+    "tag the release",
+    "release candidate",
+    "version the release",
+    "semver bump",
+    "roll back the last deploy",
+    "roll back the deploy",
+    "roll back the release",
+    "roll back to the previous version",
+    "rollback trigger",
+    "rollback command",
+    "canary release",
+    "canary deploy",
+    "set up a canary",
+    "staged rollout",
+    "progressive rollout",
+    "percentage rollout",
 )
 
 # `agent-instructions` holds back every token its phrases are built from.
@@ -504,10 +498,7 @@ _RELEASE_CUT_EXPLICIT_PHRASES = tuple(
 # "harness"), so only complete phrases score. The shared ones are also said of a
 # person's ability and reach here only alone or beside a word of agent skills
 # (`EVERYDAY_SENSE_PHRASES`); the Korean ones pass `skill_eval_korean_match`.
-_SKILL_EVAL_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
-)
+_SKILL_EVAL_EXPLICIT_PHRASES = _normalized_phrases(*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
 
 # `heretic` names a training-free edit of a model's behavior. Every everyday
 # token its phrases are built from is held back, so only these complete phrases
@@ -515,35 +506,29 @@ _SKILL_EVAL_EXPLICIT_PHRASES = tuple(
 # also said of a page, an email or a person; the everyday-sense check withdraws
 # them before this runs unless they come alone or beside a word of model
 # weights. The Korean phrases pass `heretic_korean_match`.
-_HERETIC_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        *HERETIC_SHARED_PHRASES,
-        "abliteration",
-        "abliterate",
-        "abliterating",
-        "directional ablation",
-        "refusal suppression",
-        "refusal direction",
-        "training-free steering",
-        "model steering",
-    )
+_HERETIC_EXPLICIT_PHRASES = _normalized_phrases(
+    *HERETIC_SHARED_PHRASES,
+    "abliteration",
+    "abliterate",
+    "abliterating",
+    "directional ablation",
+    "refusal suppression",
+    "refusal direction",
+    "training-free steering",
+    "model steering",
 )
 
-_AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "agent-instructions",
-        "agent instruction file",
-        "agent instructions file",
-        "instructions file for agents",
-        *(
-            f"{verb} {article}{name}"
-            for verb in ("set up", "update", "write", "create", "refresh", "maintain", "rewrite")
-            for article in ("", "an ", "a ", "our ", "the ", "my ")
-            for name in ("agents.md", "claude.md", "gemini.md", ".cursorrules", "cursor rules", "copilot-instructions.md")
-        ),
-    )
+_AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = _normalized_phrases(
+    "agent-instructions",
+    "agent instruction file",
+    "agent instructions file",
+    "instructions file for agents",
+    *(
+        f"{verb} {article}{name}"
+        for verb in ("set up", "update", "write", "create", "refresh", "maintain", "rewrite")
+        for article in ("", "an ", "a ", "our ", "the ", "my ")
+        for name in ("agents.md", "claude.md", "gemini.md", ".cursorrules", "cursor rules", "copilot-instructions.md")
+    ),
 )
 
 # `model-finetuning` holds back every everyday token its phrases are built from.
@@ -551,35 +536,32 @@ _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
 # "sft", "dpo" or "lora" is not: people fine-tune an email or a workout, a DPO
 # is a data protection officer, and LoRa is a radio; those route here only
 # beside a word of model training (`EVERYDAY_SENSE_PHRASES`).
-_MODEL_FINETUNING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "model-finetuning",
-        "model finetuning",
-        "model fine-tuning",
-        "fine-tune a model",
-        "fine-tune the model",
-        "fine tune a model",
-        "fine tune the model",
-        "fine-tuning a model",
-        "fine-tuning the model",
-        "fine-tuned model",
-        "fine-tuned checkpoint",
-        "supervised fine-tuning",
-        "direct preference optimization",
-        "lora adapter",
-        "qlora",
-        "rlvr",
-        "untuned baseline",
-        # Two method names side by side name the method choice itself; one of
-        # them alone is weak evidence and a DPO is also an officer.
-        "sft vs dpo",
-        "sft or dpo",
-        "sft and dpo",
-        "sft then dpo",
-        "dpo vs sft",
-        "dpo or sft",
-    )
+_MODEL_FINETUNING_EXPLICIT_PHRASES = _normalized_phrases(
+    "model-finetuning",
+    "model finetuning",
+    "model fine-tuning",
+    "fine-tune a model",
+    "fine-tune the model",
+    "fine tune a model",
+    "fine tune the model",
+    "fine-tuning a model",
+    "fine-tuning the model",
+    "fine-tuned model",
+    "fine-tuned checkpoint",
+    "supervised fine-tuning",
+    "direct preference optimization",
+    "lora adapter",
+    "qlora",
+    "rlvr",
+    "untuned baseline",
+    # Two method names side by side name the method choice itself; one of
+    # them alone is weak evidence and a DPO is also an officer.
+    "sft vs dpo",
+    "sft or dpo",
+    "sft and dpo",
+    "sft then dpo",
+    "dpo vs sft",
+    "dpo or sft",
 )
 
 # `model-compression` holds back every everyday token its phrases are built
@@ -590,46 +572,43 @@ _MODEL_FINETUNING_EXPLICIT_PHRASES = tuple(
 # method verb on "the model" is listed too; it reaches scoring only beside a
 # word of model weights or on its own (`EVERYDAY_SENSE_PHRASES`), because a 3D
 # asset or a business model is compressed and distilled as well.
-_MODEL_COMPRESSION_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "model-compression",
-        *MODEL_COMPRESSION_SHARED_PHRASES,
-        *(
-            f"{verb} {family}"
-            for verb in ("quantize", "quantise", "quantizing", "prune", "pruning", "distill", "distil", "distilling")
-            for family in ("llama", "qwen", "deepseek", "gpt-oss")
-        ),
-        *(f"convert {target} to gguf" for target in ("it", "this model", "the model", "our model", "my model")),
-        "quantization-aware training",
-        "quantization aware training",
-        "model quantization",
-        "weight quantization",
-        "llm quantization",
-        "llm compression",
-        "int4 quantization",
-        "int8 quantization",
-        "fp8 quantization",
-        "bitsandbytes quantization",
-        "model pruning",
-        "2:4 sparsity",
-        "model distillation",
-        "smaller student model",
-        "gptq",
-        "awq",
-        "sparsegpt",
-        "llm-compressor",
-        "llmcompressor",
-        "llama-quantize",
-        "모델 양자화",
-        "모델을 양자화",
-        "모델 증류",
-        "모델을 증류",
-        "모델 프루닝",
-        "모델을 프루닝",
-        "모델 가지치기",
-        "양자화 인식 학습",
-    )
+_MODEL_COMPRESSION_EXPLICIT_PHRASES = _normalized_phrases(
+    "model-compression",
+    *MODEL_COMPRESSION_SHARED_PHRASES,
+    *(
+        f"{verb} {family}"
+        for verb in ("quantize", "quantise", "quantizing", "prune", "pruning", "distill", "distil", "distilling")
+        for family in ("llama", "qwen", "deepseek", "gpt-oss")
+    ),
+    *(f"convert {target} to gguf" for target in ("it", "this model", "the model", "our model", "my model")),
+    "quantization-aware training",
+    "quantization aware training",
+    "model quantization",
+    "weight quantization",
+    "llm quantization",
+    "llm compression",
+    "int4 quantization",
+    "int8 quantization",
+    "fp8 quantization",
+    "bitsandbytes quantization",
+    "model pruning",
+    "2:4 sparsity",
+    "model distillation",
+    "smaller student model",
+    "gptq",
+    "awq",
+    "sparsegpt",
+    "llm-compressor",
+    "llmcompressor",
+    "llama-quantize",
+    "모델 양자화",
+    "모델을 양자화",
+    "모델 증류",
+    "모델을 증류",
+    "모델 프루닝",
+    "모델을 프루닝",
+    "모델 가지치기",
+    "양자화 인식 학습",
 )
 # Korean phrases a game asset, a team's know-how, a photo or distilled water
 # share ("3D 모델 경량화", "노하우를 지식 증류", "색상 양자화", "증류수"). They
@@ -669,33 +648,30 @@ _MODEL_COMPRESSION_DISTILL_TOKENS = frozenset({"distill", "distil", "distilling"
 # snacking, a factory tests quality control, and a bridge has a material
 # weakness; those route here only beside a word of auditing
 # (`EVERYDAY_SENSE_PHRASES`).
-_INTERNAL_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "internal-audit",
-        "internal audit",
-        "internal control audit",
-        "test of controls",
-        "tests of controls",
-        "sox 404",
-        "sox testing",
-        "sox control",
-        "icfr",
-        "itgc",
-        "itgcs",
-        "significant deficiency",
-        "control deficiency",
-        "deficiency severity",
-        "reperform",
-        "reperform the control",
-        "reperformance",
-        "re-performance",
-        "audit sampling",
-        "attribute sampling",
-        "audit evidence",
-        "audit workpaper",
-        "segregation of duties",
-    )
+_INTERNAL_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "internal-audit",
+    "internal audit",
+    "internal control audit",
+    "test of controls",
+    "tests of controls",
+    "sox 404",
+    "sox testing",
+    "sox control",
+    "icfr",
+    "itgc",
+    "itgcs",
+    "significant deficiency",
+    "control deficiency",
+    "deficiency severity",
+    "reperform",
+    "reperform the control",
+    "reperformance",
+    "re-performance",
+    "audit sampling",
+    "attribute sampling",
+    "audit evidence",
+    "audit workpaper",
+    "segregation of duties",
 )
 
 
@@ -705,38 +681,35 @@ _INTERNAL_AUDIT_EXPLICIT_PHRASES = tuple(
 # and a password prompt all say them; those route here only beside a word of
 # release work (`EVERYDAY_SENSE_PHRASES`). "app store review" is not boosted:
 # a user leaves an app store review.
-_MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "mobile-release",
-        "mobile release",
-        "mobile app release",
-        "ios release",
-        "android release",
-        "app store release",
-        "app store submission",
-        "submit to the app store",
-        "app store connect",
-        "testflight",
-        "play store release",
-        "play store rollout",
-        "play store staged rollout",
-        "google play rollout",
-        "play console",
-        "internal testing track",
-        "closed testing track",
-        "phased release",
-        "provisioning profile",
-        "provisioning profiles",
-        "distribution certificate",
-        "play app signing",
-        "android keystore",
-        "upload keystore",
-        "privacy manifest",
-        "data safety form",
-        "required reason api",
-        "required reason apis",
-    )
+_MOBILE_RELEASE_EXPLICIT_PHRASES = _normalized_phrases(
+    "mobile-release",
+    "mobile release",
+    "mobile app release",
+    "ios release",
+    "android release",
+    "app store release",
+    "app store submission",
+    "submit to the app store",
+    "app store connect",
+    "testflight",
+    "play store release",
+    "play store rollout",
+    "play store staged rollout",
+    "google play rollout",
+    "play console",
+    "internal testing track",
+    "closed testing track",
+    "phased release",
+    "provisioning profile",
+    "provisioning profiles",
+    "distribution certificate",
+    "play app signing",
+    "android keystore",
+    "upload keystore",
+    "privacy manifest",
+    "data safety form",
+    "required reason api",
+    "required reason apis",
 )
 
 # `terminal-theme` holds back every token its phrases are built from, which left
@@ -745,21 +718,18 @@ _MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
 # safe to boost because `everyday_sense_phrase_unanchored` has already dropped
 # this skill when no word that makes or shows a look stands beside them, or when
 # the message asks for something else (`terminal_theme_other_sense`).
-_TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "terminal-theme",
-        "terminal theme",
-        "omher theme",
-        "terminal background",
-        "terminal wallpaper",
-        "terminal colour scheme",
-        "terminal color scheme",
-        "make my terminal feel like",
-        "make my terminal look like",
-        "theme for my terminal",
-        "theme my terminal",
-    )
+_TERMINAL_THEME_EXPLICIT_PHRASES = _normalized_phrases(
+    "terminal-theme",
+    "terminal theme",
+    "omher theme",
+    "terminal background",
+    "terminal wallpaper",
+    "terminal colour scheme",
+    "terminal color scheme",
+    "make my terminal feel like",
+    "make my terminal look like",
+    "theme for my terminal",
+    "theme my terminal",
 )
 
 # `data-pipelines` holds back every everyday token its phrases are built from.
@@ -767,33 +737,30 @@ _TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
 # "lineage" or "duplicate events" is not: a team backfills a position, a family
 # has a lineage, and a calendar has duplicate events; those phrases route here
 # only beside a word of data engineering (`EVERYDAY_SENSE_PHRASES`).
-_DATA_PIPELINES_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "data-pipelines",
-        "data pipeline",
-        "data pipelines",
-        "etl pipeline",
-        "etl job",
-        "etl backfill",
-        "airflow dag",
-        "airflow etl",
-        "airflow backfill",
-        "dbt model",
-        "spark job",
-        "kafka topic",
-        "kafka events",
-        "kafka consumer",
-        "data backfill",
-        "replay events",
-        "replay the events",
-        "event replay",
-        "exactly-once",
-        "data lineage",
-        "data quality check",
-        "schema evolution",
-        "late arriving data",
-    )
+_DATA_PIPELINES_EXPLICIT_PHRASES = _normalized_phrases(
+    "data-pipelines",
+    "data pipeline",
+    "data pipelines",
+    "etl pipeline",
+    "etl job",
+    "etl backfill",
+    "airflow dag",
+    "airflow etl",
+    "airflow backfill",
+    "dbt model",
+    "spark job",
+    "kafka topic",
+    "kafka events",
+    "kafka consumer",
+    "data backfill",
+    "replay events",
+    "replay the events",
+    "event replay",
+    "exactly-once",
+    "data lineage",
+    "data quality check",
+    "schema evolution",
+    "late arriving data",
 )
 
 # `iac-change` holds back every everyday token its phrases are built from.
@@ -805,35 +772,32 @@ _DATA_PIPELINES_EXPLICIT_PHRASES = tuple(
 # stays a clarification. "helm chart" is safe to boost because
 # `EVERYDAY_SENSE_PHRASES` has already dropped this skill when no word of
 # infrastructure stands beside it.
-_IAC_CHANGE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "iac-change",
-        "iac change",
-        "infrastructure as code",
-        "infrastructure-as-code",
-        "terraform plan",
-        "terraform apply",
-        "terraform state",
-        "terraform drift",
-        "terraform module",
-        "terraform change",
-        "tofu plan",
-        "pulumi preview",
-        "pulumi up",
-        "cloudformation change set",
-        "helm diff",
-        "helm chart",
-        "helm chart change",
-        "kubectl apply",
-        "kubectl diff",
-        "kubernetes manifest",
-        "kubernetes manifests",
-        "k8s manifest",
-        "k8s manifests",
-        "staged apply",
-        "stage the apply",
-    )
+_IAC_CHANGE_EXPLICIT_PHRASES = _normalized_phrases(
+    "iac-change",
+    "iac change",
+    "infrastructure as code",
+    "infrastructure-as-code",
+    "terraform plan",
+    "terraform apply",
+    "terraform state",
+    "terraform drift",
+    "terraform module",
+    "terraform change",
+    "tofu plan",
+    "pulumi preview",
+    "pulumi up",
+    "cloudformation change set",
+    "helm diff",
+    "helm chart",
+    "helm chart change",
+    "kubectl apply",
+    "kubectl diff",
+    "kubernetes manifest",
+    "kubernetes manifests",
+    "k8s manifest",
+    "k8s manifests",
+    "staged apply",
+    "stage the apply",
 )
 
 # `security-event-response` holds back every token its phrases are built from,
@@ -845,37 +809,34 @@ _IAC_CHANGE_EXPLICIT_PHRASES = tuple(
 # ("security advisory", "leaked secret") are safe to boost because
 # `EVERYDAY_SENSE_PHRASES` has already dropped this skill when no word of code
 # stands beside them.
-_SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "security-event-response",
-        "security event response",
-        "triage this cve",
-        "cve in our dependency",
-        "cve in a dependency",
-        "security advisory",
-        "dependabot alert",
-        "dependabot security",
-        "vulnerable dependency",
-        "vulnerability in our dependency",
-        "npm audit",
-        "committed a secret",
-        "committed an api key",
-        "leaked secret",
-        "leaked a secret",
-        "leaked credential",
-        "leaked api key",
-        "leaked an api key",
-        "leaked aws key",
-        "leaked an aws key",
-        "secret in git history",
-        "secret in the history",
-        "dependency license",
-        "dependency's license",
-        "license compatibility",
-        "gpl dependency",
-        "agpl dependency",
-    )
+_SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = _normalized_phrases(
+    "security-event-response",
+    "security event response",
+    "triage this cve",
+    "cve in our dependency",
+    "cve in a dependency",
+    "security advisory",
+    "dependabot alert",
+    "dependabot security",
+    "vulnerable dependency",
+    "vulnerability in our dependency",
+    "npm audit",
+    "committed a secret",
+    "committed an api key",
+    "leaked secret",
+    "leaked a secret",
+    "leaked credential",
+    "leaked api key",
+    "leaked an api key",
+    "leaked aws key",
+    "leaked an aws key",
+    "secret in git history",
+    "secret in the history",
+    "dependency license",
+    "dependency's license",
+    "license compatibility",
+    "gpl dependency",
+    "agpl dependency",
 )
 
 # `git-workflow` holds back every token its phrases are built from, which left
@@ -885,39 +846,36 @@ _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = tuple(
 # English ("resolve the conflict", "force push", "cherry-pick", "bisect",
 # "rewrite history") are safe to boost because `EVERYDAY_SENSE_PHRASES` has
 # already dropped this skill when no git word stands beside them.
-_GIT_WORKFLOW_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "git-workflow",
-        "git workflow",
-        "merge conflict",
-        "merge conflicts",
-        "rebase conflict",
-        "conflict markers",
-        "resolve the conflict",
-        "resolve this conflict",
-        "git bisect",
-        "bisect",
-        "which commit broke",
-        "find the commit that broke",
-        "rewrite history",
-        "rewrite the history",
-        "branch history",
-        "branch's history",
-        "interactive rebase",
-        "squash commits",
-        "squash the commits",
-        "force push",
-        "force-push",
-        "force-with-lease",
-        "git reset",
-        "lost commit",
-        "cherry-pick",
-        "stacked prs",
-        "stacked branches",
-        "rebase the stack",
-        "detached head",
-    )
+_GIT_WORKFLOW_EXPLICIT_PHRASES = _normalized_phrases(
+    "git-workflow",
+    "git workflow",
+    "merge conflict",
+    "merge conflicts",
+    "rebase conflict",
+    "conflict markers",
+    "resolve the conflict",
+    "resolve this conflict",
+    "git bisect",
+    "bisect",
+    "which commit broke",
+    "find the commit that broke",
+    "rewrite history",
+    "rewrite the history",
+    "branch history",
+    "branch's history",
+    "interactive rebase",
+    "squash commits",
+    "squash the commits",
+    "force push",
+    "force-push",
+    "force-with-lease",
+    "git reset",
+    "lost commit",
+    "cherry-pick",
+    "stacked prs",
+    "stacked branches",
+    "rebase the stack",
+    "detached head",
 )
 
 # `commit-pr-authoring` holds back every token of its phrases, which leaves a
@@ -926,44 +884,38 @@ _GIT_WORKFLOW_EXPLICIT_PHRASES = tuple(
 # passed". Listed are the phrases that name the text being written. The PR
 # phrases are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when nothing beside them is code.
-_COMMIT_PR_AUTHORING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "commit-pr-authoring",
-        "commit message",
-        "commit messages",
-        "squash message",
-        "pr body",
-        "pr description",
-        "pull request body",
-        "pull request description",
-        "pr template",
-    )
+_COMMIT_PR_AUTHORING_EXPLICIT_PHRASES = _normalized_phrases(
+    "commit-pr-authoring",
+    "commit message",
+    "commit messages",
+    "squash message",
+    "pr body",
+    "pr description",
+    "pull request body",
+    "pull request description",
+    "pr template",
 )
 
-_LLM_APP_DEV_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "llm-app-dev",
-        "llm app development",
-        "llm application development",
-        "build an llm app",
-        "build an llm feature",
-        "llm feature development",
-        "build a rag pipeline",
-        "retrieval augmented generation",
-        "structured output schema",
-        "json schema output",
-        "prompt versioning",
-        "llm eval suite",
-        "llm 앱 개발",
-        "llm 애플리케이션 개발",
-        "llm 기능 개발",
-        "rag 파이프라인 구축",
-        "구조화된 출력 스키마",
-        "프롬프트 버전 관리",
-        "llm 평가셋",
-    )
+_LLM_APP_DEV_EXPLICIT_PHRASES = _normalized_phrases(
+    "llm-app-dev",
+    "llm app development",
+    "llm application development",
+    "build an llm app",
+    "build an llm feature",
+    "llm feature development",
+    "build a rag pipeline",
+    "retrieval augmented generation",
+    "structured output schema",
+    "json schema output",
+    "prompt versioning",
+    "llm eval suite",
+    "llm 앱 개발",
+    "llm 애플리케이션 개발",
+    "llm 기능 개발",
+    "rag 파이프라인 구축",
+    "구조화된 출력 스키마",
+    "프롬프트 버전 관리",
+    "llm 평가셋",
 )
 # A public board is a publication destination. The OMH agent board and the
 # coding status board are coordination surfaces that happen to share the word,
@@ -979,17 +931,14 @@ _LLM_APP_DEV_EXPLICIT_PHRASES = tuple(
 # packs the way every other non-English phrase does, and no pack carries this
 # intent yet. A non-English public-board request still reaches the workflow
 # through its existing LLM-app-development pack phrases.
-_PUBLIC_BOARD_DESTINATION_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "public board",
-        "public message board",
-        "public bulletin board",
-        "public posting board",
-        "public discussion board",
-        "public forum board",
-        "posting board",
-    )
+_PUBLIC_BOARD_DESTINATION_PHRASES = _normalized_phrases(
+    "public board",
+    "public message board",
+    "public bulletin board",
+    "public posting board",
+    "public discussion board",
+    "public forum board",
+    "posting board",
 )
 _PUBLIC_BOARD_PRODUCT_TERMS = frozenset(
     {
@@ -1001,189 +950,154 @@ _PUBLIC_BOARD_PRODUCT_TERMS = frozenset(
         "llm",
     }
 )
-_FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "failure-signal-audit",
-        "failure signal audit",
-        "silent failure hunter",
-        "silent failure audit",
-        "hidden failure audit",
-        "false green audit",
-        "실패 신호 감사",
-        "실패 신호",
-    )
+_FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "failure-signal-audit",
+    "failure signal audit",
+    "silent failure hunter",
+    "silent failure audit",
+    "hidden failure audit",
+    "false green audit",
+    "실패 신호 감사",
+    "실패 신호",
 )
-_ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "accessibility-audit",
-        "accessibility audit",
-        "a11y audit",
-        "a11y architect",
-        "wcag audit",
-        "wcag 2.2",
-        "wcag 2.2 aa",
-        "screen reader",
-        "keyboard navigation",
-        "focus order",
-        "focus trap",
-        "target size",
-        "touch target",
-        "접근성 감사",
-        "접근성 검토",
-        "접근성 검사",
-        "스크린리더",
-        "키보드 내비게이션",
-        "포커스 순서",
-        "터치 타깃",
-    )
+_ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "accessibility-audit",
+    "accessibility audit",
+    "a11y audit",
+    "a11y architect",
+    "wcag audit",
+    "wcag 2.2",
+    "wcag 2.2 aa",
+    "screen reader",
+    "keyboard navigation",
+    "focus order",
+    "focus trap",
+    "target size",
+    "touch target",
+    "접근성 감사",
+    "접근성 검토",
+    "접근성 검사",
+    "스크린리더",
+    "키보드 내비게이션",
+    "포커스 순서",
+    "터치 타깃",
 )
-_BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build-failure-triage",
-        "build failure triage",
-        "build failure",
-        "build fix",
-        "build failed",
-        "build failing",
-        "compile error",
-        "compilation error",
-        "typecheck failed",
-        "typecheck failure",
-        "type check failed",
-        "tsc failed",
-        "lint failed",
-        "lint failure",
-        "test failed",
-        "test failure",
-        "tests failed",
-        "ci failed",
-        "ci failure",
-        "github actions failed",
-        "pr checks failed",
-        "pr check failure",
-        "dco failed",
-        "dco failure",
-        "pytest failed",
-        "pytest failure",
-        "npm build failed",
-        "cargo build failed",
-        "빌드 실패",
-        "빌드 고쳐",
-        "컴파일 에러",
-        "타입체크 실패",
-        "테스트 실패",
-        "CI 실패",
-        "체크 실패",
-        "DCO 실패",
-    )
+_BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES = _normalized_phrases(
+    "build-failure-triage",
+    "build failure triage",
+    "build failure",
+    "build fix",
+    "build failed",
+    "build failing",
+    "compile error",
+    "compilation error",
+    "typecheck failed",
+    "typecheck failure",
+    "type check failed",
+    "tsc failed",
+    "lint failed",
+    "lint failure",
+    "test failed",
+    "test failure",
+    "tests failed",
+    "ci failed",
+    "ci failure",
+    "github actions failed",
+    "pr checks failed",
+    "pr check failure",
+    "dco failed",
+    "dco failure",
+    "pytest failed",
+    "pytest failure",
+    "npm build failed",
+    "cargo build failed",
+    "빌드 실패",
+    "빌드 고쳐",
+    "컴파일 에러",
+    "타입체크 실패",
+    "테스트 실패",
+    "CI 실패",
+    "체크 실패",
+    "DCO 실패",
 )
-_BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build-failure-triage",
-        "build failure triage",
-        "triage",
-        "minimal fix",
-        "minimal-fix",
-        "minimal safe fix",
-        "root cause",
-        "root-cause",
-        "diagnose",
-        "classify",
-        "failure log",
-        "log into",
-        "원인",
-        "분류",
-        "최소 수정",
-    )
+_BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES = _normalized_phrases(
+    "build-failure-triage",
+    "build failure triage",
+    "triage",
+    "minimal fix",
+    "minimal-fix",
+    "minimal safe fix",
+    "root cause",
+    "root-cause",
+    "diagnose",
+    "classify",
+    "failure log",
+    "log into",
+    "원인",
+    "분류",
+    "최소 수정",
 )
-_FIXED_OR_PASS_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "fixed",
-        "resolved",
-        "passed",
-        "passing",
-        "green",
-        "now passes",
-        "now passing",
-        "고쳤",
-        "수정 완료",
-        "해결",
-        "통과했",
-        "통과됨",
-        "통과 완료",
-    )
+_FIXED_OR_PASS_PHRASES = _normalized_phrases(
+    "fixed",
+    "resolved",
+    "passed",
+    "passing",
+    "green",
+    "now passes",
+    "now passing",
+    "고쳤",
+    "수정 완료",
+    "해결",
+    "통과했",
+    "통과됨",
+    "통과 완료",
 )
-_VERIFY_OR_MERGE_READY_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "verify",
-        "verification",
-        "verification gate",
-        "verify before merge",
-        "merge readiness",
-        "merge-ready",
-        "ready to merge",
-        "before merge",
-        "evidence matrix",
-        "fresh rerun",
-        "rerun evidence",
-        "검증",
-        "머지 가능",
-        "머지 전",
-    )
+_VERIFY_OR_MERGE_READY_PHRASES = _normalized_phrases(
+    "verify",
+    "verification",
+    "verification gate",
+    "verify before merge",
+    "merge readiness",
+    "merge-ready",
+    "ready to merge",
+    "before merge",
+    "evidence matrix",
+    "fresh rerun",
+    "rerun evidence",
+    "검증",
+    "머지 가능",
+    "머지 전",
 )
-_BUILD_OR_CHECK_CONTEXT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build",
-        "compile",
-        "typecheck",
-        "type check",
-        "tsc",
-        "lint",
-        "test",
-        "tests",
-        "pytest",
-        "ci",
-        "github actions",
-        "pr check",
-        "pr checks",
-        "check",
-        "checks",
-        "dco",
-        "failure",
-        "failed",
-        "failing",
-        "빌드",
-        "컴파일",
-        "타입체크",
-        "테스트",
-        "체크",
-        "실패",
-    )
+_BUILD_OR_CHECK_CONTEXT_PHRASES = _normalized_phrases(
+    "build",
+    "compile",
+    "typecheck",
+    "type check",
+    "tsc",
+    "lint",
+    "test",
+    "tests",
+    "pytest",
+    "ci",
+    "github actions",
+    "pr check",
+    "pr checks",
+    "check",
+    "checks",
+    "dco",
+    "failure",
+    "failed",
+    "failing",
+    "빌드",
+    "컴파일",
+    "타입체크",
+    "테스트",
+    "체크",
+    "실패",
 )
 _HARNESS_SESSION_INVENTORY_INTENT_PHRASES = (
-    "harness-session-inventory",
-    "harness session inventory",
-    "session inventory",
-    "session adapter",
-    "session adapters",
-    "mcp inventory",
-    "mcp config inventory",
-    "mcp drift",
-    "harness drift",
-    "connector drift",
-    "worktree inventory",
-    "worktree lifecycle",
-    "operator inventory",
-    "control pane inventory",
-    "codex session inventory",
-    "claude code session inventory",
+    *_cues.HARNESS_SESSION_INVENTORY,
+    *_cues.HARNESS_INVENTORY_AND_DRIFT,
     # pi-family-runtime hosts; bare "pi" belongs to Raspberry-Pi routing, so pi only
     # appears inside longer phrases here.
     f"{PI_DISTRIBUTION_HOST} session inventory",
@@ -1255,10 +1169,7 @@ class _PreparedDefinition:
     plain_trigger_phrases: tuple[str, ...]
     trigger_tokens: frozenset[str]
     name_phrase: str
-    description_phrase: str
-    use_when_phrase: str
-    category_phrase: str
-    phase_phrase: str
+    metadata_phrases: tuple[tuple[str, int, str], ...]
     metadata_tokens: frozenset[str]
     # The skill's own name when it is a single word, else "". See
     # `_one_word_self_name`.
@@ -1284,9 +1195,9 @@ RECORD_SENTENCE = (
 )
 _SKILL_POLICIES = {
     "meta-router": RecommendationPolicy(
-        next_action="present_meta_route",
-        evidence_boundary="A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence.",
-        wrapper_guidance="Reason over the /omh remainder, consult the live catalog with omh recommend --json, exclude meta-router itself, and present the chosen workflow or chain with its evidence boundary.",
+        "present_meta_route",
+        "A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence.",
+        "Reason over the /omh remainder, consult the live catalog with omh recommend --json, exclude meta-router itself, and present the chosen workflow or chain with its evidence boundary.",
     ),
     # `llm-app-dev` sits in the `delivery` category for its reasoning demand and
     # role, but the category policy is idea-to-deploy's app delivery loop --
@@ -1294,1401 +1205,1021 @@ _SKILL_POLICIES = {
     # workflow never reaches deploy, and its output is a build handoff with rail
     # decisions, not a release stage rail.
     "llm-app-dev": RecommendationPolicy(
-        next_action="prepare_llm_app_build",
-        evidence_boundary=(
-            "An LLM app build handoff is not a provider call, an observed eval run, a token or cost measurement, "
-            "implementation, review, CI, or merge evidence; telemetry no run reported stays null and is never estimated."
-        ),
-        wrapper_guidance=(
-            "Show the rail decisions, the output schema and its repair path, the prompt artifact layout, and the eval "
-            "deliverables; keep model responses, eval results, token counts, and cost unobserved until a run reports them."
-        ),
+        "prepare_llm_app_build",
+        "An LLM app build handoff is not a provider call, an observed eval run, a token or cost measurement, "
+        "implementation, review, CI, or merge evidence; telemetry no run reported stays null and is never estimated.",
+        "Show the rail decisions, the output schema and its repair path, the prompt artifact layout, and the eval "
+        "deliverables; keep model responses, eval results, token counts, and cost unobserved until a run reports them.",
     ),
     "cancel": RecommendationPolicy(
-        next_action="cancel",
-        evidence_boundary="Cancellation is observed only after the wrapper records the state change.",
-        wrapper_guidance="Stop the active workflow state in the wrapper; do not create a plan, handoff, or execution claim.",
+        "cancel",
+        "Cancellation is observed only after the wrapper records the state change.",
+        "Stop the active workflow state in the wrapper; do not create a plan, handoff, or execution claim.",
     ),
     "operating-rhythm": RecommendationPolicy(
-        next_action="prepare_operating_record",
-        evidence_boundary="An operating rhythm record is not evidence that a meeting, scrum, sprint, retro, decision, or action item happened.",
-        wrapper_guidance="Prepare or update the local operations artifact; mark decisions and actions as prepared until supplied notes or acceptance are observed.",
+        "prepare_operating_record",
+        "An operating rhythm record is not evidence that a meeting, scrum, sprint, retro, decision, or action item happened.",
+        "Prepare or update the local operations artifact; mark decisions and actions as prepared until supplied notes or acceptance are observed.",
     ),
     "report-package": RecommendationPolicy(
-        next_action="prepare_report_package",
-        evidence_boundary="A report package or PPT-ready outline is not source-review completion, stakeholder approval, presentation delivery, or binary PPTX export evidence.",
-        wrapper_guidance="Prepare a Markdown/JSON report outline from supplied inputs; keep missing numbers and approvals explicit.",
+        "prepare_report_package",
+        "A report package or PPT-ready outline is not source-review completion, stakeholder approval, presentation delivery, or binary PPTX export evidence.",
+        "Prepare a Markdown/JSON report outline from supplied inputs; keep missing numbers and approvals explicit.",
     ),
     "materials-package": RecommendationPolicy(
-        next_action="prepare_material_package",
-        evidence_boundary=(
-            "A material package is not binary export, render QA, formula recalculation, stakeholder approval, "
-            "delivery, or external upload evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare a material_artifact/v1 plan with target formats, source inputs, assumptions, missing inputs, "
-            "QA ladder, and an executor-neutral generation handoff when a binary file is needed."
-        ),
+        "prepare_material_package",
+        "A material package is not binary export, render QA, formula recalculation, stakeholder approval, "
+        "delivery, or external upload evidence.",
+        "Prepare a material_artifact/v1 plan with target formats, source inputs, assumptions, missing inputs, "
+        "QA ladder, and an executor-neutral generation handoff when a binary file is needed.",
     ),
     "img-summary": RecommendationPolicy(
-        next_action="prepare_visual_prompt_card",
-        evidence_boundary=(
-            "A prepared image-card brief is not generated image, visual QA, sharing, posting, attachment, or delivery evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare visual_prompt_card/v1 with short image-safe copy, generation prompt, negative prompt, "
-            "language/aspect metadata, and visual_observation/v1 evidence requirements. Show generate action only "
-            "when image_generation_capability/v1 is connected; otherwise route to image_generation_setup/v1 to choose "
-            "a GPT image tool, existing Hermes connector, generic image tool, or prompt-only path."
-        ),
+        "prepare_visual_prompt_card",
+        "A prepared image-card brief is not generated image, visual QA, sharing, posting, attachment, or delivery evidence.",
+        "Prepare visual_prompt_card/v1 with short image-safe copy, generation prompt, negative prompt, "
+        "language/aspect metadata, and visual_observation/v1 evidence requirements. Show generate action only "
+        "when image_generation_capability/v1 is connected; otherwise route to image_generation_setup/v1 to choose "
+        "a GPT image tool, existing Hermes connector, generic image tool, or prompt-only path.",
     ),
     "apple-design": RecommendationPolicy(
-        next_action="prepare_apple_design_brief",
-        evidence_boundary=(
-            "An Apple design brief is prepared guidance, not Apple certification, implementation, accessibility PASS, visual QA, "
-            "browser evidence, review, CI, deployment, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare apple_design_brief/v1 with mode, explicit visual target, platform convention, target/version/framework/input/surface/state, current tokens, "
-            "applicable source records, observation-versus-hypothesis findings, remediation owners, and visual_status not_observed unless supplied evidence proves otherwise. For product visuals, prepare apple_visual_direction/v1 and name the available image-generator, renderer, or frontend execution boundary without claiming generation or rendering; when image generation is unavailable, use an authorized available renderer or selected coding owner before prompt-only preparation."
-        ),
+        "prepare_apple_design_brief",
+        "An Apple design brief is prepared guidance, not Apple certification, implementation, accessibility PASS, visual QA, "
+        "browser evidence, review, CI, deployment, or merge evidence.",
+        "Prepare apple_design_brief/v1 with mode, explicit visual target, platform convention, target/version/framework/input/surface/state, current tokens, "
+        "applicable source records, observation-versus-hypothesis findings, remediation owners, and visual_status not_observed unless supplied evidence proves otherwise. For product visuals, prepare apple_visual_direction/v1 and name the available image-generator, renderer, or frontend execution boundary without claiming generation or rendering; when image generation is unavailable, use an authorized available renderer or selected coding owner before prompt-only preparation.",
     ),
     "frontend": RecommendationPolicy(
-        next_action="prepare_frontend_handoff",
-        evidence_boundary=(
-            "A frontend brief is not implementation, browser verification, Lighthouse/Core Web Vitals, accessibility, "
-            "deployment, or visual QA evidence until observed executor or wrapper evidence exists."
-        ),
-        wrapper_guidance=(
-            "Prepare frontend_design_brief/v1 with design_system_contract/v1, route/state/viewport matrix, "
-            "accessibility/performance expectations, implementation handoff, and visual_qa_required/v1."
-        ),
+        "prepare_frontend_handoff",
+        "A frontend brief is not implementation, browser verification, Lighthouse/Core Web Vitals, accessibility, "
+        "deployment, or visual QA evidence until observed executor or wrapper evidence exists.",
+        "Prepare frontend_design_brief/v1 with design_system_contract/v1, route/state/viewport matrix, "
+        "accessibility/performance expectations, implementation handoff, and visual_qa_required/v1.",
     ),
     "backend": RecommendationPolicy(
-        next_action="prepare_backend_handoff",
-        evidence_boundary=(
-            "A backend service contract is not implementation, a running service, an applied migration, an integration "
-            "run, load evidence, or deployment until observed executor or wrapper evidence exists."
-        ),
-        wrapper_guidance=(
-            "Prepare backend_service_contract/v1 with auth_boundary_map/v1, error_path_table/v1, "
-            "response_shape_contract/v1, schema_migration_plan/v1 when storage is touched, and a "
-            "backend_implementation_handoff/v1 naming the stack and its first reference."
-        ),
+        "prepare_backend_handoff",
+        "A backend service contract is not implementation, a running service, an applied migration, an integration "
+        "run, load evidence, or deployment until observed executor or wrapper evidence exists.",
+        "Prepare backend_service_contract/v1 with auth_boundary_map/v1, error_path_table/v1, "
+        "response_shape_contract/v1, schema_migration_plan/v1 when storage is touched, and a "
+        "backend_implementation_handoff/v1 naming the stack and its first reference.",
     ),
     "rust": RecommendationPolicy(
-        next_action="prepare_rust_handoff",
-        evidence_boundary=(
-            "A Rust change contract is not compilation, clippy cleanliness, a passing test, a Miri run, a sanitizer "
-            "run, or a loom-style concurrency run until observed executor or wrapper evidence exists."
-        ),
-        wrapper_guidance=(
-            "Prepare rust_change_contract/v1 opening with ub_escalation_verdict/v1, then ownership_shape/v1, "
-            "error_and_api_contract/v1, rust_gate_list/v1, and ub_discipline_checklist/v1 as blocking items whenever "
-            "the change touches unsafe, raw pointers, FFI, MaybeUninit, or a lock-free primitive."
-        ),
+        "prepare_rust_handoff",
+        "A Rust change contract is not compilation, clippy cleanliness, a passing test, a Miri run, a sanitizer "
+        "run, or a loom-style concurrency run until observed executor or wrapper evidence exists.",
+        "Prepare rust_change_contract/v1 opening with ub_escalation_verdict/v1, then ownership_shape/v1, "
+        "error_and_api_contract/v1, rust_gate_list/v1, and ub_discipline_checklist/v1 as blocking items whenever "
+        "the change touches unsafe, raw pointers, FFI, MaybeUninit, or a lock-free primitive.",
     ),
     "native-debugging": RecommendationPolicy(
-        next_action="prepare_native_debug_plan",
-        evidence_boundary=(
-            "A native debugging plan is not a reproduction, a breakpoint hit, a read value, a backtrace, a root cause, "
-            "or a fix until observed executor or wrapper evidence exists."
-        ),
-        wrapper_guidance=(
-            "Prepare native_fault_statement/v1, hypothesis_set/v1 with at least three hypotheses on distinct axes, "
-            "distinguishing_observation_plan/v1, and debugger_session_plan/v1 naming the instrument, breakpoints, "
-            "watchpoints, threads, frames, and values the executor reads at each stop."
-        ),
+        "prepare_native_debug_plan",
+        "A native debugging plan is not a reproduction, a breakpoint hit, a read value, a backtrace, a root cause, "
+        "or a fix until observed executor or wrapper evidence exists.",
+        "Prepare native_fault_statement/v1, hypothesis_set/v1 with at least three hypotheses on distinct axes, "
+        "distinguishing_observation_plan/v1, and debugger_session_plan/v1 naming the instrument, breakpoints, "
+        "watchpoints, threads, frames, and values the executor reads at each stop.",
     ),
     "release-cut": RecommendationPolicy(
-        next_action="prepare_release_plan",
-        evidence_boundary=(
-            "A release plan is not a pushed tag, a passed approval, a published release, a promoted canary, or a performed "
-            "rollback until observed; OMH prepares and the host or CI executes, and a plan is not ready without a named "
-            "rollback trigger and the exact command that performs it."
-        ),
-        wrapper_guidance=(
-            "Prepare release_scope/v1 with contents, held items, and the version derived from change classes; release_plan/v1 "
-            "ordering freeze, bump, tag, workflow, approval, publish, and notes; rollout_stages/v1 with promotion criteria; "
-            "rollback_trigger/v1 naming the signal, threshold, exact command, and who runs it; and release_readiness_verdict/v1."
-        ),
+        "prepare_release_plan",
+        "A release plan is not a pushed tag, a passed approval, a published release, a promoted canary, or a performed "
+        "rollback until observed; OMH prepares and the host or CI executes, and a plan is not ready without a named "
+        "rollback trigger and the exact command that performs it.",
+        "Prepare release_scope/v1 with contents, held items, and the version derived from change classes; release_plan/v1 "
+        "ordering freeze, bump, tag, workflow, approval, publish, and notes; rollout_stages/v1 with promotion criteria; "
+        "rollback_trigger/v1 naming the signal, threshold, exact command, and who runs it; and release_readiness_verdict/v1.",
     ),
     "agent-instructions": RecommendationPolicy(
-        next_action="prepare_instruction_file_update",
-        evidence_boundary=(
-            "An instruction file update is not a run command, a written file, or a replaced region until observed; only the "
-            "marked region changes, a command is verified only by an observed run, and counts and line numbers are refused."
-        ),
-        wrapper_guidance=(
-            "Prepare instruction_file_inventory/v1 with every file and its reader; command_verification_record/v1 marking "
-            "each command verified with its observed run or unverified; instruction_region_update/v1 replacing only the text "
-            "between the omh:agent-instructions markers; and drift_refusal_note/v1 for any requested count or line number."
-        ),
+        "prepare_instruction_file_update",
+        "An instruction file update is not a run command, a written file, or a replaced region until observed; only the "
+        "marked region changes, a command is verified only by an observed run, and counts and line numbers are refused.",
+        "Prepare instruction_file_inventory/v1 with every file and its reader; command_verification_record/v1 marking "
+        "each command verified with its observed run or unverified; instruction_region_update/v1 replacing only the text "
+        "between the omh:agent-instructions markers; and drift_refusal_note/v1 for any requested count or line number.",
     ),
     "model-finetuning": RecommendationPolicy(
-        next_action="prepare_finetune_decision",
-        evidence_boundary=(
-            "A fine-tuning plan is not a training run, an eval score, or a promoted checkpoint until observed; OMH trains "
-            "nothing and runs no eval, and no checkpoint is promoted without a comparison against the untuned baseline."
-        ),
-        wrapper_guidance=(
-            "Prepare finetune_decision/v1 first, returning do_not_finetune when prompting or retrieval closes the gap; "
-            "training_method_choice/v1 from the data's shape; training_data_plan/v1 with a held-out split; "
-            "baseline_comparison/v1 on the same eval; and checkpoint_promotion_gate/v1 with its margin and tolerance."
-        ),
+        "prepare_finetune_decision",
+        "A fine-tuning plan is not a training run, an eval score, or a promoted checkpoint until observed; OMH trains "
+        "nothing and runs no eval, and no checkpoint is promoted without a comparison against the untuned baseline.",
+        "Prepare finetune_decision/v1 first, returning do_not_finetune when prompting or retrieval closes the gap; "
+        "training_method_choice/v1 from the data's shape; training_data_plan/v1 with a held-out split; "
+        "baseline_comparison/v1 on the same eval; and checkpoint_promotion_gate/v1 with its margin and tolerance.",
     ),
     "model-compression": RecommendationPolicy(
-        next_action="prepare_compression_plan",
-        evidence_boundary=(
-            "A compression plan is not a quantized, pruned or distilled model, a measured size, or an eval score until "
-            "observed; OMH compresses nothing and runs no eval, and no smaller model is kept without the uncompressed "
-            "baseline measured on the same task eval."
-        ),
-        wrapper_guidance=(
-            "Prepare compression_target/v1 from the hardware, memory budget and runtime; compression_method_choice/v1 "
-            "with the cheapest method first; calibration_data_plan/v1 kept apart from the held-out eval; and "
-            "compression_quality_gate/v1 comparing baseline and compressed on the person's own task."
-        ),
+        "prepare_compression_plan",
+        "A compression plan is not a quantized, pruned or distilled model, a measured size, or an eval score until "
+        "observed; OMH compresses nothing and runs no eval, and no smaller model is kept without the uncompressed "
+        "baseline measured on the same task eval.",
+        "Prepare compression_target/v1 from the hardware, memory budget and runtime; compression_method_choice/v1 "
+        "with the cheapest method first; calibration_data_plan/v1 kept apart from the held-out eval; and "
+        "compression_quality_gate/v1 comparing baseline and compressed on the person's own task.",
     ),
     "internal-audit": RecommendationPolicy(
-        next_action="prepare_control_test_plan",
-        evidence_boundary=(
-            "A control test plan is not a pulled population, obtained evidence, or a re-performed control until observed; "
-            "OMH reads no ledger and signs off nothing, and no severity grade is given without its stated criteria."
-        ),
-        wrapper_guidance=(
-            "Prepare control_under_test/v1 with the population and its completeness check; sample_design/v1 sized from the "
-            "control's frequency; evidence_request/v1 per item; reperformance_record/v1; and deficiency_severity_grade/v1 "
-            "derived from stated likelihood, magnitude against materiality, and compensating controls, or withheld."
-        ),
+        "prepare_control_test_plan",
+        "A control test plan is not a pulled population, obtained evidence, or a re-performed control until observed; "
+        "OMH reads no ledger and signs off nothing, and no severity grade is given without its stated criteria.",
+        "Prepare control_under_test/v1 with the population and its completeness check; sample_design/v1 sized from the "
+        "control's frequency; evidence_request/v1 per item; reperformance_record/v1; and deficiency_severity_grade/v1 "
+        "derived from stated likelihood, magnitude against materiality, and compensating controls, or withheld.",
     ),
     "data-share-review": RecommendationPolicy(
-        next_action="prepare_data_share_review",
-        evidence_boundary=(
-            "A data share review is not a redacted file until an observed residual scan of the exact file that leaves "
-            "counts every class; OMH uploads nothing, keeps no raw value or pseudonym mapping, and decides no lawful basis."
-        ),
-        wrapper_guidance=(
-            "Prepare field_inventory/v1 with each field's class; minimization_plan/v1 with one action per field and the "
-            "local path of any pseudonym mapping; residual_scan/v1 with observed counts per class on the shipped file, "
-            "or not_observed; and the metadata-only share_record/v1."
-        ),
+        "prepare_data_share_review",
+        "A data share review is not a redacted file until an observed residual scan of the exact file that leaves "
+        "counts every class; OMH uploads nothing, keeps no raw value or pseudonym mapping, and decides no lawful basis.",
+        "Prepare field_inventory/v1 with each field's class; minimization_plan/v1 with one action per field and the "
+        "local path of any pseudonym mapping; residual_scan/v1 with observed counts per class on the shipped file, "
+        "or not_observed; and the metadata-only share_record/v1.",
     ),
     "spend-gate": RecommendationPolicy(
-        next_action="prepare_pre_spend_card",
-        evidence_boundary=(
-            "A pre-spend card is not a confirmation, a payment, or a charge; a spend is done only on an observed order id, "
-            "transaction id, or receipt header, and OMH moves no money and holds no credential."
-        ),
-        wrapper_guidance=(
-            "Prepare pre_spend_card/v1 from the quote's own source with payee, total with fees and currency, rail, cap, "
-            "refund terms, reversibility, and approver; spend_confirmation/v1 from the person's typed yes in this session; "
-            "spend_receipt/v1 from an observed receipt; and a metadata-only spend_cap_ledger/v1. Never spend in a run nobody "
-            "can answer, and reconcile an unknown outcome before any retry."
-        ),
+        "prepare_pre_spend_card",
+        "A pre-spend card is not a confirmation, a payment, or a charge; a spend is done only on an observed order id, "
+        "transaction id, or receipt header, and OMH moves no money and holds no credential.",
+        "Prepare pre_spend_card/v1 from the quote's own source with payee, total with fees and currency, rail, cap, "
+        "refund terms, reversibility, and approver; spend_confirmation/v1 from the person's typed yes in this session; "
+        "spend_receipt/v1 from an observed receipt; and a metadata-only spend_cap_ledger/v1. Never spend in a run nobody "
+        "can answer, and reconcile an unknown outcome before any retry.",
     ),
     "mobile-release": RecommendationPolicy(
-        next_action="prepare_mobile_release_plan",
-        evidence_boundary=(
-            "A store release plan is not an uploaded build, an approved review, or an advanced rollout until the store console "
-            "shows it; OMH never builds, signs, uploads, or submits, and no rollout starts without a halt and a hotfix build planned."
-        ),
-        wrapper_guidance=(
-            "Prepare signing_plan/v1 with each asset's expiry and holder and no secret; privacy_declaration_check/v1 against "
-            "the shipped SDKs; beta_channel_plan/v1 with its exit checks; staged_rollout_plan/v1 with crash-free and ANR halt "
-            "thresholds; and hotfix_plan/v1 with the reserved higher build number."
-        ),
+        "prepare_mobile_release_plan",
+        "A store release plan is not an uploaded build, an approved review, or an advanced rollout until the store console "
+        "shows it; OMH never builds, signs, uploads, or submits, and no rollout starts without a halt and a hotfix build planned.",
+        "Prepare signing_plan/v1 with each asset's expiry and holder and no secret; privacy_declaration_check/v1 against "
+        "the shipped SDKs; beta_channel_plan/v1 with its exit checks; staged_rollout_plan/v1 with crash-free and ANR halt "
+        "thresholds; and hotfix_plan/v1 with the reserved higher build number.",
     ),
     "data-pipelines": RecommendationPolicy(
-        next_action="prepare_pipeline_plan",
-        evidence_boundary=(
-            "A pipeline plan is not a job run, a backfill, a replay, or a passed quality check until observed; OMH never runs "
-            "a pipeline or queries a warehouse, and no replay is planned without an idempotency contract."
-        ),
-        wrapper_guidance=(
-            "Prepare lineage_map/v1 from the orchestrator's graph; schema_change_impact/v1 per downstream reader; "
-            "idempotency_contract/v1 naming the sink key; replay_backfill_plan/v1 bounded by window and target; and "
-            "data_quality_gate/v1 with the value that stops each load."
-        ),
+        "prepare_pipeline_plan",
+        "A pipeline plan is not a job run, a backfill, a replay, or a passed quality check until observed; OMH never runs "
+        "a pipeline or queries a warehouse, and no replay is planned without an idempotency contract.",
+        "Prepare lineage_map/v1 from the orchestrator's graph; schema_change_impact/v1 per downstream reader; "
+        "idempotency_contract/v1 naming the sink key; replay_backfill_plan/v1 bounded by window and target; and "
+        "data_quality_gate/v1 with the value that stops each load.",
     ),
     "iac-change": RecommendationPolicy(
-        next_action="prepare_iac_change_plan",
-        evidence_boundary=(
-            "An infrastructure change plan is not a plan run, an apply, a passed health gate, or a rollback until observed; "
-            "OMH never runs terraform, tofu, pulumi, kubectl or helm, and a stage is not promoted while its gate is prepared."
-        ),
-        wrapper_guidance=(
-            "Prepare drift_assessment/v1 separating existing drift from the change; blast_radius/v1 with every replacement "
-            "and destroy from the saved plan; cost_delta/v1 observed or marked unestimated; staged_apply_plan/v1 applying "
-            "the reviewed saved plan per environment; and health_gate/v1 and rollback_plan/v1 for every stage."
-        ),
+        "prepare_iac_change_plan",
+        "An infrastructure change plan is not a plan run, an apply, a passed health gate, or a rollback until observed; "
+        "OMH never runs terraform, tofu, pulumi, kubectl or helm, and a stage is not promoted while its gate is prepared.",
+        "Prepare drift_assessment/v1 separating existing drift from the change; blast_radius/v1 with every replacement "
+        "and destroy from the saved plan; cost_delta/v1 observed or marked unestimated; staged_apply_plan/v1 applying "
+        "the reviewed saved plan per environment; and health_gate/v1 and rollback_plan/v1 for every stage.",
     ),
     "security-event-response": RecommendationPolicy(
-        next_action="prepare_security_event_response",
-        evidence_boundary=(
-            "A security event response is not a scan, an advisory read, a rotation, a revocation, or a shipped fix until "
-            "observed; OMH never scans, contacts a registry, or rotates a credential, and a leaked secret stays open until "
-            "its rotation is observed."
-        ),
-        wrapper_guidance=(
-            "Prepare security_event_record/v1 with the event kind and exposure window; reachability_analysis/v1 citing the "
-            "call sites that reach the vulnerable path or their observed absence; containment_plan/v1 with rotation and the "
-            "old credential's observed rejection before any history rewrite; and event_closure_verdict/v1 naming every "
-            "closing step still prepared."
-        ),
+        "prepare_security_event_response",
+        "A security event response is not a scan, an advisory read, a rotation, a revocation, or a shipped fix until "
+        "observed; OMH never scans, contacts a registry, or rotates a credential, and a leaked secret stays open until "
+        "its rotation is observed.",
+        "Prepare security_event_record/v1 with the event kind and exposure window; reachability_analysis/v1 citing the "
+        "call sites that reach the vulnerable path or their observed absence; containment_plan/v1 with rotation and the "
+        "old credential's observed rejection before any history rewrite; and event_closure_verdict/v1 naming every "
+        "closing step still prepared.",
     ),
     "relational-db": RecommendationPolicy(
-        next_action="prepare_db_change_plan",
-        evidence_boundary=(
-            "A database change plan is not a query plan, a built index, an applied migration, or a measured lock wait until "
-            "observed; OMH never connects to a database, and a migration plan is not ready while any step lacks lock "
-            "behaviour or a rollback."
-        ),
-        wrapper_guidance=(
-            "Prepare db_problem_statement/v1 with engine, version, and table sizes; index_proposal/v1 citing the observed "
-            "plan; online_migration_plan/v1 giving every step its lock mode, `lock_timeout`, batch size, and rollback; and "
-            "migration_readiness_verdict/v1 naming any step that lacks lock behaviour or rollback."
-        ),
+        "prepare_db_change_plan",
+        "A database change plan is not a query plan, a built index, an applied migration, or a measured lock wait until "
+        "observed; OMH never connects to a database, and a migration plan is not ready while any step lacks lock "
+        "behaviour or a rollback.",
+        "Prepare db_problem_statement/v1 with engine, version, and table sizes; index_proposal/v1 citing the observed "
+        "plan; online_migration_plan/v1 giving every step its lock mode, `lock_timeout`, batch size, and rollback; and "
+        "migration_readiness_verdict/v1 naming any step that lacks lock behaviour or rollback.",
     ),
     "git-workflow": RecommendationPolicy(
-        next_action="prepare_git_repair_plan",
-        evidence_boundary=(
-            "A git repair plan is not a resolved conflict, a bisect verdict, a rewritten history, or a push until the "
-            "user's or executor's git output is observed; OMH runs no git command."
-        ),
-        wrapper_guidance=(
-            "Prepare pushed_state_inventory/v1 first, then git_repair_plan/v1 with every rewriting step marked and a "
-            "recovery point before it, `--force-with-lease` for every force-push, and counted or generated files re-derived "
-            "from their producer instead of picked in a conflict."
-        ),
+        "prepare_git_repair_plan",
+        "A git repair plan is not a resolved conflict, a bisect verdict, a rewritten history, or a push until the "
+        "user's or executor's git output is observed; OMH runs no git command.",
+        "Prepare pushed_state_inventory/v1 first, then git_repair_plan/v1 with every rewriting step marked and a "
+        "recovery point before it, `--force-with-lease` for every force-push, and counted or generated files re-derived "
+        "from their producer instead of picked in a conflict.",
     ),
     "commit-pr-authoring": RecommendationPolicy(
-        next_action="prepare_commit_pr_text",
-        evidence_boundary=(
-            "Drafted commit and PR text is not a commit, a push, an opened pull request, a test pass, or CI evidence; "
-            "`Tested:` carries only commands the evidence ledger records as observed."
-        ),
-        wrapper_guidance=(
-            "Prepare repo_convention_read/v1 from the PR template and the recent log, evidence_ledger/v1 with every command "
-            "observed or not_observed, then commit_message_draft/v1 and pr_body_draft/v1 whose `Tested:` and validation "
-            "sections project only observed rows; prepared or skipped commands go under `Not-tested:`."
-        ),
+        "prepare_commit_pr_text",
+        "Drafted commit and PR text is not a commit, a push, an opened pull request, a test pass, or CI evidence; "
+        "`Tested:` carries only commands the evidence ledger records as observed.",
+        "Prepare repo_convention_read/v1 from the PR template and the recent log, evidence_ledger/v1 with every command "
+        "observed or not_observed, then commit_message_draft/v1 and pr_body_draft/v1 whose `Tested:` and validation "
+        "sections project only observed rows; prepared or skipped commands go under `Not-tested:`.",
     ),
     "app-debugging": RecommendationPolicy(
-        next_action="prepare_root_cause_investigation",
-        evidence_boundary=(
-            "A root-cause investigation is not a reproduction, a probe result, a root cause, or a fix until observed "
-            "executor or wrapper evidence exists, and no fix is prepared while the reproduction reads not_observed."
-        ),
-        wrapper_guidance=(
-            "Prepare reproduction_record/v1 with the command, observed and expected output, and hit rate; "
-            "competing_hypotheses/v1 with at least three hypotheses on distinct axes; "
-            "discriminating_observation_plan/v1 ordered cheapest first with the hypotheses each result eliminates; "
-            "and fix_handoff/v1 only after the reproduction reads observed."
-        ),
+        "prepare_root_cause_investigation",
+        "A root-cause investigation is not a reproduction, a probe result, a root cause, or a fix until observed "
+        "executor or wrapper evidence exists, and no fix is prepared while the reproduction reads not_observed.",
+        "Prepare reproduction_record/v1 with the command, observed and expected output, and hit rate; "
+        "competing_hypotheses/v1 with at least three hypotheses on distinct axes; "
+        "discriminating_observation_plan/v1 ordered cheapest first with the hypotheses each result eliminates; "
+        "and fix_handoff/v1 only after the reproduction reads observed.",
     ),
     "accessibility-audit": RecommendationPolicy(
-        next_action="prepare_accessibility_audit",
-        evidence_boundary=(
-            "An accessibility audit is not remediation, implementation, WCAG PASS, screen-reader compatibility, "
-            "keyboard proof, browser proof, visual QA, CI, release-readiness, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare accessibility_audit_plan/v1 with WCAG 2.2 criteria, semantic_structure_review/v1, "
-            "focus_and_keyboard_trace/v1, screen_reader_announcement_map/v1, target_size_and_pointer_review/v1, "
-            "contrast_and_reflow_review/v1, and a remediation or visual-qa route when evidence is missing."
-        ),
+        "prepare_accessibility_audit",
+        "An accessibility audit is not remediation, implementation, WCAG PASS, screen-reader compatibility, "
+        "keyboard proof, browser proof, visual QA, CI, release-readiness, merge-readiness, or merge evidence.",
+        "Prepare accessibility_audit_plan/v1 with WCAG 2.2 criteria, semantic_structure_review/v1, "
+        "focus_and_keyboard_trace/v1, screen_reader_announcement_map/v1, target_size_and_pointer_review/v1, "
+        "contrast_and_reflow_review/v1, and a remediation or visual-qa route when evidence is missing.",
     ),
     "show-reel": RecommendationPolicy(
-        next_action="prepare_show_reel",
-        evidence_boundary="A brief, storyboard or renderer handoff is not a rendered video, locale/font/voice review, export QA, attachment, receipt or publication. Missing required production evidence keeps HOLD.",
-        wrapper_guidance="Prepare audience and language tracks, source/brand rights, three concepts and segment direction, measured timing, selected renderer capability, revision budget, export/QA and source delivery with honest gaps.",
+        "prepare_show_reel",
+        "A brief, storyboard or renderer handoff is not a rendered video, locale/font/voice review, export QA, attachment, receipt or publication. Missing required production evidence keeps HOLD.",
+        "Prepare audience and language tracks, source/brand rights, three concepts and segment direction, measured timing, selected renderer capability, revision budget, export/QA and source delivery with honest gaps.",
     ),
     "sprite-forge": RecommendationPolicy(
-        next_action="prepare_sprite_forge",
-        evidence_boundary="A prepared grid contract or command is not generated art or processed frames; require actual frames, aligned sheet and a read-back qc.json with body_scale_cv and anchor_y_std.",
-        wrapper_guidance="Confirm the host image tool's grid sheet on #FF00FF, cell size and baseline, isolated Pillow environment and host timeout; regenerate the source on REGENERATE instead of patching frames.",
+        "prepare_sprite_forge",
+        "A prepared grid contract or command is not generated art or processed frames; require actual frames, aligned sheet and a read-back qc.json with body_scale_cv and anchor_y_std.",
+        "Confirm the host image tool's grid sheet on #FF00FF, cell size and baseline, isolated Pillow environment and host timeout; regenerate the source on REGENERATE instead of patching frames.",
     ),
     "geospatial-analysis": RecommendationPolicy(
-        next_action="prepare_geospatial_analysis",
-        evidence_boundary="Prepared CRS checks and commands are not observed spatial computation; require actual geometry, metric summary and hash-checked replay outputs.",
-        wrapper_guidance="Confirm supplied polygon layers, explicit source and projected metre CRS, isolated Shapely/PyProj environment and host timeout; inspect actual intersection outputs without silent repairs.",
+        "prepare_geospatial_analysis",
+        "Prepared CRS checks and commands are not observed spatial computation; require actual geometry, metric summary and hash-checked replay outputs.",
+        "Confirm supplied polygon layers, explicit source and projected metre CRS, isolated Shapely/PyProj environment and host timeout; inspect actual intersection outputs without silent repairs.",
     ),
     "biomedical-evidence": RecommendationPolicy(
-        next_action="prepare_biomedical_evidence",
-        evidence_boundary="Source availability is not complete reconciliation, eligibility, diagnosis or treatment advice; missing identity or date evidence remains partial.",
-        wrapper_guidance="Confirm public query and exact IDs, capture BioMCP sources through the explicit bounded host terminal, then reconcile local hash-checked captures offline and retain source failures and disagreements.",
+        "prepare_biomedical_evidence",
+        "Source availability is not complete reconciliation, eligibility, diagnosis or treatment advice; missing identity or date evidence remains partial.",
+        "Confirm public query and exact IDs, capture BioMCP sources through the explicit bounded host terminal, then reconcile local hash-checked captures offline and retain source failures and disagreements.",
     ),
     "ai-job-search": RecommendationPolicy(
-        next_action="prepare_ai_job_search",
-        evidence_boundary="Prepared career guidance is not verified vacancies, authored documents, independent review or submission; require actual artifacts and typed event read-back.",
-        wrapper_guidance="Confirm the career action and private workspace; load the installed method, capture bounded sources, invoke offline validate/merge/summary, write and review requested drafts, and transition only on explicit evidence.",
+        "prepare_ai_job_search",
+        "Prepared career guidance is not verified vacancies, authored documents, independent review or submission; require actual artifacts and typed event read-back.",
+        "Confirm the career action and private workspace; load the installed method, capture bounded sources, invoke offline validate/merge/summary, write and review requested drafts, and transition only on explicit evidence.",
     ),
     "molecular-docking": RecommendationPolicy(
-        next_action="prepare_molecular_docking",
-        evidence_boundary="Preflight, installation and tutorial scores are not docking; require genuine pose and finite energy readback, logs and replay hashes. Scores do not establish efficacy or safety.",
-        wrapper_guidance="Confirm prepared PDBQT inputs, preparation provenance, binding box, seed and resource limits; explicitly invoke standalone Vina under a host deadline, never an invented ToolUniverse backend.",
+        "prepare_molecular_docking",
+        "Preflight, installation and tutorial scores are not docking; require genuine pose and finite energy readback, logs and replay hashes. Scores do not establish efficacy or safety.",
+        "Confirm prepared PDBQT inputs, preparation provenance, binding box, seed and resource limits; explicitly invoke standalone Vina under a host deadline, never an invented ToolUniverse backend.",
     ),
     "visual-qa": RecommendationPolicy(
-        next_action="prepare_visual_qa",
-        evidence_boundary=(
-            "A visual QA plan is not PASS evidence; PASS requires fresh rendered captures after the last relevant edit "
-            "plus recorded diff/review, browser interaction, console/network, click-path, and keyboard/accessibility findings "
-            "for the covered surfaces when those checks are in scope."
-        ),
-        wrapper_guidance=(
-            "Prepare visual_qa_plan/v1 with capture freshness rules, render_capture_manifest/v1 requirements, "
-            "browser_interaction_trace/v1, console_network_health/v1, click_path_state_trace/v1, "
-            "accessibility_keyboard_trace/v1, visual_diff_evidence/v1, dual_oracle_visual_review/v1, CJK/text checks, "
-            "and a PASS/REVISE/BLOCK verdict."
-        ),
+        "prepare_visual_qa",
+        "A visual QA plan is not PASS evidence; PASS requires fresh rendered captures after the last relevant edit "
+        "plus recorded diff/review, browser interaction, console/network, click-path, and keyboard/accessibility findings "
+        "for the covered surfaces when those checks are in scope.",
+        "Prepare visual_qa_plan/v1 with capture freshness rules, render_capture_manifest/v1 requirements, "
+        "browser_interaction_trace/v1, console_network_health/v1, click_path_state_trace/v1, "
+        "accessibility_keyboard_trace/v1, visual_diff_evidence/v1, dual_oracle_visual_review/v1, CJK/text checks, "
+        "and a PASS/REVISE/BLOCK verdict.",
     ),
     "workspace-audit": RecommendationPolicy(
-        next_action="prepare_workspace_audit",
-        evidence_boundary=(
-            "A workspace audit is not setup repair, config mutation, secret validation, runtime load, skill mutation, "
-            "executor dispatch, implementation, or verification evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare workspace_audit_plan/v1, observed surface_inventory/v1, capability_gap_matrix/v1, "
-            "redacted config_security_findings/v1, and a downstream workflow recommendation."
-        ),
+        "prepare_workspace_audit",
+        "A workspace audit is not setup repair, config mutation, secret validation, runtime load, skill mutation, "
+        "executor dispatch, implementation, or verification evidence.",
+        "Prepare workspace_audit_plan/v1, observed surface_inventory/v1, capability_gap_matrix/v1, "
+        "redacted config_security_findings/v1, and a downstream workflow recommendation.",
     ),
     "production-audit": RecommendationPolicy(
-        next_action="prepare_production_audit",
-        evidence_boundary=(
-            "A production audit is not deploy, live traffic, security scan, monitoring health, support readiness, "
-            "incident closure, rollback execution, implementation, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare readiness_matrix/v1, release_gate_verdict/v1, rollback_and_monitoring_plan/v1, "
-            "risk_register/v1, and missing production evidence before GO/HOLD/BLOCK."
-        ),
+        "prepare_production_audit",
+        "A production audit is not deploy, live traffic, security scan, monitoring health, support readiness, "
+        "incident closure, rollback execution, implementation, CI, or merge evidence.",
+        "Prepare readiness_matrix/v1, release_gate_verdict/v1, rollback_and_monitoring_plan/v1, "
+        "risk_register/v1, and missing production evidence before GO/HOLD/BLOCK.",
     ),
     "verification-gate": RecommendationPolicy(
-        next_action="prepare_verification_gate",
-        evidence_boundary=(
-            "A verification gate plan is not command execution, test pass, review, CI, DCO, merge-readiness, "
-            "or merge evidence; stale or missing checks block PASS."
-        ),
-        wrapper_guidance=(
-            "Prepare verification_matrix/v1, record observed_check_results/v1 only from fresh outputs, "
-            "and issue claim_verdict/v1 as PASS, HOLD, or BLOCK. "
-            + RECORD_SENTENCE.format(subject="that verdict", kind="verification")
-        ),
+        "prepare_verification_gate",
+        "A verification gate plan is not command execution, test pass, review, CI, DCO, merge-readiness, "
+        "or merge evidence; stale or missing checks block PASS.",
+        "Prepare verification_matrix/v1, record observed_check_results/v1 only from fresh outputs, "
+        "and issue claim_verdict/v1 as PASS, HOLD, or BLOCK. "
+        + RECORD_SENTENCE.format(subject="that verdict", kind="verification"),
     ),
     "build-failure-triage": RecommendationPolicy(
-        next_action="prepare_build_failure_triage",
-        evidence_boundary=(
-            "A build failure triage plan is not a code fix, dependency install, command rerun, test pass, "
-            "CI pass, DCO pass, review, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare build_failure_triage_plan/v1, failure_log_digest/v1, failure_cluster_matrix/v1, "
-            "root_cause_hypothesis_set/v1, minimal_fix_handoff/v1 when allowed, rerun_plan/v1, "
-            "and build_failure_triage_verdict/v1."
-        ),
+        "prepare_build_failure_triage",
+        "A build failure triage plan is not a code fix, dependency install, command rerun, test pass, "
+        "CI pass, DCO pass, review, merge-readiness, or merge evidence.",
+        "Prepare build_failure_triage_plan/v1, failure_log_digest/v1, failure_cluster_matrix/v1, "
+        "root_cause_hypothesis_set/v1, minimal_fix_handoff/v1 when allowed, rerun_plan/v1, "
+        "and build_failure_triage_verdict/v1.",
     ),
     "agent-evaluation": RecommendationPolicy(
-        next_action="prepare_agent_evaluation",
-        evidence_boundary=(
-            "An agent evaluation design is not proof that an executor ran, edited code, used tools, incurred cost, "
-            "passed tests, or completed review."
-        ),
-        wrapper_guidance=(
-            "Prepare paired_run_decision/v2; retain not_observed until authenticated persisted receipt evidence exists."
-        ),
+        "prepare_agent_evaluation",
+        "An agent evaluation design is not proof that an executor ran, edited code, used tools, incurred cost, "
+        "passed tests, or completed review.",
+        "Prepare paired_run_decision/v2; retain not_observed until authenticated persisted receipt evidence exists.",
     ),
     "rules-distill": RecommendationPolicy(
-        next_action="prepare_rules_distillation",
-        evidence_boundary=(
-            "A rules distillation candidate is not approved guidance, skill mutation, prompt mutation, docs change, "
-            "memory mutation, implementation, verification, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare rules_distillation_plan/v1, principle_candidate_set/v1, duplication_conflict_report/v1, "
-            "review_queue/v1, and approved_patch_handoff/v1 only after review approval."
-        ),
+        "prepare_rules_distillation",
+        "A rules distillation candidate is not approved guidance, skill mutation, prompt mutation, docs change, "
+        "memory mutation, implementation, verification, review, CI, or merge evidence.",
+        "Prepare rules_distillation_plan/v1, principle_candidate_set/v1, duplication_conflict_report/v1, "
+        "review_queue/v1, and approved_patch_handoff/v1 only after review approval.",
     ),
     "codebase-onboarding": RecommendationPolicy(
-        next_action="prepare_codebase_onboarding",
-        evidence_boundary=(
-            "A codebase onboarding pack is not setup, dependency install, architecture proof for unobserved surfaces, "
-            "executor dispatch, implementation, review, verification, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare codebase_onboarding_plan/v1, repo_map/v1, reading_path/v1, domain_glossary/v1, "
-            "risk_and_unknowns_map/v1, and first_task_runway/v1 from observed repo evidence."
-        ),
+        "prepare_codebase_onboarding",
+        "A codebase onboarding pack is not setup, dependency install, architecture proof for unobserved surfaces, "
+        "executor dispatch, implementation, review, verification, CI, or merge evidence.",
+        "Prepare codebase_onboarding_plan/v1, repo_map/v1, reading_path/v1, domain_glossary/v1, "
+        "risk_and_unknowns_map/v1, and first_task_runway/v1 from observed repo evidence.",
     ),
     "codebase-uml": RecommendationPolicy(
-        next_action="prepare_codebase_uml",
-        evidence_boundary=(
-            "A generated PlantUML source or render plan is prepared_not_observed; it is not a rendered image, an "
-            "attachment, complete architecture, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Scope the view (package, --focus, or module), generate the source with `omh codegraph uml --output`, "
-            "render with the plan's exact command, attach the PNG, and read the omissions legend back."
-        ),
+        "prepare_codebase_uml",
+        "A generated PlantUML source or render plan is prepared_not_observed; it is not a rendered image, an "
+        "attachment, complete architecture, review, CI, or merge evidence.",
+        "Scope the view (package, --focus, or module), generate the source with `omh codegraph uml --output`, "
+        "render with the plan's exact command, attach the PNG, and read the omissions legend back.",
     ),
     "frontend-refactor": RecommendationPolicy(
-        next_action="present_plan",
-        evidence_boundary=(
-            "A preview change plan or pass selection is prepared_not_observed; it is not an applied refactor, "
-            "preserved behavior, test evidence, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Preview first: emit the impact-ordered change plan with per-change safety reasons and the "
-            "characterization-test gate; apply is a separate explicit step for the selected executor lane."
-        ),
+        "present_plan",
+        "A preview change plan or pass selection is prepared_not_observed; it is not an applied refactor, "
+        "preserved behavior, test evidence, review, CI, or merge evidence.",
+        "Preview first: emit the impact-ordered change plan with per-change safety reasons and the "
+        "characterization-test gate; apply is a separate explicit step for the selected executor lane.",
     ),
     "refactor-plan": RecommendationPolicy(
-        next_action="prepare_refactor_plan",
-        evidence_boundary=(
-            "A phase plan, files table, or reconnaissance map is prepared_not_observed; it is not implementation, "
-            "migration, verification, review, CI, or merge evidence, and approval of the plan proves no phase ran."
-        ),
-        wrapper_guidance=(
-            "Map affected files, boundaries, coupling, and blast radius from observed evidence, order the five "
-            "contracts-first phases with per-phase verification and rollback, ship the files table, and stop at "
-            "the approval gate."
-        ),
+        "prepare_refactor_plan",
+        "A phase plan, files table, or reconnaissance map is prepared_not_observed; it is not implementation, "
+        "migration, verification, review, CI, or merge evidence, and approval of the plan proves no phase ran.",
+        "Map affected files, boundaries, coupling, and blast radius from observed evidence, order the five "
+        "contracts-first phases with per-phase verification and rollback, ship the files table, and stop at "
+        "the approval gate.",
     ),
     "codegraph-refresh": RecommendationPolicy(
-        next_action="prepare_codegraph_refresh",
-        evidence_boundary=(
-            "A codegraph refresh plan is not command execution, artifact write, architecture proof, executor dispatch, "
-            "implementation, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare codegraph_refresh_plan/v1 with repo root, refresh depth, build/summary/handoff command choices, "
-            "staleness_and_scope_report/v1, `.omh/codegraph/codegraph.json` write requirements, and observed-only "
-            "omh_codegraph_summary/v1 or omh_codegraph_context/v1 evidence."
-        ),
+        "prepare_codegraph_refresh",
+        "A codegraph refresh plan is not command execution, artifact write, architecture proof, executor dispatch, "
+        "implementation, review, CI, or merge evidence.",
+        "Prepare codegraph_refresh_plan/v1 with repo root, refresh depth, build/summary/handoff command choices, "
+        "staleness_and_scope_report/v1, `.omh/codegraph/codegraph.json` write requirements, and observed-only "
+        "omh_codegraph_summary/v1 or omh_codegraph_context/v1 evidence.",
     ),
     "skill-scout": RecommendationPolicy(
-        next_action="prepare_skill_scout",
-        evidence_boundary=(
-            "A skill scout report is not skill installation, external source trust, marketplace mutation, file copy, "
-            "network retrieval, credential use, implementation, review, CI, or proof that a candidate is safe to adopt."
-        ),
-        wrapper_guidance=(
-            "Prepare skill_scout_query/v1, local_skill_candidate_inventory/v1 when observed, "
-            "external_skill_candidate_risk_review/v1 when observed, skill_adoption_decision_matrix/v1, "
-            "and skill_scout_recommendation/v1 without installing, copying, or trusting candidates."
-        ),
+        "prepare_skill_scout",
+        "A skill scout report is not skill installation, external source trust, marketplace mutation, file copy, "
+        "network retrieval, credential use, implementation, review, CI, or proof that a candidate is safe to adopt.",
+        "Prepare skill_scout_query/v1, local_skill_candidate_inventory/v1 when observed, "
+        "external_skill_candidate_risk_review/v1 when observed, skill_adoption_decision_matrix/v1, "
+        "and skill_scout_recommendation/v1 without installing, copying, or trusting candidates.",
     ),
     "skill-health": RecommendationPolicy(
-        next_action="prepare_skill_health",
-        evidence_boundary=(
-            "A skill health dashboard is not install/setup health, live skill execution success, automatic skill mutation, "
-            "model training, verification, review, CI, or proof that future routing is fixed."
-        ),
-        wrapper_guidance=(
-            "Prepare the skill health card with catalog/generated/reference surface status, "
-            "observed-only failure clusters, pending amendment review, and top safe actions while routing setup "
-            "health to doctor and mutation work to reviewed implementation."
-        ),
+        "prepare_skill_health",
+        "A skill health dashboard is not install/setup health, live skill execution success, automatic skill mutation, "
+        "model training, verification, review, CI, or proof that future routing is fixed.",
+        "Prepare the skill health card with catalog/generated/reference surface status, "
+        "observed-only failure clusters, pending amendment review, and top safe actions while routing setup "
+        "health to doctor and mutation work to reviewed implementation.",
     ),
     "skill-eval": RecommendationPolicy(
-        next_action="prepare_skill_eval",
-        evidence_boundary=(
-            "A skill eval is not a host verdict until `omh skill-eval` output is observed, and a host verdict is not "
-            "proof the skill improves results; lift needs a with/without run on the same tasks."
-        ),
-        wrapper_guidance=(
-            "Run `omh skill-eval <dir>` offline with the install root, quote each host row and the count line, list "
-            "fixes at their source (not_loaded first), and offer the with/without reference only for a lift question."
-        ),
+        "prepare_skill_eval",
+        "A skill eval is not a host verdict until `omh skill-eval` output is observed, and a host verdict is not "
+        "proof the skill improves results; lift needs a with/without run on the same tasks.",
+        "Run `omh skill-eval <dir>` offline with the install root, quote each host row and the count line, list "
+        "fixes at their source (not_loaded first), and offer the with/without reference only for a lift question.",
     ),
     "heretic": RecommendationPolicy(
-        next_action="prepare_steering_plan",
-        evidence_boundary=(
-            "A steering plan is not an edited model, a refusal or behavior rate, a KL value or a task score until "
-            "observed; OMH edits no weights and runs no model, and no edited model is kept without the unmodified "
-            "baseline scored on the same held-out prompts and task."
-        ),
-        wrapper_guidance=(
-            "Prepare steering_target/v1 with the lane (a style behavior or `refusal`), scorer and margin; "
-            "contrast_prompt_plan/v1 from the person's prompt sets with a held-out split; steering_damage_gate/v1 "
-            "with KL and the held-out task score for every lane; and steering_trial_pick/v1 from the toolkit scripts."
-        ),
+        "prepare_steering_plan",
+        "A steering plan is not an edited model, a refusal or behavior rate, a KL value or a task score until "
+        "observed; OMH edits no weights and runs no model, and no edited model is kept without the unmodified "
+        "baseline scored on the same held-out prompts and task.",
+        "Prepare steering_target/v1 with the lane (a style behavior or `refusal`), scorer and margin; "
+        "contrast_prompt_plan/v1 from the person's prompt sets with a held-out split; steering_damage_gate/v1 "
+        "with KL and the held-out task score for every lane; and steering_trial_pick/v1 from the toolkit scripts.",
     ),
     "bot-template": RecommendationPolicy(
-        next_action="prepare_bot_template",
-        evidence_boundary=(
-            "An applied bot template is not a written persona, an installed skill or a created job until Hermes shows "
-            "them; every job it creates is paused until the person turns it on."
-        ),
-        wrapper_guidance=(
-            "Load the template from the skill's references, stop at the first missing skill with its one line, append "
-            "the persona only after Hermes' approval, create each schedule paused, and list webhooks and apps."
-        ),
+        "prepare_bot_template",
+        "An applied bot template is not a written persona, an installed skill or a created job until Hermes shows "
+        "them; every job it creates is paused until the person turns it on.",
+        "Load the template from the skill's references, stop at the first missing skill with its one line, append "
+        "the persona only after Hermes' approval, create each schedule paused, and list webhooks and apps.",
     ),
     "context-budget-review": RecommendationPolicy(
-        next_action="prepare_context_budget_review",
-        evidence_boundary=(
-            "A context budget review is not exact token usage, provider billing, runtime compaction, executor progress, "
-            "or completion evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare context_budget_plan/v1, must_keep_context_pack/v1, summarization_checkpoint_plan/v1, "
-            "budget_risk_register/v1, and overflow_recovery_route/v1 while preserving the full objective."
-        ),
+        "prepare_context_budget_review",
+        "A context budget review is not exact token usage, provider billing, runtime compaction, executor progress, "
+        "or completion evidence.",
+        "Prepare context_budget_plan/v1, must_keep_context_pack/v1, summarization_checkpoint_plan/v1, "
+        "budget_risk_register/v1, and overflow_recovery_route/v1 while preserving the full objective.",
     ),
     "live-incident-response": RecommendationPolicy(
-        next_action="prepare_live_incident_record",
-        evidence_boundary=(
-            "A live incident record is not a page, a status-page update, a customer send, a rollback, or proof that anything "
-            "recovered. Paging and customer communication stay prepared until `connector-operator` returns a result, and "
-            "recovery counts only when the named signal is observed at its healthy value."
-        ),
-        wrapper_guidance=(
-            "Prepare live_incident_record/v1: declared severity with the observation that set it, one named commander plus the "
-            "remaining roles, an append-only timeline of observations, actions, and decisions, every mitigation marked "
-            "temporary or permanent with what removes it, recovery verified against a named signal, and the customer notice "
-            "kept prepared until a connector result is observed."
-        ),
+        "prepare_live_incident_record",
+        "A live incident record is not a page, a status-page update, a customer send, a rollback, or proof that anything "
+        "recovered. Paging and customer communication stay prepared until `connector-operator` returns a result, and "
+        "recovery counts only when the named signal is observed at its healthy value.",
+        "Prepare live_incident_record/v1: declared severity with the observation that set it, one named commander plus the "
+        "remaining roles, an append-only timeline of observations, actions, and decisions, every mitigation marked "
+        "temporary or permanent with what removes it, recovery verified against a named signal, and the customer notice "
+        "kept prepared until a connector result is observed.",
     ),
     "application-threat-model": RecommendationPolicy(
-        next_action="prepare_application_threat_model",
-        evidence_boundary=(
-            "An application threat model is not a scan, a penetration test, a compliance attestation, or proof that a control "
-            "is deployed. A control stays unverified until observed configuration or a passing security test says otherwise, "
-            "and the model never covers the agent's own prompt, tool, or credential surface."
-        ),
-        wrapper_guidance=(
-            "Prepare application_threat_model/v1: asset register with data class and loss, trust boundaries with what crosses "
-            "and what authenticates the crossing, attack scenarios derived per boundary, one control decision per scenario "
-            "with an owner, and a security test per mitigating control naming the observable that fails without it."
-        ),
+        "prepare_application_threat_model",
+        "An application threat model is not a scan, a penetration test, a compliance attestation, or proof that a control "
+        "is deployed. A control stays unverified until observed configuration or a passing security test says otherwise, "
+        "and the model never covers the agent's own prompt, tool, or credential surface.",
+        "Prepare application_threat_model/v1: asset register with data class and loss, trust boundaries with what crosses "
+        "and what authenticates the crossing, attack scenarios derived per boundary, one control decision per scenario "
+        "with an owner, and a security test per mitigating control naming the observable that fails without it.",
     ),
     "security-safety-review": RecommendationPolicy(
-        next_action="prepare_security_safety_review",
-        evidence_boundary=(
-            "A security safety review is not vulnerability absence, scanner execution, dependency update, credential validity, "
-            "sandbox proof, permission change, or remediation evidence. An explicit plugin_risk_audit/v1 result is not plugin "
-            "safety approval, import, registration, activation, execution, dependency installation, network access, or CI evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare security_safety_review_plan/v1, threat_surface_map/v1, permission_and_secret_risk_matrix/v1, "
-            "prompt_injection_risk_review/v1, safe_action_policy/v1, and remediation_handoff/v1 when needed. Prepare "
-            "plugin_risk_audit/v1 only for one explicitly supplied local plugin directory."
-        ),
+        "prepare_security_safety_review",
+        "A security safety review is not vulnerability absence, scanner execution, dependency update, credential validity, "
+        "sandbox proof, permission change, or remediation evidence. An explicit plugin_risk_audit/v1 result is not plugin "
+        "safety approval, import, registration, activation, execution, dependency installation, network access, or CI evidence.",
+        "Prepare security_safety_review_plan/v1, threat_surface_map/v1, permission_and_secret_risk_matrix/v1, "
+        "prompt_injection_risk_review/v1, safe_action_policy/v1, and remediation_handoff/v1 when needed. Prepare "
+        "plugin_risk_audit/v1 only for one explicitly supplied local plugin directory.",
     ),
     "instinct-ledger": RecommendationPolicy(
-        next_action="prepare_instinct_ledger",
-        evidence_boundary=(
-            "An instinct ledger is not hook installation, automatic observation, model training, hidden memory mutation, "
-            "skill mutation, prompt mutation, global promotion, import/export, or proof that future behavior changed."
-        ),
-        wrapper_guidance=(
-            "Prepare instinct_ledger_plan/v1, atomic instinct_candidate/v1 items, project_instinct_scope_map/v1, "
-            "instinct_promotion_review/v1, and instinct_export_review/v1 when requested while keeping raw observations, "
-            "writes, imports, exports, and global promotion observed-only."
-        ),
+        "prepare_instinct_ledger",
+        "An instinct ledger is not hook installation, automatic observation, model training, hidden memory mutation, "
+        "skill mutation, prompt mutation, global promotion, import/export, or proof that future behavior changed.",
+        "Prepare instinct_ledger_plan/v1, atomic instinct_candidate/v1 items, project_instinct_scope_map/v1, "
+        "instinct_promotion_review/v1, and instinct_export_review/v1 when requested while keeping raw observations, "
+        "writes, imports, exports, and global promotion observed-only.",
     ),
     "workflow-learning": RecommendationPolicy(
-        next_action="audit_learning_readiness",
-        evidence_boundary=(
-            "A workflow learning trace, eval, audit, candidate, regression case, or export is process-review evidence only; "
-            "it is not model training, skill mutation, workflow execution, verification, CI, merge, or proof that future behavior is fixed."
-        ),
-        wrapper_guidance=(
-            "Show the workflow learning card: record trace, run eval, add regression case, audit readiness, export a redacted review bundle, "
-            "and keep human-reviewed improvement separate from automatic self-modification."
-        ),
+        "audit_learning_readiness",
+        "A workflow learning trace, eval, audit, candidate, regression case, or export is process-review evidence only; "
+        "it is not model training, skill mutation, workflow execution, verification, CI, merge, or proof that future behavior is fixed.",
+        "Show the workflow learning card: record trace, run eval, add regression case, audit readiness, export a redacted review bundle, "
+        "and keep human-reviewed improvement separate from automatic self-modification.",
     ),
     "automation-blueprint": RecommendationPolicy(
-        next_action="prepare_scheduled_ops_blueprint",
-        evidence_boundary=(
-            "A scheduled ops blueprint is not host cron creation, Hermes automation enablement, gateway delivery, "
-            "source retrieval, no-agent execution, plugin load, connector invocation, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Draft prepared_native_blueprint/v1 with schedule, delivery, silence, skill/context chain, and status-card "
-            "copy; ask for missing runtime/delivery decisions and record observed evidence only when Hermes or the host runtime provides it."
-        ),
+        "prepare_scheduled_ops_blueprint",
+        "A scheduled ops blueprint is not host cron creation, Hermes automation enablement, gateway delivery, "
+        "source retrieval, no-agent execution, plugin load, connector invocation, review, CI, or merge evidence.",
+        "Draft prepared_native_blueprint/v1 with schedule, delivery, silence, skill/context chain, and status-card "
+        "copy; ask for missing runtime/delivery decisions and record observed evidence only when Hermes or the host runtime provides it.",
     ),
     "market-research": RecommendationPolicy(
-        next_action="prepare_market_research",
-        evidence_boundary="A market analysis plan is not source retrieval, a calculation result, customer validation, outreach, payment, scheduling, or investment approval evidence.",
-        wrapper_guidance="Frame scope, source cutoff and budget; load market sizing, customer evidence or comparable pricing methods as needed, then preserve source IDs, assumptions, contrary evidence and verification gaps.",
+        "prepare_market_research",
+        "A market analysis plan is not source retrieval, a calculation result, customer validation, outreach, payment, scheduling, or investment approval evidence.",
+        "Frame scope, source cutoff and budget; load market sizing, customer evidence or comparable pricing methods as needed, then preserve source IDs, assumptions, contrary evidence and verification gaps.",
     ),
     "research-department": RecommendationPolicy(
-        next_action="prepare_research_department_plan",
-        evidence_boundary=(
-            "A research department plan is not observed source retrieval, synthesis-tool execution, knowledge-store writes, "
-            "host cron creation, gateway delivery, conflict resolution, or verified briefing evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare research_department_plan/v1 with Scout, Analyst, and Briefer lanes, source_inbox/v1 buckets, "
-            "briefing_status/v1 counts, knowledge-store and synthesis-tool preferences, and observed-only evidence requirements."
-        ),
+        "prepare_research_department_plan",
+        "A research department plan is not observed source retrieval, synthesis-tool execution, knowledge-store writes, "
+        "host cron creation, gateway delivery, conflict resolution, or verified briefing evidence.",
+        "Prepare research_department_plan/v1 with Scout, Analyst, and Briefer lanes, source_inbox/v1 buckets, "
+        "briefing_status/v1 counts, knowledge-store and synthesis-tool preferences, and observed-only evidence requirements.",
     ),
     "long-document-reading": RecommendationPolicy(
-        next_action="prepare_long_document_reading",
-        evidence_boundary=(
-            "A long document card is not page-count, text extraction, scanned-page OCR, range delegation, hosted OCR, "
-            "or whole-document coverage evidence; only ranges the chunk ledger marks covered from observed reads are read."
-        ),
-        wrapper_guidance=(
-            "Prepare long_document_card/v1: probe the page count and scanned flags, plan page ranges sized to the read "
-            "budget, extract each range with page anchors, delegate above the range threshold, and close every range "
-            "with covered / next / missing before claiming coverage."
-        ),
+        "prepare_long_document_reading",
+        "A long document card is not page-count, text extraction, scanned-page OCR, range delegation, hosted OCR, "
+        "or whole-document coverage evidence; only ranges the chunk ledger marks covered from observed reads are read.",
+        "Prepare long_document_card/v1: probe the page count and scanned flags, plan page ranges sized to the read "
+        "budget, extract each range with page anchors, delegate above the range threshold, and close every range "
+        "with covered / next / missing before claiming coverage.",
     ),
     "repro-audit": RecommendationPolicy(
-        next_action="prepare_repro_audit",
-        evidence_boundary="A prepared audit is not imported evidence review, completed evaluation or scientific reproduction. Missing conditions and human confirmation remain unknown.",
-        wrapper_guidance="Select acc or acc_norm explicitly, import supplied local Harness results, preserve original and derived hashes, and audit normalized conditions without running a model.",
+        "prepare_repro_audit",
+        "A prepared audit is not imported evidence review, completed evaluation or scientific reproduction. Missing conditions and human confirmation remain unknown.",
+        "Select acc or acc_norm explicitly, import supplied local Harness results, preserve original and derived hashes, and audit normalized conditions without running a model.",
     ),
     "systematic-review": RecommendationPolicy(
-        next_action="prepare_systematic_review",
-        evidence_boundary="A prepared screening plan is not reviewer answers, a merge, adjudication or a review team's decision. Agreement is not accuracy; same-model reviewers are not independent.",
-        wrapper_guidance="Agree and freeze the criteria and exclusion codes, prepare blind batches, give reviewers A and B only their own task files, merge, and report conflicts, pending records, agreement and the independence label.",
+        "prepare_systematic_review",
+        "A prepared screening plan is not reviewer answers, a merge, adjudication or a review team's decision. Agreement is not accuracy; same-model reviewers are not independent.",
+        "Agree and freeze the criteria and exclusion codes, prepare blind batches, give reviewers A and B only their own task files, merge, and report conflicts, pending records, agreement and the independence label.",
     ),
     "paper-learning": RecommendationPolicy(
-        next_action="prepare_paper_learning",
-        evidence_boundary=(
-            "A paper learning card is not full PDF extraction, figure OCR, external citation checking, math validation, "
-            "code reproduction, peer review, or proof that paper claims are true."
-        ),
-        wrapper_guidance=(
-            "Prepare paper_learning_card/v1 with level choice, source_state, coverage ledger, section-by-section outline, "
-            "and not-observed extraction/validation boundaries before presenting the explanation as complete."
-        ),
+        "prepare_paper_learning",
+        "A paper learning card is not full PDF extraction, figure OCR, external citation checking, math validation, "
+        "code reproduction, peer review, or proof that paper claims are true.",
+        "Prepare paper_learning_card/v1 with level choice, source_state, coverage ledger, section-by-section outline, "
+        "and not-observed extraction/validation boundaries before presenting the explanation as complete.",
     ),
     "ultraperf": RecommendationPolicy(
-        next_action="prepare_ultraperf_loop",
-        evidence_boundary=(
-            "An ultraperf loop is not profiling, benchmark execution, measurement proof, code change, "
-            "regression-test completion, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Name the baseline, evaluator command, hot-path hypothesis, reversible fix owner, re-measure step, "
-            "and budget tolerance before claiming any performance improvement."
-        ),
+        "prepare_ultraperf_loop",
+        "An ultraperf loop is not profiling, benchmark execution, measurement proof, code change, "
+        "regression-test completion, review, CI, or merge evidence.",
+        "Name the baseline, evaluator command, hot-path hypothesis, reversible fix owner, re-measure step, "
+        "and budget tolerance before claiming any performance improvement.",
     ),
     "inference-serving": RecommendationPolicy(
-        next_action="prepare_inference_serving",
-        evidence_boundary=(
-            "An engine verdict, runbook, or benchmark plan is prepared_not_observed; it is not a running server, "
-            "rollout evidence, a measured capacity claim, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Decide engine and quantization from the tables, prepare the gated deployment runbook with its "
-            "verification commands, and design the benchmark with metrics, load shape, SLO, and metadata; report "
-            "every step prepared or observed."
-        ),
+        "prepare_inference_serving",
+        "An engine verdict, runbook, or benchmark plan is prepared_not_observed; it is not a running server, "
+        "rollout evidence, a measured capacity claim, review, CI, or merge evidence.",
+        "Decide engine and quantization from the tables, prepare the gated deployment runbook with its "
+        "verification commands, and design the benchmark with metrics, load shape, SLO, and metadata; report "
+        "every step prepared or observed.",
     ),
     "tech-debt-audit": RecommendationPolicy(
-        next_action="prepare_tech_debt_audit",
-        evidence_boundary=(
-            "A debt ledger is prepared analysis; it is not a completed cleanup, a measured quality improvement, "
-            "observed command evidence, review, CI, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Orient from repo evidence, audit the named dimensions with file:line citations, rank findings by "
-            "severity and effort with quick wins and the looks-bad-but-fine list, and reconcile "
-            "RESOLVED/NEW/CARRIED against the previous ledger on rerun."
-        ),
+        "prepare_tech_debt_audit",
+        "A debt ledger is prepared analysis; it is not a completed cleanup, a measured quality improvement, "
+        "observed command evidence, review, CI, or merge evidence.",
+        "Orient from repo evidence, audit the named dimensions with file:line citations, rank findings by "
+        "severity and effort with quick wins and the looks-bad-but-fine list, and reconcile "
+        "RESOLVED/NEW/CARRIED against the previous ledger on rerun.",
     ),
     "model-optimization": RecommendationPolicy(
-        next_action="run_hermes_research",
-        evidence_boundary=(
-            "A recognition probe, research synthesis, or drafted calibration is prepared_not_observed; it is not a "
-            "routing change, benchmark execution, measured superiority, provider readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Probe recognition for each new model id first, research official docs before community harness reports "
-            "with every finding labeled, then draft trait-to-counter calibration and name routing/pricing placement "
-            "surfaces and the measurement close."
-        ),
+        "run_hermes_research",
+        "A recognition probe, research synthesis, or drafted calibration is prepared_not_observed; it is not a "
+        "routing change, benchmark execution, measured superiority, provider readiness, or merge evidence.",
+        "Probe recognition for each new model id first, research official docs before community harness reports "
+        "with every finding labeled, then draft trait-to-counter calibration and name routing/pricing placement "
+        "surfaces and the measurement close.",
     ),
     "source-finder": RecommendationPolicy(
-        next_action="prepare_source_finder_plan",
-        evidence_boundary=(
-            "A source finder plan is not web search, download, repository clone, file extraction, file hash verification, "
-            "license verification, source correctness verification, or downstream processing evidence."
-        ),
-        wrapper_guidance=(
-            "Prepare source_finder_plan/v1 with source_candidate_set/v1, source_acquisition_status/v1, "
-            "observation provenance, not-evidence boundaries, and a downstream workflow recommendation."
-        ),
+        "prepare_source_finder_plan",
+        "A source finder plan is not web search, download, repository clone, file extraction, file hash verification, "
+        "license verification, source correctness verification, or downstream processing evidence.",
+        "Prepare source_finder_plan/v1 with source_candidate_set/v1, source_acquisition_status/v1, "
+        "observation provenance, not-evidence boundaries, and a downstream workflow recommendation.",
     ),
     "jit-learn": RecommendationPolicy(
-        next_action="prepare_learning_brief",
-        evidence_boundary=(
-            "A prepared learning brief is not observed source retrieval, link or currency verification, source "
-            "consumption, learning, progress, application, or resolution of the user's original blocker."
-        ),
-        wrapper_guidance=(
-            "Ask one confirmation question before research, even when the request looks complete, and resolve "
-            "urgency, current level, and application window one question per turn. Confirm the target as "
-            "`Learn X now so I can do/decide Y in context Z by T.`, then prepare a source-gated Markdown brief with "
-            "Books, Podcasts, Creators, and Courses ranked by fit, authority, currency, time-to-first-value, and "
-            "direct transfer rather than popularity."
-        ),
+        "prepare_learning_brief",
+        "A prepared learning brief is not observed source retrieval, link or currency verification, source "
+        "consumption, learning, progress, application, or resolution of the user's original blocker.",
+        "Ask one confirmation question before research, even when the request looks complete, and resolve "
+        "urgency, current level, and application window one question per turn. Confirm the target as "
+        "`Learn X now so I can do/decide Y in context Z by T.`, then prepare a source-gated Markdown brief with "
+        "Books, Podcasts, Creators, and Courses ranked by fit, authority, currency, time-to-first-value, and "
+        "direct transfer rather than popularity.",
     ),
     "reliability-review": RecommendationPolicy(
-        next_action="prepare_reliability_review",
-        evidence_boundary="A reliability review is not SLO pass, healthy error-budget, incident closure, remediation completion, verification, review, CI, or merge evidence.",
-        wrapper_guidance="Collect service, SLO, incident, metric, and reference boundaries; create remediation handoffs only after an accepted fix direction exists.",
+        "prepare_reliability_review",
+        "A reliability review is not SLO pass, healthy error-budget, incident closure, remediation completion, verification, review, CI, or merge evidence.",
+        "Collect service, SLO, incident, metric, and reference boundaries; create remediation handoffs only after an accepted fix direction exists.",
     ),
     "web-research": RecommendationPolicy(
-        next_action="run_hermes_research",
-        evidence_boundary=(
-            "A web lookup route is not observed retrieval, page reading, claim verification, or coding handoff "
-            "evidence; web_research_brief/v1 is prepared context."
-        ),
-        wrapper_guidance=(
-            "Keep this in Hermes as one cited retrieval round: ask for the freshness window and version or "
-            "jurisdiction scope, cite the source behind each claim with its retrieval date, and name the retrieval "
-            "gap rather than answering a current-facts question from recall."
-        ),
+        "run_hermes_research",
+        "A web lookup route is not observed retrieval, page reading, claim verification, or coding handoff "
+        "evidence; web_research_brief/v1 is prepared context.",
+        "Keep this in Hermes as one cited retrieval round: ask for the freshness window and version or "
+        "jurisdiction scope, cite the source behind each claim with its retrieval date, and name the retrieval "
+        "gap rather than answering a current-facts question from recall.",
     ),
     "research": RecommendationPolicy(
-        next_action="run_hermes_research",
-        evidence_boundary=(
-            "A research route is not observed source retrieval, repository reading, claim or license verification, "
-            "implementation, or coding handoff evidence; deep_research_dossier/v1 is prepared decision context."
-        ),
-        wrapper_guidance=(
-            "Keep this in Hermes as a source-backed research lane: ask for source boundaries, freshness, version "
-            "scope, and declared depth; gather cited evidence, study reference implementations with pinned refs "
-            "when the decision needs them, gate contested claims, and report retrieval gaps before any handoff."
-        ),
+        "run_hermes_research",
+        "A research route is not observed source retrieval, repository reading, claim or license verification, "
+        "implementation, or coding handoff evidence; deep_research_dossier/v1 is prepared decision context.",
+        "Keep this in Hermes as a source-backed research lane: ask for source boundaries, freshness, version "
+        "scope, and declared depth; gather cited evidence, study reference implementations with pinned refs "
+        "when the decision needs them, gate contested claims, and report retrieval gaps before any handoff.",
     ),
     "ultraqa": RecommendationPolicy(
-        next_action="dispatch_to_workflow",
-        evidence_boundary="A QA workflow route is not observed scenario execution, verification, fix evidence, CI, or release readiness evidence.",
-        wrapper_guidance=(
-            "Run the QA workflow as a Hermes-owned review lane; report scenarios, observed checks, gaps, and any "
-            "follow-up handoff separately. "
-            + RECORD_SENTENCE.format(subject="the pass/fail result", kind="qa")
-        ),
+        "dispatch_to_workflow",
+        "A QA workflow route is not observed scenario execution, verification, fix evidence, CI, or release readiness evidence.",
+        "Run the QA workflow as a Hermes-owned review lane; report scenarios, observed checks, gaps, and any "
+        "follow-up handoff separately. "
+        + RECORD_SENTENCE.format(subject="the pass/fail result", kind="qa"),
+    ),
+    # Both of these are `category="operator"`, and without an entry here an
+    # operator skill falls through to `run_local_operator_check` -- the
+    # doctor lane. Routing was correct while the REPLY was doctor's: asking
+    # to turn memory off answered "I can check whether OMH is installed and
+    # connected correctly." The coverage gates passed because they check
+    # that a skill is registered, not that its reply is about that skill.
+    "capability-toggle": RecommendationPolicy(
+        "apply_capability_toggle",
+        "A capability policy change records which OMH family surfaces this install offers; it is not "
+        "Hermes reconfiguration, uninstall, execution, review, CI, or merge evidence.",
+        "Name the capability family and the requested state, list the workflows it withholds and the core "
+        "skills it always retains, and state the command that reverses it. Never guess the family.",
+    ),
+    "terminal-theme": RecommendationPolicy(
+        "make_terminal_theme",
+        "A written theme is not a readable one until `omher theme check` exits 0, and not a shown one until "
+        "`omher theme apply` says it is visible.",
+        "On the computer where omher runs, write one theme folder, run `omher theme check`, `preview` and "
+        "`apply`, and end with how to undo it. Touch no other file of omher's.",
+    ),
+    "mobile-pair": RecommendationPolicy(
+        "run_mobile_pair",
+        "`omh mobile pair` writes one tagged SSH key line and reads host facts; it is not "
+        "evidence that the SSH server is on, that the phone connected, or that its host key was pinned.",
+        "Explain interactive terminal access as this account and obtain explicit consent before running "
+        "`omh mobile pair --allow-interactive --json '<key>'`. Report status, host, port, "
+        "user and the ed25519 fingerprint, and hand every administrator or settings-window step back to the "
+        "person. Never ask for the phone's secret key.",
+    ),
+    "running-work-board": RecommendationPolicy(
+        "show_running_work_board",
+        "A running-work board is observed activity metadata; presence is not liveness, and it is not "
+        "result, verification, review, CI, merge-readiness, or merge evidence.",
+        "Show one row per unit with its runtime and model, and print the literal unknown wherever nothing "
+        "was observed. Never estimate a token count or claim an unfinished unit is still alive.",
+    ),
+    "todo-checklist": RecommendationPolicy(
+        "declare_plan_checklist",
+        "A checklist item is a plan declaration; an item marked done records what the writer says "
+        "happened, and is not execution, verification, review, CI, merge-readiness, or merge evidence.",
+        "Declare numbered phases in delivery order with one task per observable outcome, keep exactly one "
+        "item active, change a state with `action=advance`, and send the whole list on any `action=set` "
+        "write because it replaces rather than merges. Never present an item state as an observed result.",
+    ),
+    # Without these two entries `achievements` fell to the observability
+    # category's `refresh_status` and `wiki` to the knowledge category's
+    # `prepare_memory_review`, so a dispatch to either answered with the
+    # generic acknowledgement instead of its own card.
+    "achievements": RecommendationPolicy(
+        "show_achievements_summary",
+        "An achievements card reflects only locally observed hermes-achievements plugin artifacts; it is not "
+        "a session-history rescan, badge recomputation, unlock proof beyond those artifacts, or productivity "
+        "evidence.",
+        "Summarize unlocked badges, tiers, recent unlocks, and next-tier progress from the locally recorded "
+        "achievement artifacts only, and report a number they do not record as unavailable, never zero.",
+    ),
+    "wiki": RecommendationPolicy(
+        "prepare_wiki_blueprint",
+        "A wiki blueprint is a prepared structure; it is not store creation, external write, connector run, "
+        "or memory mutation evidence.",
+        "Size the structure to the audience and maintainer, propose one model with its rationale, breaking "
+        "conditions, and one alternative, and cap seed pages at ten. Never present the blueprint as a "
+        "created store or an observed write.",
+    ),
+    "github-event-ops": RecommendationPolicy(
+        "prepare_github_event_ops_card",
+        "A GitHub event ops card is not webhook delivery, API mutation, label application, review completion, CI rerun, or fix execution evidence.",
+        "Classify PR, issue, review, and CI events into triage/review/label/fix-handoff actions; record GitHub mutations only when observed.",
+    ),
+    "app-work-intake": RecommendationPolicy(
+        "prepare_app_work_intake_card",
+        "An app work intake card is not an app read, a plan, a dispatch, a PR, a write-back to the source, a thread, or a fix.",
+        "Read the spec, issue, mail, or alert through the bot's own Hermes tool, choose spec to PR, inbox to work, or alert to fix, and record each write to the app only with its read-back.",
+    ),
+    "github-issue-intake": RecommendationPolicy(
+        "prepare_github_issue_intake",
+        "A prepared github_issue_intake/v1 package is not issue creation, label application, or any GitHub "
+        "mutation evidence; only authorized-connector read-back of repository, author, title, body, labels, "
+        "and URL is observed evidence.",
+        "Classify the report, ask at most three decision-changing questions, search duplicates, present the "
+        "direction check, and require explicit confirmation before handing the scoped create_issue package "
+        "to an authorized connector; with no connector, return the complete package plus an explicit blocker.",
+    ),
+    "agent-board": RecommendationPolicy(
+        "prepare_agent_board_card",
+        "An agent board card is not proof that another Hermes target accepted, worked, heartbeat-ed, or completed.",
+        "Show task, handoff, heartbeat, blocker, and completion states per target/thread; require target-specific evidence before advancing.",
+    ),
+    "memory-new": RecommendationPolicy(
+        "prepare_memory_new",
+        "A memory candidate is not an approved record or Hermes-native mutation. Hermes-native and external "
+        "provider/vector context is not_omh_reviewed, can nominate a candidate only, and a configured Hermes "
+        "runtime may transmit rendered OMH prefetch content in its model request.",
+        "When the user states a durable fact, preference, or decision, remember one bounded durable candidate "
+        "through omh_memory(action=\"capture\"), asking one question only when scope or durability is ambiguous; "
+        "refuse secrets, raw logs, transcripts, prompt injection, and temporary progress; or defer uncertain "
+        "source/scope/target/retention and external provider/vector content to review.",
+    ),
+    "memory-sync": RecommendationPolicy(
+        "prepare_memory_sync",
+        "Memory-sync prompt guidance is not Hermes internal memory, MEMORY.md, USER.md, or skill-file mutation "
+        "evidence; no OMH surface invokes, applies, or observes a native MEMORY.md/USER.md write, and a "
+        "user-approved diff applied through Hermes's native memory tool is Hermes's own act, never OMH evidence.",
+        "Use English-canonical claim review with concise Korean help labels and preserved Korean routes. Prepare a "
+        "native write diff only; keep not_omh_reviewed Hermes-native/provider/vector context from inheriting OMH approval.",
+    ),
+    "decision-recall": RecommendationPolicy(
+        "show_rejected_decision_recall",
+        "Rejected-decision context is reviewed OMH-local context, not approved memory, Hermes memory, source freshness, or execution evidence.",
+        "Scope a query to reviewed rejected candidates, preserve tags and stale policy, and keep recall separate from approved-memory writes or execution claims.",
+    ),
+    "gateway-intent-card": RecommendationPolicy(
+        "prepare_gateway_intent_card",
+        "A gateway intent card is not platform login, message send, thread mutation, attachment upload, or delivery evidence.",
+        "Normalize origin, thread, delivery, silent-update, attachment, and status-update policy before any gateway action is claimed.",
+    ),
+    "executor-runtime-readiness": RecommendationPolicy(
+        "prepare_executor_runtime_readiness",
+        "Runtime readiness is not executor dispatch, plugin load, tool invocation, execution, review, CI, or merge evidence.",
+        "Compare Codex, Claude Code, Hermes coding, and oh-my runtimes by tools, missing capabilities, credentials, and handoff mode.",
+    ),
+    "deliverable-package": RecommendationPolicy(
+        "prepare_deliverable_package",
+        "A deliverable package card is not binary generation, render QA, formula recalculation, approval, upload, attachment, or delivery evidence.",
+        "Track prepared, generated, QA, approved, attached, and delivered states separately for PPT/PDF/XLSX/DOCX/HWP/Markdown outputs.",
+    ),
+    "voice-operator": RecommendationPolicy(
+        "prepare_voice_operator_card",
+        "A voice operator card is not speech recognition proof, mobile notification delivery, platform action, or accepted execution evidence.",
+        "Turn terse voice/mobile requests into concise clarify, plan, status, handoff, or confirmation cards; require confirmation for risky actions.",
+    ),
+    "browser-operator": RecommendationPolicy(
+        "prepare_browser_operator_card",
+        "A browser operator card is not browser launch, login, credential validation, page mutation, "
+        "form submission, scraping, screenshot capture, or successful interaction evidence.",
+        "Prepare browser_task_card/v1 with target URL, allowed actions, auth/credential boundary, "
+        "destructive confirmation gate, observation manifest slots, and a stop condition before any "
+        "browser interaction is claimed.",
+    ),
+    "workspace-file-operator": RecommendationPolicy(
+        "prepare_workspace_file_operator_card",
+        "A workspace file operator card is not file read, write, copy, move, rename, delete, archive, "
+        "permission change, upload, download, or destructive filesystem evidence.",
+        "Prepare workspace_file_task_card/v1 with path root, allowed operations, excluded paths, "
+        "destructive confirmation gate, observation manifest slots, and a stop condition before any "
+        "filesystem action is claimed.",
+    ),
+    "command-operator": RecommendationPolicy(
+        "prepare_command_operator_card",
+        "A command operator card is not terminal launch, shell execution, package-manager action, test run, "
+        "stdout/stderr capture, exit-code success, filesystem mutation, network access, or destructive command evidence.",
+        "Prepare command_task_card/v1 with command text, working directory, environment assumptions, "
+        "timeout, safety gate, result manifest slots, and a stop condition before command execution is claimed.",
+    ),
+    "connector-operator": RecommendationPolicy(
+        "prepare_connector_operator_card",
+        "A connector operator card is not connector availability, credential validation, API call, message send, "
+        "ticket mutation, external write, webhook delivery, or provider success evidence.",
+        "Prepare connector_task_card/v1 with provider, target object or recipient, allowed action, "
+        "exact outbound payload, auth boundary, confirmation gate, result manifest slots, and a stop condition "
+        "before external app execution is claimed.",
+    ),
+    "live-info-operator": RecommendationPolicy(
+        "prepare_live_info_operator_card",
+        "A live information card is not provider availability, API access, live data retrieval, weather, "
+        "market price, sports score, exchange-rate, time-zone, map, or place-result evidence.",
+        "Prepare live_info_task_card/v1 with domain, location or symbol, time window, provider preference, "
+        "freshness boundary, units, source-quality rule, result manifest slots, and a stop condition before "
+        "live data is claimed.",
+    ),
+    "external-connector-readiness": RecommendationPolicy(
+        "prepare_external_connector_readiness",
+        "An external connector readiness card is not connector installation, credential validation, provider access, "
+        "API invocation, multimodal capture, live-data retrieval, external mutation, cost authorization, "
+        "or successful trial evidence.",
+        "Prepare external_connector_readiness_card/v1 with connector_capability_matrix/v1, "
+        "auth_cost_boundary/v1, freshness and multimodal routing policies, fallback routes, "
+        "connector_trial_manifest/v1 slots, realtime_voice_trial_receipt/v1 slots when the candidate is a "
+        "realtime voice connector, and a stop condition before adoption or provider results are claimed.",
+    ),
+    "prompt-import-readiness": RecommendationPolicy(
+        "prepare_prompt_import_readiness",
+        "A prompt import readiness card is not prompt file access, prompt parsing success, slash command "
+        "registration, prompt mutation, command activation, imported prompt trust, or successful dry-run evidence.",
+        "Prepare prompt_import_readiness_card/v1 with prompt_source_inventory/v1, prompt_format_matrix/v1, "
+        "argument_interpolation_policy/v1, slash_command_collision_report/v1, prompt_trust_review/v1, "
+        "prompt_import_manifest/v1 slots, and a stop condition before importing or exposing prompt commands.",
+    ),
+    "physical-device-readiness": RecommendationPolicy(
+        "prepare_physical_device_readiness",
+        "A physical device readiness card is not device discovery, network pairing, credential validation, "
+        "slicer output, G-code safety, camera inspection, sensor reading, relay actuation, robot movement, "
+        "heat command, print start, emergency stop test, or successful hardware trial evidence.",
+        "Prepare physical_device_readiness_card/v1 with device_safety_envelope/v1, "
+        "hazard_and_actuator_inventory/v1, sensor_camera_gate_policy/v1, operator_approval_policy/v1, "
+        "dry-run and emergency-stop policies, device_trial_manifest/v1 slots, and a stop condition before "
+        "hardware readiness or device action claims are made.",
+    ),
+    "content-operator": RecommendationPolicy(
+        "prepare_content_operator_card",
+        "A content operator card is not source retrieval, fact verification, hallucination-free copy, "
+        "stakeholder approval, publishing, email/message sending, file export, delivery, or accepted-final-copy evidence.",
+        "Prepare content_task_card/v1 with source scope, audience, channel, language, tone, style guide, "
+        "fact-risk, review gate, output manifest slots, and a stop condition before content quality or "
+        "delivery claims are made.",
+    ),
+    "media-input-operator": RecommendationPolicy(
+        "prepare_media_input_card",
+        "A media input card is not media access, file upload, download, transcript extraction, "
+        "OCR output, screenshot text extraction, receipt fields, speech-to-text output, timestamp accuracy, "
+        "copyright clearance, source retrieval, or media-summary correctness evidence.",
+        "Prepare media_input_task_card/v1 with media source, permission boundary, transcript or extraction "
+        "availability, language, speaker, OCR/receipt fields, and timestamp requirements, summary method, "
+        "result manifest slots, and a stop condition before media access, transcription, OCR, timestamp, "
+        "or summary claims are made.",
+    ),
+    "data-analysis": RecommendationPolicy(
+        "prepare_data_analysis_card",
+        "A data analysis card is not file extraction, query execution, chart generation, statistical proof, "
+        "data correctness, numeric evidence, association, or causality.",
+        "Prepare data_analysis_task_card/v1 with dataset or corpus scope, schema or extraction method, "
+        "relationship-claim boundary, method plan, result-evidence slots, and a stop condition before "
+        "numeric, association, or causal findings are claimed.",
+    ),
+    "toolbelt-readiness": RecommendationPolicy(
+        "prepare_toolbelt_readiness",
+        "A toolbelt readiness card is not MCP server installation, credential validation, API access, connector invocation, or successful workflow execution evidence.",
+        "List required MCP/CLI/API/credential/connectors, observed availability, missing pieces, and setup or handoff next action.",
+    ),
+    "harness-session-inventory": RecommendationPolicy(
+        "prepare_harness_session_inventory",
+        "A harness session inventory is not host load, MCP tool-call, connector availability, executor dispatch, "
+        "worktree cleanup, merge-conflict resolution, or session progress evidence.",
+        "Build a redacted inventory across Codex, Claude Code, Hermes, OpenCode, Cursor, wrapper sessions, "
+        "MCP host configs, connector entries, and worktrees; report prepared, observed, stale, missing, "
+        "and drifted slots separately before any runtime or cleanup claim.",
+    ),
+    "ops-observability-card": RecommendationPolicy(
+        "prepare_ops_observability_card",
+        "An ops observability card is not billing truth, provider quota truth, live metric-provider access, "
+        "complete tracing, performance proof, SLO pass, incident closure, remediation completion, or workflow completion evidence.",
+        "Report token/cost/latency/run-history telemetry and supplied external_metric_provider/v1 payloads "
+        "as a command-board with clear local-estimate, provider-truth, connector, SLO, incident, and remediation boundaries.",
+    ),
+    "run-efficiency": RecommendationPolicy(
+        "show_run_efficiency_report",
+        "A run efficiency report is supplied OMH-local metadata, not provider billing, cron, host, or performance proof beyond supplied local metadata.",
+        "Render run_efficiency_report/v1 from supplied context-budget, surface-count, and timing metadata; keep provider, billing, cron, and host gaps explicit as not observed.",
+    ),
+    "provider-profile-posture": RecommendationPolicy(
+        "prepare_provider_profile_posture",
+        "Provider/profile posture is OMH-local preparation metadata; it is not credential validation, provider connectivity, model routing, payment/wallet, or host execution evidence.",
+        "Prepare provider_profile_posture/v1 using capability and secret-presence metadata only; do not read secrets, call providers, validate credentials, route models, or create wallet/payment actions.",
+    ),
+    "agent-ops-review": RecommendationPolicy(
+        "prepare_agent_ops_review",
+        "An agent ops review card is not source retrieval, executor dispatch, coding progress, "
+        "implementation, review, verification, CI, merge-readiness, merge, platform delivery, "
+        "provider billing, or live runtime telemetry evidence.",
+        "Render a manager-facing quality and throughput card: workflow quality lanes, blockers, "
+        "next actions, and throughput levers. Keep shell commands hidden from normal chat users and "
+        "record only observed runtime/source/review evidence.",
+    ),
+    "agent-debug": RecommendationPolicy(
+        "prepare_agent_debug",
+        "An agent debug report is not executor reset, hidden state mutation, tool repair, "
+        "implementation, review, verification, CI, merge-readiness, merge, or proof that future loops are fixed.",
+        "Prepare agent_debug_report/v1: capture the failure pattern, recent tool or command loop, "
+        "goal drift, context pressure, environment assumptions, root-cause hypothesis, smallest safe "
+        "recovery action, and whether evidence improved or the run remains blocked.",
+    ),
+    "failure-signal-audit": RecommendationPolicy(
+        "prepare_failure_signal_audit",
+        "A failure signal audit is not remediation, code modification, runtime repair, console/network pass, "
+        "incident closure, verification, review, CI, merge-readiness, merge, or proof that hidden failures no longer exist.",
+        "Prepare failure_signal_audit_plan/v1 with scope, observed-only silent_failure_finding/v1 evidence, "
+        "fallback_risk_matrix/v1, propagation_gap_map/v1, false_green_status_review/v1, and a remediation "
+        "or visual-qa route when hidden failure signals require follow-up.",
+    ),
+    "finance-analysis": RecommendationPolicy(
+        "prepare_finance_analysis",
+        "A finance analysis is not authoritative accounting, ERP, bank, ledger, tax, payment, filing, approval, or financial decision evidence.",
+        "Prepare period and source boundaries, variance assumptions, cash or close risks, decision questions, and a route to strategy-brief, data-analysis, or human finance review.",
+    ),
+    "people-ops": RecommendationPolicy(
+        "prepare_people_ops_brief",
+        "A people-operations brief is not candidate contact, evaluation, hiring, rejection, ATS, HRIS, policy ruling, or employment-status evidence.",
+        "Prepare fair role criteria, a structured scorecard, evidence-based debrief template, process owners, and inclusion, privacy, policy, and evidence gaps.",
+    ),
+    "legal-compliance-review": RecommendationPolicy(
+        "prepare_legal_compliance_review",
+        "A legal and compliance review is not legal advice, counsel sign-off, compliance certification, contract execution, filing, regulator communication, approval, or policy mutation evidence.",
+        "Prepare jurisdiction, authority, document-version and evidence boundaries, an issue matrix, ranked escalation questions, and a counsel or human-review route.",
+    ),
+    "support-operations": RecommendationPolicy(
+        "prepare_support_operations",
+        "A support-operations brief is not a sent reply, ticket mutation, refund, account action, escalation completion, or customer-outcome evidence.",
+        "Prepare a customer-safe reply draft, severity and impact matrix, owned escalation path, and missing repro, account, entitlement, or approval evidence.",
+    ),
+    "curriculum-design": RecommendationPolicy(
+        "prepare_curriculum_design",
+        "A curriculum design is not LMS creation, learner enrollment, grading, certification, material publication, or learning-outcome evidence.",
+        "Prepare learner and prerequisite assumptions, scope and sequence, assessment evidence, accessibility and adaptation questions, and a materials or human-review route.",
+    ),
+    "localization-review": RecommendationPolicy(
+        "prepare_localization_review",
+        "A localization review is not locale-file mutation, translation upload, publication, rendered-build validation, market approval, or regulatory conclusion evidence.",
+        "Prepare locale and source-version context, glossary choices, a string issue matrix, review owners, acceptance criteria, and rendered-QA or legal-review gaps.",
+    ),
+    "sales-development": RecommendationPolicy(
+        "prepare_sales_development",
+        "A sales development brief is not observed company research, prospect contact, CRM mutation, opportunity creation, meeting booking, revenue, or progress evidence.",
+        "Prepare account and buyer hypotheses, evidence gaps, qualification questions, value and objection framing, outreach-draft outline, and an owned non-executing next-step plan.",
+    ),
+    # The Jev skills. No action id carries `jev_`: these names reach the
+    # injected route hint, and `tests/test_route_question_surfaces.py`
+    # forbids that prefix in every injected byte (it names third-party
+    # Jev tools).
+    "jev-ask": RecommendationPolicy(
+        "prepare_typed_ask",
+        "Jev's probabilities are typed answers to the questions sent, not review, verification, approval, or execution evidence; a non-answer status is never an answer.",
+        "Confirm the user asked for Jev this turn, say what state will carry, send independent typed questions, and report the numbers with the served model and cost.",
+    ),
+    "jev-route": RecommendationPolicy(
+        "prepare_route_question_answer",
+        "A recorded route answer changes no route and dispatches nothing; the deterministic route stays in force.",
+        "Send the route_question block unchanged with the message as state, offer the pick as a clarification, and record it with the returned ask_id.",
+    ),
+    "jev-failure-triage": RecommendationPolicy(
+        "prepare_failure_next_move",
+        "A failure_triage/v1 outcome is an advisory next move from typed answers, not a root cause, a fix, or an approval to rerun.",
+        "Send the command and an error excerpt with the retry count, report the outcome and rule, and hand the fix to the ordinary triage workflow.",
+    ),
+    "jev-review-gate": RecommendationPolicy(
+        "prepare_review_flags",
+        "Review flags are advisory evidence; no_flags never approves a merge or satisfies a review item.",
+        "Name the files and cost first, send one file's diff per ask, and add the flags to the ordinary review as advisory lines.",
+    ),
+    "jev-action-check": RecommendationPolicy(
+        "prepare_action_hold_check",
+        "An action_check/v1 outcome can only add a hold; no_extra_hold is not an approval and the host's normal approval still applies.",
+        "Send the command, working directory, and stated task before anything runs, and report hold, refuse_recommended, or no_extra_hold with the rule.",
+    ),
+    "jev-done-check": RecommendationPolicy(
+        "prepare_completion_objection_check",
+        "A done_check/v1 outcome can only object; no_objection never satisfies a verification item or stops a loop.",
+        "Send one claim with an observed evidence excerpt and the goal per ask, and fix or withdraw every objected claim before reporting completion.",
+    ),
+    "decision-prototype": RecommendationPolicy(
+        "prepare_decision_prototype",
+        "A decision prototype is a prepared bounded experiment, not implementation, observed execution, product validation, review, CI, or merge evidence.",
+        "Frame one falsifiable decision, isolate the scratch boundary, and prepare exact commands and stop conditions; keep results unobserved until recorded evidence exists.",
+    ),
+    "lifecycle-growth": RecommendationPolicy(
+        "prepare_lifecycle_growth",
+        "A lifecycle-growth plan is not a send, flag mutation, experiment launch, delivery, display, outcome, or causal-result evidence.",
+        "Prepare the target behavior, eligible audience, consent and frequency policy, experiment, and readout; require approval and observed evidence before any launch claim.",
+    ),
+    "product-discovery-validation": RecommendationPolicy(
+        "prepare_product_discovery_validation",
+        "A product-discovery plan is not customer evidence, a prototype, a PRD, implementation, delivery, or product-market-fit evidence.",
+        "Frame the customer problem and segment, classify evidence, precommit the smallest disconfirming tests, and preserve the kill, pivot, persevere, or inconclusive decision.",
+    ),
+    "sales-pipeline-review": RecommendationPolicy(
+        "prepare_sales_pipeline_review",
+        "A sales-pipeline review is not CRM mutation, outreach, revenue, seller commitment, buyer commitment, or authoritative financial-forecast evidence.",
+        "Validate the supplied snapshot and definitions, separate seller forecast from scenarios and buyer commitment, and prepare owned follow-ups without mutating CRM records.",
+    ),
+    "product-brief": RecommendationPolicy(
+        "prepare_product_brief",
+        "A product brief is not stakeholder acceptance, Jira, Linear, or roadmap-system mutation, implementation, test evidence, delivery, or market-commitment evidence.",
+        "Prepare the problem, user, evidence, metric, goal, non-goal, PRD, prioritization options, dependencies, acceptance shape, decision owner, and gated downstream route.",
     ),
 }
-_SKILL_POLICIES.update(
-    {
-        # Both of these are `category="operator"`, and without an entry here an
-        # operator skill falls through to `run_local_operator_check` -- the
-        # doctor lane. Routing was correct while the REPLY was doctor's: asking
-        # to turn memory off answered "I can check whether OMH is installed and
-        # connected correctly." The coverage gates passed because they check
-        # that a skill is registered, not that its reply is about that skill.
-        "capability-toggle": RecommendationPolicy(
-            next_action="apply_capability_toggle",
-            evidence_boundary=(
-                "A capability policy change records which OMH family surfaces this install offers; it is not "
-                "Hermes reconfiguration, uninstall, execution, review, CI, or merge evidence."
-            ),
-            wrapper_guidance=(
-                "Name the capability family and the requested state, list the workflows it withholds and the core "
-                "skills it always retains, and state the command that reverses it. Never guess the family."
-            ),
-        ),
-        "terminal-theme": RecommendationPolicy(
-            next_action="make_terminal_theme",
-            evidence_boundary=(
-                "A written theme is not a readable one until `omher theme check` exits 0, and not a shown one until "
-                "`omher theme apply` says it is visible."
-            ),
-            wrapper_guidance=(
-                "On the computer where omher runs, write one theme folder, run `omher theme check`, `preview` and "
-                "`apply`, and end with how to undo it. Touch no other file of omher's."
-            ),
-        ),
-        "mobile-pair": RecommendationPolicy(
-            next_action="run_mobile_pair",
-            evidence_boundary=(
-                "`omh mobile pair` writes one tagged SSH key line and reads host facts; it is not "
-                "evidence that the SSH server is on, that the phone connected, or that its host key was pinned."
-            ),
-            wrapper_guidance=(
-                "Explain interactive terminal access as this account and obtain explicit consent before running "
-                "`omh mobile pair --allow-interactive --json '<key>'`. Report status, host, port, "
-                "user and the ed25519 fingerprint, and hand every administrator or settings-window step back to the "
-                "person. Never ask for the phone's secret key."
-            ),
-        ),
-        "running-work-board": RecommendationPolicy(
-            next_action="show_running_work_board",
-            evidence_boundary=(
-                "A running-work board is observed activity metadata; presence is not liveness, and it is not "
-                "result, verification, review, CI, merge-readiness, or merge evidence."
-            ),
-            wrapper_guidance=(
-                "Show one row per unit with its runtime and model, and print the literal unknown wherever nothing "
-                "was observed. Never estimate a token count or claim an unfinished unit is still alive."
-            ),
-        ),
-        "todo-checklist": RecommendationPolicy(
-            next_action="declare_plan_checklist",
-            evidence_boundary=(
-                "A checklist item is a plan declaration; an item marked done records what the writer says "
-                "happened, and is not execution, verification, review, CI, merge-readiness, or merge evidence."
-            ),
-            wrapper_guidance=(
-                "Declare numbered phases in delivery order with one task per observable outcome, keep exactly one "
-                "item active, change a state with `action=advance`, and send the whole list on any `action=set` "
-                "write because it replaces rather than merges. Never present an item state as an observed result."
-            ),
-        ),
-        # Without these two entries `achievements` fell to the observability
-        # category's `refresh_status` and `wiki` to the knowledge category's
-        # `prepare_memory_review`, so a dispatch to either answered with the
-        # generic acknowledgement instead of its own card.
-        "achievements": RecommendationPolicy(
-            next_action="show_achievements_summary",
-            evidence_boundary=(
-                "An achievements card reflects only locally observed hermes-achievements plugin artifacts; it is not "
-                "a session-history rescan, badge recomputation, unlock proof beyond those artifacts, or productivity "
-                "evidence."
-            ),
-            wrapper_guidance=(
-                "Summarize unlocked badges, tiers, recent unlocks, and next-tier progress from the locally recorded "
-                "achievement artifacts only, and report a number they do not record as unavailable, never zero."
-            ),
-        ),
-        "wiki": RecommendationPolicy(
-            next_action="prepare_wiki_blueprint",
-            evidence_boundary=(
-                "A wiki blueprint is a prepared structure; it is not store creation, external write, connector run, "
-                "or memory mutation evidence."
-            ),
-            wrapper_guidance=(
-                "Size the structure to the audience and maintainer, propose one model with its rationale, breaking "
-                "conditions, and one alternative, and cap seed pages at ten. Never present the blueprint as a "
-                "created store or an observed write."
-            ),
-        ),
-        "github-event-ops": RecommendationPolicy(
-            next_action="prepare_github_event_ops_card",
-            evidence_boundary="A GitHub event ops card is not webhook delivery, API mutation, label application, review completion, CI rerun, or fix execution evidence.",
-            wrapper_guidance="Classify PR, issue, review, and CI events into triage/review/label/fix-handoff actions; record GitHub mutations only when observed.",
-        ),
-        "app-work-intake": RecommendationPolicy(
-            next_action="prepare_app_work_intake_card",
-            evidence_boundary="An app work intake card is not an app read, a plan, a dispatch, a PR, a write-back to the source, a thread, or a fix.",
-            wrapper_guidance="Read the spec, issue, mail, or alert through the bot's own Hermes tool, choose spec to PR, inbox to work, or alert to fix, and record each write to the app only with its read-back.",
-        ),
-        "github-issue-intake": RecommendationPolicy(
-            next_action="prepare_github_issue_intake",
-            evidence_boundary=(
-                "A prepared github_issue_intake/v1 package is not issue creation, label application, or any GitHub "
-                "mutation evidence; only authorized-connector read-back of repository, author, title, body, labels, "
-                "and URL is observed evidence."
-            ),
-            wrapper_guidance=(
-                "Classify the report, ask at most three decision-changing questions, search duplicates, present the "
-                "direction check, and require explicit confirmation before handing the scoped create_issue package "
-                "to an authorized connector; with no connector, return the complete package plus an explicit blocker."
-            ),
-        ),
-        "agent-board": RecommendationPolicy(
-            next_action="prepare_agent_board_card",
-            evidence_boundary="An agent board card is not proof that another Hermes target accepted, worked, heartbeat-ed, or completed.",
-            wrapper_guidance="Show task, handoff, heartbeat, blocker, and completion states per target/thread; require target-specific evidence before advancing.",
-        ),
-        "memory-new": RecommendationPolicy(
-            next_action="prepare_memory_new",
-            evidence_boundary=(
-                "A memory candidate is not an approved record or Hermes-native mutation. Hermes-native and external "
-                "provider/vector context is not_omh_reviewed, can nominate a candidate only, and a configured Hermes "
-                "runtime may transmit rendered OMH prefetch content in its model request."
-            ),
-            wrapper_guidance=(
-                "When the user states a durable fact, preference, or decision, remember one bounded durable candidate "
-                "through omh_memory(action=\"capture\"), asking one question only when scope or durability is ambiguous; "
-                "refuse secrets, raw logs, transcripts, prompt injection, and temporary progress; or defer uncertain "
-                "source/scope/target/retention and external provider/vector content to review."
-            ),
-        ),
-        "memory-sync": RecommendationPolicy(
-            next_action="prepare_memory_sync",
-            evidence_boundary=(
-                "Memory-sync prompt guidance is not Hermes internal memory, MEMORY.md, USER.md, or skill-file mutation "
-                "evidence; no OMH surface invokes, applies, or observes a native MEMORY.md/USER.md write, and a "
-                "user-approved diff applied through Hermes's native memory tool is Hermes's own act, never OMH evidence."
-            ),
-            wrapper_guidance=(
-                "Use English-canonical claim review with concise Korean help labels and preserved Korean routes. Prepare a "
-                "native write diff only; keep not_omh_reviewed Hermes-native/provider/vector context from inheriting OMH approval."
-            ),
-        ),
-        "decision-recall": RecommendationPolicy(
-            next_action="show_rejected_decision_recall",
-            evidence_boundary="Rejected-decision context is reviewed OMH-local context, not approved memory, Hermes memory, source freshness, or execution evidence.",
-            wrapper_guidance="Scope a query to reviewed rejected candidates, preserve tags and stale policy, and keep recall separate from approved-memory writes or execution claims.",
-        ),
-        "gateway-intent-card": RecommendationPolicy(
-            next_action="prepare_gateway_intent_card",
-            evidence_boundary="A gateway intent card is not platform login, message send, thread mutation, attachment upload, or delivery evidence.",
-            wrapper_guidance="Normalize origin, thread, delivery, silent-update, attachment, and status-update policy before any gateway action is claimed.",
-        ),
-        "executor-runtime-readiness": RecommendationPolicy(
-            next_action="prepare_executor_runtime_readiness",
-            evidence_boundary="Runtime readiness is not executor dispatch, plugin load, tool invocation, execution, review, CI, or merge evidence.",
-            wrapper_guidance="Compare Codex, Claude Code, Hermes coding, and oh-my runtimes by tools, missing capabilities, credentials, and handoff mode.",
-        ),
-        "deliverable-package": RecommendationPolicy(
-            next_action="prepare_deliverable_package",
-            evidence_boundary="A deliverable package card is not binary generation, render QA, formula recalculation, approval, upload, attachment, or delivery evidence.",
-            wrapper_guidance="Track prepared, generated, QA, approved, attached, and delivered states separately for PPT/PDF/XLSX/DOCX/HWP/Markdown outputs.",
-        ),
-        "voice-operator": RecommendationPolicy(
-            next_action="prepare_voice_operator_card",
-            evidence_boundary="A voice operator card is not speech recognition proof, mobile notification delivery, platform action, or accepted execution evidence.",
-            wrapper_guidance="Turn terse voice/mobile requests into concise clarify, plan, status, handoff, or confirmation cards; require confirmation for risky actions.",
-        ),
-        "browser-operator": RecommendationPolicy(
-            next_action="prepare_browser_operator_card",
-            evidence_boundary=(
-                "A browser operator card is not browser launch, login, credential validation, page mutation, "
-                "form submission, scraping, screenshot capture, or successful interaction evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare browser_task_card/v1 with target URL, allowed actions, auth/credential boundary, "
-                "destructive confirmation gate, observation manifest slots, and a stop condition before any "
-                "browser interaction is claimed."
-            ),
-        ),
-        "workspace-file-operator": RecommendationPolicy(
-            next_action="prepare_workspace_file_operator_card",
-            evidence_boundary=(
-                "A workspace file operator card is not file read, write, copy, move, rename, delete, archive, "
-                "permission change, upload, download, or destructive filesystem evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare workspace_file_task_card/v1 with path root, allowed operations, excluded paths, "
-                "destructive confirmation gate, observation manifest slots, and a stop condition before any "
-                "filesystem action is claimed."
-            ),
-        ),
-        "command-operator": RecommendationPolicy(
-            next_action="prepare_command_operator_card",
-            evidence_boundary=(
-                "A command operator card is not terminal launch, shell execution, package-manager action, test run, "
-                "stdout/stderr capture, exit-code success, filesystem mutation, network access, or destructive command evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare command_task_card/v1 with command text, working directory, environment assumptions, "
-                "timeout, safety gate, result manifest slots, and a stop condition before command execution is claimed."
-            ),
-        ),
-        "connector-operator": RecommendationPolicy(
-            next_action="prepare_connector_operator_card",
-            evidence_boundary=(
-                "A connector operator card is not connector availability, credential validation, API call, message send, "
-                "ticket mutation, external write, webhook delivery, or provider success evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare connector_task_card/v1 with provider, target object or recipient, allowed action, "
-                "exact outbound payload, auth boundary, confirmation gate, result manifest slots, and a stop condition "
-                "before external app execution is claimed."
-            ),
-        ),
-        "live-info-operator": RecommendationPolicy(
-            next_action="prepare_live_info_operator_card",
-            evidence_boundary=(
-                "A live information card is not provider availability, API access, live data retrieval, weather, "
-                "market price, sports score, exchange-rate, time-zone, map, or place-result evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare live_info_task_card/v1 with domain, location or symbol, time window, provider preference, "
-                "freshness boundary, units, source-quality rule, result manifest slots, and a stop condition before "
-                "live data is claimed."
-            ),
-        ),
-        "external-connector-readiness": RecommendationPolicy(
-            next_action="prepare_external_connector_readiness",
-            evidence_boundary=(
-                "An external connector readiness card is not connector installation, credential validation, provider access, "
-                "API invocation, multimodal capture, live-data retrieval, external mutation, cost authorization, "
-                "or successful trial evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare external_connector_readiness_card/v1 with connector_capability_matrix/v1, "
-                "auth_cost_boundary/v1, freshness and multimodal routing policies, fallback routes, "
-                "connector_trial_manifest/v1 slots, realtime_voice_trial_receipt/v1 slots when the candidate is a "
-                "realtime voice connector, and a stop condition before adoption or provider results are claimed."
-            ),
-        ),
-        "prompt-import-readiness": RecommendationPolicy(
-            next_action="prepare_prompt_import_readiness",
-            evidence_boundary=(
-                "A prompt import readiness card is not prompt file access, prompt parsing success, slash command "
-                "registration, prompt mutation, command activation, imported prompt trust, or successful dry-run evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare prompt_import_readiness_card/v1 with prompt_source_inventory/v1, prompt_format_matrix/v1, "
-                "argument_interpolation_policy/v1, slash_command_collision_report/v1, prompt_trust_review/v1, "
-                "prompt_import_manifest/v1 slots, and a stop condition before importing or exposing prompt commands."
-            ),
-        ),
-        "physical-device-readiness": RecommendationPolicy(
-            next_action="prepare_physical_device_readiness",
-            evidence_boundary=(
-                "A physical device readiness card is not device discovery, network pairing, credential validation, "
-                "slicer output, G-code safety, camera inspection, sensor reading, relay actuation, robot movement, "
-                "heat command, print start, emergency stop test, or successful hardware trial evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare physical_device_readiness_card/v1 with device_safety_envelope/v1, "
-                "hazard_and_actuator_inventory/v1, sensor_camera_gate_policy/v1, operator_approval_policy/v1, "
-                "dry-run and emergency-stop policies, device_trial_manifest/v1 slots, and a stop condition before "
-                "hardware readiness or device action claims are made."
-            ),
-        ),
-        "content-operator": RecommendationPolicy(
-            next_action="prepare_content_operator_card",
-            evidence_boundary=(
-                "A content operator card is not source retrieval, fact verification, hallucination-free copy, "
-                "stakeholder approval, publishing, email/message sending, file export, delivery, or accepted-final-copy evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare content_task_card/v1 with source scope, audience, channel, language, tone, style guide, "
-                "fact-risk, review gate, output manifest slots, and a stop condition before content quality or "
-                "delivery claims are made."
-            ),
-        ),
-        "media-input-operator": RecommendationPolicy(
-            next_action="prepare_media_input_card",
-            evidence_boundary=(
-                "A media input card is not media access, file upload, download, transcript extraction, "
-                "OCR output, screenshot text extraction, receipt fields, speech-to-text output, timestamp accuracy, "
-                "copyright clearance, source retrieval, or media-summary correctness evidence."
-            ),
-            wrapper_guidance=(
-                "Prepare media_input_task_card/v1 with media source, permission boundary, transcript or extraction "
-                "availability, language, speaker, OCR/receipt fields, and timestamp requirements, summary method, "
-                "result manifest slots, and a stop condition before media access, transcription, OCR, timestamp, "
-                "or summary claims are made."
-            ),
-        ),
-        "data-analysis": RecommendationPolicy(
-            next_action="prepare_data_analysis_card",
-            evidence_boundary=(
-                "A data analysis card is not file extraction, query execution, chart generation, statistical proof, "
-                "data correctness, numeric evidence, association, or causality."
-            ),
-            wrapper_guidance=(
-                "Prepare data_analysis_task_card/v1 with dataset or corpus scope, schema or extraction method, "
-                "relationship-claim boundary, method plan, result-evidence slots, and a stop condition before "
-                "numeric, association, or causal findings are claimed."
-            ),
-        ),
-        "toolbelt-readiness": RecommendationPolicy(
-            next_action="prepare_toolbelt_readiness",
-            evidence_boundary="A toolbelt readiness card is not MCP server installation, credential validation, API access, connector invocation, or successful workflow execution evidence.",
-            wrapper_guidance="List required MCP/CLI/API/credential/connectors, observed availability, missing pieces, and setup or handoff next action.",
-        ),
-        "harness-session-inventory": RecommendationPolicy(
-            next_action="prepare_harness_session_inventory",
-            evidence_boundary=(
-                "A harness session inventory is not host load, MCP tool-call, connector availability, executor dispatch, "
-                "worktree cleanup, merge-conflict resolution, or session progress evidence."
-            ),
-            wrapper_guidance=(
-                "Build a redacted inventory across Codex, Claude Code, Hermes, OpenCode, Cursor, wrapper sessions, "
-                "MCP host configs, connector entries, and worktrees; report prepared, observed, stale, missing, "
-                "and drifted slots separately before any runtime or cleanup claim."
-            ),
-        ),
-        "ops-observability-card": RecommendationPolicy(
-            next_action="prepare_ops_observability_card",
-            evidence_boundary=(
-                "An ops observability card is not billing truth, provider quota truth, live metric-provider access, "
-                "complete tracing, performance proof, SLO pass, incident closure, remediation completion, or workflow completion evidence."
-            ),
-            wrapper_guidance=(
-                "Report token/cost/latency/run-history telemetry and supplied external_metric_provider/v1 payloads "
-                "as a command-board with clear local-estimate, provider-truth, connector, SLO, incident, and remediation boundaries."
-            ),
-        ),
-        "run-efficiency": RecommendationPolicy(
-            next_action="show_run_efficiency_report",
-            evidence_boundary="A run efficiency report is supplied OMH-local metadata, not provider billing, cron, host, or performance proof beyond supplied local metadata.",
-            wrapper_guidance="Render run_efficiency_report/v1 from supplied context-budget, surface-count, and timing metadata; keep provider, billing, cron, and host gaps explicit as not observed.",
-        ),
-        "provider-profile-posture": RecommendationPolicy(
-            next_action="prepare_provider_profile_posture",
-            evidence_boundary="Provider/profile posture is OMH-local preparation metadata; it is not credential validation, provider connectivity, model routing, payment/wallet, or host execution evidence.",
-            wrapper_guidance="Prepare provider_profile_posture/v1 using capability and secret-presence metadata only; do not read secrets, call providers, validate credentials, route models, or create wallet/payment actions.",
-        ),
-        "agent-ops-review": RecommendationPolicy(
-            next_action="prepare_agent_ops_review",
-            evidence_boundary=(
-                "An agent ops review card is not source retrieval, executor dispatch, coding progress, "
-                "implementation, review, verification, CI, merge-readiness, merge, platform delivery, "
-                "provider billing, or live runtime telemetry evidence."
-            ),
-            wrapper_guidance=(
-                "Render a manager-facing quality and throughput card: workflow quality lanes, blockers, "
-                "next actions, and throughput levers. Keep shell commands hidden from normal chat users and "
-                "record only observed runtime/source/review evidence."
-            ),
-        ),
-        "agent-debug": RecommendationPolicy(
-            next_action="prepare_agent_debug",
-            evidence_boundary=(
-                "An agent debug report is not executor reset, hidden state mutation, tool repair, "
-                "implementation, review, verification, CI, merge-readiness, merge, or proof that future loops are fixed."
-            ),
-            wrapper_guidance=(
-                "Prepare agent_debug_report/v1: capture the failure pattern, recent tool or command loop, "
-                "goal drift, context pressure, environment assumptions, root-cause hypothesis, smallest safe "
-                "recovery action, and whether evidence improved or the run remains blocked."
-            ),
-        ),
-        "failure-signal-audit": RecommendationPolicy(
-            next_action="prepare_failure_signal_audit",
-            evidence_boundary=(
-                "A failure signal audit is not remediation, code modification, runtime repair, console/network pass, "
-                "incident closure, verification, review, CI, merge-readiness, merge, or proof that hidden failures no longer exist."
-            ),
-            wrapper_guidance=(
-                "Prepare failure_signal_audit_plan/v1 with scope, observed-only silent_failure_finding/v1 evidence, "
-                "fallback_risk_matrix/v1, propagation_gap_map/v1, false_green_status_review/v1, and a remediation "
-                "or visual-qa route when hidden failure signals require follow-up."
-            ),
-        ),
-    }
-)
-_SKILL_POLICIES.update(
-    {
-        "finance-analysis": RecommendationPolicy(
-            next_action="prepare_finance_analysis",
-            evidence_boundary="A finance analysis is not authoritative accounting, ERP, bank, ledger, tax, payment, filing, approval, or financial decision evidence.",
-            wrapper_guidance="Prepare period and source boundaries, variance assumptions, cash or close risks, decision questions, and a route to strategy-brief, data-analysis, or human finance review.",
-        ),
-        "people-ops": RecommendationPolicy(
-            next_action="prepare_people_ops_brief",
-            evidence_boundary="A people-operations brief is not candidate contact, evaluation, hiring, rejection, ATS, HRIS, policy ruling, or employment-status evidence.",
-            wrapper_guidance="Prepare fair role criteria, a structured scorecard, evidence-based debrief template, process owners, and inclusion, privacy, policy, and evidence gaps.",
-        ),
-        "legal-compliance-review": RecommendationPolicy(
-            next_action="prepare_legal_compliance_review",
-            evidence_boundary="A legal and compliance review is not legal advice, counsel sign-off, compliance certification, contract execution, filing, regulator communication, approval, or policy mutation evidence.",
-            wrapper_guidance="Prepare jurisdiction, authority, document-version and evidence boundaries, an issue matrix, ranked escalation questions, and a counsel or human-review route.",
-        ),
-        "support-operations": RecommendationPolicy(
-            next_action="prepare_support_operations",
-            evidence_boundary="A support-operations brief is not a sent reply, ticket mutation, refund, account action, escalation completion, or customer-outcome evidence.",
-            wrapper_guidance="Prepare a customer-safe reply draft, severity and impact matrix, owned escalation path, and missing repro, account, entitlement, or approval evidence.",
-        ),
-        "curriculum-design": RecommendationPolicy(
-            next_action="prepare_curriculum_design",
-            evidence_boundary="A curriculum design is not LMS creation, learner enrollment, grading, certification, material publication, or learning-outcome evidence.",
-            wrapper_guidance="Prepare learner and prerequisite assumptions, scope and sequence, assessment evidence, accessibility and adaptation questions, and a materials or human-review route.",
-        ),
-        "localization-review": RecommendationPolicy(
-            next_action="prepare_localization_review",
-            evidence_boundary="A localization review is not locale-file mutation, translation upload, publication, rendered-build validation, market approval, or regulatory conclusion evidence.",
-            wrapper_guidance="Prepare locale and source-version context, glossary choices, a string issue matrix, review owners, acceptance criteria, and rendered-QA or legal-review gaps.",
-        ),
-        "sales-development": RecommendationPolicy(
-            next_action="prepare_sales_development",
-            evidence_boundary="A sales development brief is not observed company research, prospect contact, CRM mutation, opportunity creation, meeting booking, revenue, or progress evidence.",
-            wrapper_guidance="Prepare account and buyer hypotheses, evidence gaps, qualification questions, value and objection framing, outreach-draft outline, and an owned non-executing next-step plan.",
-        ),
-        # The Jev skills. No action id carries `jev_`: these names reach the
-        # injected route hint, and `tests/test_route_question_surfaces.py`
-        # forbids that prefix in every injected byte (it names third-party
-        # Jev tools).
-        "jev-ask": RecommendationPolicy(
-            next_action="prepare_typed_ask",
-            evidence_boundary="Jev's probabilities are typed answers to the questions sent, not review, verification, approval, or execution evidence; a non-answer status is never an answer.",
-            wrapper_guidance="Confirm the user asked for Jev this turn, say what state will carry, send independent typed questions, and report the numbers with the served model and cost.",
-        ),
-        "jev-route": RecommendationPolicy(
-            next_action="prepare_route_question_answer",
-            evidence_boundary="A recorded route answer changes no route and dispatches nothing; the deterministic route stays in force.",
-            wrapper_guidance="Send the route_question block unchanged with the message as state, offer the pick as a clarification, and record it with the returned ask_id.",
-        ),
-        "jev-failure-triage": RecommendationPolicy(
-            next_action="prepare_failure_next_move",
-            evidence_boundary="A failure_triage/v1 outcome is an advisory next move from typed answers, not a root cause, a fix, or an approval to rerun.",
-            wrapper_guidance="Send the command and an error excerpt with the retry count, report the outcome and rule, and hand the fix to the ordinary triage workflow.",
-        ),
-        "jev-review-gate": RecommendationPolicy(
-            next_action="prepare_review_flags",
-            evidence_boundary="Review flags are advisory evidence; no_flags never approves a merge or satisfies a review item.",
-            wrapper_guidance="Name the files and cost first, send one file's diff per ask, and add the flags to the ordinary review as advisory lines.",
-        ),
-        "jev-action-check": RecommendationPolicy(
-            next_action="prepare_action_hold_check",
-            evidence_boundary="An action_check/v1 outcome can only add a hold; no_extra_hold is not an approval and the host's normal approval still applies.",
-            wrapper_guidance="Send the command, working directory, and stated task before anything runs, and report hold, refuse_recommended, or no_extra_hold with the rule.",
-        ),
-        "jev-done-check": RecommendationPolicy(
-            next_action="prepare_completion_objection_check",
-            evidence_boundary="A done_check/v1 outcome can only object; no_objection never satisfies a verification item or stops a loop.",
-            wrapper_guidance="Send one claim with an observed evidence excerpt and the goal per ask, and fix or withdraw every objected claim before reporting completion.",
-        ),
-        "decision-prototype": RecommendationPolicy(
-            next_action="prepare_decision_prototype",
-            evidence_boundary="A decision prototype is a prepared bounded experiment, not implementation, observed execution, product validation, review, CI, or merge evidence.",
-            wrapper_guidance="Frame one falsifiable decision, isolate the scratch boundary, and prepare exact commands and stop conditions; keep results unobserved until recorded evidence exists.",
-        ),
-        "lifecycle-growth": RecommendationPolicy(
-            next_action="prepare_lifecycle_growth",
-            evidence_boundary="A lifecycle-growth plan is not a send, flag mutation, experiment launch, delivery, display, outcome, or causal-result evidence.",
-            wrapper_guidance="Prepare the target behavior, eligible audience, consent and frequency policy, experiment, and readout; require approval and observed evidence before any launch claim.",
-        ),
-        "product-discovery-validation": RecommendationPolicy(
-            next_action="prepare_product_discovery_validation",
-            evidence_boundary="A product-discovery plan is not customer evidence, a prototype, a PRD, implementation, delivery, or product-market-fit evidence.",
-            wrapper_guidance="Frame the customer problem and segment, classify evidence, precommit the smallest disconfirming tests, and preserve the kill, pivot, persevere, or inconclusive decision.",
-        ),
-        "sales-pipeline-review": RecommendationPolicy(
-            next_action="prepare_sales_pipeline_review",
-            evidence_boundary="A sales-pipeline review is not CRM mutation, outreach, revenue, seller commitment, buyer commitment, or authoritative financial-forecast evidence.",
-            wrapper_guidance="Validate the supplied snapshot and definitions, separate seller forecast from scenarios and buyer commitment, and prepare owned follow-ups without mutating CRM records.",
-        ),
-        "product-brief": RecommendationPolicy(
-            next_action="prepare_product_brief",
-            evidence_boundary="A product brief is not stakeholder acceptance, Jira, Linear, or roadmap-system mutation, implementation, test evidence, delivery, or market-commitment evidence.",
-            wrapper_guidance="Prepare the problem, user, evidence, metric, goal, non-goal, PRD, prioritization options, dependencies, acceptance shape, decision owner, and gated downstream route.",
-        ),
-    }
-)
 
 
 _CATEGORY_POLICIES = {
     "planning": RecommendationPolicy(
-        next_action="present_plan",
-        evidence_boundary="A recommendation or draft plan is not execution evidence.",
-        wrapper_guidance="Show an Accept plan / Revise plan choice; keep Prepare handoff disabled until the plan is accepted.",
+        "present_plan",
+        "A recommendation or draft plan is not execution evidence.",
+        "Show an Accept plan / Revise plan choice; keep Prepare handoff disabled until the plan is accepted.",
     ),
     "clarification": RecommendationPolicy(
-        next_action="ask_clarification",
-        evidence_boundary="A clarification question is not routing, planning, or execution evidence.",
-        wrapper_guidance="Ask one blocking question in the same thread before selecting a workflow.",
+        "ask_clarification",
+        "A clarification question is not routing, planning, or execution evidence.",
+        "Ask one blocking question in the same thread before selecting a workflow.",
     ),
     "research": RecommendationPolicy(
-        next_action="run_hermes_research",
-        evidence_boundary="Research guidance is not observed source retrieval, implementation, or verification evidence.",
-        wrapper_guidance=(
-            "Keep this in Hermes as source-backed research, name source boundaries and freshness, summarize "
-            "observed evidence with citations, and report retrieval gaps before any later handoff."
-        ),
+        "run_hermes_research",
+        "Research guidance is not observed source retrieval, implementation, or verification evidence.",
+        "Keep this in Hermes as source-backed research, name source boundaries and freshness, summarize "
+        "observed evidence with citations, and report retrieval gaps before any later handoff.",
     ),
     "strategy": RecommendationPolicy(
-        next_action="prepare_strategy_brief",
-        evidence_boundary="A strategy brief is not an accepted decision or implementation evidence.",
-        wrapper_guidance=(
-            "Prepare options, tradeoffs, and decision notes in Hermes; keep implementation handoff disabled "
-            "until a decision creates explicit code work."
-        ),
+        "prepare_strategy_brief",
+        "A strategy brief is not an accepted decision or implementation evidence.",
+        "Prepare options, tradeoffs, and decision notes in Hermes; keep implementation handoff disabled "
+        "until a decision creates explicit code work.",
     ),
     "meeting": RecommendationPolicy(
-        next_action="prepare_meeting_brief",
-        evidence_boundary="A meeting brief is not evidence that a meeting happened or decisions were accepted.",
-        wrapper_guidance=(
-            "Prepare agenda, prompts, and a record template in Hermes; do not treat preparation as observed "
-            "meeting outcomes."
-        ),
+        "prepare_meeting_brief",
+        "A meeting brief is not evidence that a meeting happened or decisions were accepted.",
+        "Prepare agenda, prompts, and a record template in Hermes; do not treat preparation as observed "
+        "meeting outcomes.",
     ),
     "triage": RecommendationPolicy(
-        next_action="triage_feedback",
-        evidence_boundary="Feedback triage is not a roadmap, implementation plan, or coding handoff by default.",
-        wrapper_guidance=(
-            "Cluster feedback and recommend the next workflow; do not create a coding handoff unless code work "
-            "is explicit."
-        ),
+        "triage_feedback",
+        "Feedback triage is not a roadmap, implementation plan, or coding handoff by default.",
+        "Cluster feedback and recommend the next workflow; do not create a coding handoff unless code work "
+        "is explicit.",
     ),
     "operations": RecommendationPolicy(
-        next_action="prepare_ops_review",
-        evidence_boundary="An ops review is not implementation, release, CI, review, or merge evidence.",
-        wrapper_guidance="Summarize observed status, risks, blockers, and follow-ups; keep unknowns explicit.",
+        "prepare_ops_review",
+        "An ops review is not implementation, release, CI, review, or merge evidence.",
+        "Summarize observed status, risks, blockers, and follow-ups; keep unknowns explicit.",
     ),
     "materials": RecommendationPolicy(
-        next_action="prepare_material_package",
-        evidence_boundary=(
-            "Material packaging guidance is not binary file generation, render QA, formula recalculation, "
-            "approval, delivery, or upload evidence."
-        ),
-        wrapper_guidance=(
-            "Route the request into a material plan first; keep Hermes chat as the normal surface and use CLI "
-            "artifacts only as backend/verifier state."
-        ),
+        "prepare_material_package",
+        "Material packaging guidance is not binary file generation, render QA, formula recalculation, "
+        "approval, delivery, or upload evidence.",
+        "Route the request into a material plan first; keep Hermes chat as the normal surface and use CLI "
+        "artifacts only as backend/verifier state.",
     ),
     "hermes-setup": RecommendationPolicy(
-        next_action="run_setup_guide",
-        evidence_boundary=(
-            "A setup guide is not evidence that prerequisites exist, configuration was applied, or "
-            "verification passed; only the re-read checklist after approved edits is observed setup state."
-        ),
-        wrapper_guidance=(
-            "Walk the five-step setup contract in Hermes chat: confirm prerequisites (mark unmet items "
-            "not applicable), diagnose current configuration read-only, guide the manual steps, apply "
-            "config edits only after an approved diff, then re-verify and report the checklist."
-        ),
+        "run_setup_guide",
+        "A setup guide is not evidence that prerequisites exist, configuration was applied, or "
+        "verification passed; only the re-read checklist after approved edits is observed setup state.",
+        "Walk the five-step setup contract in Hermes chat: confirm prerequisites (mark unmet items "
+        "not applicable), diagnose current configuration read-only, guide the manual steps, apply "
+        "config edits only after an approved diff, then re-verify and report the checklist.",
     ),
     "delivery": RecommendationPolicy(
-        next_action="present_app_delivery_loop",
-        evidence_boundary="An app delivery loop is not implementation, deploy, monitoring, rollback, or completion evidence.",
-        wrapper_guidance=(
-            "Show the idea, decision, plan, handoff, verification, deploy, and monitoring stages; keep executor "
-            "and deploy actions disabled until the matching acceptance or observation exists."
-        ),
+        "present_app_delivery_loop",
+        "An app delivery loop is not implementation, deploy, monitoring, rollback, or completion evidence.",
+        "Show the idea, decision, plan, handoff, verification, deploy, and monitoring stages; keep executor "
+        "and deploy actions disabled until the matching acceptance or observation exists.",
     ),
     "leadership": RecommendationPolicy(
-        next_action="run_cto_loop",
-        evidence_boundary="A CTO loop brief is not an accepted decision, implementation, deploy, or monitoring evidence.",
-        wrapper_guidance=(
-            "Keep roadmap, architecture, risk, delivery, and release-readiness decisions in Hermes; convert accepted "
-            "implementation follow-ups into explicit executor-neutral handoffs and record status only from observed evidence."
-        ),
+        "run_cto_loop",
+        "A CTO loop brief is not an accepted decision, implementation, deploy, or monitoring evidence.",
+        "Keep roadmap, architecture, risk, delivery, and release-readiness decisions in Hermes; convert accepted "
+        "implementation follow-ups into explicit executor-neutral handoffs and record status only from observed evidence.",
     ),
     "monitoring": RecommendationPolicy(
-        next_action="prepare_deploy_monitor_plan",
-        evidence_boundary="A deploy and monitor plan is not deploy, health-check, rollback, or incident evidence.",
-        wrapper_guidance=(
-            "Show deploy checklist, health signals, rollback gates, and post-deploy status; record only observed "
-            "deploy or monitoring evidence."
-        ),
+        "prepare_deploy_monitor_plan",
+        "A deploy and monitor plan is not deploy, health-check, rollback, or incident evidence.",
+        "Show deploy checklist, health signals, rollback gates, and post-deploy status; record only observed "
+        "deploy or monitoring evidence.",
     ),
     "goal-loop": RecommendationPolicy(
-        next_action="assess_loopability",
-        evidence_boundary=(
-            "A goal loop is orchestration state only; it is not implementation, review, CI, merge, external "
-            "publication, market response, or goal completion evidence."
-        ),
-        wrapper_guidance=(
-            "Assess whether the request is a task, project, north-star ambition, external wait, or unclear goal before "
-            "starting a loop. Only cycle research -> plan -> handoff -> feedback inside the selected authority envelope."
-        ),
+        "assess_loopability",
+        "A goal loop is orchestration state only; it is not implementation, review, CI, merge, external "
+        "publication, market response, or goal completion evidence.",
+        "Assess whether the request is a task, project, north-star ambition, external wait, or unclear goal before "
+        "starting a loop. Only cycle research -> plan -> handoff -> feedback inside the selected authority envelope.",
     ),
     "process": RecommendationPolicy(
-        next_action="start_delivery_cycle",
-        evidence_boundary=(
-            "An Ultraprocess route is process orchestration only; it is not implementation, review, docs sync, "
-            "CI, PR creation, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Show the plan -> implementation handoff -> code review -> docs sync -> PR stages, ask for or apply "
-            "an executor owner before code work, and keep every stage prepared_not_observed until matching evidence exists."
-        ),
+        "start_delivery_cycle",
+        "An Ultraprocess route is process orchestration only; it is not implementation, review, docs sync, "
+        "CI, PR creation, merge-readiness, or merge evidence.",
+        "Show the plan -> implementation handoff -> code review -> docs sync -> PR stages, ask for or apply "
+        "an executor owner before code work, and keep every stage prepared_not_observed until matching evidence exists.",
     ),
     "review": RecommendationPolicy(
-        next_action="prepare_review_or_followup_handoff",
-        evidence_boundary="A review recommendation is not a completed review or fix evidence.",
-        wrapper_guidance="Surface findings separately from any code changes; fixes need their own executor evidence.",
+        "prepare_review_or_followup_handoff",
+        "A review recommendation is not a completed review or fix evidence.",
+        "Surface findings separately from any code changes; fixes need their own executor evidence.",
     ),
     "operator": RecommendationPolicy(
-        next_action="run_local_operator_check",
-        evidence_boundary="Local operator guidance is not a completed health check until command output is observed.",
-        wrapper_guidance="Run or display the local check result directly; record only observed command evidence.",
+        "run_local_operator_check",
+        "Local operator guidance is not a completed health check until command output is observed.",
+        "Run or display the local check result directly; record only observed command evidence.",
     ),
     "router": RecommendationPolicy(
-        next_action="clarify_or_route",
-        evidence_boundary="Routing guidance is not execution evidence.",
-        wrapper_guidance="Route conservatively and show the missing decision before claiming work started.",
+        "clarify_or_route",
+        "Routing guidance is not execution evidence.",
+        "Route conservatively and show the missing decision before claiming work started.",
     ),
 }
 # #1782: `code-review` is the review category plus the destination for its
@@ -2708,71 +2239,59 @@ _SKILL_POLICIES["code-review"] = RecommendationPolicy(
 )
 _HERMES_ROLE_POLICIES = {
     "guide": RecommendationPolicy(
-        next_action="clarify_or_route",
-        evidence_boundary="Routing guidance is not plan acceptance, dispatch, execution, review, CI, or merge evidence.",
-        wrapper_guidance="Route conservatively, show why the workflow was selected, and ask one focused question when confidence is low.",
+        "clarify_or_route",
+        "Routing guidance is not plan acceptance, dispatch, execution, review, CI, or merge evidence.",
+        "Route conservatively, show why the workflow was selected, and ask one focused question when confidence is low.",
     ),
     "researcher": RecommendationPolicy(
-        next_action="run_hermes_research",
-        evidence_boundary="Research guidance is not observed source retrieval, implementation, or verification evidence.",
-        wrapper_guidance="Keep evidence, inference, freshness, and unknowns separate before moving to planning or handoff.",
+        "run_hermes_research",
+        "Research guidance is not observed source retrieval, implementation, or verification evidence.",
+        "Keep evidence, inference, freshness, and unknowns separate before moving to planning or handoff.",
     ),
     "planner": RecommendationPolicy(
-        next_action="present_plan",
-        evidence_boundary="A recommendation or draft plan is not execution evidence.",
-        wrapper_guidance="Show an Accept plan / Revise plan choice; keep handoff disabled until the plan is accepted.",
+        "present_plan",
+        "A recommendation or draft plan is not execution evidence.",
+        "Show an Accept plan / Revise plan choice; keep handoff disabled until the plan is accepted.",
     ),
     "operator": RecommendationPolicy(
-        next_action="prepare_operating_workflow",
-        evidence_boundary="Operational workflow guidance is not meeting, delivery, file export, deploy, monitoring, or platform evidence.",
-        wrapper_guidance="Prepare the business or product workflow card and keep missing observations visible.",
+        "prepare_operating_workflow",
+        "Operational workflow guidance is not meeting, delivery, file export, deploy, monitoring, or platform evidence.",
+        "Prepare the business or product workflow card and keep missing observations visible.",
     ),
     "memory-keeper": RecommendationPolicy(
-        next_action="prepare_memory_review",
-        evidence_boundary="Memory guidance is not proof that Hermes internal memory, wiki, USER.md, MEMORY.md, or skill files changed.",
-        wrapper_guidance="Present context candidates and require observed approval before applying memory or knowledge changes.",
+        "prepare_memory_review",
+        "Memory guidance is not proof that Hermes internal memory, wiki, USER.md, MEMORY.md, or skill files changed.",
+        "Present context candidates and require observed approval before applying memory or knowledge changes.",
     ),
     "handoff-guide": RecommendationPolicy(
-        next_action="prepare_coding_runtime_handoff",
-        evidence_boundary=(
-            "A prepared coding runtime handoff is not runtime start, worker dispatch, worktree creation, execution, "
-            "review, CI, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Ask for or apply the selected runtime profile, expose runtime/team/worktree/status actions, "
-            "and mark prepared work as prepared_not_observed until observed runtime evidence exists."
-        ),
+        "prepare_coding_runtime_handoff",
+        "A prepared coding runtime handoff is not runtime start, worker dispatch, worktree creation, execution, "
+        "review, CI, merge-readiness, or merge evidence.",
+        "Ask for or apply the selected runtime profile, expose runtime/team/worktree/status actions, "
+        "and mark prepared work as prepared_not_observed until observed runtime evidence exists.",
     ),
     "tracker": RecommendationPolicy(
-        next_action="refresh_status",
-        evidence_boundary="Status guidance is not proof that a runtime, tool, MCP server, CI job, or platform action ran.",
-        wrapper_guidance="Report only observed status, show missing evidence, and keep estimates separate from provider or runtime truth.",
+        "refresh_status",
+        "Status guidance is not proof that a runtime, tool, MCP server, CI job, or platform action ran.",
+        "Report only observed status, show missing evidence, and keep estimates separate from provider or runtime truth.",
     ),
     "reviewer": RecommendationPolicy(
-        next_action="prepare_review_or_followup_handoff",
-        evidence_boundary="A review recommendation is not a completed review or fix evidence.",
-        wrapper_guidance="Surface findings separately from any code changes; fixes need their own executor evidence.",
+        "prepare_review_or_followup_handoff",
+        "A review recommendation is not a completed review or fix evidence.",
+        "Surface findings separately from any code changes; fixes need their own executor evidence.",
     ),
     "codex-handoff-guidance": RecommendationPolicy(
-        next_action="prepare_coding_handoff",
-        evidence_boundary=(
-            "A prepared coding handoff is not execution, review, CI, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Ask for or apply the selected executor/runtime profile, expose executor-neutral handoff/status actions, "
-            "and mark prepared work as prepared_not_observed."
-        ),
+        "prepare_coding_handoff",
+        "A prepared coding handoff is not execution, review, CI, merge-readiness, or merge evidence.",
+        "Ask for or apply the selected executor/runtime profile, expose executor-neutral handoff/status actions, "
+        "and mark prepared work as prepared_not_observed.",
     ),
     "runtime-handoff-guidance": RecommendationPolicy(
-        next_action="prepare_coding_runtime_handoff",
-        evidence_boundary=(
-            "A prepared coding runtime handoff is not runtime start, worker dispatch, worktree creation, execution, "
-            "review, CI, merge-readiness, or merge evidence."
-        ),
-        wrapper_guidance=(
-            "Ask for or apply the selected runtime profile, expose runtime/team/worktree/status actions, "
-            "and mark prepared work as prepared_not_observed until observed runtime evidence exists."
-        ),
+        "prepare_coding_runtime_handoff",
+        "A prepared coding runtime handoff is not runtime start, worker dispatch, worktree creation, execution, "
+        "review, CI, merge-readiness, or merge evidence.",
+        "Ask for or apply the selected runtime profile, expose runtime/team/worktree/status actions, "
+        "and mark prepared work as prepared_not_observed until observed runtime evidence exists.",
     ),
 }
 
@@ -2928,27 +2447,7 @@ def recommendation_for_definition(
 @message_cache(maxsize=8192, text_size=lambda key, apply_guardrails: max(len(key.raw), len(key.original)))
 def _recommend_skills_cached(key: _RawMessageKey, apply_guardrails: bool) -> tuple[Recommendation, ...]:
     q = key.query or RoutingQuery.from_message(key.raw)
-    prepared_definitions = _prepared_routable_definitions()
-    definitions = [prepared.definition for prepared in prepared_definitions]
-    explicit_skill = explicit_skill_invocation(q.scrubbed, {definition.name for definition in definitions})
-    if explicit_skill and is_missed_route_feedback(q.normalized):
-        explicit_skill = None
-    if explicit_skill == "skill" and _skill_scout_candidate_alias_intent_match(q.normalized):
-        explicit_skill = None
-    return _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=definitions,
-        explicit_skill=explicit_skill,
-        apply_guardrails=apply_guardrails,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    return _scored_field(q, read_invocation=True, apply_guardrails=apply_guardrails)
 
 
 def scored_field_winner_without_explicit_invocation(query: str | RoutingQuery, candidate: str = "") -> str:
@@ -2972,23 +2471,7 @@ def scored_field_winner_without_explicit_invocation(query: str | RoutingQuery, c
     the market and competitors for this category.", so the bare-first-word
     invocation this comparison exists to protect could never stand again.
     """
-    q = RoutingQuery.coerce(query)
-    prepared_definitions = _prepared_routable_definitions()
-    field = _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=[prepared.definition for prepared in prepared_definitions],
-        explicit_skill=None,
-        apply_guardrails=True,
-        name_credited_skill=candidate or None,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    field = _scored_field(RoutingQuery.coerce(query), name_credited_skill=candidate or None)
     return field[0].skill if field else ""
 
 
@@ -3000,66 +2483,51 @@ def confident_scored_field_winner(query: str | RoutingQuery) -> str:
     low-confidence top ("jev, is this README clear?" scoring `code-review`
     at `low`) is no partner at all.
     """
-    q = RoutingQuery.coerce(query)
-    prepared_definitions = _prepared_routable_definitions()
-    field = _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=[prepared.definition for prepared in prepared_definitions],
-        explicit_skill=None,
-        apply_guardrails=True,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    field = _scored_field(RoutingQuery.coerce(query))
     return field[0].skill if field and field[0].confidence == "high" else ""
 
 
 def _scored_field(
-    query: str,
+    q: RoutingQuery,
     *,
-    routing_query: str,
-    routing_text: object,
-    normalized_query: str,
-    query_tokens: set[str],
-    prepared_definitions: tuple[_PreparedDefinition, ...],
-    definitions: list[SkillDefinition],
-    explicit_skill: str | None,
-    apply_guardrails: bool,
+    read_invocation: bool = False,
+    apply_guardrails: bool = True,
     name_credited_skill: str | None = None,
-    loop_timer: str = LOOP_TIMER_NONE,
-    shielded: bool = False,
-    raw_query: str = "",
 ) -> tuple[Recommendation, ...]:
+    prepared_definitions = _prepared_routable_definitions()
+    definitions = [prepared.definition for prepared in prepared_definitions]
+    normalized_query = q.normalized
+    query_tokens = set(q.tokens)
+    explicit_skill = None
+    if read_invocation:
+        explicit_skill = explicit_skill_invocation(q.scrubbed, {definition.name for definition in definitions})
+        if explicit_skill and is_missed_route_feedback(normalized_query):
+            explicit_skill = None
+        if explicit_skill == "skill" and _skill_scout_candidate_alias_intent_match(normalized_query):
+            explicit_skill = None
+    # The whole request and the text where a name can be declined are two
+    # different stages. Neither depends on the skill being scored.
+    whole_request = whole_request_skill(q.original)
+    normalized_scrubbed = normalized_phrase(q.scrubbed)
     ecosystem_identity_connector_match = _ecosystem_identity_connector_explicit_match(normalized_query)
-    domain_signal = specialist_domain_route_signal(routing_text.scoring_text)
-    domain_operator_override = specialist_domain_operator_override(
-        routing_text.scoring_text,
-        domain_signal,
-    )
+    domain_signal = specialist_domain_route_signal(q.routing_text.scoring_text)
+    domain_operator_override = specialist_domain_operator_override(q.routing_text.scoring_text, domain_signal)
     excluded_domain_skills = excluded_specialist_domain_skills(normalized_query)
     scored = []
     for prepared in prepared_definitions:
         recommendation = _score_definition(
             prepared,
-            normalized_query,
+            q,
             query_tokens,
-            routing_query,
-            routing_text.locale_matches,
+            whole_request=whole_request,
+            normalized_scrubbed=normalized_scrubbed,
             explicit_skill=explicit_skill,
             domain_signal=None if domain_operator_override is not None else domain_signal,
             domain_operator_override=domain_operator_override,
             name_credited_skill=name_credited_skill,
-            shielded=shielded,
-            raw_query=raw_query,
         )
-        if recommendation is not None:
-            scored.append(replace(recommendation, suggested_prompt=_suggested_prompt(recommendation.skill, query)))
-    scored = [recommendation for recommendation in scored if recommendation.skill not in excluded_domain_skills]
+        if recommendation is not None and recommendation.skill not in excluded_domain_skills:
+            scored.append(recommendation)
     # A `jev-*` skill is reached only through `routing/jev_addressing.py`, as
     # the explicit skill. Its whole-phrase triggers and its name would still
     # score a sentence that merely mentions it ("review the
@@ -3075,13 +2543,13 @@ def _scored_field(
     matches = scored
     if apply_guardrails:
         guards = active_routing_guard_rules(
-            normalized_query, query_tokens, explicit_skill=explicit_skill, loop_timer=loop_timer
+            normalized_query, query_tokens, explicit_skill=explicit_skill, loop_timer=q.loop_timer
         )
         # The frontend design guard admits a whole request, and
         # `normalized_query` has lost whatever masking, path stripping or a
         # reply pointer removed ("대시보드 `schema.sql` 다시 디자인해줘" reads as
         # the bare redesign). The shape must hold on the message as sent too.
-        if (shielded or raw_query) and not frontend_design_guard_applies(normalized_phrase(raw_query)):
+        if (q.shielded or q.original) and not frontend_design_guard_applies(normalized_phrase(q.original)):
             guards = tuple(guard for guard in guards if guard.id != FRONTEND_DESIGN_GUARD.id)
         public_plugin_connector_match = _public_plugin_connector_readiness_match(normalized_query)
         if (
@@ -3093,7 +2561,7 @@ def _scored_field(
             guards = tuple(guard for guard in guards if guard.id != _TOOLBELT_READINESS_GUARD_ID)
         if public_plugin_connector_match or _skill_scout_candidate_alias_intent_match(normalized_query):
             guards = tuple(guard for guard in guards if guard.id != "ops_observability_before_generic_loop")
-        matches = _ensure_guardrail_candidates(matches, definitions, guards, query)
+        matches = _ensure_guardrail_candidates(matches, definitions, guards, q.raw)
         matches = _apply_guardrail_reranking(
             matches,
             guards=guards,
@@ -3103,10 +2571,10 @@ def _scored_field(
         if explicit_skill != "img-summary" and not visual_guard_active:
             matches = [recommendation for recommendation in matches if recommendation.skill != "img-summary"]
             if not matches:
-                matches = _fallback_recommendations(definitions, query)
+                matches = _fallback_recommendations(definitions, q.raw)
                 return tuple(matches)
     if not matches:
-        matches = _fallback_recommendations(definitions, query)
+        matches = _fallback_recommendations(definitions, q.raw)
         return tuple(matches)
     matches.sort(key=lambda recommendation: (-recommendation.score, recommendation.skill))
     matches = _prioritize_guarded_workflow_learning(matches)
@@ -4911,6 +4379,8 @@ def _self_name_is_marked(normalized_query: str, name: str) -> bool:
     composed particle literal never appears in a normalized query and a
     comparison against one silently never matches.
     """
+    if name.isascii() and name.islower() and name not in normalized_query:
+        return False
     if phrase_is_spoken(normalized_query, f"use {name}"):
         return True
     if _name_heads_a_noun_phrase(normalized_query, name):
@@ -4959,7 +4429,7 @@ def _one_word_self_name(definition: SkillDefinition) -> str:
 # an external product name the repo does not ship, yet a user who types it
 # still means this skill.
 _SCORING_ONLY_TRIGGERS = SCORING_ONLY_TRIGGERS
-_OPS_REVIEW_KOREAN_PAIR = tuple(normalized_phrase(word) for word in ("리스크", "블로커"))
+_OPS_REVIEW_KOREAN_PAIR = _normalized_phrases("리스크", "블로커")
 
 
 def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
@@ -4986,48 +4456,94 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
         trigger_tokens=frozenset(_tokens(" ".join(trigger for trigger in triggers if trigger not in phrase_only)))
         - holdback,
         name_phrase=normalized_phrase(definition.name),
-        description_phrase=normalized_phrase(definition.description),
-        use_when_phrase=normalized_phrase(definition.use_when),
-        category_phrase=normalized_phrase(definition.category),
-        phase_phrase=normalized_phrase(definition.phase),
+        metadata_phrases=(
+            (normalized_phrase(definition.description), 3, "description:phrase"),
+            (normalized_phrase(definition.use_when), 3, "use_when:phrase"),
+            (category := normalized_phrase(definition.category), 2, f"category:{category}"),
+            (phase := normalized_phrase(definition.phase), 2, f"phase:{phase}"),
+        ),
         metadata_tokens=metadata_tokens,
         one_word_self_name=_one_word_self_name(definition),
         held_back_pack_phrases=_held_back_pack_phrases(definition.name, holdback),
     )
 
 
+# These skill-specific matches all earn the same credit and name the skill
+# in their evidence label. Look up just the predicate for this candidate.
+_DIRECT_MATCHES: dict[str, Callable[[str, set[str]], bool]] = {
+    "accessibility-audit": lambda text, _: _accessibility_audit_explicit_match(text),
+    "llm-app-dev": lambda text, _: _llm_app_dev_explicit_match(text),
+    "adversarial-consensus": lambda text, _: _adversarial_consensus_explicit_match(text),
+    "release-cut": lambda text, _: _release_cut_explicit_match(text),
+    "internal-audit": lambda text, _: _internal_audit_explicit_match(text),
+    "mobile-release": lambda text, _: _mobile_release_explicit_match(text),
+    "model-finetuning": lambda text, _: _model_finetuning_explicit_match(text),
+    "model-compression": lambda text, tokens: _model_compression_explicit_match(text, tokens),
+    "skill-eval": lambda text, _: _skill_eval_explicit_match(text),
+    "bot-template": lambda text, _: _bot_template_explicit_match(text),
+    "terminal-theme": lambda text, _: _terminal_theme_explicit_match(text),
+    "heretic": lambda text, _: _heretic_explicit_match(text),
+    "data-pipelines": lambda text, _: _data_pipelines_explicit_match(text),
+    "iac-change": lambda text, _: _iac_change_explicit_match(text),
+    "agent-instructions": lambda text, _: _agent_instructions_explicit_match(text),
+    "security-event-response": lambda text, _: _security_event_response_explicit_match(text),
+    "relational-db": lambda text, _: _relational_db_explicit_match(text),
+    "git-workflow": lambda text, _: _git_workflow_explicit_match(text),
+    "commit-pr-authoring": lambda text, _: _commit_pr_authoring_explicit_match(text),
+    "app-debugging": lambda text, _: _app_debugging_explicit_match(text),
+    "inference-serving": lambda text, tokens: _inference_serving_explicit_match(text, tokens),
+}
+
+
+# A separate weight or label distinguishes these from the standard direct matches.
+_WEIGHTED_MATCHES: dict[str, tuple[int, str, Callable[[str, set[str]], bool]]] = {
+    "llm-app-dev": (30, "direct:llm_app_dev_public_board", lambda text, _: _llm_app_dev_public_board_match(text)),
+    "product-docs": (30, "direct:omh_docs_self_knowledge", lambda text, tokens: _omh_docs_offers_itself(text, tokens)),
+    "memory-sync": (30, "direct:memory_interview", lambda text, _: _memory_interview_explicit_match(text)),
+    "failure-signal-audit": (34, "direct:failure_signal_audit", lambda text, _: _failure_signal_audit_explicit_match(text)),
+    # A review phrase OF a topic is the literature sense; one phrase's worth,
+    # so the bare `review` other skills credit no longer leads it.
+    "systematic-review": (6, "direct:literature_review_topic", lambda text, _: _systematic_review_names_a_topic(text)),
+    "skill-scout": (36, "direct:skill_scout_candidate_alias", lambda text, _: _skill_scout_candidate_alias_intent_match(text)),
+    "source-finder": (36, "direct:source_finder_alias", lambda text, _: _explicit_phrase_match(text, "source-finder")),
+    "build-failure-triage": (32, "direct:build_failure_triage", lambda text, _: _build_failure_triage_explicit_match(text)),
+    "verification-gate": (
+        28, "direct:fixed_or_pass_verification", lambda text, _: _build_failure_triage_fixed_or_pass_verification_context(text),
+    ),
+}
+
+
 def _score_definition(
     prepared: _PreparedDefinition,
-    normalized_query: str,
+    q: RoutingQuery,
     query_tokens: set[str],
-    original_query: str,
-    locale_matches: tuple[str, ...],
     *,
+    whole_request: str,
+    normalized_scrubbed: str,
     explicit_skill: str | None,
     domain_signal: DomainRouteSignal | None,
     domain_operator_override: DomainOperatorOverride | None,
     name_credited_skill: str | None = None,
-    shielded: bool = False,
-    raw_query: str = "",
 ) -> Recommendation | None:
+    normalized_query = q.normalized
     definition = prepared.definition
+    name = definition.name
     policy = prepared.policy
-    if definition.name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
+    if name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
         return None
-    if explicit_skill != definition.name and _explicit_skill_candidate_is_negated(
-        original_query,
-        definition.name,
-        # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
-        *(
-            name
-            for name, target in RETIRED_SKILL_TARGETS.items()
-            if target == definition.name and not contains_cue_phrase(original_query, (definition.name,))
-        ),
+    if explicit_skill != name and (
+        prepared.name_phrase in normalized_scrubbed or name in RETIRED_SKILL_TARGETS.values()
     ):
-        return None
+        # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
+        aliases = (
+            alias for alias, target in RETIRED_SKILL_TARGETS.items()
+            if target == name and not contains_cue_phrase(q.scrubbed, (name,))
+        )
+        if _explicit_skill_candidate_is_negated(q.scrubbed, name, *aliases):
+            return None
     score = 0
     matched: set[str] = set()
-    ecosystem_identity_connector_match = definition.name == "external-connector-readiness" and (
+    ecosystem_identity_connector_match = name == "external-connector-readiness" and (
         _ecosystem_identity_connector_explicit_match(normalized_query)
     )
 
@@ -5036,37 +4552,37 @@ def _score_definition(
     # eighth meant editing the function every skill is scored by. The rules
     # live in `_SKILL_OFFERS_ITSELF` at the foot of this module now: same
     # predicates, same evaluation order, one row per skill.
-    offers_itself = _offers_itself_predicate(definition.name, shielded=shielded, raw=raw_query)
+    offers_itself = _offers_itself_predicate(name, shielded=q.shielded, raw=q.original)
     if (
         offers_itself is not None
         and (
-            explicit_skill != definition.name
+            explicit_skill != name
             or (
-                definition.name == "context"
+                name == "context"
                 and ("budget" in query_tokens or context_query_is_budget_sense(normalized_query))
             )
         )
         and not offers_itself(normalized_query, query_tokens)
     ):
         return None
-    if explicit_skill != definition.name and everyday_sense_phrase_unanchored(definition.name, normalized_query):
+    if explicit_skill != name and everyday_sense_phrase_unanchored(name, normalized_query):
         return None
-    if explicit_skill != definition.name and definition.name == "skill-eval" and skill_eval_korean_unanchored(
+    if explicit_skill != name and name == "skill-eval" and skill_eval_korean_unanchored(
         normalized_query
     ):
         return None
-    if explicit_skill != definition.name and definition.name == "bot-template" and bot_template_korean_unanchored(
+    if explicit_skill != name and name == "bot-template" and bot_template_korean_unanchored(
         normalized_query
     ):
         return None
-    if explicit_skill != definition.name and definition.name == "heretic" and heretic_korean_unanchored(
+    if explicit_skill != name and name == "heretic" and heretic_korean_unanchored(
         normalized_query
     ):
         return None
 
-    if definition.name == explicit_skill:
+    if name == explicit_skill:
         score += 12
-        matched.update(("explicit_invocation", f"name:{definition.name}"))
+        matched.update(("explicit_invocation", f"name:{name}"))
 
     # #1688. One occurrence of a one-word name is one piece of evidence, not
     # four. `_one_word_self_name` carries the reason; the three duplicate
@@ -5074,7 +4590,7 @@ def _score_definition(
     # score. A MARKED occurrence is exempt -- see `_self_name_is_marked`.
     self_name = prepared.one_word_self_name
     if self_name and (
-        definition.name == name_credited_skill or _self_name_is_marked(normalized_query, self_name)
+        name == name_credited_skill or _self_name_is_marked(normalized_query, self_name)
     ):
         self_name = ""
 
@@ -5088,12 +4604,14 @@ def _score_definition(
     # message, as every skill's do. The clause is tokenized the way every
     # other skill's message is (`_tokens`).
     trigger_text = normalized_query
-    if definition.name == "spend-gate":
+    if name == "spend-gate":
         trigger_text = _spend_gate_clause(normalized_query)
         query_tokens = _tokens(trigger_text)
     held_back_pack_phrase_scored = False
     for trigger_phrase in prepared.plain_trigger_phrases:
-        if trigger_phrase == self_name or trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(definition.name, ()):
+        if trigger_phrase not in trigger_text or trigger_phrase == self_name:
+            continue
+        if trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(name, ()):
             continue
         if _trigger_phrase_match(trigger_text, trigger_phrase):
             # One held-back pack phrase per skill: see `_held_back_pack_phrases`.
@@ -5113,25 +4631,17 @@ def _score_definition(
         score += 5
         matched.add(f"name:{prepared.name_phrase}")
 
-    if _phrase_match(normalized_query, prepared.description_phrase):
-        score += 3
-        matched.add("description:phrase")
-
-    if _phrase_match(normalized_query, prepared.use_when_phrase):
-        score += 3
-        matched.add("use_when:phrase")
-
-    for field_name, normalized_value in (("category", prepared.category_phrase), ("phase", prepared.phase_phrase)):
-        if _phrase_match(normalized_query, normalized_value):
-            score += 2
-            matched.add(f"{field_name}:{normalized_value}")
+    for phrase, points, label in prepared.metadata_phrases:
+        if _phrase_match(normalized_query, phrase):
+            score += points
+            matched.add(label)
 
     trigger_token_matches = query_tokens & prepared.trigger_tokens
-    if definition.name == "ops-observability-card" and "dashboard" in trigger_token_matches and "slo" not in query_tokens:
+    if name == "ops-observability-card" and "dashboard" in trigger_token_matches and "slo" not in query_tokens:
         trigger_token_matches.remove("dashboard")
-    if definition.name == "codegraph-refresh" and not _codegraph_refresh_token_context(normalized_query, query_tokens):
+    if name == "codegraph-refresh" and not _codegraph_refresh_token_context(normalized_query, query_tokens):
         trigger_token_matches -= {"index", "refresh", "stale", "갱신"}
-    if definition.name == "external-connector-readiness" and not ecosystem_identity_connector_match:
+    if name == "external-connector-readiness" and not ecosystem_identity_connector_match:
         trigger_token_matches -= _ECOSYSTEM_IDENTITY_CONNECTOR_TRIGGER_NOISE
     # Two mirrored rules decide whose phrase a slop sentence is.
     #
@@ -5141,7 +4651,7 @@ def _score_definition(
     # look like ai slop" is not. Without one the phrase earns no phrase
     # credit; the word `slop` is still frontend's own token, so frontend can
     # lead a question but the phrase cannot dispatch it.
-    if definition.name == "frontend" and not query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS:
+    if name == "frontend" and not query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS:
         for phrase in _SLOP_CLEANER_APPEARANCE_PHRASES:
             if f"trigger:{phrase}" in matched:
                 matched.discard(f"trigger:{phrase}")
@@ -5153,10 +4663,10 @@ def _score_definition(
     # word `slop`, so it names the cleaner in a question but is no longer
     # phrase evidence that can dispatch it.
     if (
-        definition.name == "ai-slop-cleaner"
+        name == "ai-slop-cleaner"
         and "trigger:ai slop" in matched
         and not query_tokens & _SLOP_CLEANER_TARGET_TOKENS
-        and not path_mentions(normalized_phrase(original_query))
+        and not path_mentions(normalized_scrubbed)
     ):
         matched.discard("trigger:ai slop")
         matched.add("trigger:slop")
@@ -5169,7 +4679,7 @@ def _score_definition(
     # phrase must be said whole: a bare "looks" ("the ai slop looks better
     # now") opens nothing.
     if (
-        definition.name == "ai-slop-cleaner"
+        name == "ai-slop-cleaner"
         and contains_cue_phrase(normalized_query, _SLOP_CLEANER_APPEARANCE_PHRASES)
         and query_tokens & _SLOP_CLEANER_CODE_UNIT_TOKENS
         and query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS
@@ -5183,30 +4693,31 @@ def _score_definition(
     # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`) and credited again only beside a
     # readiness or audit word ("production readiness audit").
     if (
-        definition.name == "production-audit"
+        name == "production-audit"
         and "production" in query_tokens
         and _PRODUCTION_AUDIT_CONTEXT_TOKENS & query_tokens
     ):
         trigger_token_matches.add("production")
-    if not matched and not (trigger_token_matches - _GENERIC_TRIGGER_TOKENS):
-        trigger_token_matches -= _GENERIC_TRIGGER_TOKENS
+    if not matched and trigger_token_matches <= _GENERIC_TRIGGER_TOKENS:
+        trigger_token_matches.clear()
     trigger_token_matches.discard(self_name)
     for token in trigger_token_matches:
         score += 3
         matched.add(f"trigger:{token}")
 
-    for token in (query_tokens & prepared.metadata_tokens) - {self_name}:
-        score += 1
-        matched.add(f"metadata:{token}")
+    for token in query_tokens & prepared.metadata_tokens:
+        if token != self_name:
+            score += 1
+            matched.add(f"metadata:{token}")
 
-    if domain_signal is not None and definition.name == domain_signal.skill:
+    if domain_signal is not None and name == domain_signal.skill:
         score += 54
         matched.update(f"domain:{cue}" for cue in domain_signal.matched_cues)
-    if domain_operator_override is not None and definition.name == domain_operator_override.skill:
+    if domain_operator_override is not None and name == domain_operator_override.skill:
         score += 72
         matched.update(f"domain_action:{cue}" for cue in domain_operator_override.matched_cues)
 
-    if definition.name in _SPECIALIST_LANGUAGE_PACK_SKILLS and any(
+    if name in _SPECIALIST_LANGUAGE_PACK_SKILLS and any(
         not trigger.isascii() and contains_cue_phrase(normalized_query, (trigger,))
         for trigger in prepared.plain_trigger_phrases
     ):
@@ -5217,158 +4728,72 @@ def _score_definition(
     # producing a show reel: the same lead-anchored predicate as its
     # `_SKILL_OFFERS_ITSELF` row, so a film named inside another request earns
     # nothing here, and every guard above has already run.
-    if definition.name == "show-reel" and show_reel_request_admitted(normalized_query):
+    if name == "show-reel" and show_reel_request_admitted(normalized_query):
         score += 30
         matched.add("direct:show_reel_phrase")
 
-    if definition.name == "apple-design" and _apple_design_offers_itself(normalized_query, query_tokens):
+    if name == "apple-design" and _apple_design_offers_itself(normalized_query, query_tokens):
         score += 30
         matched.add("direct:apple_design_specialist")
-    if definition.name == "adversarial-consensus" and _adversarial_consensus_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:adversarial_consensus")
-    if definition.name == "llm-app-dev" and _llm_app_dev_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:llm_app_dev")
     # `리스크` and `블로커` are held back one by one, so either word alone names
     # nothing; said together, in any order or joiner, they are this review's pair.
     # Each must sit inside one token (`리스크블로커`, `주요리스크와` included): a cue
     # match on the spaceless copy would find `리스크` across `갤러리 스크린샷`.
-    if definition.name == "ops-review" and all(
+    if name == "ops-review" and all(
         any(word in token for token in query_tokens) for word in _OPS_REVIEW_KOREAN_PAIR
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
-    if whole_request_skill(raw_query) == definition.name:
+    if whole_request == name:
         score += 30
         matched.add("direct:whole_request_trigger")
-    if definition.name == "todo-checklist" and (
+    if name == "todo-checklist" and (
         _todo_checklist_explicit_match(normalized_query)
-        or " ".join(normalized_phrase(raw_query).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
+        or " ".join(normalized_phrase(q.original).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
     ):
         score += 30
         matched.add("direct:todo_checklist")
-    if definition.name == "release-cut" and _release_cut_explicit_match(normalized_query):
+    direct_match = _DIRECT_MATCHES.get(name)
+    if direct_match is not None and direct_match(normalized_query, query_tokens):
         score += 30
-        matched.add("direct:release_cut")
-    if definition.name == "internal-audit" and _internal_audit_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:internal_audit")
-    if definition.name == "mobile-release" and _mobile_release_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:mobile_release")
-    if definition.name == "model-finetuning" and _model_finetuning_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:model_finetuning")
-    if definition.name == "model-compression" and _model_compression_explicit_match(normalized_query, query_tokens):
-        score += 30
-        matched.add("direct:model_compression")
-    if definition.name == "skill-eval" and _skill_eval_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:skill_eval")
-    if definition.name == "bot-template" and _bot_template_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:bot_template")
-    if definition.name == "terminal-theme" and _terminal_theme_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:terminal_theme")
-    if definition.name == "heretic" and _heretic_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:heretic")
-    if definition.name == "data-pipelines" and _data_pipelines_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:data_pipelines")
-    if definition.name == "iac-change" and _iac_change_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:iac_change")
-    if definition.name == "agent-instructions" and _agent_instructions_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:agent_instructions")
-    if definition.name == "security-event-response" and _security_event_response_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:security_event_response")
-    if definition.name == "relational-db" and _relational_db_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:relational_db")
-    if definition.name == "git-workflow" and _git_workflow_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:git_workflow")
-    if definition.name == "commit-pr-authoring" and _commit_pr_authoring_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:commit_pr_authoring")
-    if definition.name == "app-debugging" and _app_debugging_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:app_debugging")
-    if definition.name == "inference-serving" and _inference_serving_explicit_match(
-        normalized_query, query_tokens
-    ):
-        score += 30
-        matched.add("direct:inference_serving")
-    if definition.name == "refactor-plan" and _refactor_plan_split_match(normalized_query, query_tokens):
+        matched.add(f"direct:{name.replace('-', '_')}")
+    if name == "refactor-plan" and _refactor_plan_split_match(normalized_query, query_tokens):
         score += 30
         matched.add("direct:refactor_plan_split")
     # "upgrade react from 18 to 19" and "dependabot bumped express 4.18 to 5.0"
     # name no upgrade phrase, and every word they share with this skill is held
     # back, so without this the upgrade guard had nothing to boost.
-    if definition.name == "refactor-plan" and dependency_bump_spoken(normalized_query):
+    if name == "refactor-plan" and dependency_bump_spoken(normalized_query):
         score += 30
         matched.add("direct:dependency_bump")
-    if definition.name == "llm-app-dev" and _llm_app_dev_public_board_match(normalized_query):
-        score += 30
-        matched.add("direct:llm_app_dev_public_board")
-    if definition.name == "product-docs" and _omh_docs_offers_itself(normalized_query, query_tokens):
-        score += 30
-        matched.add("direct:omh_docs_self_knowledge")
-    if definition.name == "memory-sync" and _memory_interview_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:memory_interview")
-    if definition.name == "failure-signal-audit" and _failure_signal_audit_explicit_match(normalized_query):
-        score += 34
-        matched.add("direct:failure_signal_audit")
-    # A review phrase OF a topic is the literature sense; one phrase's worth,
-    # so the bare `review` other skills credit no longer leads it.
-    if definition.name == "systematic-review" and _systematic_review_names_a_topic(normalized_query):
-        score += 6
-        matched.add("direct:literature_review_topic")
     if ecosystem_identity_connector_match:
         score += 36
         matched.add("direct:ecosystem_identity_connector")
-    if definition.name == "external-connector-readiness" and _public_plugin_connector_readiness_match(normalized_query):
+    if name == "external-connector-readiness" and _public_plugin_connector_readiness_match(normalized_query):
         score += 36
         matched.add("direct:public_plugin_connector_readiness")
-    if definition.name == "external-connector-readiness" and _realtime_voice_connector_readiness_match(normalized_query):
+    if name == "external-connector-readiness" and _realtime_voice_connector_readiness_match(normalized_query):
         score += 36
         matched.add("direct:realtime_voice_connector_readiness")
-    if definition.name == "skill-scout" and _skill_scout_candidate_alias_intent_match(normalized_query):
-        score += 36
-        matched.add("direct:skill_scout_candidate_alias")
-    if definition.name == "source-finder" and _explicit_phrase_match(normalized_query, "source-finder"):
-        score += 36
-        matched.add("direct:source_finder_alias")
-    if definition.name == "accessibility-audit" and _accessibility_audit_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:accessibility_audit")
-    if definition.name == "build-failure-triage" and _build_failure_triage_explicit_match(normalized_query):
-        score += 32
-        matched.add("direct:build_failure_triage")
-    if definition.name == "verification-gate" and _build_failure_triage_fixed_or_pass_verification_context(
-        normalized_query
-    ):
-        score += 28
-        matched.add("direct:fixed_or_pass_verification")
+    weighted = _WEIGHTED_MATCHES.get(name)
+    if weighted is not None:
+        points, label, matches = weighted
+        if matches(normalized_query, query_tokens):
+            score += points
+            matched.add(label)
     # A named file counts only beside the skill's own words, held-back ones
     # included: "review the change to infra/main.tf before we apply it" names
     # the file and the work, while "I saved my grocery list as main.tf" names
     # only the file. Paths are stripped from `normalized_query` before scoring,
     # so they are read from the original request (#1716).
-    if definition.path_globs and explicit_skill != definition.name:
-        glob = matching_path_glob(normalized_phrase(original_query), definition.path_globs)
+    if definition.path_globs and explicit_skill != name:
+        glob = matching_path_glob(normalized_scrubbed, definition.path_globs)
         if glob and query_tokens & _tokens(" ".join(definition.triggers)):
             score += PATH_GLOB_SCORE
             matched.add(f"path:{glob}")
 
     if (
-        definition.name == "tech-debt-audit"
+        name == "tech-debt-audit"
         and matched & _TECH_DEBT_AUDIT_CLARIFY_ONLY_TRIGGERS
         and not {label for label in matched if not label.startswith("metadata:")}
         - _TECH_DEBT_AUDIT_CLARIFY_ONLY_TRIGGERS
@@ -5378,12 +4803,12 @@ def _score_definition(
     if score <= 0:
         return None
 
-    if score > 0:
-        matched.update(f"locale:{match}" for match in locale_matches)
+    if q.routing_text.locale_matches:
+        matched.update(f"locale:{match}" for match in q.routing_text.locale_matches)
 
     matched_tuple = tuple(sorted(matched))
     return Recommendation(
-        skill=definition.name,
+        skill=name,
         description=definition.description,
         category=definition.category,
         phase=definition.phase,
@@ -5397,7 +4822,7 @@ def _score_definition(
         next_action=policy.next_action,
         evidence_boundary=policy.evidence_boundary,
         wrapper_guidance=policy.wrapper_guidance,
-        suggested_prompt=_suggested_prompt(definition.name, original_query),
+        suggested_prompt=_suggested_prompt(name, q.raw),
     )
 
 
@@ -5591,6 +5016,14 @@ def _memory_provider_posture_match(normalized_query: str) -> bool:
     )
 
 
+def _matches_policy_phrases(query: str, phrases: tuple[str, ...]) -> bool:
+    # Reuse the guard's folded vocabulary, but retain the scorer's bidirectional match.
+    for phrase in _normalized_phrase_options(phrases):
+        if _phrase_match(query, phrase):
+            return True
+    return False
+
+
 def _realtime_voice_connector_readiness_match(normalized_query: str) -> bool:
     """A realtime voice adoption question, judged as a whole phrase.
 
@@ -5598,71 +5031,30 @@ def _realtime_voice_connector_readiness_match(normalized_query: str) -> bool:
     a bare "voice" or "connector" token never reaches here and a missing-tool
     request still belongs to toolbelt-readiness.
     """
-    return any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in REALTIME_VOICE_CONNECTOR_READINESS_PHRASES
-    )
+    return _matches_policy_phrases(normalized_query, REALTIME_VOICE_CONNECTOR_READINESS_PHRASES)
 
 
 def _public_plugin_connector_readiness_match(normalized_query: str) -> bool:
     if _skill_scout_candidate_alias_intent_match(normalized_query):
         return False
-    exact_readiness = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_READINESS_EXACT_PHRASES
-    )
-    candidate = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES
-    )
-    readiness_context = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_READINESS_CONTEXT_PHRASES
-    )
+    exact_readiness = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_READINESS_EXACT_PHRASES)
+    candidate = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES)
+    readiness_context = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_READINESS_CONTEXT_PHRASES)
     return exact_readiness or (candidate and readiness_context)
 
 
 def _ecosystem_identity_connector_explicit_match(normalized_query: str) -> bool:
     return any(
         _phrase_match(normalized_query, phrase)
-        for phrase in (
-            "agentchat connector",
-            "agentchat peer-to-peer",
-            "peer-to-peer agent messaging",
-            "peer to peer agent messaging",
-            "websocket identity",
-            "websocket connector",
-            "clawsocial connector",
-            "social discovery connector",
-            "windy pairing",
-            "windymail mailbox",
-            "matrix chat identity",
-            "antigravity cli connector",
-            "agy cli bridge",
-            "agy bridge connector",
-            "macos keychain oauth",
-            "oracle oci connector",
-            "oracle genai connector",
-            "miniverse bridge",
-            "crustocean platform connector",
-        )
+        for phrase in _cues.IDENTITY_CONNECTORS
     )
 
 
 def _skill_scout_candidate_alias_intent_match(normalized_query: str) -> bool:
     return (
-        any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES
-        )
-        and any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_INTENT_PHRASES
-        )
-        and not any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES
-        )
+        _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES)
+        and _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_INTENT_PHRASES)
+        and not _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES)
     )
 
 
@@ -6017,7 +5409,7 @@ def _name_phrase_match(query: str, value: str) -> bool:
     whole message is a fragment of the name, which no catalog name has ever
     needed and which cannot be evidence that the person meant that skill.
     """
-    return bool(query and value and phrase_is_spoken(query, value))
+    return bool(query and value and value in query and phrase_is_spoken(query, value))
 
 
 def _trigger_phrase_match(query: str, value: str) -> bool:
@@ -6046,10 +5438,7 @@ def _explicit_phrase_match(query: str, value: str) -> bool:
 
 
 def _adversarial_consensus_explicit_match(normalized_query: str) -> bool:
-    return any(
-        _explicit_phrase_match(normalized_query, phrase)
-        for phrase in _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES
-    )
+    return _contains_any_phrase(normalized_query, _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES)
 
 
 # `inference-serving` carries "serve this model" and "serve the model", and a
@@ -6146,31 +5535,34 @@ def _refactor_plan_split_match(normalized_query: str, query_tokens: set[str]) ->
 
 
 def _contains_any_phrase(normalized_query: str, phrases: tuple[str, ...]) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in phrases)
+    for phrase in phrases:
+        if normalized_query and phrase and phrase in normalized_query:
+            return True
+    return False
 
 
 def _todo_checklist_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TODO_CHECKLIST_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _TODO_CHECKLIST_EXPLICIT_PHRASES)
 
 
 def _relational_db_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _RELATIONAL_DB_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _RELATIONAL_DB_EXPLICIT_PHRASES)
 
 
 def _release_cut_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _RELEASE_CUT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _RELEASE_CUT_EXPLICIT_PHRASES)
 
 
 def _internal_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _INTERNAL_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _INTERNAL_AUDIT_EXPLICIT_PHRASES)
 
 
 def _mobile_release_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _MOBILE_RELEASE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _MOBILE_RELEASE_EXPLICIT_PHRASES)
 
 
 def _model_finetuning_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _MODEL_FINETUNING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _MODEL_FINETUNING_EXPLICIT_PHRASES)
 
 
 def _model_compression_explicit_match(normalized_query: str, query_tokens: set[str]) -> bool:
@@ -6210,7 +5602,7 @@ def _heretic_explicit_match(normalized_query: str) -> bool:
 
 
 def _terminal_theme_explicit_match(normalized_query: str) -> bool:
-    if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TERMINAL_THEME_EXPLICIT_PHRASES):
+    if _contains_any_phrase(normalized_query, _TERMINAL_THEME_EXPLICIT_PHRASES):
         return True
     return terminal_theme_korean_wish(normalized_query)
 
@@ -6226,37 +5618,35 @@ def _bot_template_explicit_match(normalized_query: str) -> bool:
 
 
 def _data_pipelines_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _DATA_PIPELINES_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _DATA_PIPELINES_EXPLICIT_PHRASES)
 
 
 def _iac_change_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _IAC_CHANGE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _IAC_CHANGE_EXPLICIT_PHRASES)
 
 
 def _agent_instructions_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES)
 
 
 def _security_event_response_explicit_match(normalized_query: str) -> bool:
-    return any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES
-    )
+    return _contains_any_phrase(normalized_query, _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES)
 
 
 def _git_workflow_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _GIT_WORKFLOW_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _GIT_WORKFLOW_EXPLICIT_PHRASES)
 
 
 def _commit_pr_authoring_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _COMMIT_PR_AUTHORING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _COMMIT_PR_AUTHORING_EXPLICIT_PHRASES)
 
 
 def _app_debugging_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _APP_DEBUGGING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _APP_DEBUGGING_EXPLICIT_PHRASES)
 
 
 def _llm_app_dev_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _LLM_APP_DEV_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _LLM_APP_DEV_EXPLICIT_PHRASES)
 
 
 def _llm_app_dev_public_board_match(normalized_query: str) -> bool:
@@ -6270,7 +5660,7 @@ def _llm_app_dev_public_board_match(normalized_query: str) -> bool:
     because `agent` is a routing stopword, so the token set the scorer already
     holds cannot see the most common way this request is phrased.
     """
-    if not any(_explicit_phrase_match(normalized_query, phrase) for phrase in _PUBLIC_BOARD_DESTINATION_PHRASES):
+    if not _contains_any_phrase(normalized_query, _PUBLIC_BOARD_DESTINATION_PHRASES):
         return False
     return bool(routing_terms(normalized_query) & _PUBLIC_BOARD_PRODUCT_TERMS)
 
@@ -6286,30 +5676,27 @@ def _memory_interview_explicit_match(normalized_query: str) -> bool:
 
 
 def _failure_signal_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES)
 
 
 
-_APPLE_DESIGN_SPECIALIST_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "apple design",
-        "apple ui design",
-        "apple hig",
-        "human interface guidelines",
-        "ios design guidelines",
-        "macos app design",
-        "apple-inspired web",
-        "liquid glass review",
-        "liquid glass design",
-        "apple 3d hero",
-        "apple-style 3d",
-        "apple product render",
-        "apple product visual",
-        "apple studio lighting",
-        "apple-style landing visual",
-        "apple product page",
-    )
+_APPLE_DESIGN_SPECIALIST_PHRASES = _normalized_phrases(
+    "apple design",
+    "apple ui design",
+    "apple hig",
+    "human interface guidelines",
+    "ios design guidelines",
+    "macos app design",
+    "apple-inspired web",
+    "liquid glass review",
+    "liquid glass design",
+    "apple 3d hero",
+    "apple-style 3d",
+    "apple product render",
+    "apple product visual",
+    "apple studio lighting",
+    "apple-style landing visual",
+    "apple product page",
 )
 _APPLE_DESIGN_PLATFORM_TOKENS = frozenset({"apple", "human", "ios", "macos", "liquid"})
 
@@ -6322,23 +5709,19 @@ def _apple_design_offers_itself(normalized_query: str, query_tokens: set[str]) -
 
 
 def _accessibility_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES)
 
 
 def _build_failure_triage_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES)
 
 
 def _build_failure_triage_fixed_or_pass_verification_context(normalized_query: str) -> bool:
-    if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES):
+    if _contains_any_phrase(normalized_query, _BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES):
         return False
-    has_fixed_or_pass = any(_explicit_phrase_match(normalized_query, phrase) for phrase in _FIXED_OR_PASS_PHRASES)
-    has_verify_or_merge = any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _VERIFY_OR_MERGE_READY_PHRASES
-    )
-    has_build_or_check_context = any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_OR_CHECK_CONTEXT_PHRASES
-    )
+    has_fixed_or_pass = _contains_any_phrase(normalized_query, _FIXED_OR_PASS_PHRASES)
+    has_verify_or_merge = _contains_any_phrase(normalized_query, _VERIFY_OR_MERGE_READY_PHRASES)
+    has_build_or_check_context = _contains_any_phrase(normalized_query, _BUILD_OR_CHECK_CONTEXT_PHRASES)
     return has_fixed_or_pass and (has_verify_or_merge or has_build_or_check_context)
 
 
@@ -6364,7 +5747,10 @@ def _confidence(score: int) -> str:
 def _why(matched: tuple[str, ...]) -> str:
     if not matched:
         return _FALLBACK_WHY
-    sources = sorted({item.split(":", 1)[0] for item in matched})
+    if len(matched) == 1:
+        label = _match_source_label(matched[0].partition(":")[0])
+        return f"Matched {label or 'catalog signals'} for this task."
+    sources = sorted({item.partition(":")[0] for item in matched})
     labels = [_match_source_label(source) for source in sources]
     return f"Matched {_human_join(labels)} for this task."
 
@@ -6388,21 +5774,24 @@ def _capitalize_sentence(value: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+_MATCH_SOURCE_LABELS = {
+    "category": "workflow category",
+    "description": "catalog description",
+    "locale": "deterministic multilingual hint",
+    "metadata": "catalog keywords",
+    "name": "workflow name",
+    "phase": "workflow phase",
+    "trigger": "workflow trigger language",
+    "use_when": "catalog use-when guidance",
+}
+
+
 def _match_source_label(source: str) -> str:
-    return {
-        "category": "workflow category",
-        "description": "catalog description",
-        "locale": "deterministic multilingual hint",
-        "metadata": "catalog keywords",
-        "name": "workflow name",
-        "phase": "workflow phase",
-        "trigger": "workflow trigger language",
-        "use_when": "catalog use-when guidance",
-    }.get(source, source.replace("_", " "))
+    return _MATCH_SOURCE_LABELS.get(source) or source.replace("_", " ")
 
 
 def _human_join(items: list[str]) -> str:
-    unique_items = list(dict.fromkeys(item for item in items if item))
+    unique_items = list(dict.fromkeys(filter(None, items)))
     if not unique_items:
         return "catalog signals"
     if len(unique_items) == 1:
@@ -6488,12 +5877,8 @@ _INFRASTRUCTURE_DIAGRAM_TOKENS = frozenset(
 _KOREAN_DIAGRAM_PREFIX = normalized_phrase("다이어그램")
 _KOREAN_VISUALIZE_PREFIX = normalized_phrase("시각화")
 # The English code targets and infrastructure words above, in Korean.
-_KOREAN_CODE_DIAGRAM_PREFIXES = tuple(
-    normalized_phrase(word) for word in ("코드", "레포", "저장소", "모듈", "패키지", "클래스", "폴더", "디렉터리")
-)
-_KOREAN_INFRASTRUCTURE_DIAGRAM_PREFIXES = tuple(
-    normalized_phrase(word) for word in ("클라우드", "인프라", "쿠버네티스", "서브넷")
-)
+_KOREAN_CODE_DIAGRAM_PREFIXES = _normalized_phrases("코드", "레포", "저장소", "모듈", "패키지", "클래스", "폴더", "디렉터리")
+_KOREAN_INFRASTRUCTURE_DIAGRAM_PREFIXES = _normalized_phrases("클라우드", "인프라", "쿠버네티스", "서브넷")
 
 
 def _codebase_uml_offers_itself(normalized_query: str, query_tokens: set[str]) -> bool:

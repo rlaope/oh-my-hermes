@@ -9,9 +9,7 @@ import subprocess
 import sys
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.reported_rate import reported_rate_shape_errors
 from omh.skills.hermes_parity import CONSOLIDATION_CANDIDATES, hermes_skill_parity_payload
@@ -31,34 +29,23 @@ def _load_grader():
     return module
 
 
+def _benchmark(*options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(BENCH_SCRIPT), *options],
+        capture_output=True, text=True, check=False,
+    )
+
+
 class SkillLiftBenchmarkTests(unittest.TestCase):
     def test_corpus_validates_offline(self) -> None:
-        proc = subprocess.run(
-            [sys.executable, str(BENCH_SCRIPT), "validate"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc = _benchmark("validate")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["valid"], payload["errors"])
         self.assertGreaterEqual(payload["task_count"], 12)
 
     def test_fake_adapter_runs_two_models_and_emits_reported_rate_v1(self) -> None:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(BENCH_SCRIPT),
-                "run",
-                "--adapter",
-                "fake",
-                "--models",
-                "frontier-a,frontier-b",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc = _benchmark("run", "--adapter", "fake", "--models", "frontier-a,frontier-b")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
         self.assertEqual(report["schema_version"], "omh_skill_lift_report/v1")
@@ -76,20 +63,7 @@ class SkillLiftBenchmarkTests(unittest.TestCase):
             self.assertEqual(result["negative_control_regression_rate"]["numerator"], 0)
 
     def test_live_adapter_refuses_without_explicit_paid_opt_in_and_confirm(self) -> None:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(BENCH_SCRIPT),
-                "run",
-                "--adapter",
-                "hermes-child",
-                "--models",
-                "model-a,model-b",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc = _benchmark("run", "--adapter", "hermes-child", "--models", "model-a,model-b")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--allow-paid-live", proc.stderr)
 

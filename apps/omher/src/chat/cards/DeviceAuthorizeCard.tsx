@@ -13,6 +13,7 @@ import {
 } from "../../lib/userDevice";
 import { useStore } from "../../state/store";
 import "../../peers/userDevice.css";
+import { guardedButton } from "../../ui/actionButton";
 
 export function DeviceAuthorizeHost() {
   const pending = usePendingDeviceAuthorizes();
@@ -113,25 +114,9 @@ function DeviceAuthorizeCard({
           >
             {t("ud.deny")}
           </button>
-          <button
-            type="button"
-            className="ud-ask-btn"
-            disabled={busy}
-            onClick={() => void onAllow("once")}
-            data-testid="device-authorize-once"
-          >
-            {t("ud.allowOnce")}
-          </button>
+          {guardedButton("ud-ask-btn", busy, () => void onAllow("once"), "device-authorize-once", t("ud.allowOnce"))}
           {canSessionScope && (
-            <button
-              type="button"
-              className="ud-ask-btn"
-              disabled={busy}
-              onClick={() => void onAllow("session")}
-              data-testid="device-authorize-session"
-            >
-              {t("ud.allowSession")}
-            </button>
+            guardedButton("ud-ask-btn", busy, () => void onAllow("session"), "device-authorize-session", t("ud.allowSession"))
           )}
         </div>
       </div>

@@ -23,6 +23,7 @@ platform rather than the tamper.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import ast
 import inspect
 import shutil
@@ -31,9 +32,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.maintenance.drift import drift_report, generated_artifacts  # noqa: E402
 from omh.skills.validation import validate_catalog_contract  # noqa: E402
@@ -224,8 +223,7 @@ class MissingSurfaceTests(unittest.TestCase):
         payload = gate()
 
         self.assertEqual(validate_native_capability_quality_gate(payload), [])
-        self.assertEqual(payload["verdict"], "pass")
-        self.assertEqual(payload["unmet_surfaces"], [])
+        assert_fields(self, payload, verdict="pass", unmet_surfaces=[])
 
     def test_a_missing_surface_fails_and_names_the_surface(self) -> None:
         for surface in REQUIRED_NATIVE_CAPABILITY_SURFACES:
@@ -254,8 +252,7 @@ class MissingSurfaceTests(unittest.TestCase):
             with self.subTest(surface=surface):
                 payload = gate(surfaces=findings(states={surface: ("exempt", REASON)}))
 
-                self.assertEqual(payload["verdict"], "pass")
-                self.assertEqual(payload["unmet_surfaces"], [])
+                assert_fields(self, payload, verdict="pass", unmet_surfaces=[])
                 self.assertEqual(validate_native_capability_quality_gate(payload), [])
 
     def test_an_exemption_without_a_reason_is_refused(self) -> None:
@@ -302,8 +299,7 @@ class MissingSurfaceTests(unittest.TestCase):
         with self.assertRaises(NativeCapabilityQualityGateError) as raised:
             gate(surfaces=[*findings(), finding("vscode_agent_plugin")])
         message = str(raised.exception)
-        self.assertIn("does not exist in this repository", message)
-        self.assertIn("vscode_agent_plugin", message)
+        assert_contains(self, message, "does not exist in this repository", "vscode_agent_plugin")
 
         forwarded = edited(gate(), surfaces=[*findings(), finding("vscode_agent_plugin")])
         errors = validate_native_capability_quality_gate(forwarded)
@@ -434,9 +430,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_builder_accepts_no_verdict_from_the_caller(self) -> None:
         parameters = inspect.signature(build_native_capability_quality_gate).parameters
 
-        self.assertNotIn("verdict", parameters)
-        self.assertNotIn("verdict_claim", parameters)
-        self.assertNotIn("unmet_surfaces", parameters)
+        assert_excludes(self, parameters, "verdict", "verdict_claim", "unmet_surfaces")
         with self.assertRaises(TypeError):
             build_native_capability_quality_gate(  # type: ignore[call-arg]
                 capability_id=CAPABILITY_ID,

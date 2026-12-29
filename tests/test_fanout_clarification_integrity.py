@@ -20,15 +20,16 @@ from omh.coding.unit_prompt_assembly import assemble_unit_prompt, recorded_model
 from omh.system.paths import OmhPaths
 
 
+def _fanout_environment(directory):
+    return {"HOME": directory, "HERMES_HOME": directory, "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0"}
+
+
 class ClarificationIntegrityTests(unittest.TestCase):
     def test_changed_answer_cannot_borrow_the_original_observation(self) -> None:
         with TemporaryDirectory(prefix="omh-decision-integrity-") as directory:
             # Given: the real parent CLI observed one allowed answer.
             root = Path(directory)
-            with patch.dict(os.environ, {
-                "HOME": directory, "HERMES_HOME": directory,
-                "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0",
-            }):
+            with patch.dict(os.environ, _fanout_environment(directory)):
                 fixture = LocalFanout(root)
                 first = fixture.dispatch()
                 request = fixture.question()
@@ -59,10 +60,7 @@ class ClarificationIntegrityTests(unittest.TestCase):
 
     def test_redispatch_serializes_the_validated_answer_snapshot(self) -> None:
         with TemporaryDirectory(prefix="omh-decision-snapshot-") as directory:
-            with patch.dict(os.environ, {
-                "HOME": directory, "HERMES_HOME": directory,
-                "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0",
-            }):
+            with patch.dict(os.environ, _fanout_environment(directory)):
                 # Given: the parent recorded json; an earlier file read sees stale text.
                 fixture = LocalFanout(Path(directory))
                 first = fixture.dispatch()
@@ -104,10 +102,7 @@ class ClarificationIntegrityTests(unittest.TestCase):
 
     def test_redispatch_observation_describes_the_sent_snapshot(self) -> None:
         with TemporaryDirectory(prefix="omh-decision-receipt-") as directory:
-            with patch.dict(os.environ, {
-                "HOME": directory, "HERMES_HOME": directory,
-                "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0",
-            }):
+            with patch.dict(os.environ, _fanout_environment(directory)):
                 # Given: json was answered and selected for the actual child prompt.
                 fixture = LocalFanout(Path(directory))
                 first = fixture.dispatch()
@@ -137,10 +132,7 @@ class ClarificationIntegrityTests(unittest.TestCase):
 
     def test_answered_unit_keeps_its_allowed_transport_retry(self) -> None:
         with TemporaryDirectory(prefix="omh-decision-retry-") as directory:
-            with patch.dict(os.environ, {
-                "HOME": directory, "HERMES_HOME": directory,
-                "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0",
-            }):
+            with patch.dict(os.environ, _fanout_environment(directory)):
                 # Given: one answer and a replay-safe transport failure on its first spawn.
                 fixture = LocalFanout(Path(directory))
                 first = fixture.dispatch()
@@ -181,10 +173,7 @@ class ClarificationIntegrityTests(unittest.TestCase):
 
     def test_a_retry_after_a_claimed_decision_resends_that_decision(self) -> None:
         with TemporaryDirectory(prefix="omh-decision-retry-prompt-") as directory:
-            with patch.dict(os.environ, {
-                "HOME": directory, "HERMES_HOME": directory,
-                "XDG_CONFIG_HOME": directory, "OMH_FANOUT_DEPTH": "0",
-            }):
+            with patch.dict(os.environ, _fanout_environment(directory)):
                 # Given: an observed answer, and a transport failure on the first redispatch spawn.
                 fixture = LocalFanout(Path(directory))
                 first = fixture.dispatch()

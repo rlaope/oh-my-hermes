@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import unittest
 
 from omh.skills.packaging import builtin_skill_reference_templates
@@ -15,21 +16,16 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
 
     def test_long_document_reading_uses_hermes_environment_rule_and_a_durable_ledger(self) -> None:
         body = self.bodies["long-document-reading"]
-        self.assertNotIn("with `pip install` once", body)
-        self.assertNotIn("install the one it names once with `pip install`", body)
+        assert_excludes(self, body, "with `pip install` once", "install the one it names once with `pip install`")
         self.assertIn("Never `pip install` into the interpreter that runs Hermes", body)
         # Stated by presence: the floor pdf skill has no documents-environment block.
-        self.assertIn("When the skill has no such block (Hermes before it, including the floor v2026.9.7)", body)
-        self.assertIn("task-local virtual environment", body)
-        self.assertIn("`<PY_MUPDF> <scripts dir>/extract_pymupdf.py", body)
-        self.assertIn("the range's start page minus one", body)
-        self.assertIn("with no `--pages`", body)
-        self.assertIn("`command -v <name>`", body)
-        self.assertNotIn("re-plan the remaining", body)
-        self.assertNotIn("`python pdf_read.py", body)
-        self.assertNotIn('"$PY"', body)
-        self.assertIn("`extract_pymupdf.py` has no `--password`", body)
-        self.assertIn("PDF page index", body)
+        assert_contains(self, body,
+            "When the skill has no such block (Hermes before it, including the floor v2026.9.7)",
+            "task-local virtual environment", "`<PY_MUPDF> <scripts dir>/extract_pymupdf.py",
+            "the range's start page minus one", "with no `--pages`", "`command -v <name>`",
+        )
+        assert_excludes(self, body, "re-plan the remaining", "`python pdf_read.py", '"$PY"')
+        assert_contains(self, body, "`extract_pymupdf.py` has no `--password`", "PDF page index")
         # F7 retired `omh_document_plan`: the plan is a ledger file in the task directory, reread after compaction.
         self.assertNotIn("omh_document_plan", body)
         self.assertIn("Record the plan as the chunk ledger: a file in the task directory", body)
@@ -39,21 +35,17 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
 
     def test_data_analysis_computes_with_code_and_guards_statistics(self) -> None:
         body = self.bodies["data-analysis"] + "\n" + self.refs.get(("data-analysis", "references/full-contract.md"), "")
-        self.assertIn("loaded with code", body)
-        self.assertIn("n per group", body)
-        self.assertIn("report association as association", body)
+        assert_contains(self, body, "loaded with code", "n per group", "report association as association")
         self.assertIn("flagging that five per group makes the result fragile", body)
 
     def test_geospatial_refuses_web_mercator_in_the_text_and_names_the_input_format(self) -> None:
         body = self.bodies["geospatial-analysis"]
         self.assertIn("refuses them for real layers", body)
-        self.assertIn("Never add or edit `data_class` or `fixture_id`", body)
-        self.assertIn("reads GeoJSON only", body)
+        assert_contains(self, body, "Never add or edit `data_class` or `fixture_id`", "reads GeoJSON only")
 
     def test_systematic_review_states_the_same_model_limit_and_deduplication(self) -> None:
         body = self.bodies["systematic-review"]
-        self.assertIn("`delegate_task` takes no per-child model", body)
-        self.assertIn("deduplicated across databases", body)
+        assert_contains(self, body, "`delegate_task` takes no per-child model", "deduplicated across databases")
 
     def test_wiki_hands_to_llm_wiki_only_when_installed(self) -> None:
         text = self.bodies["wiki"] + "".join(c for (s, _), c in self.refs.items() if s == "wiki")
@@ -63,8 +55,7 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
     def test_live_info_runs_the_lookup_and_names_loadable_recovery_skills(self) -> None:
         body = self.bodies["live-info-operator"]
         self.assertIn("The lookup was run with an available tool", body)
-        self.assertIn("`omh-toolbelt-readiness`", body)
-        self.assertIn("`omh-apps`", body)
+        assert_contains(self, body, "`omh-toolbelt-readiness`", "`omh-apps`")
 
     def test_docs_do_not_pre_write_the_product_identity(self) -> None:
         text = "".join(c for (s, _), c in self.refs.items() if s == "product-docs")

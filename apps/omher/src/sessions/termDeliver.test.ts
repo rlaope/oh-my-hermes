@@ -1,6 +1,7 @@
 // The delivery of a bot's allowed prompt into a terminal (termDeliver.ts): every reason it waits, the refusals, the
 // paste seen or never seen, the box changing after the paste, the person's keys held and replayed in order with the
 // 20 s cap, a second delivery queued behind the first, and Send now with its hard stops.
+import { manualClock } from "./__fixtures__/manualClock";
 import { describe, expect, it } from "vitest";
 import {
   changed,
@@ -197,49 +198,14 @@ describe("what reaches the program", () => {
   });
 });
 
-/** A clock with timers run by hand. */
-function clock(start = NOW) {
-  let now = start;
-  let n = 0;
-  const q: { at: number; id: number; fn: () => void }[] = [];
-  const flush = async () => {
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-  };
-  return {
-    now: () => now,
-    later: (fn: () => void, ms: number) => {
-      q.push({ at: now + ms, id: ++n, fn });
-      return n;
-    },
-    cancel: (id: unknown) => {
-      const i = q.findIndex((x) => x.id === id);
-      if (i >= 0) q.splice(i, 1);
-    },
-    async run(ms: number) {
-      const end = now + ms;
-      await flush();
-      for (;;) {
-        q.sort((a, b) => a.at - b.at || a.id - b.id);
-        const next = q[0];
-        if (!next || next.at > end) break;
-        q.shift();
-        now = next.at;
-        next.fn();
-        await flush();
-      }
-      now = end;
-    },
-  };
-}
+const clock = (start = NOW) => manualClock(start);
 
 describe("createKeyHold", () => {
   it("holds the person's keys and replays them after Enter, in order, as separate writes", async () => {
     const c = clock();
     const w: string[] = [];
     const h = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
-    expect(h.take("o")).toBe(true);
-    expect(h.take("k")).toBe(true);
-    expect(h.take("\r")).toBe(true);
+    for (const char of ["o", "k", "\r"]) expect(h.take(char)).toBe(true);
     expect(w).toEqual([]);
     expect(await h.end("enter")).toEqual({ ok: true, dropped: false });
     expect(w).toEqual(["\r", "ok\r"]);
@@ -679,12 +645,16 @@ describe("keys typed while the hold's own writes are in flight (N4)", () => {
     return { w, write, settle, step, drain };
   }
 
-  it("a key typed while Enter's write is out is held behind the keys held before it, never ahead of them", async () => {
+  function beginWrite(text: string, mode: "enter" | "text") {
     const s = slowWrites();
     const c = clock();
     const h = createKeyHold(s.write, c.later, c.cancel);
-    h.take("abc");
-    const done = h.end("enter");
+    h.take(text);
+    return { s, h, done: h.end(mode) };
+  }
+
+  it("a key typed while Enter's write is out is held behind the keys held before it, never ahead of them", async () => {
+    const { s, h, done } = beginWrite("abc", "enter");
     await s.settle();
     expect(s.w).toEqual(["\r"]);
     // typed while Enter's write is in flight: still held, not handed to the program
@@ -699,11 +669,7 @@ describe("keys typed while the hold's own writes are in flight (N4)", () => {
   });
 
   it("a key typed while the held keys' own write is out comes after them", async () => {
-    const s = slowWrites();
-    const c = clock();
-    const h = createKeyHold(s.write, c.later, c.cancel);
-    h.take("one");
-    const done = h.end("enter");
+    const { s, h, done } = beginWrite("one", "enter");
     await s.settle();
     expect(s.w).toEqual(["\r"]);
     // Enter's write resolves; "one" goes out and is still in flight when "two" is typed
@@ -716,11 +682,7 @@ describe("keys typed while the hold's own writes are in flight (N4)", () => {
   });
 
   it("without Enter (the echo never showed), keys typed while the safe text's write is out follow it, cut at the same keys", async () => {
-    const s = slowWrites();
-    const c = clock();
-    const h = createKeyHold(s.write, c.later, c.cancel);
-    h.take("ab");
-    const done = h.end("text");
+    const { s, h, done } = beginWrite("ab", "text");
     await s.settle();
     expect(s.w).toEqual(["ab"]);
     expect(h.take("c")).toBe(true);

@@ -1,24 +1,15 @@
 // Finding, opening and switching sessions (DAG omher-sessions/manage): the row's right-click menu, the sidebar search
 // over sessions, ⌘N / ⌘⇧] / ⌘⇧[, and the asks count.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const CLAUDE_SESSION = "11111111-2222-4333-8444-555555555555"; // the mock Claude Code's session id
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; cwd?: string; agent?: string; resume?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []) as Call[]);
@@ -32,26 +23,19 @@ async function open(page: Page, recent: { agent: string; cwd: string; at: number
     localStorage.removeItem("omher.sessions.titles");
     localStorage.removeItem("omher.resume");
   }, recent);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A Claude Code chat in `folder`, started by `first`. */
 async function start(page: Page, folder: string, first: string) {
   await page.evaluate((f) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = f), folder);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, first);
   await expect(page.getByTestId("session-chat")).not.toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the row menu: reveal and terminal take the folder, copy takes the conversation id, new session here, keyboard", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -103,12 +87,8 @@ test("a session with no conversation id yet has no Copy item", async ({ page }) 
   await open(page);
   // a terminal session reports no conversation id
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api"));
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-codex").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  await draftSession(page, "codex");
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await rows(page).first().click({ button: "right" });
   await expect(page.getByTestId("session-row-menu").getByRole("menuitem")).toHaveText(["Rename", /^Show in /, "Open in Terminal", "New session here", "Close session"]);
@@ -203,12 +183,8 @@ test("the asks count follows the approvals and questions waiting", async ({ page
   await expect.poll(() => page.evaluate(() => (window as unknown as { __omherBadge?: number }).__omherBadge)).toBe(0);
   // a chat whose first message asks for an approval: it waits on the person ("Needs you"), not Ready
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/web-app"));
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "/approve");
   await expect(page.getByTestId("session-status")).toHaveText("Needs you");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __omherBadge?: number }).__omherBadge)).toBe(1);
   await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();

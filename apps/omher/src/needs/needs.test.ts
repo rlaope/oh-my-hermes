@@ -3,22 +3,17 @@
 import { describe, expect, it } from "vitest";
 import { createStore, type BridgeLike } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge } from "../state/__fixtures__/bridge";
 import { ANSWERED_MAX, answerLine, changeLine, EMPTY_DRAFT, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers } from "./asks";
 import { threadKey } from "../threads/types";
 
 const T0 = 1_800_000_000_000;
 
 function fake() {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   let release: (() => void) | null = null;
   let hold = false;
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push({ op, params });
       switch (op) {
@@ -43,10 +38,10 @@ function fake() {
           return {};
       }
     }) as BridgeLike["request"],
-  };
+  });
   return {
     bridge,
-    emit: (ev: BridgeEvent) => anyH!(ev),
+    emit,
     responds: () => calls.filter((c) => c.op === "clarify.respond").map((c) => c.params),
     hold: () => (hold = true),
     release: () => release?.(),

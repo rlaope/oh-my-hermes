@@ -1,28 +1,12 @@
 // Model picker: search field (focused on open, compact matching, Up/Down/Enter, Esc) and vendor chips.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "ms1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS; // set to an absolute dir to save picker screenshots
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ms1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ms1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 const setModelCalls = async () =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[])
@@ -30,8 +14,7 @@ const setModelCalls = async () =>
     .map((c) => c.params);
 
 async function openPicker(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   await expect(pop.getByTestId("model-opt").first()).toBeVisible();
@@ -40,9 +23,7 @@ async function openPicker(page: Page) {
 
 const names = (pop: ReturnType<Page["getByTestId"]>) => pop.getByTestId("model-opt").locator(".mp-n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("search is focused on open and filters by model and provider as you type", async ({ page }) => {
   const pop = await openPicker(page);
@@ -189,8 +170,7 @@ test("long model id ellipsizes and stays inside the composer at 900x700 with the
   // the longest id the mock offers, picked through the UI: the button names it, the title keeps the id
   await openPicker(page);
   await page.keyboard.type("anthropic/claude");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
+  for (const key of ["Enter", "Escape"]) await page.keyboard.press(key);
   await check("anthropic/claude-opus-5-5", "Opus 5.5");
 
   // a name far longer than the button (an id no naming rule shortens): cut with an ellipsis, not pushed past the header
@@ -241,8 +221,7 @@ test("focus on search, chips and rows; small labels readable in dark", async ({ 
     expectRing(await pop.getByTestId("model-chip-all").evaluate(ring));
     const firstRow = pop.getByTestId("model-opt").first();
     await firstRow.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
+    for (const key of ["Shift+Tab", "Tab"]) await page.keyboard.press(key);
     await expect(firstRow).toBeFocused();
     expectRing(await firstRow.evaluate(ring));
 
@@ -274,8 +253,7 @@ test("empty result says 'No models match'; Enter does nothing", async ({ page })
   await pop.getByTestId("model-search").fill("zzz-nothing");
   await expect(pop.getByTestId("model-empty")).toHaveText("No models match");
   await expect(pop.getByTestId("model-opt")).toHaveCount(0);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowDown");
+  for (const key of ["Enter", "ArrowDown"]) await page.keyboard.press(key);
   expect(await setModelCalls()).toEqual([]);
   await expect(page.getByTestId("model-label")).toHaveText("Opus 5.5");
 });
@@ -343,8 +321,7 @@ test("rows read as model names, the id in the title; a name two models share kee
 
 test("in a long catalog the current model is checked and in view on open", async ({ page }) => {
   await mock("mock.providers", { fixture: "long" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   const on = pop.locator(".mp-opt.on");
@@ -362,8 +339,7 @@ test("in a long catalog the current model is checked and in view on open", async
 
 test("with no model listed the popover offers only the way to set one up", async ({ page }) => {
   await mock("mock.providers", { fixture: "empty" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   await expect(pop.getByTestId("model-empty")).toHaveText("Kami has no models to pick yet");

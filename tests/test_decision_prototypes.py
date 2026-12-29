@@ -6,9 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.runtime.decision_prototypes import persist_decision_prototype, read_decision_prototype  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 from omh.workflows.decision_prototypes import (  # noqa: E402

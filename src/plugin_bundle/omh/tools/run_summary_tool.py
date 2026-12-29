@@ -33,6 +33,7 @@ from ..cost_receipt import build_cost_receipt
 from ..delegation_graph import ROUTE_TASKS, closing_usage, graph_segments, run_usage_text
 from ..delegation_ledger import read_ledger
 from ..sqlite_readonly import connect_readonly
+from . import _parameter
 
 RUN_SUMMARY_CLAIM_BOUNDARY = (
     "Observed host accounting from state.db (session row plus direct "
@@ -97,7 +98,7 @@ OMH_RUN_SUMMARY_SCHEMA = {
         "type": "object",
         "properties": {
             "language": {"type": "string", "enum": sorted(_SUMMARY_LABELS), "default": "en"},
-            "session_id": {"type": "string", "description": "Defaults to calling session."},
+            "session_id": _parameter("string", "Defaults to calling session."),
             "work_budget": {
                 "type": "object",
                 "description": "User-supplied amounts only. Advisory, includes Kanban.",
@@ -109,10 +110,7 @@ OMH_RUN_SUMMARY_SCHEMA = {
                 "required": ["limit_usd"],
                 "additionalProperties": False,
             },
-            "hermes_home": {
-                "type": "string",
-                "description": "Native Hermes calls reject this.",
-            },
+            "hermes_home": _parameter("string", "Native Hermes calls reject this."),
             "observation": OBSERVATION_SCHEMA,
         },
     },

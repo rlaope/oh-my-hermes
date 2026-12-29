@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Final, NamedTuple, TypeAlias, TypeGuard
 
+from ..core.record_values import is_mapping as _is_payload_mapping
 from .executors import executor_label
 
 
@@ -251,7 +252,3 @@ def _json_value(value: object) -> JsonValue:
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
     return isinstance(value, list)
-
-
-def _is_payload_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
-    return isinstance(value, Mapping)

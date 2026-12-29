@@ -9,6 +9,7 @@ These tests pin what each body must say, not that a live Hermes followed it.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import re
 import unittest
 from pathlib import Path
@@ -75,16 +76,13 @@ class AppWorkIntakeRecipeTests(unittest.TestCase):
 
     def test_inbox_to_work_never_replies(self) -> None:
         recipe = _reference("app-work-intake", "references/inbox-to-work.md")
-        self.assertIn("never\na reply", recipe)
-        self.assertIn("`email-inbox-triage`", recipe)
-        self.assertIn("Hermes' `clarify` tool", recipe)
+        assert_contains(self, recipe, "never\na reply", "`email-inbox-triage`", "Hermes' `clarify` tool")
         self.assertIn("This page never sends, forwards, deletes, or unsubscribes.", recipe)
 
     def test_alert_to_fix_points_at_the_pr_watch_guards_instead_of_restating_them(self) -> None:
         recipe = _reference("app-work-intake", "references/alert-to-fix.md")
         self.assertIn("skill_view(name='omh-github-event-ops', file_path='references/pr-watch.md')", recipe)
-        self.assertIn("sections 1-4", recipe)
-        self.assertIn("section 5", recipe)
+        assert_contains(self, recipe, "sections 1-4", "section 5")
         # The cap values live in the PR watch page; this recipe must not carry a second copy.
         for restated in ("5 per 15", "two fix rounds", "2 rounds", "15 minutes"):
             self.assertNotIn(restated, recipe)
@@ -102,8 +100,7 @@ class ExtendedSkillTests(unittest.TestCase):
         line = next(line for line in body.splitlines() if line.startswith("- Meeting to issues:"))
         for name in ("`google-workspace`", "`teams-meeting-pipeline`", "`fireflies`", "`meeting-action-items`"):
             self.assertIn(name, line)
-        self.assertIn("`hermes mcp install <name>`", line)
-        self.assertIn("read back from the tracker", line)
+        assert_contains(self, line, "`hermes mcp install <name>`", "read back from the tracker")
 
     def test_wiki_vault_recipe_keeps_hermes_memory_and_review_first_records_intact(self) -> None:
         body = _body("wiki")
@@ -111,8 +108,7 @@ class ExtendedSkillTests(unittest.TestCase):
         recipe = _reference("wiki", "references/vault-knowledge.md")
         self.assertIn("Hermes' `MEMORY.md` and `USER.md` are never copied, mirrored, or written", recipe)
         self.assertIn("A pending candidate, a refused one, or a retired\n  record never goes to the vault.", recipe)
-        self.assertIn("never write to a path they did not\nconfirm", recipe)
-        self.assertIn("never by import", recipe)
+        assert_contains(self, recipe, "never write to a path they did not\nconfirm", "never by import")
 
     def test_frontend_reads_a_figma_frame_and_the_portable_copy_drops_the_hermes_entry(self) -> None:
         body = _body("frontend")

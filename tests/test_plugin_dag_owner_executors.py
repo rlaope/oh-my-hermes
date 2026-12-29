@@ -37,8 +37,7 @@ def choose_configured(home, *owners: str) -> tuple[str, ...]:
 class ConfiguredOwnerTests(unittest.TestCase):
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_define_accepts_a_configured_owner_and_export_lists_its_nodes(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             defined = call(action="define", run="feat", nodes=[owned("api", "devin", scope=("api.py",))])
@@ -72,8 +71,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
             self.assertEqual(call(action="export", run="feat", owner="codex")["status"], "ok")
 
     def test_an_unknown_owner_is_refused(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             refused = call(action="define", run="feat", nodes=[owned("api", "nobody", scope=("api.py",))])
@@ -81,8 +79,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
             self.assertEqual(refused.get("reason"), "invalid_owner", refused)
 
     def test_an_owner_removed_from_the_file_after_define_is_refused_at_export(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             call(action="define", run="feat", nodes=[owned("api", "devin", scope=("api.py",))])
@@ -93,8 +90,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
             self.assertEqual(configured_owner_ids(home.omh), frozenset())
 
     def test_codex_and_claude_code_behave_as_before(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex", "claude-code")
             defined = call(action="define", run="feat", nodes=[
                 owned("api", "codex", scope=("api.py",)), owned("ui", "claude-code", scope=("ui.py",))])
@@ -110,8 +106,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
         self.assertNotIn("devin", json.dumps(dag_tool.OMH_DAG_SCHEMA))
 
     def test_repair_and_extend_keep_an_owner_admitted_at_define(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             call(action="define", run="feat", nodes=[node("api", scope=("api.py",)),
@@ -129,8 +124,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
             self.assertNotEqual(extended.get("reason"), "invalid_owner", extended)
 
     def test_status_does_not_offer_export_for_an_owner_removed_from_the_file(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             call(action="define", run="feat", nodes=[owned("api", "devin", scope=("api.py",))])
@@ -141,8 +135,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
             self.assertEqual(exported.get("status"), "refused", exported)
 
     def test_a_removed_chosen_owner_is_held_never_native(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             choose_configured(home, "devin")
             call(action="define", run="feat", nodes=[owned("api", "devin", scope=("api.py",))])
@@ -159,8 +152,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_owner_restore_applies_only_to_the_next_tool_call(self) -> None:
         for action in ("ready", "status"):
-            with self.subTest(action=action), homes() as home:
-                slots_table(home)
+            with self.subTest(action=action), homes(with_slots=True) as home:
                 enabled = "schema_version = 1\n" + DEVIN
                 write_executors(home, enabled)
                 choose_configured(home, "devin")
@@ -219,8 +211,7 @@ class ConfiguredOwnerTests(unittest.TestCase):
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_configured_agy_is_exported_only_when_the_request_names_it(self) -> None:
         for named in (False, True):
-            with self.subTest(named=named), homes() as home:
-                slots_table(home)
+            with self.subTest(named=named), homes(with_slots=True) as home:
                 write_executors(home, 'schema_version = 1\n[executors.agy]\npreset = "agy"\n')
                 if named:
                     choose_configured(home, "agy")

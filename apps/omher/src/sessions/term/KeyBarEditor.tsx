@@ -22,6 +22,7 @@ import {
   writeKeyBarConfig,
   type KeyBarItem,
 } from "./keyBarConfig";
+import { actionButton, guardedButton } from "../../ui/actionButton";
 
 function itemLabel(item: KeyBarItem): string {
   if (item.kind === "action") {
@@ -74,23 +75,8 @@ export function KeyBarEditor({ onClose, modal }: { onClose?: () => void; modal?:
       <div className="kbe-head">
         <span className="kbe-title">{t("tkeys.keybarTitle")}</span>
         <div className="kbe-head-acts">
-          <button
-            type="button"
-            className="kbe-btn"
-            disabled={!canUndoKeyBar()}
-            onClick={() => undoKeyBarConfig()}
-            data-testid="keybar-undo"
-          >
-            {t("tkeys.undo")}
-          </button>
-          <button
-            type="button"
-            className="kbe-btn"
-            onClick={() => resetKeyBarConfig()}
-            data-testid="keybar-reset"
-          >
-            {t("tkeys.reset")}
-          </button>
+          {guardedButton("kbe-btn", !canUndoKeyBar(), () => undoKeyBarConfig(), "keybar-undo", t("tkeys.undo"))}
+          {actionButton("kbe-btn", () => resetKeyBarConfig(), "keybar-reset", t("tkeys.reset"))}
           {onClose && (
             <button type="button" className="kbe-btn kbe-close" onClick={onClose} data-testid="keybar-close">
               {t("page.close")}

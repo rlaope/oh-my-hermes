@@ -5,9 +5,7 @@ import unittest
 from dataclasses import dataclass
 from typing import Mapping
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding_delegation import (  # noqa: E402
     build_coding_delegation_payload,
     coding_delegation_record_payload,

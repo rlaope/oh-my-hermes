@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_project_from_name
+from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import fanout_dispatch_summary_path, write_fanout_contract
@@ -60,25 +62,10 @@ def _paths(tmp: str) -> OmhPaths:
     return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
 
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    subprocess.run(["git", "add", "seed.txt"], cwd=str(repo), check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-        cwd=str(repo),
-        check=True,
+def _capture_runner_output(command, *, timeout, on_spawn, **options):
+    return signal_safe_unit_runner(
+        command, text=True, capture_output=True, timeout=timeout, on_spawn=on_spawn, **options,
     )
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
 
 
 class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
@@ -89,12 +76,8 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
         def on_spawn(process) -> None:
             seen["pid"] = process.pid
 
-        completed = signal_safe_unit_runner(
-            [sys.executable, "-c", "import os; print(os.getpgid(0))"],
-            text=True,
-            capture_output=True,
-            timeout=30,
-            on_spawn=on_spawn,
+        completed = _capture_runner_output(
+            [sys.executable, "-c", "import os; print(os.getpgid(0))"], timeout=30, on_spawn=on_spawn,
         )
         self.assertEqual(completed.returncode, 0)
         child_pgid = int(completed.stdout.strip())
@@ -123,13 +106,7 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
             'signal.pause()\n'
         )
         with self.assertRaises(subprocess.TimeoutExpired):
-            signal_safe_unit_runner(
-                [sys.executable, "-c", script],
-                text=True,
-                capture_output=True,
-                timeout=0.5,
-                on_spawn=on_spawn,
-            )
+            _capture_runner_output([sys.executable, "-c", script], timeout=0.5, on_spawn=on_spawn)
         # The leader AND its grandchild are gone: signalling the dead group
         # raises, which is the proof the tree did not outlive the timeout.
         with self.assertRaises(ProcessLookupError):
@@ -169,12 +146,8 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
                 if 'line-a' in text and not live_at_release:
                     live_at_release.append(spawned[0].poll() is None)
                     controls[0].sendall(b'F')
-            completed = signal_safe_unit_runner(
-                [sys.executable, "-c", script, str(address()[1])],
-                text=True,
-                capture_output=True,
-                timeout=30,
-                on_spawn=on_spawn,
+            completed = _capture_runner_output(
+                [sys.executable, "-c", script, str(address()[1])], timeout=30, on_spawn=on_spawn,
                 on_output=observed,
             )
         self.assertEqual(live_at_release, [True])
@@ -197,13 +170,9 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
         fanout_dispatch_module.UNIT_OUTPUT_POLL_SECONDS = 0.2
         try:
             with self.assertRaises(subprocess.TimeoutExpired):
-                signal_safe_unit_runner(
-                    [sys.executable, "-c", "import signal; signal.pause()"],
-                    text=True,
-                    capture_output=True,
-                    timeout=0.5,
-                    on_spawn=on_spawn,
-                    on_output=lambda text: None,
+                _capture_runner_output(
+                    [sys.executable, "-c", "import signal; signal.pause()"], timeout=0.5,
+                    on_spawn=on_spawn, on_output=lambda text: None,
                 )
         finally:
             fanout_dispatch_module.UNIT_OUTPUT_POLL_SECONDS = poll
@@ -242,9 +211,7 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
 
         def run() -> None:
             try:
-                signal_safe_unit_runner(
-                    ["sleep", "60"], text=True, capture_output=True, timeout=60, on_spawn=on_spawn
-                )
+                _capture_runner_output(["sleep", "60"], timeout=60, on_spawn=on_spawn)
             except (subprocess.SubprocessError, OSError):
                 pass
 
@@ -258,6 +225,19 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
             os.killpg(seen["pid"], 0)
 
 
+def _dispatch_concurrent(paths, contract, repo, sha, runner, *, concurrency):
+    return dispatch_fanout(
+        paths,
+        contract,
+        goal_text=_GOAL,
+        repo_root=repo,
+        base_sha=sha,
+        concurrency=concurrency,
+        runner=runner,
+        readiness=_ready,
+    )
+
+
 class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
     def _fixture(self, tmp: str):
         root = Path(tmp)
@@ -267,24 +247,14 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
         return paths, repo, sha, contract
 
     def test_keyboard_interrupt_marks_unstarted_units_and_returns_the_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._fixture(tmp)
+        with temporary_project_from_name(self._fixture) as (paths, repo, sha, contract):
 
             def runner(argv, **kwargs):
                 if argv[0] == "git":
                     return subprocess.run(argv, **kwargs)
                 raise KeyboardInterrupt
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                concurrency=1,
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=1)
 
             self.assertTrue(summary["interrupted"])
             statuses = {entry["unit_id"]: entry["status"] for entry in summary["units"]}
@@ -303,8 +273,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
             self.assertEqual(rollup["blocked_by_cancelled_dependency"], [])
 
     def test_system_exit_re_raises_after_the_summary_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._fixture(tmp)
+        with temporary_project_from_name(self._fixture) as (paths, repo, sha, contract):
 
             def runner(argv, **kwargs):
                 if argv[0] == "git":
@@ -312,16 +281,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
                 raise SystemExit(143)
 
             with self.assertRaises(SystemExit):
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    concurrency=1,
-                    runner=runner,
-                    readiness=_ready,
-                )
+                _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=1)
             # The stored summary was written before the re-raise: a
             # supervisor observes the death it asked for AND the record
             # says the batch was cut short.
@@ -380,16 +340,7 @@ class AsyncSignalTests(InterruptFlagIsolatedTestCase):
             killer.start()
             started = time.monotonic()
             with self.assertRaises(SystemExit) as caught:
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    concurrency=2,
-                    runner=runner,
-                    readiness=_ready,
-                )
+                _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=2)
             elapsed = time.monotonic() - started
             killer.join(timeout=10)
             self.assertEqual(caught.exception.code, 143)
@@ -445,8 +396,7 @@ def _group_exists(pid: int) -> bool:
 class FanoutReapTests(unittest.TestCase):
     @posix_only
     def test_reaps_only_marker_named_group_leaders(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             fanout_id = contract["fanout_id"]
             # A genuinely reparented orphan — the intermediary exits after
@@ -493,8 +443,7 @@ class FanoutReapTests(unittest.TestCase):
 
     @posix_only
     def test_refuses_pids_the_markers_do_not_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             bystander = subprocess.Popen(["sleep", "60"], start_new_session=True)
             try:
@@ -509,8 +458,7 @@ class FanoutReapTests(unittest.TestCase):
 
     @posix_only
     def test_a_recycled_pid_with_a_dead_group_is_already_gone_and_never_signalled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             # Our own pid is alive but the GROUP named by it does not exist —
             # the recycled-pid shape after the original unit group fully
@@ -536,8 +484,7 @@ class FanoutReapTests(unittest.TestCase):
         # survives in the group. Leader-only liveness called this
         # `already_gone` and destroyed the marker while the orphan ran on;
         # group-level liveness reaps it.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             fanout_id = contract["fanout_id"]
             probe = subprocess.run(

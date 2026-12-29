@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.plugin_bundle.omh.subagent_graph import project_subagent_graph  # noqa: E402
@@ -159,8 +158,7 @@ class SubagentGraphRosterTests(unittest.TestCase):
         graph = project_subagent_graph(contract, roster, preference="auto")
         node = next(node for node in graph["nodes"] if node["node_id"] == "root-0")
 
-        self.assertEqual(node["state"], "running")
-        self.assertEqual(node["unit_state"], "progress_stalled")
+        assert_fields(self, node, state="running", unit_state="progress_stalled")
         self.assertEqual(node["state_reason"], "repeated_error:error: unable to read file")
         self.assertEqual(node["stalled_for_seconds"], 1920)
 
@@ -173,9 +171,7 @@ class SubagentGraphRosterTests(unittest.TestCase):
                 row["unit_state"] = unit_state
                 graph = project_subagent_graph(contract, roster, preference="auto")
                 node = next(node for node in graph["nodes"] if node["node_id"] == "root-0")
-                self.assertNotIn("unit_state", node)
-                self.assertNotIn("state_reason", node)
-                self.assertNotIn("stalled_for_seconds", node)
+                assert_excludes(self, node, "unit_state", "state_reason", "stalled_for_seconds")
 
     def test_the_two_stuck_state_sets_are_the_same(self) -> None:
         from omh.coding.unit_execution_state import UNIT_STUCK_STATES

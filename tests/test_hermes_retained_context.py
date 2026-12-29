@@ -3,32 +3,34 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Literal, assert_never
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_homes
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 
 UnsafeProviderLabel = Literal["traversal", "absolute", "secret_like"]
 
 
+def _retained_context(omh_home, hermes_home):
+    return run_cli(
+        ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
+        output_json=False,
+    )
+
+
 class HermesRetainedContextCliTests(unittest.TestCase):
     def test_reports_hermes_and_omh_retained_context_channels(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_retained_context_fixture(omh_home, hermes_home)
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_retained_context/v1")
-        self.assertEqual(payload["status"], "ready")
+        assert_fields(self, payload, schema_version="hermes_retained_context/v1", status="ready")
         self.assertEqual(payload["source_basis"]["source_repo"], "NousResearch/hermes-agent")
         self.assertEqual(payload["source_basis"]["readiness_basis_version"], "hermes_agent_source_basis/v1")
         self.assertIn("refresh_policy", payload["source_basis"])
@@ -47,8 +49,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertEqual(channels["omh_loop_artifacts"]["status"], "available")
         self.assertEqual(channels["external_knowledge_store"]["status"], "available")
         self.assertEqual(payload["summary"]["available_channels"], 9)
-        self.assertEqual(payload["summary"]["external_knowledge_channels"], 1)
-        self.assertEqual(payload["summary"]["uncategorized_channels"], 0)
+        assert_fields(self, payload, "summary", external_knowledge_channels=1, uncategorized_channels=0)
         self.assertEqual(
             payload["summary"]["total_channels"],
             payload["summary"]["hermes_native_channels"]
@@ -59,21 +60,14 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertIn("opaque Hermes internal memory", payload["claim_boundary"])
 
     def test_empty_environment_reports_missing_setup_without_memory_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_retained_context/v1")
-        self.assertEqual(payload["status"], "needs_setup")
+        assert_fields(self, payload, schema_version="hermes_retained_context/v1", status="needs_setup")
         channels = {channel["id"]: channel for channel in payload["channels"]}
         self.assertEqual(channels["hermes_config"]["status"], "missing")
         self.assertEqual(channels["hermes_memory_provider"]["status"], "unknown")
@@ -82,10 +76,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertTrue({"run_hermes_setup", "configure_memory_provider"} <= action_ids)
 
     def test_accepts_quoted_commented_dotted_provider_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_retained_context_fixture(
                 omh_home,
                 hermes_home,
@@ -93,10 +84,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
                 config_text='memory:\n  provider: "custom.mem0" # default provider\n',
             )
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
@@ -109,10 +97,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
     def test_rejects_unsafe_provider_values_without_echoing_them(self) -> None:
         unsafe_labels: tuple[UnsafeProviderLabel, ...] = ("traversal", "absolute", "secret_like")
         for unsafe_label in unsafe_labels:
-            with self.subTest(unsafe_label=unsafe_label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                omh_home = root / ".omh"
-                hermes_home = root / ".hermes"
+            with self.subTest(unsafe_label=unsafe_label), temporary_homes() as (root, omh_home, hermes_home):
                 outside_root = root / "outside"
                 (outside_root / "plugin.yaml").parent.mkdir(parents=True)
                 (outside_root / "plugin.yaml").write_text("name: unsafe\n", encoding="utf-8")
@@ -124,10 +109,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
                     config_text=f"memory:\n  provider: {unsafe_value}\n",
                 )
 
-                status, stdout, stderr = run_cli(
-                    ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                    output_json=False,
-                )
+                status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -160,15 +142,10 @@ def _write_retained_context_fixture(
     config_text: str | None = None,
 ) -> None:
     (hermes_home / "sessions").mkdir(parents=True)
-    (hermes_home / "sessions" / "sessions.json").write_text(
-        json.dumps(
-            {
-                "slack:T1:C1": {"session_id": "s1"},
-                "discord:guild:channel": {"session_id": "s2"},
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(hermes_home / "sessions" / "sessions.json", {
+        "slack:T1:C1": {"session_id": "s1"},
+        "discord:guild:channel": {"session_id": "s2"},
+    })
     (hermes_home / "state.db").write_text("", encoding="utf-8")
     (hermes_home / "plugins" / "memory" / provider_id).mkdir(parents=True)
     (hermes_home / "plugins" / "memory" / provider_id / "plugin.yaml").write_text(
@@ -181,7 +158,7 @@ def _write_retained_context_fixture(
     )
 
     (omh_home / "memory").mkdir(parents=True)
-    (omh_home / "memory" / "index.json").write_text(json.dumps({"records": [{"id": "m1"}]}), encoding="utf-8")
+    write_json_fixture(omh_home / "memory" / "index.json", {"records": [{"id": "m1"}]})
     (omh_home / "learning" / "traces").mkdir(parents=True)
     (omh_home / "learning" / "traces" / "trace.json").write_text("{}", encoding="utf-8")
     (omh_home / "learning" / "candidates").mkdir(parents=True)
@@ -190,7 +167,4 @@ def _write_retained_context_fixture(
     (omh_home / "runtime" / "journal" / "events.jsonl").write_text("{}\n{}\n", encoding="utf-8")
     (omh_home / "loops").mkdir(parents=True)
     (omh_home / "knowledge").mkdir(parents=True)
-    (omh_home / "knowledge" / "index.json").write_text(
-        json.dumps({"stores": [{"type": "markdown_folder"}]}),
-        encoding="utf-8",
-    )
+    write_json_fixture(omh_home / "knowledge" / "index.json", {"stores": [{"type": "markdown_folder"}]})

@@ -5,9 +5,10 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _routing_prompts import demo_omh_usage_evaluation_prompt
+from _routing_assertions import assert_primary_hint
+import _load_local_omh  # noqa: F401
 
 from omh.capabilities.hooks import hook_manifest
 from omh.install.hook_integrity import HOOK_REVIEWS, VALID_HOOK_EVENTS
@@ -18,31 +19,35 @@ from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call, pre_tool_call
 from omh.plugin_bundle.omh.tool_bursts import tool_call_activity
 
 
-def demo_omh_usage_evaluation_prompt() -> str:
-    return """이번 Example 작업에서 OMH가 얼마나 관여했는지 사용성 평가하고,
-왜 OMH를 덜 썼는지 분석해서 라우터 강화 플랜으로 잡아줘.
-Example은 마크다운 노트뿐 아니라 위키 페이지/site 생성도 포함했어.
-결과창에는 Background process proc_d5eb61ddcf80 finished with exit code 0~
-Here's the final output: 같은 raw output, turn.completed usage, Self-improvement review 줄이 보였고
-이걸 프리티하게 OMH wrapper report로 정리해야 했어.
+def _patch_status(status):
+    return patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status", return_value=status)
 
-[OMH Awareness]
-status=prepared_not_observed; Evidence boundary: pasted status is diagnostic evidence.
-[OMH Route Hint]
-intent=delivery_intent; selected=ultraprocess; confidence=medium.
-mentioned_workflows=ultraprocess.
-not_executed=Codex.
-[omh]
-selected_workflow=ultraprocess
-latest_runtime_run=not_executed=Codex
-execution_observed=false
-review_observed=false
-ci_observed=false
-merge_observed=false
-"""
+
+def _patch_activity(executors):
+    return patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity", return_value={"active_executors": executors})
+
+
+def _manifest_turn(message, *, first_turn, session, task, turn, home):
+    return pre_llm_call(
+        user_message=message,
+        is_first_turn=first_turn,
+        session_id=session,
+        task_id=task,
+        turn_id=turn,
+        omh_home=home,
+    )
+
+
+def _first_turn(message, home):
+    return pre_llm_call(user_message=message, is_first_turn=True, omh_home=home)
 
 
 class HookManifestTests(unittest.TestCase):
+    def _assert_no_learning_hint(self, message: str) -> None:
+        payload = awareness_route_hint(message)
+        self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
+        self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+
     def test_hook_manifest_projects_plugin_yaml_and_wrapper_events(self) -> None:
         manifest = hook_manifest()
 
@@ -57,12 +62,10 @@ class HookManifestTests(unittest.TestCase):
         self.assertTrue(tools["omh_status"]["supported_by_wrapper_contract"])
         self.assertTrue(tools["omh_loop"]["supported_by_cli_backend"])
         self.assertIn("pre_llm_call", hooks)
-        self.assertIn("omh_awareness_primer", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_context_brief", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_active_workflow", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_context_budget", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_route_hint", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("bounded_status_context", hooks["pre_llm_call"]["payload_fields"])
+        assert_contains_at(self, hooks, ("pre_llm_call", "payload_fields"),
+            "omh_awareness_primer", "omh_context_brief", "omh_active_workflow", "omh_context_budget",
+            "omh_route_hint", "bounded_status_context",
+        )
         self.assertNotIn("omh_generic_tool_checkpoint", hooks["pre_tool_call"]["payload_fields"])
         self.assertEqual(hooks["pre_tool_call"]["payload_fields"], ["context", "action", "message"])
         self.assertIn("executor_opened", events)
@@ -107,11 +110,7 @@ class HookManifestTests(unittest.TestCase):
     def test_pre_llm_call_records_delivery_in_explicit_omh_home(self) -> None:
         with TemporaryDirectory() as explicit_home, TemporaryDirectory() as env_home:
             with patch.dict(os.environ, {"OMH_HOME": env_home}):
-                result = pre_llm_call(
-                    user_message="prepare a safe feature plan",
-                    is_first_turn=True,
-                    omh_home=explicit_home,
-                )
+                result = _first_turn("prepare a safe feature plan", explicit_home)
 
             self.assertIsNotNone(result)
             self.assertEqual(read_awareness_delivery(explicit_home)["delivery_count"], 1)
@@ -120,13 +119,9 @@ class HookManifestTests(unittest.TestCase):
     def test_pre_llm_call_does_not_rewrite_delivery_ledger_for_idle_turns(self) -> None:
         with TemporaryDirectory() as explicit_home, TemporaryDirectory() as env_home:
             with patch.dict(os.environ, {"OMH_HOME": env_home}):
-                result = pre_llm_call(
-                    user_message="",
-                    is_first_turn=False,
-                    session_id="session-idle",
-                    task_id="task-idle",
-                    turn_id="turn-idle",
-                    omh_home=explicit_home,
+                result = _manifest_turn(
+                    "", first_turn=False, session="session-idle", task="task-idle", turn="turn-idle",
+                    home=explicit_home,
                 )
 
             self.assertIsNone(result)
@@ -136,17 +131,10 @@ class HookManifestTests(unittest.TestCase):
     def test_generic_first_turn_skips_setup_only_context_and_hud(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ) as status_read,
+                _patch_status({"runtime_state_present": True, "runs": []}) as status_read,
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             # What this test is about: a first turn does not pay for the
             # setup-only status and HUD reads. The primer it now carries is
@@ -163,22 +151,14 @@ class HookManifestTests(unittest.TestCase):
     def test_relevant_first_turn_keeps_route_hint_without_setup_status(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="make an image explaining the cron feature",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("make an image explaining the cron feature", omh_home)
 
             self.assertIsNotNone(result)
             self.assertIn("[OMH Awareness]", result["context"])
-            self.assertNotIn("selected=", result["context"])
-            self.assertNotIn("Native bridge status context", result["context"])
+            assert_excludes_at(self, result, ("context",), "selected=", "Native bridge status context")
             hud_read.assert_not_called()
 
     def test_first_turn_task_routes_do_not_depend_on_mid_session_matcher(self) -> None:
@@ -188,17 +168,10 @@ class HookManifestTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.hooks.llm_hooks.awareness_context_matches_message",
                     return_value=False,
                 ) as matcher,
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
             ):
                 results = [
-                    pre_llm_call(
-                        user_message=message,
-                        is_first_turn=True,
-                        omh_home=omh_home,
-                    )
+                    _first_turn(message, omh_home)
                     for message in ("prepare a safe feature plan", "implement this", "review this PR")
                 ]
 
@@ -210,45 +183,29 @@ class HookManifestTests(unittest.TestCase):
 
     def test_repeated_route_guidance_is_suppressed_within_one_session(self) -> None:
         with TemporaryDirectory() as omh_home:
-            first = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-1",
-                omh_home=omh_home,
+            first = _manifest_turn(
+                "review this PR", first_turn=True, session="session-a", task="task-a", turn="turn-1",
+                home=omh_home,
             )
             with open(
                 os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
             ) as handle:
                 before_suppression = handle.read()
-            second = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-2",
-                omh_home=omh_home,
+            second = _manifest_turn(
+                "review this PR", first_turn=False, session="session-a", task="task-a", turn="turn-2",
+                home=omh_home,
             )
             with open(
                 os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
             ) as handle:
                 after_suppression = handle.read()
-            different_route = pre_llm_call(
-                user_message="make an image explaining the cron feature",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-3",
-                omh_home=omh_home,
+            different_route = _manifest_turn(
+                "make an image explaining the cron feature", first_turn=False, session="session-a",
+                task="task-a", turn="turn-3", home=omh_home,
             )
-            other_session = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-b",
-                task_id="task-b",
-                turn_id="turn-1",
-                omh_home=omh_home,
+            other_session = _manifest_turn(
+                "review this PR", first_turn=True, session="session-b", task="task-b", turn="turn-1",
+                home=omh_home,
             )
 
             self.assertIsNotNone(first)
@@ -257,8 +214,7 @@ class HookManifestTests(unittest.TestCase):
             self.assertIsNotNone(different_route)
             self.assertIsNotNone(other_session)
             delivery = read_awareness_delivery(omh_home)
-            self.assertEqual(delivery["delivery_count"], 3)
-            self.assertEqual(delivery["suppressed_count"], 0)
+            assert_fields(self, delivery, delivery_count=3, suppressed_count=0)
             self.assertGreater(delivery["accumulated_context_chars"], 0)
             written = os.path.join(omh_home, "runtime", "awareness_delivery.json")
             with open(written, encoding="utf-8") as handle:
@@ -338,16 +294,9 @@ class HookManifestTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.hooks.llm_hooks.awareness_route_hint",
                     return_value=route_failure,
                 ),
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             self.assertIsNotNone(result)
             self.assertEqual(
@@ -359,10 +308,7 @@ class HookManifestTests(unittest.TestCase):
     def test_historical_runs_do_not_trigger_status_context(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": []},
-                ),
+                _patch_activity([]),
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
                     return_value={
@@ -373,19 +319,14 @@ class HookManifestTests(unittest.TestCase):
                 ),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             # A completed run is history, so no status block and no HUD read.
             # The first-turn primer is unrelated to run state and rides along.
             hud_read.assert_not_called()
             self.assertIsNotNone(result)
             assert result is not None
-            self.assertNotIn("Native bridge status context", result["context"])
-            self.assertNotIn("old-run", result["context"])
+            assert_excludes_at(self, result, ("context",), "Native bridge status context", "old-run")
             self.assertIn("[OMH Awareness]", result["context"])
 
     def test_active_executor_triggers_status_context(self) -> None:
@@ -397,10 +338,7 @@ class HookManifestTests(unittest.TestCase):
         }
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": [active_executor]},
-                ),
+                _patch_activity([active_executor]),
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
                     return_value={
@@ -414,11 +352,7 @@ class HookManifestTests(unittest.TestCase):
                     return_value={"display": {"line": "[omh] active"}},
                 ) as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             self.assertIsNotNone(result)
             self.assertIn("[omh] active", result["context"])
@@ -443,24 +377,14 @@ class HookManifestTests(unittest.TestCase):
         }
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": status["active_executors"]},
-                ),
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value=status,
-                ) as status_read,
+                _patch_activity(status["active_executors"]),
+                _patch_status(status) as status_read,
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud",
                     return_value={"display": {"line": "[omh] active"}},
                 ) as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="implement this feature",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("implement this feature", omh_home)
 
             self.assertIsNotNone(result)
             status_read.assert_called_once()
@@ -469,10 +393,7 @@ class HookManifestTests(unittest.TestCase):
     def test_idle_turn_skips_full_status_projection(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": []},
-                ),
+                _patch_activity([]),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status") as status_read,
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
@@ -495,8 +416,7 @@ class HookManifestTests(unittest.TestCase):
         serialized = str(payload)
 
         self.assertEqual(payload["schema_version"], "omh_route_hint/v1")
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "img-summary")
+        assert_fields(self, payload, status="hinted", primary_workflow="img-summary")
         self.assertTrue(payload["message_sha256"])
         self.assertEqual(payload["message_length"], len(message))
         self.assertFalse(payload["privacy"]["raw_prompt_stored"])
@@ -504,17 +424,14 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("not workflow execution", payload["claim_boundary"])
         self.assertNotIn(message, serialized)
         self.assertNotIn("secret-token-123", serialized)
-        self.assertEqual(suppressed["status"], "no_hint")
-        self.assertEqual(suppressed["hints"], [])
+        assert_fields(self, suppressed, status="no_hint", hints=[])
 
     def test_awareness_route_hint_prioritizes_explicit_failure_signal_audit(self) -> None:
         message = "failure-signal-audit check this frontend and agent trace for swallowed errors, false green status, and dangerous fallbacks."
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "failure-signal-audit")
-        self.assertEqual(payload["primary_next_action"], "prepare_failure_signal_audit")
+        assert_primary_hint(self, payload, "failure-signal-audit", "prepare_failure_signal_audit")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("remediation", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "frontend")
@@ -524,9 +441,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "accessibility-audit")
-        self.assertEqual(payload["primary_next_action"], "prepare_accessibility_audit")
+        assert_primary_hint(self, payload, "accessibility-audit", "prepare_accessibility_audit")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("WCAG PASS", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "frontend")
@@ -536,9 +451,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "build-failure-triage")
-        self.assertEqual(payload["primary_next_action"], "prepare_build_failure_triage")
+        assert_primary_hint(self, payload, "build-failure-triage", "prepare_build_failure_triage")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("CI pass", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "verification-gate")
@@ -548,9 +461,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "build-failure-triage")
-        self.assertEqual(payload["primary_next_action"], "prepare_build_failure_triage")
+        assert_primary_hint(self, payload, "build-failure-triage", "prepare_build_failure_triage")
         self.assertEqual(payload["hints"][0]["id"], "build_failure_triage")
         self.assertIn("CI pass", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "workflow-learning")
@@ -560,9 +471,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "verification-gate")
-        self.assertEqual(payload["primary_next_action"], "prepare_verification_gate")
+        assert_primary_hint(self, payload, "verification-gate", "prepare_verification_gate")
         self.assertEqual(payload["hints"][0]["id"], "verification_gate")
         self.assertNotEqual(payload["primary_workflow"], "build-failure-triage")
 
@@ -579,9 +488,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["status"], "hinted")
-                self.assertEqual(payload["primary_workflow"], "verification-gate")
-                self.assertEqual(payload["primary_next_action"], "prepare_verification_gate")
+                assert_primary_hint(self, payload, "verification-gate", "prepare_verification_gate")
                 self.assertEqual(payload["hints"][0]["id"], "verification_gate")
                 self.assertNotEqual(payload["primary_workflow"], "build-failure-triage")
 
@@ -594,9 +501,7 @@ class HookManifestTests(unittest.TestCase):
         serialized = str(payload)
 
         self.assertEqual(payload["schema_version"], "omh_route_hint/v1")
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["primary_next_action"], "record_missed_route")
+        assert_primary_hint(self, payload, "workflow-learning", "record_missed_route")
         self.assertEqual(payload["hints"][0]["next_action"], "record_missed_route")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, serialized)
@@ -627,8 +532,7 @@ class HookManifestTests(unittest.TestCase):
 
                 self.assertNotEqual(payload.get("intent_class"), "meta_discussion")
                 self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn("intent=meta_discussion", context)
-                self.assertNotIn("selected=workflow-learning", context)
+                assert_excludes(self, context, "intent=meta_discussion", "selected=workflow-learning")
 
     def test_omh_meta_test_beside_omh_vocabulary_keeps_workflow_learning_hint(self) -> None:
         # The other side of the case above: an everyday word next to OMH's own
@@ -673,10 +577,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in cases:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_korean_coding_request_gets_no_meta_hint_but_korean_meta_keeps_it(self) -> None:
         # #2440 review: 로그 matched inside 로그인, 블로그, 프로그램 and 카탈로그, and a
@@ -771,10 +672,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in tasks:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_report_shapes_the_classifier_missed_reach_workflow_learning(self) -> None:
         # #2455 follow-up: an adverb between OMH and its verb, a why-question
@@ -794,8 +692,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["selected_workflow"], "workflow-learning")
-                self.assertEqual(payload["intent_class"], "feedback_signal")
+                assert_fields(self, payload, selected_workflow="workflow-learning", intent_class="feedback_signal")
 
         not_reports = (
             # A why-question about something that is not OMH.
@@ -808,10 +705,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in not_reports:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
         # Right after the bare product name, 라우팅 names OMH's own routing and
         # stays a meta cue under the edit request, as on origin/main.
         self.assertEqual(awareness_route_hint("OMH 라우팅이 이상해, 고쳐줘")["intent_class"], "meta_discussion")
@@ -838,10 +732,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in tasks:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_a_catalog_skill_with_an_artifact_word_in_its_name_stays_a_complaint(self) -> None:
         # #2485 second review: any artifact word in the chosen object made it a
@@ -878,10 +769,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH picked the report template config; find out which keys it sets",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_a_particle_product_name_gives_no_routing_context(self) -> None:
         # #2485: a grant of routing context to "OMH가" / "OMH는" was tried for
@@ -920,10 +808,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in coding:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_find_out_about_omhs_own_choice_refers_back_whatever_the_object(self) -> None:
         # #2485 third review: "find out what made it pick that" asks about the
@@ -948,10 +833,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH picked the cron runner. Find out which host it selected last week",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_chosen_object_is_judged_by_its_head_and_the_catalog_veto_turns_off_without_a_sidecar(self) -> None:
         from unittest import mock
@@ -988,10 +870,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in cases:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_ignored_and_quoted_asks_follow_what_omh_did_with_the_users_message(self) -> None:
         # #2485 final review: "ignored" is a routing report only when OMH
@@ -1011,10 +890,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH ignored the max_retries setting in app.toml",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_coding_request_on_omh_vocabulary_words_gets_no_workflow_learning_hint(self) -> None:
         # #2455 follow-up: under a code-edit lead ("OMH: migrate", "using OMH,
@@ -1045,8 +921,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["selected_workflow"], "workflow-learning")
-                self.assertEqual(payload["intent_class"], "feedback_signal")
+                assert_fields(self, payload, selected_workflow="workflow-learning", intent_class="feedback_signal")
 
         not_reports = (
             "This is a test message for OMH",
@@ -1056,10 +931,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in not_reports:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_awareness_route_hint_marks_workflow_vocabulary_as_mentioned_not_selected(self) -> None:
         message = "왜 ultraprocess 로그가 떠? Codex handoff 테스트 용어일 뿐이야."
@@ -1069,16 +941,14 @@ class HookManifestTests(unittest.TestCase):
         context = context_result["context"] if context_result else ""
 
         self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["selected_workflow"], "workflow-learning")
+        assert_fields(self, payload, primary_workflow="workflow-learning", selected_workflow="workflow-learning")
         self.assertIn(payload["intent_class"], {"meta_discussion", "feedback_signal"})
         # The legacy spelling is accepted as input and reported under the name
         # the installed skill answers to (#1249); the runtime term is
         # engine-agnostic and passes through verbatim.
         self.assertIn("ulw-process", payload["mentioned_workflows"])
         self.assertIn("Codex", payload["mentioned_runtime_terms"])
-        self.assertIn("ulw-process", payload["not_executed"])
-        self.assertIn("Codex", payload["not_executed"])
+        assert_contains_at(self, payload, ("not_executed",), "ulw-process", "Codex")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)
 
@@ -1090,13 +960,11 @@ class HookManifestTests(unittest.TestCase):
         context = context_result["context"] if context_result else ""
 
         self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["selected_workflow"], "workflow-learning")
+        assert_fields(self, payload, primary_workflow="workflow-learning", selected_workflow="workflow-learning")
         self.assertIn(payload["intent_class"], {"meta_discussion", "feedback_signal"})
         self.assertIn("ulw-process", payload["mentioned_workflows"])
         self.assertIn("Codex", payload["mentioned_runtime_terms"])
-        self.assertIn("ulw-process", payload["not_executed"])
-        self.assertIn("Codex", payload["not_executed"])
+        assert_contains_at(self, payload, ("not_executed",), "ulw-process", "Codex")
         self.assertEqual(payload["hints"][0]["workflow"], "workflow-learning")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)
@@ -1111,8 +979,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("[OMH Awareness]", context)
         self.assertNotIn("[OMH Route Hint]", context)
         self.assertNotIn("selected=", context)  # F7: the hint fields ride in the brief below
-        self.assertEqual(context_brief["schema_version"], "omh_context_brief/v1")
-        self.assertEqual(context_brief["source"], "pre_llm_call")
+        assert_fields(self, context_brief, schema_version="omh_context_brief/v1", source="pre_llm_call")
         self.assertEqual(
             context_brief["generic_tool_checkpoint"]["schema_version"],
             "omh_generic_tool_checkpoint/v1",
@@ -1141,9 +1008,7 @@ class HookManifestTests(unittest.TestCase):
         )
         context = result["context"] if result else ""
 
-        self.assertNotIn("[OMH Awareness]", context)
-        self.assertNotIn("[OMH Route Hint]", context)
-        self.assertNotIn("selected=img-summary", context)
+        assert_excludes(self, context, "[OMH Awareness]", "[OMH Route Hint]", "selected=img-summary")
 
     def test_pre_llm_call_includes_catalog_question_hint_without_raw_message(self) -> None:
         message = "what OMH workflows are available with secret-token-123?"
@@ -1152,12 +1017,11 @@ class HookManifestTests(unittest.TestCase):
         context_brief = result["omh_context_brief"] if result else {}
         catalog_question = context_brief["catalog_question"]
 
-        self.assertEqual(catalog_question["schema_version"], "omh_catalog_question_hint/v1")
-        self.assertEqual(catalog_question["status"], "matched")
-        self.assertEqual(catalog_question["next_action"], "show_workflow_picker")
-        self.assertEqual(catalog_question["recommended_tool"], "skill_view")
-        self.assertEqual(catalog_question["recommended_tool_args"],
-                         {"name": "omh-routing", "file_path": "references/catalog-index.md"})
+        assert_fields(self, catalog_question,
+            schema_version="omh_catalog_question_hint/v1", status="matched", next_action="show_workflow_picker",
+            recommended_tool="skill_view",
+            recommended_tool_args={"name": "omh-routing", "file_path": "references/catalog-index.md"},
+        )
         self.assertIn("omh_skill_picker/v1", catalog_question["wrapper_contracts"])
         self.assertIn("omh_capability_summary/v1", catalog_question["wrapper_contracts"])
         self.assertNotIn(message, str(context_brief))

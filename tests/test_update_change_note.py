@@ -16,7 +16,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_fields
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.plugin_bundle.omh.hermes_delegation import load_mixture_chain_overrides
 from omh.plugin_bundle.omh.runtime_reader import read_omh_status
@@ -97,8 +98,7 @@ class UpdateChangeNoteTests(unittest.TestCase):
         self._update()
         before = self._note_file()
 
-        status, stdout, stderr = run_cli(self.base + ["update", "--json"])
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(self.base + ["update", "--json"]))
         self.assertEqual(json.loads(stdout)["update_change_note"]["status"], "no_change")
         human, after = self._update()
 
@@ -111,8 +111,7 @@ class UpdateChangeNoteTests(unittest.TestCase):
 
         stdout, note = self._update("--force")
 
-        self.assertEqual(note["status"], "changed")
-        self.assertEqual(note["from_version"], "0.0.1")
+        assert_fields(self, note, status="changed", from_version="0.0.1")
         skills = note["skills"]
         self.assertEqual([row["name"] for row in skills["added"]], [names["added"]])
         self.assertEqual([row["name"] for row in skills["removed"]], ["retired-skill"])
@@ -121,12 +120,9 @@ class UpdateChangeNoteTests(unittest.TestCase):
         self.assertEqual(note["routing"][0]["removed"], ["legacy phrase"])
         self.assertEqual([row["category"] for row in note["model_chains"]], ["deep", "quick"])
         self.assertIn(TITLE, stdout)
-        self.assertIn("New skills: ", stdout)
-        self.assertIn("Removed skills: ", stdout)
-        self.assertIn("Skills with updated instructions: ", stdout)
+        assert_contains(self, stdout, "New skills: ", "Removed skills: ", "Skills with updated instructions: ")
         self.assertIn('no longer picks up "legacy phrase"', stdout)
-        self.assertIn("    - quick: old-model:low -> ", stdout)
-        self.assertIn('Ask Hermes "what changed in OMH?"', stdout)
+        assert_contains(self, stdout, "    - quick: old-model:low -> ", 'Ask Hermes "what changed in OMH?"')
 
     def test_user_edits_are_not_reported_as_omh_changes(self) -> None:
         self._update()
@@ -137,9 +133,7 @@ class UpdateChangeNoteTests(unittest.TestCase):
         skill_file.write_text(skill_file.read_text(encoding="utf-8") + "\nmy note\n", encoding="utf-8")
         self._override_quick_chain()
 
-        status, stdout, stderr = run_cli(self.base + ["update", "--force", "--json"])
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(self.base + ["update", "--force", "--json"]))
         self.assertEqual(json.loads(stdout)["update_change_note"]["status"], "no_change")
 
     def test_a_shipped_change_to_a_chain_the_user_overrides_says_the_override_applies(self) -> None:

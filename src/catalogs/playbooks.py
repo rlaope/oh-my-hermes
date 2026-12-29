@@ -130,14 +130,18 @@ def _surface_playbook(
     use_when: str,
     keywords: tuple[str, ...],
     *,
-    owner: str,
+    owner: str | None = None,
     contract: str,
     pipeline: tuple[str, ...],
-    first_action: str,
+    first_action: str | None = None,
     evidence_boundary: str,
     retained: tuple[str, ...] = ("chat intake", "workflow shaping", "status narration"),
     delegated: tuple[str, ...] = (),
 ) -> Playbook:
+    if owner is None:
+        owner = playbook_id
+    if first_action is None:
+        first_action = pipeline[0]
     return Playbook(
         id=playbook_id,
         title=title,
@@ -2103,10 +2107,8 @@ _SURFACE_PLAYBOOKS = (
             "pr",
             "ci",
         ),
-        owner="github-event-ops",
         contract="github_event_ops/v1",
         pipeline=("scope_event", "classify_event", "prepare_card", "record_observation"),
-        first_action="scope_event",
         evidence_boundary="Event routing is not webhook delivery, GitHub mutation, review completion, CI rerun, or fix execution evidence.",
         delegated=("fix implementation", "test repair", "code review fixes"),
     ),
@@ -2116,10 +2118,8 @@ _SURFACE_PLAYBOOKS = (
         "Coordinate multiple Hermes profiles or agents with task, handoff, heartbeat, blocker, and completion cards.",
         "Use when multi-agent work needs a board/status contract instead of one chat summary.",
         ("agent board", "kanban", "multi agent", "heartbeat", "blocker", "handoff", "칸반", "여러 에이전트"),
-        owner="agent-board",
         contract="agent_board/v1",
         pipeline=("scope_board", "prepare_cards", "record_heartbeat", "record_completion"),
-        first_action="scope_board",
         evidence_boundary="Board cards are not proof that another Hermes target accepted, worked, heartbeat-ed, or completed.",
     ),
     _surface_playbook(
@@ -2137,10 +2137,8 @@ _SURFACE_PLAYBOOKS = (
             "프로젝트 메모리 저장",
             "새 기억",
         ),
-        owner="memory-new",
         contract="memory_new_candidate/v1",
         pipeline=("capture_candidate", "review_candidate", "approve_candidate", "record_target_write"),
-        first_action="capture_candidate",
         evidence_boundary="An OMH project-memory candidate is not an approved record or Hermes internal-memory mutation evidence.",
     ),
     _surface_playbook(
@@ -2163,10 +2161,8 @@ _SURFACE_PLAYBOOKS = (
             "헤르메스가 기억하는 내용",
             "메모리",
         ),
-        owner="memory-sync",
         contract="memory_curation_review/v1",
         pipeline=("collect_candidates", "rank_conflicts", "prepare_review", "record_approved_write"),
-        first_action="collect_candidates",
         evidence_boundary="Memory curation is not Hermes internal memory or file-change evidence.",
     ),
     _surface_playbook(
@@ -2175,10 +2171,8 @@ _SURFACE_PLAYBOOKS = (
         "Normalize Discord, Slack, Telegram, and other gateway sessions into delivery, silence, attachment, and status-update policy.",
         "Use when chat gateway handling needs a platform-neutral intent card.",
         ("gateway", "discord", "slack", "telegram", "thread", "delivery", "attachment", "silent", "게이트웨이", "디스코드", "슬랙"),
-        owner="gateway-intent-card",
         contract="gateway_intent_card/v1",
         pipeline=("scope_origin", "prepare_policy", "confirm_delivery", "record_delivery"),
-        first_action="scope_origin",
         evidence_boundary="Gateway intent is not login, send, thread mutation, attachment upload, or delivery evidence.",
     ),
     _surface_playbook(
@@ -2213,10 +2207,8 @@ _SURFACE_PLAYBOOKS = (
             "코덱스",
             "클로드",
         ),
-        owner="executor-runtime-readiness",
         contract="executor_runtime_readiness/v1",
         pipeline=("scope_task", "compare_runtimes", "select_handoff_mode", "record_dispatch"),
-        first_action="scope_task",
         evidence_boundary="Runtime readiness is not executor dispatch, plugin load, tool invocation, execution, review, CI, or merge evidence.",
         delegated=("selected executor work after explicit handoff",),
     ),
@@ -2236,10 +2228,8 @@ _SURFACE_PLAYBOOKS = (
             "첨부 상태",
             "전달 상태",
         ),
-        owner="deliverable-package",
         contract="deliverable_package/v1",
         pipeline=("scope_deliverable", "prepare_format_plan", "prepare_generation_handoff", "record_file_or_attachment"),
-        first_action="scope_deliverable",
         evidence_boundary="Deliverable planning is not binary generation, render QA, approval, upload, attachment, or delivery evidence.",
         delegated=("binary file generation", "render QA", "spreadsheet recalculation"),
     ),
@@ -2314,10 +2304,8 @@ _SURFACE_PLAYBOOKS = (
             "인스타 카드뉴스처럼",
             "요약을 인스타 카드뉴스처럼",
         ),
-        owner="img-summary",
         contract="visual_prompt_card/v1",
         pipeline=("scope_visual_source", "select_format", "prepare_prompt_card", "record_visual_observation"),
-        first_action="scope_visual_source",
         evidence_boundary="A visual prompt card is not generated image, visual QA, attachment, posting, or delivery evidence.",
     ),
     _surface_playbook(
@@ -2326,10 +2314,8 @@ _SURFACE_PLAYBOOKS = (
         "Turn short voice or mobile commands into safe clarify, plan, status, handoff, or confirmation actions.",
         "Use for terse, ambiguous, voice-first, mobile, or accessibility-sensitive requests.",
         ("voice", "mobile", "accessibility", "short command", "spoken", "hands free", "음성", "모바일", "접근성"),
-        owner="voice-operator",
         contract="voice_operator/v1",
         pipeline=("scope_voice_intent", "check_ambiguity", "prepare_safe_action", "record_confirmation"),
-        first_action="scope_voice_intent",
         evidence_boundary="Voice operator guidance is not speech recognition proof, mobile notification delivery, platform action, or accepted execution evidence.",
     ),
     _surface_playbook(
@@ -2357,10 +2343,8 @@ _SURFACE_PLAYBOOKS = (
             "어떤걸로 연결",
             "어떤 걸로 연결",
         ),
-        owner="toolbelt-readiness",
         contract="toolbelt_readiness/v1",
         pipeline=("scope_workflow_tools", "list_requirements", "check_observed_tools", "prepare_setup_or_handoff"),
-        first_action="scope_workflow_tools",
         evidence_boundary="Toolbelt readiness is not MCP install, credential validation, API access, connector invocation, or workflow execution evidence.",
     ),
     _surface_playbook(
@@ -2395,10 +2379,8 @@ _SURFACE_PLAYBOOKS = (
             "서비스 품질",
             "메트릭",
         ),
-        owner="ops-observability-card",
         contract="ops_service_quality_board/v1",
         pipeline=("scope_telemetry", "accept_metric_provider_payload", "summarize_metrics", "type_service_quality_gaps", "check_failure_modes", "record_observation"),
-        first_action="scope_telemetry",
         evidence_boundary="Observability cards are not billing truth, provider quota truth, live metric-provider access, complete tracing, SLO pass, incident closure, remediation completion, performance proof, or workflow completion evidence.",
     ),
     _surface_playbook(
@@ -2458,10 +2440,8 @@ _SURFACE_PLAYBOOKS = (
             "머지 준비 됐는지",
             "머지 준비 상태",
         ),
-        owner="ultrawork",
         contract="ultraprocess_status/v1",
         pipeline=("read_prepared_handoff", "summarize_session_context", "show_missing_evidence", "prepare_next_action"),
-        first_action="read_prepared_handoff",
         evidence_boundary="Ultra Process status is not executor dispatch, result, verification, review, CI, merge-readiness, or merge evidence.",
     ),
     _surface_playbook(
@@ -2492,10 +2472,8 @@ _SURFACE_PLAYBOOKS = (
             "작업 품질",
             "리서치 코딩 리뷰",
         ),
-        owner="agent-ops-review",
         contract="agent_ops_review/v1",
         pipeline=("inspect_quality_gates", "summarize_blockers", "rank_next_actions", "record_operator_observation"),
-        first_action="inspect_quality_gates",
         evidence_boundary="Agent ops review is not source retrieval, executor dispatch, implementation, verification, review, CI, merge-readiness, merge, or live runtime telemetry evidence.",
     ),
     _surface_playbook(
@@ -2538,10 +2516,8 @@ _SURFACE_PLAYBOOKS = (
             "라우팅 개선",
             "회귀 케이스",
         ),
-        owner="workflow-learning",
         contract="workflow_learning/v1",
         pipeline=("collect_trace", "classify_evidence", "prepare_improvement_candidate", "human_review_gate", "record_regression_case"),
-        first_action="collect_trace",
         evidence_boundary="Workflow learning proposals are not skill patches, routing changes, regression proof, or future behavior evidence until reviewed and applied.",
     ),
 )
@@ -2723,9 +2699,7 @@ def _matches_specific_phrase(label: str, normalized_query: str) -> bool:
     if len(label.strip()) < 4:
         return False
     normalized_label = normalized_phrase(label)
-    if len(normalized_label) < 6:
-        return False
-    if " " not in normalized_label and normalized_label.isascii():
+    if len(normalized_label) < 6 or (" " not in normalized_label and normalized_label.isascii()):
         return False
     return normalized_label in normalized_query
 

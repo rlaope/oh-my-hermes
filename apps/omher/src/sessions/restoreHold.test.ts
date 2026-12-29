@@ -1,21 +1,13 @@
 // The restore question holds the saved sessions back (sessions.ts `hold`) until it is answered: rows made meanwhile
 // take ids after the held ones, and the answer goes through the one `restore` path, keeping those rows' files.
+import { quietBridge } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { createSessions } from "./sessions";
 import { MockHost } from "./host";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore } from "../state/store";
 import type { SavedSession } from "../app/resume";
 
 const T = 1_800_000_000_000;
-
-function quietBridge(): BridgeLike {
-  return {
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 const saved: SavedSession[] = [
   { id: "s4", agent: "grok", cwd: "/w/g", startedAt: T, view: "terminal", running: true },

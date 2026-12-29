@@ -4,27 +4,14 @@
 // agent has its own rewind (Claude Code and Codex). The mock's "/work" sends the events the Claude adapter emitted
 // for a real two-file edit (claude-12-work.jsonl).
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function session(page: Page, agent: "claude" | "codex" | "omh" = "claude", first = "/work") {
   await page.addInitScript(() => {
@@ -33,12 +20,8 @@ async function session(page: Page, agent: "claude" | "codex" | "omh" = "claude",
   });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 const done = (page: Page) => expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
@@ -83,8 +66,7 @@ test("the todo list is one checklist that updates in place and stays after the t
   await expect(page.getByTestId("plan")).toHaveCount(1);
   await page.getByTestId("stop").click();
   await expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "interrupted");
-  await page.getByTestId("composer").fill("/work");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/work");
   await expect(page.getByTestId("activity")).toHaveCount(2);
   await done(page);
   // the finished turn keeps its own list, all done; the stopped one keeps where it stopped
@@ -112,8 +94,7 @@ test("thinking text is kept, closed by default, and opens on a click", async ({ 
   ]);
   expect(inThinking).toBe(inAnswer);
   // an agent that sends no thinking text shows no thinking line
-  await page.getByTestId("composer").fill("plain question");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "plain question");
   await expect(page.getByTestId("activity")).toHaveCount(2);
   await done(page);
   await expect(page.getByTestId("activity").last().getByTestId("thinking")).toHaveCount(0);
@@ -148,8 +129,7 @@ test("an answer and a code block can be copied with one click; the control shows
 
 test("the bot chat's answers have the same copy control", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   const bubble = page.getByTestId("bubble-bot").last();
   await expect(bubble).toBeVisible();
   await expect(bubble.getByTestId("copy-answer")).toHaveCount(1);
@@ -164,14 +144,12 @@ test("edit and resend: the agent takes the last message back and the box holds i
   await expect(edit).toHaveCount(1);
   await users.last().hover();
   await edit.click();
-  await expect(page.getByTestId("bubble-user")).toHaveCount(0);
-  await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
+  for (const id of ["bubble-user", "bubble-bot"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("rename the add function to plus");
   const calls = await page.evaluate(() => (window as unknown as { __omherSessionCalls: { op: string; input?: { kind: string } }[] }).__omherSessionCalls);
   expect(calls.filter((c) => c.op === "chat.input" && c.input?.kind === "rewind")).toHaveLength(1);
   // nothing left to take back: no Edit
-  await page.getByTestId("composer").fill("rename add to plus, and update README.md");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "rename add to plus, and update README.md");
   await done(page);
   await expect(page.getByTestId("bubble-edit")).toHaveCount(1);
 });
@@ -208,8 +186,7 @@ test("Edit says the files stay as they are, only when the turn it takes back cha
   expect(await note.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
   expect(await note.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
   // a turn that changed nothing: Edit alone
-  await page.getByTestId("composer").fill("what does add do?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "what does add do?");
   await expect(page.getByTestId("activity")).toHaveCount(2);
   await done(page);
   await expect(page.getByTestId("bubble-edit")).toHaveCount(1);
@@ -253,12 +230,8 @@ test("no Edit while a turn runs, and none for an agent without its own rewind", 
   await expect(page.getByTestId("bubble-edit")).toHaveCount(1);
   // oh-my-hermes (a Hermes chat in the folder) has no rewind
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omh").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hi");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "omh");
+  await sendWithKeyboard(page, "hi");
   await expect(page.getByTestId("bubble-bot").last()).toBeVisible();
   await expect(page.getByTestId("bubble-edit")).toHaveCount(0);
 });
@@ -302,8 +275,7 @@ test("a long diff and long thinking stay inside their boxes; the chat stays pinn
   await page.getByTestId("thinking-toggle").last().click();
   const tl = page.getByTestId("timeline");
   // a new turn streams below: the view stays at the bottom
-  await page.getByTestId("composer").fill("/slow");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/slow");
   await page.waitForTimeout(1200);
   const gap = await tl.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   expect(gap).toBeLessThan(40);

@@ -28,6 +28,14 @@ BUILTIN_TOOL_NAMES: tuple[str, ...] = (
 )
 
 
+def _parameter(kind: str, description: str) -> dict[str, str]:
+    return {"type": kind, "description": description}
+
+
+def _string_choice(choices: list[str], description: str) -> dict[str, Any]:
+    return {"type": "string", "enum": choices, "description": description}
+
+
 def builtin_tool_schemas() -> tuple[dict[str, Any], ...]:
     """Return every registered omh tool schema, name-sorted.
 

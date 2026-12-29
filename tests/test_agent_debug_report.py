@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_path
 from _cli_harness import run_cli
 from omh.quality import agent_debug_report
 from omh.quality.agent_debug_report import (
@@ -199,8 +200,7 @@ class AgentDebugReportTests(unittest.TestCase):
         self.assertEqual(agent_debug_report_errors(report), [])
 
     def test_latest_resolves_and_unknown_or_missing_sources_are_named_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             with self.assertRaisesRegex(AgentDebugReportError, "no Hermes state database"):
                 build_agent_debug_report(home, "latest")
             path = _write_state_db(home)
@@ -299,8 +299,7 @@ class AgentDebugReportValidatorTests(unittest.TestCase):
         self.assertEqual(self._errors_after(duplicate), ["finding 8 (tool_error) repeats finding_id tool_error:3"])
 
     def test_the_builder_refuses_to_return_a_report_the_validator_rejects(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
             with mock.patch.object(agent_debug_report, "agent_debug_report_errors", return_value=["finding 0 (tool_error) has no citation"]):
                 with self.assertRaisesRegex(AgentDebugReportError, "failed validation: finding 0 \\(tool_error\\) has no citation"):
@@ -383,8 +382,7 @@ class SilentTurnEndTests(unittest.TestCase):
         return [(item["finding_id"], item["citation"]) for item in report["findings"] if item["kind"] == "silent_turn_end"]
 
     def test_state_db_cites_the_tool_row_and_the_empty_assistant_row_that_ended_the_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home, rows=_silent_rows())
             report = build_agent_debug_report(home, SESSION)
             self.assertEqual(agent_debug_reference_errors(report, hermes_home=home), [])
@@ -412,16 +410,14 @@ class SilentTurnEndTests(unittest.TestCase):
         self.assertNotIn("silent_turn_end", unchecked["checked_kinds"])
 
     def test_a_row_budget_that_cut_the_session_after_the_empty_row_cites_nothing_there(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home, rows=_silent_rows() + [(30, SESSION, "assistant", "SECRET late reply", None, None, 1030.0, None, 0)])
             report = build_agent_debug_report(home, SESSION, max_rows=29)
         self.assertTrue(report["budget"]["row_limit_reached"])
         self.assertEqual([item[0] for item in self._silent(report)], ["silent_turn_end:3"])
 
     def test_the_cited_assistant_row_must_still_be_an_assistant_row(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home, rows=_silent_rows())
             report = build_agent_debug_report(home, SESSION)
             connection = sqlite3.connect(path)
@@ -432,8 +428,7 @@ class SilentTurnEndTests(unittest.TestCase):
         self.assertEqual(errors, ["silent_turn_end:3 reference 4 is mismatched: the row is not the cited assistant row"])
 
     def test_the_validator_holds_a_silent_turn_end_to_one_call_and_a_typed_error_class(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home, rows=_silent_rows())
             report = build_agent_debug_report(home, SESSION)
         index = next(i for i, item in enumerate(report["findings"]) if item["finding_id"] == "silent_turn_end:3")

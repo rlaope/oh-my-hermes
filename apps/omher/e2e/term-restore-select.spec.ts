@@ -3,7 +3,7 @@
 // turned mouse reporting on (as Antigravity CLI's full-window TUI does), while a press below the divider still goes to
 // the program as a mouse report (mock host; engine-restored.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { mock } from "./term-find-helpers";
+import { mock, mockResetHook } from "./term-find-helpers";
 
 const FOLDER = "/home/you/code/web-app";
 const CONV = "01a1f29c-c5b1-7301-a199-2dd07ff4b024";
@@ -62,9 +62,7 @@ async function drag(page: Page, needle: string) {
   await page.mouse.up();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("restored text above the divider selects with a plain drag while the program has the mouse; below it the program gets the press", async ({ page }) => {
   await page.addInitScript((folder) => {
@@ -78,9 +76,7 @@ test("restored text above the divider selects with a plain drag while the progra
   }, FOLDER);
   await page.goto("/");
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-agent-agy").click();
+  for (const id of ["session-folder", "session-choose", "session-agent-agy"]) await page.getByTestId(id).click();
   await expect(page.locator("[data-testid=terminal] .xterm-rows")).toContainText("(mock)");
   const id = (await page.getByTestId("terminal").getAttribute("data-session"))!;
   const pty = (await ptyOf(page, id))!;

@@ -12,6 +12,8 @@ import threading
 import time
 import unittest
 
+from _assertions import assert_contains
+from _test_temp_root import temporary_path, temporary_root
 from _tui_lines import line_text
 from omh.skin_pack import default_theme
 from omh.tui.frame import MODE_ACCEPT, MODE_NORMAL, badge_forms, branch_forms
@@ -51,6 +53,10 @@ def _payload_with_needs_action(count: int) -> dict:
     }
 
 
+def _watch_line(theme, badge, branch, *, mode, width, watch, **options):
+    return info_line(mode=mode, width=width, theme=theme, badge=badge, branch=branch, watch=watch, **options)
+
+
 class WatchPulseTests(unittest.TestCase):
     def test_watch_pulse_does_not_import_bot_board(self) -> None:
         env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
@@ -83,8 +89,7 @@ class WatchPulseTests(unittest.TestCase):
         self.assertEqual(many[0].style, theme.warn)
 
     def test_read_watch_pulse_is_stat_fingerprint_gated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             home.mkdir()
             calls = 0
 
@@ -172,8 +177,7 @@ class WatchPulseTests(unittest.TestCase):
             self.assertEqual(after.needs_action, 1)
 
     def test_poller_wakes_on_alert_change_and_stops_cleanly(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             woke = threading.Event()
             reads = 0
             states = [
@@ -204,28 +208,12 @@ class WatchPulseTests(unittest.TestCase):
         chip = watch_chip(2, theme)
 
         # Wide terminal shows badge, branch, and watch chip.
-        wide = info_line(
-            mode=MODE_NORMAL,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
-        )
+        wide = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=120, watch=chip)
         wide_text = line_text(wide)
-        self.assertIn("! 2 watches · Ctrl+S", wide_text)
-        self.assertIn("main", wide_text)
-        self.assertIn("OMH", wide_text)
+        assert_contains(self, wide_text, "! 2 watches · Ctrl+S", "main", "OMH")
 
         # Zero cells when watch=().
-        healthy = info_line(
-            mode=MODE_NORMAL,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=(),
-        )
+        healthy = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=120, watch=())
         self.assertNotIn("watch", line_text(healthy))
 
         # Narrow width where badge + branch fit, but badge + branch + watch do not:
@@ -233,34 +221,20 @@ class WatchPulseTests(unittest.TestCase):
         badge_w = line_width(badge[0])
         branch_w = line_width(branch[0])
         narrow_width = badge_w + 2 + branch_w + 2  # fits badge + branch, not watch chip
-        narrow = info_line(
-            mode=MODE_NORMAL,
-            width=narrow_width,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
-        )
+        narrow = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=narrow_width, watch=chip)
         narrow_text = line_text(narrow)
         self.assertNotIn("! 2 watches", narrow_text)
-        self.assertIn("main", narrow_text)
-        self.assertIn("OMH", narrow_text)
+        assert_contains(self, narrow_text, "main", "OMH")
 
         # Also works in accept mode with right telemetry.
-        accept_wide = info_line(
-            mode=MODE_ACCEPT,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
+        accept_wide = _watch_line(
+            theme, badge, branch, mode=MODE_ACCEPT, width=120, watch=chip,
             right=((Span("gpt-5", theme.muted),),),
         )
         self.assertIn("! 2 watches · Ctrl+S", line_text(accept_wide))
 
     def test_watch_fingerprint_tracks_monitor_output_and_skips_symlinks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             cron_dir = home / "cron"
             out_dir = cron_dir / "output" / "job1"
             out_dir.mkdir(parents=True)
@@ -288,8 +262,7 @@ class WatchPulseTests(unittest.TestCase):
         class Started(Exception):
             """The app got as far as starting its readers."""
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "hermes"
+        with temporary_path("hermes") as root:
             work = root / "profiles" / "work"
 
             def record(home: Path, status: str) -> None:
@@ -392,8 +365,7 @@ class WatchPulseTests(unittest.TestCase):
         self.assertEqual(combined[0].style, theme.warn)
 
     def test_poller_survives_transient_read_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             woke = threading.Event()
             calls = 0
 

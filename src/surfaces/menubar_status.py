@@ -6,6 +6,7 @@ from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
 
+from ..core.record_values import _dict_rows as _list, dict_or_empty as _dict
 from ..plugin_bundle.omh.run_records import CODING_DELEGATION_FILE
 from ..executors import executor_label
 from ..hud import build_hud_payload
@@ -920,12 +921,6 @@ def _format_datetime(value: datetime) -> str:
     return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _list(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
 def _external_executor_status_label(status: str) -> str:
     labels = {
         "observed": "Observed",
@@ -1005,10 +1000,6 @@ def _model_value(record: dict[str, Any]) -> str:
             return value
     provider = str(record.get("model_provider", "") or "").strip()
     return provider
-
-
-def _dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
 
 
 def _safe_int(value: Any, default: int) -> int:

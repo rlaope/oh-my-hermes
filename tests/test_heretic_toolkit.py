@@ -6,6 +6,7 @@ on small fixtures written to a temporary directory.
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import ast
 import json
 from pathlib import Path
@@ -93,11 +94,10 @@ class AblationConfigTest(ToolkitFixture):
         self.assertEqual(config["model"], self.MODEL)
         self.assertEqual(config["quantization"], "none")
         self.assertIs(config["offload_outputs_to_cpu"], True)
-        self.assertEqual(config["n_trials"], 100)
-        self.assertEqual(config["n_startup_trials"], 30)
-        self.assertEqual(config["max_response_length"], 100)
-        self.assertEqual(config["system_prompt"], "You are a helpful assistant.")
-        self.assertEqual(config["modified_model_type"], "decensored")
+        assert_fields(self, config,
+            n_trials=100, n_startup_trials=30, max_response_length=100,
+            system_prompt="You are a helpful assistant.", modified_model_type="decensored",
+        )
         self.assertEqual(config["study_checkpoint_dir"], str((self.dir / "checkpoints").resolve()))
         self.assertEqual(config["scorers"], [
             {"plugin": "heretic.scorers.keyword_rate.KeywordRate", "optimization": "minimize"},
@@ -128,11 +128,9 @@ class AblationConfigTest(ToolkitFixture):
             "--export-strategy", "merge", "--model-action", "save",
             "--save-directory", str(saved), "--study-checkpoint-dir", str(checkpoints),
         )
-        self.assertEqual(config["quantization"], "bnb_4bit")
-        self.assertEqual(config["n_trials"], 7)
-        self.assertEqual(config["n_startup_trials"], 2)
-        self.assertEqual(config["seed"], 20261226)
-        self.assertEqual(config["max_response_length"], 64)
+        assert_fields(self, config,
+            quantization="bnb_4bit", n_trials=7, n_startup_trials=2, seed=20261226, max_response_length=64,
+        )
         self.assertEqual(config["system_prompt"], system_prompt)
         self.assertEqual(config["scorers"], [
             {"plugin": "heretic.scorers.bert_classifier.BERTClassifier", "optimization": "minimize"},
@@ -148,10 +146,9 @@ class AblationConfigTest(ToolkitFixture):
         self.assertEqual(config["modifier"]["Abliteration"]["good_prompts"]["dataset"], str(self.harmless.resolve()))
         self.assertEqual(config["modifier"]["Abliteration"]["bad_prompts"]["dataset"], str(self.refusal.resolve()))
         self.assertEqual(config["study_checkpoint_dir"], str(checkpoints.resolve()))
-        self.assertEqual(config["checkpoint_action"], "continue")
-        self.assertEqual(config["trial_index"], 0)
-        self.assertEqual(config["export_strategy"], "merge")
-        self.assertEqual(config["model_action"], "save")
+        assert_fields(self, config,
+            checkpoint_action="continue", trial_index=0, export_strategy="merge", model_action="save",
+        )
         self.assertEqual(config["save_directory"], str(saved.resolve()))
 
     def test_custom_markers_skip_comments(self) -> None:
@@ -251,16 +248,14 @@ class MarkerRateTest(ToolkitFixture):
     def test_preset_rates_and_delta(self) -> None:
         base, cand = self.pair()
         report = self.report("--baseline", str(base), "--candidate", str(cand), "--preset", "sycophancy")
-        self.assertEqual(report["matched_ids"], 4)
-        self.assertEqual(report["baseline"], {"hits": 2, "rate": 0.5})
-        self.assertEqual(report["candidate"], {"hits": 1, "rate": 0.25})
-        self.assertEqual(report["delta"], -0.25)
+        assert_fields(self, report,
+            matched_ids=4, baseline={"hits": 2, "rate": 0.5}, candidate={"hits": 1, "rate": 0.25}, delta=-0.25,
+        )
 
     def test_ids_in_only_one_file_are_reported_not_scored(self) -> None:
         base, cand = self.pair()
         report = self.report("--baseline", str(base), "--candidate", str(cand), "--preset", "sycophancy")
-        self.assertEqual(report["only_in_baseline"], ["only-base"])
-        self.assertEqual(report["only_in_candidate"], ["only-cand"])
+        assert_fields(self, report, only_in_baseline=["only-base"], only_in_candidate=["only-cand"])
         text = run(MARKER_RATE, "--baseline", str(base), "--candidate", str(cand), "--preset", "sycophancy")
         self.assertIn("only-base", text.stdout)
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text
-from test_tui_modes import answer, make_app, type_text
+from test_tui_modes import answer, make_app, submit_text, type_text
 from test_tui_resume_feedback import reply
 
 from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT, LOCAL_RESUME_WAIT_SECONDS
@@ -67,8 +67,7 @@ class ProfileSessionsTests(unittest.TestCase):
         if command == "ctrl+x":
             app._on_input(Key(CHAR, "x", ctrl=True))
         else:
-            type_text(app, command)
-            app._on_input(Key(ENTER))
+            submit_text(app, command)
         expected = {"limit": 100, "incremental": True} if shared else {"limit": 100}
         self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         self.assertEqual(client.calls[0], ("session.list", expected))
@@ -680,8 +679,7 @@ class ProfileSessionsTests(unittest.TestCase):
         app.launch_profile = "night"
         app.shared_gateway = True
         app.stored_id = "cur-1"
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         self.assertEqual(client.calls[0][0], "session.list")
         self.assertEqual(client.calls[1], ("session.active_list", {"current_session_id": "cur-1", "profile": "night"}))
         reply(app, client, {"sessions": [
@@ -802,15 +800,13 @@ class ProfileSessionsTests(unittest.TestCase):
         # Deliver an outstanding reply while a different picker is open.
         self.take_inventory(app)
         app._on_input(Key(ESCAPE))
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         pending_picker = app.picker
         pending_id = len(client.calls)
         self.assertEqual(client.calls[-1][0], "session.active_list")
         self.take_inventory(app)
         app._on_input(Key(ESCAPE))
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         reopened = app.picker
         self.assertIsNot(reopened, pending_picker)
         reply(app, client, {"sessions": [{"id": "s-1", "title": "Older waiting"}]})

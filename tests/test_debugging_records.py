@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_definitions import FAILURE_ORIGIN_PROOF_RULE, REGRESSION_WITNESS_RULE
 from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
@@ -55,9 +54,7 @@ class ReproductionRecordTests(unittest.TestCase):
         bar = " ".join(_definition(APP).quality_bar)
         self.assertIn("a different failure near the same code is another bug, and this record stays not_observed", bar)
         table = _reference(APP, APP_METHOD)
-        self.assertIn("| Symptom match |", table)
-        self.assertIn("| Loop cost |", table)
-        self.assertIn("| Minimised |", table)
+        assert_contains(self, table, "| Symptom match |", "| Loop cost |", "| Minimised |")
 
     def test_minimise_comes_before_hypotheses_and_feeds_the_regression_test(self) -> None:
         bar = next(line for line in _definition(APP).quality_bar if line.startswith("`minimised` is filled before"))
@@ -82,8 +79,7 @@ class ReproductionRecordTests(unittest.TestCase):
         method = _reference(APP, APP_METHOD)
         start = method.index("### When no test reaches the fault")
         table = method[start : method.index("\n## ", start)]
-        self.assertIn("`bisect_plan/v1`", table)
-        self.assertIn("the record takes them as user-observed", table)
+        assert_contains(self, table, "`bisect_plan/v1`", "the record takes them as user-observed")
         self.assertIn("nobody is asked to approve anything", table)
         self.assertIn("`competing_hypotheses/v1` waits for an observed record.", table)
         recovery = " ".join(_definition(APP).recovery_notes)
@@ -91,9 +87,7 @@ class ReproductionRecordTests(unittest.TestCase):
 
     def test_secrets_never_reach_the_record(self) -> None:
         rule = next(rule for rule in _definition(APP).safety_rules if rule.startswith("Redact before recording"))
-        self.assertIn("environment variables by name", rule)
-        self.assertIn("`<redacted>`", rule)
-        self.assertIn("never recorded unredacted", rule)
+        assert_contains(self, rule, "environment variables by name", "`<redacted>`", "never recorded unredacted")
 
     def test_probes_are_tagged_and_their_removal_is_observed(self) -> None:
         checklist = " ".join(_definition(APP).final_checklist)
@@ -116,11 +110,9 @@ class ReproductionRecordTests(unittest.TestCase):
 class NativeFaultStatementTests(unittest.TestCase):
     def test_the_native_statement_shares_symptom_match_and_minimise(self) -> None:
         line = _expectation(NATIVE, "native_fault_statement/v1")
-        self.assertIn("`symptom_match`", line)
-        self.assertIn("`minimised`", line)
+        assert_contains(self, line, "`symptom_match`", "`minimised`")
         loop = _reference(NATIVE, NATIVE_LOOP)
-        self.assertIn("**Symptom match.**", loop)
-        self.assertIn("**Minimised.**", loop)
+        assert_contains(self, loop, "**Symptom match.**", "**Minimised.**")
 
     def test_a_print_fallback_is_tagged_and_removed(self) -> None:
         checklist = " ".join(_definition(NATIVE).final_checklist)
@@ -153,10 +145,9 @@ class RegressionWitnessTests(unittest.TestCase):
 
     def test_rates_stand_in_for_one_run_where_one_run_proves_nothing(self) -> None:
         """An intermittent fault and a test-only fix both need a rate at a fixed N."""
-        self.assertIn("the failure rate over N runs before beside 0/N at the same N after", REGRESSION_WITNESS_RULE)
-        self.assertIn(
+        assert_contains(self, REGRESSION_WITNESS_RULE,
+            "the failure rate over N runs before beside 0/N at the same N after",
             "When the fix changes only test code, the witness is the old test's measured failure rate",
-            REGRESSION_WITNESS_RULE,
         )
 
     def test_a_seam_the_fix_added_is_forced_red_by_reverting_behaviour_only(self) -> None:

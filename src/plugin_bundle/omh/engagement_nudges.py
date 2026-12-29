@@ -486,9 +486,7 @@ def _carry(result: object, text: str) -> str | None:
         parsed: Any = json.loads(result)
     except (ValueError, TypeError, RecursionError):
         return f"{result}\n\n{text}"
-    if not isinstance(parsed, dict):
-        return None
-    if ENGAGEMENT_NUDGE_KEY in parsed:
+    if not isinstance(parsed, dict) or ENGAGEMENT_NUDGE_KEY in parsed:
         return None
     parsed[ENGAGEMENT_NUDGE_KEY] = text
     try:

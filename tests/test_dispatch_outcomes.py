@@ -10,8 +10,8 @@ module must bind the shared constants, and its standalone fallback must not
 smuggle a copy of them back in.
 """
 
+from _fixture_files import write_json_fixture
 import ast
-import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -35,11 +35,16 @@ def _stamp(moment):
     return moment.isoformat().replace("+00:00", "Z")
 
 
+def _successful_unit(unit_id, run_ref, finished_at):
+    return {
+        "unit_id": unit_id, "run_ref": run_ref, "status": "completed",
+        "process_succeeded": True, "finished_at": finished_at,
+    }
+
+
 class DispatchOutcomesTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
         # Every timestamp is derived from the plan's OWN `updated_at`, which
         # `build_todo_record` stamps with the wall clock. A fixed literal here
         # would make "finished after the plan" true only on the day it was
@@ -56,15 +61,23 @@ class DispatchOutcomesTest(unittest.TestCase):
     def _write_summary(self, fanout_id, units):
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": units,
+        })
+
+    def _write_completed_unit(self, fanout_id, unit_id, *, seconds):
+        self._write_summary(
+            fanout_id,
+            [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": units,
+                    "unit_id": unit_id,
+                    "status": "completed",
+                    "process_succeeded": True,
+                    "finished_at": _stamp(self.now + timedelta(seconds=seconds)),
                 }
-            ),
-            encoding="utf-8",
+            ],
         )
 
     def _outcomes(self, session_ref=""):
@@ -87,27 +100,9 @@ class DispatchOutcomesTest(unittest.TestCase):
         self._write_summary(
             FANOUT_A,
             [
-                {
-                    "unit_id": "referenced",
-                    "run_ref": f"{FANOUT_A}-referenced",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": after_plan,
-                },
-                {
-                    "unit_id": "early",
-                    "run_ref": f"{FANOUT_A}-early",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": before_plan,
-                },
-                {
-                    "unit_id": "silent",
-                    "run_ref": f"{FANOUT_A}-silent",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": after_plan,
-                },
+                _successful_unit("referenced", f"{FANOUT_A}-referenced", after_plan),
+                _successful_unit("early", f"{FANOUT_A}-early", before_plan),
+                _successful_unit("silent", f"{FANOUT_A}-silent", after_plan),
             ],
         )
 
@@ -209,17 +204,7 @@ class DispatchOutcomesTest(unittest.TestCase):
 
     def test_a_summary_without_a_state_still_names_the_observed_status(self):
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "bare",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "bare", seconds=30)
 
         outcome = self._outcomes()[0]
 
@@ -228,28 +213,8 @@ class DispatchOutcomesTest(unittest.TestCase):
 
     def test_outcomes_from_several_fanouts_come_back_newest_first(self):
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "older",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=10)),
-                }
-            ],
-        )
-        self._write_summary(
-            FANOUT_B,
-            [
-                {
-                    "unit_id": "newer",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=40)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "older", seconds=10)
+        self._write_completed_unit(FANOUT_B, "newer", seconds=40)
 
         self.assertEqual(
             [outcome["unit_id"] for outcome in self._outcomes()], ["newer", "older"]
@@ -259,17 +224,7 @@ class DispatchOutcomesTest(unittest.TestCase):
         # A plan left open overnight must not resurrect yesterday's dispatches
         # on every turn.
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "yesterday",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "yesterday", seconds=30)
 
         stale_now = self.now + timedelta(seconds=OUTCOME_MAX_AGE_SECONDS + 120)
 
@@ -278,17 +233,7 @@ class DispatchOutcomesTest(unittest.TestCase):
         )
 
     def test_without_a_plan_of_its_own_the_reader_claims_nothing(self):
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "orphan",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "orphan", seconds=30)
 
         self.assertEqual(self._outcomes(), [])
 
@@ -299,17 +244,7 @@ class DispatchOutcomesTest(unittest.TestCase):
                 "plan", [{"text": "ship it", "state": "done"}], source="test"
             ),
         )
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "late",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "late", seconds=30)
 
         self.assertEqual([outcome["unit_id"] for outcome in self._outcomes()], ["late"])
 

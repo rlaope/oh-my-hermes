@@ -9,7 +9,7 @@ from ..surfaces.show_shape_models import ShowShapeCapabilities
 from ..system.paths import OmhPaths
 from ..wrapper import sessions
 from ..wrapper.work_artifact_actions import build_work_artifact_show_shape_action
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json
 
 
 def cmd_runtime_artifacts_show_shape(args: argparse.Namespace) -> int:
@@ -29,8 +29,7 @@ def cmd_runtime_artifacts_show_shape(args: argparse.Namespace) -> int:
     # Selection metadata identifies the source session only. It deliberately
     # carries no copied artifact record or source body beyond the requested
     # shape action's established result.
-    _print_json({**payload, "selected_session_id": session_id})
-    return 0
+    return _json_ok({**payload, "selected_session_id": session_id})
 
 
 def _selected_session_status(

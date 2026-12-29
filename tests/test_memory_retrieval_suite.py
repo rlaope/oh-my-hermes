@@ -24,10 +24,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.workflows.memory_evaluation import (
     RETRIEVAL_EVALUATION_SCHEMA_VERSION,
     RETRIEVAL_IDENTITY_FIELDS,
@@ -389,8 +387,7 @@ class RetrievalReportComparisonTests(unittest.TestCase):
 
         comparison = compare_retrieval_reports(left, right)
 
-        self.assertFalse(comparison["comparable"])
-        self.assertEqual(comparison["mismatched_identity_fields"], ["target_revision"])
+        assert_field_checks(self, comparison, comparable=FALSY, mismatched_identity_fields=["target_revision"])
 
     def test_reports_with_a_different_fixture_digest_refuse_comparison(self) -> None:
         left = _retained_report()
@@ -398,8 +395,7 @@ class RetrievalReportComparisonTests(unittest.TestCase):
 
         comparison = compare_retrieval_reports(left, right)
 
-        self.assertFalse(comparison["comparable"])
-        self.assertEqual(comparison["mismatched_identity_fields"], ["fixture_digest"])
+        assert_field_checks(self, comparison, comparable=FALSY, mismatched_identity_fields=["fixture_digest"])
 
     def test_matching_identities_compare_and_name_the_regressed_case(self) -> None:
         from omh.memory import build_project_memory_recall_pack
@@ -413,8 +409,7 @@ class RetrievalReportComparisonTests(unittest.TestCase):
 
         comparison = compare_retrieval_reports(left, right)
 
-        self.assertTrue(comparison["comparable"])
-        self.assertFalse(comparison["identical_results"])
+        assert_field_checks(self, comparison, comparable=TRUTHY, identical_results=FALSY)
         self.assertIn("exact_and_partial_relevance", comparison["regressed_cases"])
 
 
@@ -498,8 +493,7 @@ class RetrievalSuiteCliTests(unittest.TestCase):
             self.assertEqual(asked, [{"target_revision": "rev-a"}])
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], RETRIEVAL_EVALUATION_SCHEMA_VERSION)
-            self.assertTrue(payload["passed"])
-            self.assertEqual(payload["target_revision"], "rev-a")
+            assert_field_checks(self, payload, passed=TRUTHY, target_revision="rev-a")
             self.assertEqual(payload, json.loads(output.read_text(encoding="utf-8")))
 
     def test_the_cli_exits_non_zero_when_the_report_fails(self) -> None:

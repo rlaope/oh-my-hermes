@@ -30,9 +30,7 @@ describe("omher-peer drafts", () => {
     const why = (body: string) => parsePeerDrafts(fence(body))[0].why;
     expect(why("{not json")).toBe("json");
     expect(why("[1, 2]")).toBe("json");
-    expect(why('{"label": "x"}')).toBe("shape");
-    expect(why('{"host": 3}')).toBe("shape");
-    expect(why('{"host": "mini", "port": "22"}')).toBe("shape");
+    for (const raw of ['{"label": "x"}', '{"host": 3}', '{"host": "mini", "port": "22"}']) expect(why(raw)).toBe("shape");
     expect(why('{"host": "-oProxyCommand=sh"}')).toBe("host");
     expect(why('{"host": "mini; rm -rf ~"}')).toBe("host");
     expect(why('{"host": "$(id)@x"}')).toBe("host");

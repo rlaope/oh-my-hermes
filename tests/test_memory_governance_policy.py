@@ -11,9 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.plugin_bundle.omh.hermes_memory import classify_record_expiry
 from omh.profiles.setup import write_setup_profile

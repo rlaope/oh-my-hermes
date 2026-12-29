@@ -36,6 +36,7 @@ from ..coding.executor_capability_snapshots import (
 )
 from ..coding.executor_local_workflow import validate_executor_local_workflow
 from ..coding.executor_local_workflow_selection import availability_for
+from ..system.ingress import _TARGET_METADATA_KEYS
 from ..system.platform_envelope import SESSION_SCOPE_CONVERSATION, SESSION_SCOPE_EVENT_FALLBACK
 from ..system.platform_profiles import PLATFORM_PROFILES
 from ..executors import (
@@ -238,14 +239,7 @@ CODING_DELEGATION_STATUSES = ("prepared_not_observed",)
 CODING_WORK_OWNER_MODES = WORK_OWNER_MODES
 CODING_SELECTED_EXECUTOR_PROFILES = EXECUTOR_PROFILES
 CODING_DISPATCH_POLICIES = DISPATCH_POLICIES
-TARGET_SOURCE_METADATA_KEYS = (
-    "agent_ref",
-    "target_ref",
-    "runtime_ref",
-    "hermes_home",
-    "agent_count",
-    "target_count",
-)
+TARGET_SOURCE_METADATA_KEYS = _TARGET_METADATA_KEYS
 CODING_SOURCE_METADATA_KEYS = (
     "source_event_id",
     "channel_ref",
@@ -333,10 +327,52 @@ CODING_RUNTIME_HANDOFF_SCHEMA_VERSION = RUNTIME_HANDOFF_SCHEMA_VERSION
 CODING_PROMPT_HANDOFF_SCHEMA_VERSION = PROMPT_HANDOFF_SCHEMA_VERSION
 CODING_EXECUTOR_TARGETS = CODING_EXECUTOR_HANDOFF_TARGETS
 CODING_RUNTIME_TARGETS = CODING_RUNTIME_HANDOFF_TARGETS
-CODING_EXECUTOR_HANDOFF_KEYS = (
+_HANDOFF_IDENTITY_KEYS = (
     "schema_version",
     "work_owner_mode",
     "selected_executor_profile",
+)
+_HANDOFF_EXECUTION_KEYS = (
+    "executor_local_capability_strategy",
+    "executor_local_workflow",
+    "executor_capability_snapshot",
+    "executor_modality_decision",
+    "input_representation",
+    "status",
+    "recording_contract",
+    "dispatch_contract",
+    "task_prompt_contract",
+    "executor_prompting_contract",
+)
+_HANDOFF_SCOPE_KEYS = (
+    "scope",
+    "non_goals",
+    "acceptance_criteria",
+    "verification",
+    "review",
+)
+_HANDOFF_EVIDENCE_KEYS = (
+    "evidence_contract",
+    "executor_readiness",
+    "harness_quality",
+)
+_HANDOFF_CONTEXT_KEYS = (
+    "context_pack",
+    "context_pack_blocked",
+    "input_manifest",
+    "handoff_contract",
+    "memory_recall_pack",
+    "role_context_pack",
+    "role_context_pack_hash",
+    "project_governance_profile",
+    "project_governance_blocked",
+    "task_authority_envelope",
+    "product_family_template",
+    "product_quality_harness",
+    "specialist_work_quality",
+)
+CODING_EXECUTOR_HANDOFF_KEYS = (
+    *_HANDOFF_IDENTITY_KEYS,
     "dispatch_policy",
     "dispatchable",
     "executor_target",
@@ -344,103 +380,36 @@ CODING_EXECUTOR_HANDOFF_KEYS = (
     "send_action",
     "codex_skill",
     "codex_invocation",
-    "executor_local_capability_strategy",
-    "executor_local_workflow",
-    "executor_capability_snapshot",
-    "executor_modality_decision",
-    "input_representation",
-    "status",
-    "recording_contract",
-    "dispatch_contract",
-    "task_prompt_contract",
-    "executor_prompting_contract",
+    *_HANDOFF_EXECUTION_KEYS,
     "session_observation_contract",
     "local_capability_report_contract",
     "prompt_template",
     "execution_brief",
     "isolation_plan",
-    "scope",
-    "non_goals",
-    "acceptance_criteria",
-    "verification",
-    "review",
+    *_HANDOFF_SCOPE_KEYS,
     "report_contract",
-    "evidence_contract",
-    "executor_readiness",
-    "harness_quality",
-    "context_pack",
-    "context_pack_blocked",
-    "input_manifest",
-    "handoff_contract",
-    "memory_recall_pack",
-    "role_context_pack",
-    "role_context_pack_hash",
-    "project_governance_profile",
-    "project_governance_blocked",
-    "task_authority_envelope",
-    "product_family_template",
-    "product_quality_harness",
-    "specialist_work_quality",
+    *_HANDOFF_EVIDENCE_KEYS,
+    *_HANDOFF_CONTEXT_KEYS,
 )
 CODING_PROMPT_HANDOFF_KEYS = (
-    "schema_version",
-    "work_owner_mode",
-    "selected_executor_profile",
+    *_HANDOFF_IDENTITY_KEYS,
     "dispatchable",
     "invocation",
-    "executor_local_capability_strategy",
-    "executor_local_workflow",
-    "executor_capability_snapshot",
-    "executor_modality_decision",
-    "input_representation",
-    "status",
-    "recording_contract",
-    "dispatch_contract",
-    "task_prompt_contract",
-    "executor_prompting_contract",
+    *_HANDOFF_EXECUTION_KEYS,
     "session_observation_contract",
     "local_capability_report_contract",
     "prompt_template",
     "isolation_plan",
-    "scope",
-    "non_goals",
-    "acceptance_criteria",
-    "verification",
-    "review",
-    "evidence_contract",
-    "executor_readiness",
-    "harness_quality",
-    "context_pack",
-    "context_pack_blocked",
-    "input_manifest",
-    "handoff_contract",
-    "memory_recall_pack",
-    "role_context_pack",
-    "role_context_pack_hash",
-    "project_governance_profile",
-    "project_governance_blocked",
-    "task_authority_envelope",
-    "product_family_template",
-    "product_quality_harness",
-    "specialist_work_quality",
+    *_HANDOFF_SCOPE_KEYS,
+    *_HANDOFF_EVIDENCE_KEYS,
+    *_HANDOFF_CONTEXT_KEYS,
 )
 CODING_RUNTIME_HANDOFF_KEYS = (
-    "schema_version",
-    "work_owner_mode",
-    "selected_executor_profile",
+    *_HANDOFF_IDENTITY_KEYS,
     "runtime_profile",
     "dispatchable",
     "invocation",
-    "executor_local_capability_strategy",
-    "executor_local_workflow",
-    "executor_capability_snapshot",
-    "executor_modality_decision",
-    "input_representation",
-    "status",
-    "recording_contract",
-    "dispatch_contract",
-    "task_prompt_contract",
-    "executor_prompting_contract",
+    *_HANDOFF_EXECUTION_KEYS,
     "local_capability_report_contract",
     "prompt_template",
     "runtime_brief",
@@ -449,29 +418,11 @@ CODING_RUNTIME_HANDOFF_KEYS = (
     "team_contract",
     "worktree_contract",
     "observation_contract",
-    "scope",
-    "non_goals",
-    "acceptance_criteria",
-    "verification",
-    "review",
-    "evidence_contract",
-    "executor_readiness",
-    "harness_quality",
+    *_HANDOFF_SCOPE_KEYS,
+    *_HANDOFF_EVIDENCE_KEYS,
     "hermes_coding_team_path",
     "hermes_coding_harness",
-    "context_pack",
-    "context_pack_blocked",
-    "input_manifest",
-    "handoff_contract",
-    "memory_recall_pack",
-    "role_context_pack",
-    "role_context_pack_hash",
-    "project_governance_profile",
-    "project_governance_blocked",
-    "task_authority_envelope",
-    "product_family_template",
-    "product_quality_harness",
-    "specialist_work_quality",
+    *_HANDOFF_CONTEXT_KEYS,
 )
 CODING_PROMPT_HANDOFF_INVOCATION_KEYS = (
     "mode",
@@ -606,17 +557,7 @@ CODING_RUNTIME_PREPARED_BOUNDARIES = (
     "ci",
     "merge",
 )
-CODING_RUNTIME_OBSERVED_BOUNDARIES = (
-    "runtime_start",
-    "worktree_creation",
-    "worker_dispatch",
-    "worker_result",
-    "verification",
-    "review",
-    "ci",
-    "merge_readiness",
-    "merge",
-)
+CODING_RUNTIME_OBSERVED_BOUNDARIES = RUNTIME_OBSERVATION_EVENTS
 WRAPPER_SESSION_SCHEMA_VERSION = "wrapper_session/v1"
 WRAPPER_SESSION_RECORD_TYPE = "wrapper_session"
 WRAPPER_SESSION_STATUSES = (
@@ -2129,9 +2070,41 @@ def _require(condition: bool, errors: list[str], message: str) -> None:
         errors.append(message)
 
 
+def _check_schema(record: dict[str, Any], version: str | int, label: str, errors: list[str]) -> None:
+    valid = record.get("schema_version") == version
+    message = f"{label} schema_version is invalid"
+    if not valid:
+        errors.append(message)
+
+
+def _check_prepared(record: dict[str, Any], label: str, errors: list[str]) -> None:
+    valid = record.get("status") == "prepared_not_observed"
+    message = f"{label} status must be prepared_not_observed"
+    if not valid:
+        errors.append(message)
+
+
+def _check_keys(
+    record: dict[str, Any], keys: tuple[str, ...] | set[str], label: str, errors: list[str],
+    *, require_all: bool = False, optional: tuple[str, ...] = (),
+) -> None:
+    """Report unknown keys before missing ones. Optional fields never become required."""
+    actual = set(record)
+    expected = keys if isinstance(keys, set) else set(keys)
+    if actual == expected:
+        return
+    extra = actual - expected
+    if optional:
+        extra.difference_update(optional)
+    if extra:
+        errors.append(f"{label} has unsupported keys: {sorted(extra)}")
+    if require_all and (missing := expected - actual):
+        errors.append(f"{label} is missing keys: {sorted(missing)}")
+
+
 def validate_run_record(run: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(run.get("schema_version") == SCHEMA_VERSION, errors, "run schema_version is invalid")
+    _check_schema(run, SCHEMA_VERSION, "run", errors)
     for key in ("run_id", "created_at", "updated_at", "skill", "harness", "status", "privacy"):
         _require(isinstance(run.get(key), str) if key != "schema_version" else True, errors, f"run {key} must be a string")
     _require(run.get("status") in RUN_STATUSES, errors, f"run status is invalid: {run.get('status')!r}")
@@ -2176,7 +2149,7 @@ def validate_run_record(run: dict[str, Any]) -> list[str]:
 
 def validate_event_record(event: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(event.get("schema_version") == SCHEMA_VERSION, errors, "event schema_version is invalid")
+    _check_schema(event, SCHEMA_VERSION, "event", errors)
     for key in ("timestamp", "event", "level", "message"):
         _require(isinstance(event.get(key), str), errors, f"event {key} must be a string")
     _require(event.get("level") in EVENT_LEVELS, errors, f"event level is invalid: {event.get('level')!r}")
@@ -2187,7 +2160,7 @@ def validate_event_record(event: dict[str, Any]) -> list[str]:
 
 def validate_delegation_record(delegation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(delegation.get("schema_version") == SCHEMA_VERSION, errors, "delegation schema_version is invalid")
+    _check_schema(delegation, SCHEMA_VERSION, "delegation", errors)
     _require(isinstance(delegation.get("requested"), bool), errors, "delegation requested must be boolean")
     _require(isinstance(delegation.get("observed"), bool), errors, "delegation observed must be boolean")
     _require(delegation.get("result") in DELEGATION_RESULTS, errors, f"delegation result is invalid: {delegation.get('result')!r}")
@@ -2202,7 +2175,7 @@ def validate_delegation_record(delegation: dict[str, Any]) -> list[str]:
 
 def validate_wrapper_record(wrapper: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(wrapper.get("schema_version") == SCHEMA_VERSION, errors, "wrapper schema_version is invalid")
+    _check_schema(wrapper, SCHEMA_VERSION, "wrapper", errors)
     for key in ("prompt_dispatched", "hermes_response_observed", "verification_observed"):
         _require(isinstance(wrapper.get(key), bool), errors, f"wrapper {key} must be boolean")
     _require(
@@ -2215,22 +2188,36 @@ def validate_wrapper_record(wrapper: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_review_record(review: dict[str, Any]) -> list[str]:
+def _gate_record_errors(
+    record: dict[str, Any], label: str, statuses: tuple[str, ...], text_fields: tuple[str, ...],
+    flags: tuple[str, ...] = ("required", "observed"), *, other_fields: tuple[str, ...] = (),
+) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(
-        set(review)
-        - {"schema_version", "run_id", "updated_at", "required", "observed", "status", "reviewer", "evidence_refs", "summary"}
-    )
-    _require(not extra_keys, errors, f"review has unsupported keys: {extra_keys}")
-    _require(review.get("schema_version") == SCHEMA_VERSION, errors, "review schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "reviewer", "summary"):
-        _require(isinstance(review.get(key), str), errors, f"review {key} must be a string")
-    _require(isinstance(review.get("required"), bool), errors, "review required must be boolean")
-    _require(isinstance(review.get("observed"), bool), errors, "review observed must be boolean")
-    _require(review.get("status") in REVIEW_STATUSES, errors, f"review status is invalid: {review.get('status')!r}")
-    _require(isinstance(review.get("evidence_refs"), list), errors, "review evidence_refs must be a list")
-    for index, value in enumerate(review.get("evidence_refs", []) if isinstance(review.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"review evidence_refs[{index}] must be a string")
+    strings = ("run_id", "updated_at", "status", *text_fields, "summary")
+    _check_keys(record, {"schema_version", "evidence_refs", *strings, *flags, *other_fields}, label, errors)
+    _check_schema(record, SCHEMA_VERSION, label, errors)
+    for key in strings:
+        if not isinstance(record.get(key), str):
+            errors.append(f"{label} {key} must be a string")
+    for key in flags:
+        if not isinstance(record.get(key), bool):
+            errors.append(f"{label} {key} must be boolean")
+    _require(record.get("status") in statuses, errors, f"{label} status is invalid: {record.get('status')!r}")
+    return errors
+
+
+def _validate_gate_evidence(record: dict[str, Any], label: str, errors: list[str]) -> None:
+    if not isinstance(record.get("evidence_refs"), list):
+        errors.append(f"{label} evidence_refs must be a list")
+    if isinstance(record.get("evidence_refs"), list):
+        for index, item in enumerate(record.get("evidence_refs", [])):
+            if not isinstance(item, str):
+                errors.append(f"{label} evidence_refs[{index}] must be a string")
+
+
+def validate_review_record(review: dict[str, Any]) -> list[str]:
+    errors = _gate_record_errors(review, "review", REVIEW_STATUSES, ("reviewer",))
+    _validate_gate_evidence(review, "review", errors)
     if review.get("status") == "not_required":
         _require(review.get("required") is False, errors, "review not_required status requires required=false")
         _require(review.get("observed") is True, errors, "review not_required status must be observed")
@@ -2242,18 +2229,7 @@ def validate_review_record(review: dict[str, Any]) -> list[str]:
 
 
 def validate_ci_record(ci: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    extra_keys = sorted(
-        set(ci)
-        - {"schema_version", "run_id", "updated_at", "required", "observed", "status", "provider", "checks", "evidence_refs", "summary"}
-    )
-    _require(not extra_keys, errors, f"ci has unsupported keys: {extra_keys}")
-    _require(ci.get("schema_version") == SCHEMA_VERSION, errors, "ci schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "provider", "summary"):
-        _require(isinstance(ci.get(key), str), errors, f"ci {key} must be a string")
-    _require(isinstance(ci.get("required"), bool), errors, "ci required must be boolean")
-    _require(isinstance(ci.get("observed"), bool), errors, "ci observed must be boolean")
-    _require(ci.get("status") in CI_STATUSES, errors, f"ci status is invalid: {ci.get('status')!r}")
+    errors = _gate_record_errors(ci, "ci", CI_STATUSES, ("provider",), other_fields=("checks",))
     _require(isinstance(ci.get("checks"), list), errors, "ci checks must be a list")
     checks = ci.get("checks", []) if isinstance(ci.get("checks"), list) else []
     for index, check in enumerate(checks):
@@ -2264,9 +2240,7 @@ def validate_ci_record(ci: dict[str, Any]) -> list[str]:
         _require(isinstance(check.get("name"), str), errors, f"ci checks[{index}].name must be a string")
         _require(bool(str(check.get("name", "")).strip()), errors, f"ci checks[{index}].name must not be empty")
         _require(check.get("status") in CI_CHECK_STATUSES, errors, f"ci checks[{index}].status is invalid: {check.get('status')!r}")
-    _require(isinstance(ci.get("evidence_refs"), list), errors, "ci evidence_refs must be a list")
-    for index, value in enumerate(ci.get("evidence_refs", []) if isinstance(ci.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"ci evidence_refs[{index}] must be a string")
+    _validate_gate_evidence(ci, "ci", errors)
     if ci.get("status") == "not_required":
         _require(ci.get("required") is False, errors, "ci not_required status requires required=false")
         _require(ci.get("observed") is True, errors, "ci not_required status must be observed")
@@ -2283,33 +2257,10 @@ def validate_ci_record(ci: dict[str, Any]) -> list[str]:
 
 
 def validate_merge_record(merge: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    extra_keys = sorted(
-        set(merge)
-        - {
-            "schema_version",
-            "run_id",
-            "updated_at",
-            "observed",
-            "ready",
-            "merged",
-            "status",
-            "target_branch",
-            "merge_commit",
-            "evidence_refs",
-            "summary",
-        }
+    errors = _gate_record_errors(
+        merge, "merge", MERGE_STATUSES, ("target_branch", "merge_commit"), ("observed", "ready", "merged"),
     )
-    _require(not extra_keys, errors, f"merge has unsupported keys: {extra_keys}")
-    _require(merge.get("schema_version") == SCHEMA_VERSION, errors, "merge schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "target_branch", "merge_commit", "summary"):
-        _require(isinstance(merge.get(key), str), errors, f"merge {key} must be a string")
-    for key in ("observed", "ready", "merged"):
-        _require(isinstance(merge.get(key), bool), errors, f"merge {key} must be boolean")
-    _require(merge.get("status") in MERGE_STATUSES, errors, f"merge status is invalid: {merge.get('status')!r}")
-    _require(isinstance(merge.get("evidence_refs"), list), errors, "merge evidence_refs must be a list")
-    for index, value in enumerate(merge.get("evidence_refs", []) if isinstance(merge.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"merge evidence_refs[{index}] must be a string")
+    _validate_gate_evidence(merge, "merge", errors)
     if merge.get("status") == "not_observed":
         _require(merge.get("observed") is False, errors, "merge not_observed status requires observed=false")
         _require(merge.get("ready") is False, errors, "merge not_observed status requires ready=false")
@@ -2341,13 +2292,8 @@ def validate_merge_record(merge: dict[str, Any]) -> list[str]:
 
 def validate_runtime_observation_record(observation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(observation) - set(RUNTIME_OBSERVATION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"runtime_observation has unsupported keys: {extra_keys}")
-    _require(
-        observation.get("schema_version") == RUNTIME_OBSERVATION_SCHEMA_VERSION,
-        errors,
-        "runtime_observation schema_version is invalid",
-    )
+    _check_keys(observation, RUNTIME_OBSERVATION_RECORD_KEYS, "runtime_observation", errors)
+    _check_schema(observation, RUNTIME_OBSERVATION_SCHEMA_VERSION, "runtime_observation", errors)
     _require(observation.get("record_type") == RUNTIME_OBSERVATION_RECORD_TYPE, errors, "runtime_observation record_type is invalid")
     for key in (
         "target_type",
@@ -2393,7 +2339,7 @@ def validate_runtime_observation_record(observation: dict[str, Any]) -> list[str
 
 def validate_routing_record(routing: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(routing.get("schema_version") == SCHEMA_VERSION, errors, "routing schema_version is invalid")
+    _check_schema(routing, SCHEMA_VERSION, "routing", errors)
     for key in (
         "updated_at",
         "source",
@@ -2423,13 +2369,8 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
     if route_decision:
         _require(isinstance(route_decision, dict), errors, "routing route_decision must be an object")
         if isinstance(route_decision, dict):
-            extra_keys = sorted(set(route_decision) - set(ROUTE_DECISION_KEYS))
-            _require(not extra_keys, errors, f"routing route_decision has unsupported keys: {extra_keys}")
-            _require(
-                route_decision.get("schema_version") == ROUTE_DECISION_SCHEMA_VERSION,
-                errors,
-                "routing route_decision schema_version is invalid",
-            )
+            _check_keys(route_decision, ROUTE_DECISION_KEYS, "routing route_decision", errors)
+            _check_schema(route_decision, ROUTE_DECISION_SCHEMA_VERSION, "routing route_decision", errors)
             if "candidates" in route_decision:
                 _require(isinstance(route_decision.get("candidates"), list), errors, "routing route_decision candidates must be a list")
             if "fallback" in route_decision:
@@ -2438,8 +2379,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
         _require(isinstance(recommendation, dict), errors, f"routing recommendations[{index}] must be an object")
         if not isinstance(recommendation, dict):
             continue
-        extra_keys = sorted(set(recommendation) - set(ROUTING_RECOMMENDATION_KEYS))
-        _require(not extra_keys, errors, f"routing recommendations[{index}] has unsupported keys: {extra_keys}")
+        _check_keys(recommendation, ROUTING_RECOMMENDATION_KEYS, f"routing recommendations[{index}]", errors)
         _require(isinstance(recommendation.get("skill"), str), errors, f"routing recommendations[{index}].skill must be a string")
         _require(isinstance(recommendation.get("score"), int), errors, f"routing recommendations[{index}].score must be an integer")
         _require(isinstance(recommendation.get("confidence"), str), errors, f"routing recommendations[{index}].confidence must be a string")
@@ -2454,13 +2394,8 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
 
 def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(delegation) - set(CODING_DELEGATION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation has unsupported keys: {extra_keys}")
-    _require(
-        delegation.get("schema_version") == CODING_DELEGATION_SCHEMA_VERSION,
-        errors,
-        "coding_delegation schema_version is invalid",
-    )
+    _check_keys(delegation, CODING_DELEGATION_RECORD_KEYS, "coding_delegation", errors)
+    _check_schema(delegation, CODING_DELEGATION_SCHEMA_VERSION, "coding_delegation", errors)
     _require(delegation.get("record_type") == CODING_DELEGATION_RECORD_TYPE, errors, "coding_delegation record_type is invalid")
     for key in (
         "updated_at",
@@ -2503,8 +2438,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
     _require(isinstance(delegation.get("source_metadata"), dict), errors, "coding_delegation source_metadata must be an object")
     metadata = delegation.get("source_metadata", {})
     if isinstance(metadata, dict):
-        extra_metadata_keys = sorted(set(metadata) - set(CODING_SOURCE_METADATA_KEYS))
-        _require(not extra_metadata_keys, errors, f"coding_delegation source_metadata has unsupported keys: {extra_metadata_keys}")
+        _check_keys(metadata, CODING_SOURCE_METADATA_KEYS, "coding_delegation source_metadata", errors)
         for key, value in metadata.items():
             _require(isinstance(value, str), errors, f"coding_delegation source_metadata.{key} must be a string")
     _require(isinstance(delegation.get("recommendation_evidence"), list), errors, "coding_delegation recommendation_evidence must be a list")
@@ -2512,8 +2446,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
         _require(isinstance(recommendation, dict), errors, f"coding_delegation recommendation_evidence[{index}] must be an object")
         if not isinstance(recommendation, dict):
             continue
-        extra_keys = sorted(set(recommendation) - set(CODING_RECOMMENDATION_KEYS))
-        _require(not extra_keys, errors, f"coding_delegation recommendation_evidence[{index}] has unsupported keys: {extra_keys}")
+        _check_keys(recommendation, CODING_RECOMMENDATION_KEYS, f"coding_delegation recommendation_evidence[{index}]", errors)
         _require(isinstance(recommendation.get("skill"), str), errors, f"coding_delegation recommendation_evidence[{index}].skill must be a string")
         _require(isinstance(recommendation.get("score"), int), errors, f"coding_delegation recommendation_evidence[{index}].score must be an integer")
         _require(isinstance(recommendation.get("confidence"), str), errors, f"coding_delegation recommendation_evidence[{index}].confidence must be a string")
@@ -2523,12 +2456,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
             errors,
             f"coding_delegation recommendation_evidence[{index}].reasoning_demand is invalid: {recommendation.get('reasoning_demand')!r}",
         )
-    for key in ("acceptance_criteria", "verification"):
-        _require(isinstance(delegation.get(key), list), errors, f"coding_delegation {key} must be a list")
-        if not isinstance(delegation.get(key), list):
-            continue
-        for index, value in enumerate(delegation[key]):
-            _require(isinstance(value, str), errors, f"coding_delegation {key}[{index}] must be a string")
+    _validate_handoff_string_lists(delegation, ("acceptance_criteria", "verification"), "coding_delegation ", errors)
     if "executor_handoff" in delegation:
         errors.extend(validate_coding_executor_handoff(delegation["executor_handoff"]))
     if "runtime_handoff" in delegation:
@@ -2609,8 +2537,7 @@ def validate_coding_plan_artifact(value: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(value, dict):
         return ["coding_delegation plan_artifact must be an object"]
-    extra_keys = sorted(set(value) - set(CODING_PLAN_ARTIFACT_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation plan_artifact has unsupported keys: {extra_keys}")
+    _check_keys(value, CODING_PLAN_ARTIFACT_KEYS, "coding_delegation plan_artifact", errors)
     for key in ("path", "kind", "schema_version", "status", "sha256", "task_statement_sha256"):
         _require(isinstance(value.get(key), str), errors, f"coding_delegation plan_artifact.{key} must be a string")
     _require(value.get("kind") == "hermes_plan", errors, "coding_delegation plan_artifact.kind must be hermes_plan")
@@ -2637,9 +2564,8 @@ def validate_coding_plan_artifact(value: Any) -> list[str]:
 
 def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(session) - set(WRAPPER_SESSION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"wrapper_session has unsupported keys: {extra_keys}")
-    _require(session.get("schema_version") == WRAPPER_SESSION_SCHEMA_VERSION, errors, "wrapper_session schema_version is invalid")
+    _check_keys(session, WRAPPER_SESSION_RECORD_KEYS, "wrapper_session", errors)
+    _check_schema(session, WRAPPER_SESSION_SCHEMA_VERSION, "wrapper_session", errors)
     _require(session.get("record_type") == WRAPPER_SESSION_RECORD_TYPE, errors, "wrapper_session record_type is invalid")
     for key in ("session_id", "thread_key", "source", "message_sha256", "created_at", "updated_at", "status", "decision"):
         _require(isinstance(session.get(key), str), errors, f"wrapper_session {key} must be a string")
@@ -2661,22 +2587,19 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     metadata = session.get("source_metadata")
     _require(isinstance(metadata, dict), errors, "wrapper_session source_metadata must be an object")
     if isinstance(metadata, dict):
-        extra_metadata_keys = sorted(set(metadata) - set(WRAPPER_SESSION_SOURCE_METADATA_KEYS))
-        _require(not extra_metadata_keys, errors, f"wrapper_session source_metadata has unsupported keys: {extra_metadata_keys}")
+        _check_keys(metadata, WRAPPER_SESSION_SOURCE_METADATA_KEYS, "wrapper_session source_metadata", errors)
         for key, value in metadata.items():
             _require(isinstance(value, str), errors, f"wrapper_session source_metadata.{key} must be a string")
     route = session.get("route")
     _require(isinstance(route, dict), errors, "wrapper_session route must be an object")
     if isinstance(route, dict):
-        extra_route_keys = sorted(set(route) - set(WRAPPER_SESSION_ROUTE_KEYS) - set(WRAPPER_SESSION_RETIRED_ROUTE_KEYS))
-        _require(not extra_route_keys, errors, f"wrapper_session route has unsupported keys: {extra_route_keys}")
+        _check_keys(route, WRAPPER_SESSION_ROUTE_KEYS, "wrapper_session route", errors, optional=WRAPPER_SESSION_RETIRED_ROUTE_KEYS)
         if "score" in route:
             _require(isinstance(route["score"], int), errors, "wrapper_session route.score must be an integer")
     plan = session.get("plan")
     _require(isinstance(plan, dict), errors, "wrapper_session plan must be an object")
     if isinstance(plan, dict):
-        extra_plan_keys = sorted(set(plan) - set(WRAPPER_SESSION_PLAN_KEYS))
-        _require(not extra_plan_keys, errors, f"wrapper_session plan has unsupported keys: {extra_plan_keys}")
+        _check_keys(plan, WRAPPER_SESSION_PLAN_KEYS, "wrapper_session plan", errors)
         for key, value in plan.items():
             _require(isinstance(value, str), errors, f"wrapper_session plan.{key} must be a string")
     _require(session.get("work_owner_mode") in CODING_WORK_OWNER_MODES, errors, f"wrapper_session work_owner_mode is invalid: {session.get('work_owner_mode')!r}")
@@ -2713,17 +2636,8 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     provenance = session.get("record_provenance")
     _require(isinstance(provenance, dict), errors, "wrapper_session record_provenance must be an object")
     if isinstance(provenance, dict):
-        extra_provenance_keys = sorted(set(provenance) - set(WRAPPER_SESSION_PROVENANCE_KEYS))
-        _require(
-            not extra_provenance_keys,
-            errors,
-            f"wrapper_session record_provenance has unsupported keys: {extra_provenance_keys}",
-        )
-        _require(
-            provenance.get("schema_version") == WRAPPER_SESSION_PROVENANCE_SCHEMA_VERSION,
-            errors,
-            "wrapper_session record_provenance schema_version is invalid",
-        )
+        _check_keys(provenance, WRAPPER_SESSION_PROVENANCE_KEYS, "wrapper_session record_provenance", errors)
+        _check_schema(provenance, WRAPPER_SESSION_PROVENANCE_SCHEMA_VERSION, "wrapper_session record_provenance", errors)
         _require(
             provenance.get("producer") in WRAPPER_SESSION_PRODUCERS,
             errors,
@@ -2748,12 +2662,7 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     if platform is not None:
         _require(isinstance(platform, dict), errors, "wrapper_session platform must be an object")
         if isinstance(platform, dict):
-            extra_platform_keys = sorted(set(platform) - set(WRAPPER_SESSION_PLATFORM_KEYS))
-            _require(
-                not extra_platform_keys,
-                errors,
-                f"wrapper_session platform has unsupported keys: {extra_platform_keys}",
-            )
+            _check_keys(platform, WRAPPER_SESSION_PLATFORM_KEYS, "wrapper_session platform", errors)
             missing_platform_keys = [key for key in WRAPPER_SESSION_PLATFORM_KEYS if key not in platform]
             _require(
                 not missing_platform_keys,
@@ -2815,25 +2724,32 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _validate_required_strings(
+    values: Any, required: tuple[str, ...], label: str, errors: list[str], *, noun: str = "values",
+) -> None:
+    if not isinstance(values, list):
+        errors.append(f"{label} must be a list")
+        return
+    for index, value in enumerate(values):
+        if not isinstance(value, str):
+            errors.append(f"{label}[{index}] must be a string")
+    missing = set(required) - {str(value) for value in values}
+    if missing:
+        errors.append(f"{label} must include required {noun}: {sorted(missing)}")
+
+
 def validate_task_prompt_contract(contract: Any, label: str, *, expected_profile: str) -> list[str]:
     errors: list[str] = []
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(CODING_TASK_PROMPT_CONTRACT_KEYS))
-    missing_keys = sorted(set(CODING_TASK_PROMPT_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(contract.get("schema_version") == TASK_PROMPT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_keys(contract, CODING_TASK_PROMPT_CONTRACT_KEYS, label, errors, require_all=True)
+    _check_schema(contract, TASK_PROMPT_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
-    sections = contract.get("required_sections")
-    _require(isinstance(sections, list), errors, f"{label} required_sections must be a list")
-    if isinstance(sections, list):
-        for index, value in enumerate(sections):
-            _require(isinstance(value, str), errors, f"{label} required_sections[{index}] must be a string")
-        missing_sections = sorted(set(TASK_PROMPT_REQUIRED_SECTIONS) - {str(value) for value in sections})
-        _require(not missing_sections, errors, f"{label} required_sections must include required sections: {missing_sections}")
+    _check_prepared(contract, label, errors)
+    _validate_required_strings(
+        contract.get("required_sections"), TASK_PROMPT_REQUIRED_SECTIONS, f"{label} required_sections", errors, noun="sections",
+    )
     for key in ("language_policy", "steering_policy", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
     boundary = str(contract.get("claim_boundary", "")).lower()
@@ -2846,10 +2762,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(CODEX_SESSION_OBSERVATION_CONTRACT_KEYS))
-    missing_keys = sorted(set(CODEX_SESSION_OBSERVATION_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(contract, CODEX_SESSION_OBSERVATION_CONTRACT_KEYS, label, errors, require_all=True)
     schema_by_profile = {
         "codex": CODEX_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
         "claude-code": CLAUDE_CODE_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
@@ -2857,7 +2770,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     _require(expected_profile in schema_by_profile, errors, f"{label} profile is unsupported: {expected_profile!r}")
     _require(contract.get("schema_version") == schema_by_profile.get(expected_profile), errors, f"{label} schema_version is invalid")
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must be {expected_profile}")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
     expected_values_by_profile = {
         "codex": {
             "identity_fields": ("thread_id", "turn_id", "cwd", "git_sha", "executor_profile"),
@@ -2886,14 +2799,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     }
     expected_values = expected_values_by_profile.get(expected_profile, {})
     for key, required_values in expected_values.items():
-        values = contract.get(key)
-        _require(isinstance(values, list), errors, f"{label} {key} must be a list")
-        if not isinstance(values, list):
-            continue
-        for index, value in enumerate(values):
-            _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
-        missing_values = sorted(set(required_values) - {str(value) for value in values})
-        _require(not missing_values, errors, f"{label} {key} must include required values: {missing_values}")
+        _validate_required_strings(contract.get(key), required_values, f"{label} {key}", errors)
     for key in ("final_answer_rule", "approval_rule", "event_filter_rule", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
     approval_rule = str(contract.get("approval_rule", "")).lower()
@@ -2929,21 +2835,13 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(
-        set(contract)
-        - set(CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS)
-        - set(CODING_EXECUTOR_PROMPTING_CONTRACT_OPTIONAL_KEYS)
+    _check_keys(
+        contract, CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS, label, errors, require_all=True,
+        optional=CODING_EXECUTOR_PROMPTING_CONTRACT_OPTIONAL_KEYS,
     )
-    missing_keys = sorted(set(CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(
-        contract.get("schema_version") == EXECUTOR_PROMPTING_CONTRACT_SCHEMA_VERSION,
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_schema(contract, EXECUTOR_PROMPTING_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
     _require(isinstance(contract.get("intent"), str), errors, f"{label} intent must be a string")
     _require(
         contract.get("strategy") in EXECUTOR_PROMPTING_STRATEGIES,
@@ -2956,13 +2854,9 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
         errors,
         f"{label} task_source is invalid",
     )
-    sections = contract.get("required_sections")
-    _require(isinstance(sections, list), errors, f"{label} required_sections must be a list")
-    if isinstance(sections, list):
-        for index, value in enumerate(sections):
-            _require(isinstance(value, str), errors, f"{label} required_sections[{index}] must be a string")
-        missing_sections = sorted(set(EXECUTOR_PROMPTING_REQUIRED_SECTIONS) - {str(value) for value in sections})
-        _require(not missing_sections, errors, f"{label} required_sections must include required sections: {missing_sections}")
+    _validate_required_strings(
+        contract.get("required_sections"), EXECUTOR_PROMPTING_REQUIRED_SECTIONS, f"{label} required_sections", errors, noun="sections",
+    )
     for key in (
         "repository_first_policy",
         "docs_consulted_policy",
@@ -3002,17 +2896,9 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     discipline = contract.get("structural_search_discipline")
     _require(isinstance(discipline, dict), errors, f"{label} structural_search_discipline must be an object")
     if isinstance(discipline, dict):
-        extra_discipline_keys = sorted(set(discipline) - set(CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS))
-        missing_discipline_keys = sorted(set(CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS) - set(discipline))
-        _require(
-            not extra_discipline_keys,
-            errors,
-            f"{label} structural_search_discipline has unsupported keys: {extra_discipline_keys}",
-        )
-        _require(
-            not missing_discipline_keys,
-            errors,
-            f"{label} structural_search_discipline is missing keys: {missing_discipline_keys}",
+        _check_keys(
+            discipline, CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS,
+            f"{label} structural_search_discipline", errors, require_all=True,
         )
         _require(
             discipline.get("schema_version") == STRUCTURAL_SEARCH_DISCIPLINE_CONTRACT_SCHEMA_VERSION,
@@ -3042,10 +2928,10 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     steering = contract.get("steering_delta_contract")
     _require(isinstance(steering, dict), errors, f"{label} steering_delta_contract must be an object")
     if isinstance(steering, dict):
-        extra_steering_keys = sorted(set(steering) - set(CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS))
-        missing_steering_keys = sorted(set(CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS) - set(steering))
-        _require(not extra_steering_keys, errors, f"{label} steering_delta_contract has unsupported keys: {extra_steering_keys}")
-        _require(not missing_steering_keys, errors, f"{label} steering_delta_contract is missing keys: {missing_steering_keys}")
+        _check_keys(
+            steering, CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS,
+            f"{label} steering_delta_contract", errors, require_all=True,
+        )
         _require(
             steering.get("schema_version") == EXECUTOR_STEERING_DELTA_CONTRACT_SCHEMA_VERSION,
             errors,
@@ -3089,19 +2975,11 @@ def _validate_executor_throughput_overlay(
     if not isinstance(overlay, dict):
         return errors
     overlay_contract = cast(dict[str, Any], overlay)
-    extra_keys = sorted(
-        set(overlay_contract)
-        - set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS)
-        - set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_OPTIONAL_KEYS)
+    _check_keys(
+        overlay_contract, CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS, label, errors, require_all=True,
+        optional=CODING_EXECUTOR_THROUGHPUT_OVERLAY_OPTIONAL_KEYS,
     )
-    missing_keys = sorted(set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS) - set(overlay_contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(
-        overlay_contract.get("schema_version") == "executor_throughput_overlay/v1",
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_schema(overlay_contract, "executor_throughput_overlay/v1", label, errors)
     _require(overlay_contract.get("status") == "enabled", errors, f"{label} status must be enabled")
     mode = str(overlay_contract.get("mode", ""))
     specialized_mode = {
@@ -3294,18 +3172,129 @@ def validate_optional_executor_local_workflow(
     return errors
 
 
-def validate_coding_executor_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation executor_handoff must be an object")
-    if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_EXECUTOR_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation executor_handoff has unsupported keys: {extra_keys}")
-    _require(
-        handoff.get("schema_version") == CODING_EXECUTOR_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation executor_handoff schema_version is invalid",
+_CODING_EXECUTOR_HANDOFF_KEYS_SET = frozenset(CODING_EXECUTOR_HANDOFF_KEYS)
+_CODING_PROMPT_HANDOFF_KEYS_SET = frozenset(CODING_PROMPT_HANDOFF_KEYS)
+_CODING_RUNTIME_HANDOFF_KEYS_SET = frozenset(CODING_RUNTIME_HANDOFF_KEYS)
+
+
+def _validate_handoff_options(
+    handoff: dict[str, Any],
+    lane: Literal["executor_handoff", "prompt_handoff", "runtime_handoff"],
+    errors: list[str],
+) -> None:
+    label = f"coding_delegation {lane}"
+
+    def profile() -> str:
+        return "codex" if lane == "executor_handoff" else str(handoff.get("selected_executor_profile", ""))
+
+    errors.extend(
+        validate_optional_executor_local_capability_strategy(
+            handoff, f"{label} executor_local_capability_strategy", expected_profile=profile()
+        )
     )
+    errors.extend(validate_optional_executor_local_workflow(handoff, f"{label} executor_local_workflow", lane))
+    errors.extend(
+        validate_optional_executor_capability_snapshot(
+            handoff, f"{label} executor_capability_snapshot", expected_executor=profile()
+        )
+    )
+    errors.extend(
+        validate_optional_task_prompt_contract(
+            handoff, f"{label} task_prompt_contract", expected_profile=profile()
+        )
+    )
+    errors.extend(
+        validate_optional_executor_prompting_contract(
+            handoff, f"{label} executor_prompting_contract", expected_profile=profile()
+        )
+    )
+    if lane == "executor_handoff":
+        errors.extend(
+            validate_optional_codex_session_observation_contract(handoff, f"{label} session_observation_contract")
+        )
+    elif lane == "prompt_handoff" and handoff.get("selected_executor_profile") == "claude-code":
+        errors.extend(
+            validate_optional_session_observation_contract(
+                handoff, f"{label} session_observation_contract", expected_profile="claude-code"
+            )
+        )
+    errors.extend(
+        validate_optional_local_capability_report_contract(
+            handoff, f"{label} local_capability_report_contract", expected_profile=profile()
+        )
+    )
+
+
+def _validate_handoff_string_lists(
+    payload: dict[str, Any], keys: tuple[str, ...] | set[str], prefix: str, errors: list[str]
+) -> None:
+    for key in keys:
+        if not isinstance(payload.get(key), list):
+            errors.append(f"{prefix}{key} must be a list")
+        if isinstance(payload.get(key), list):
+            for index, item in enumerate(payload[key]):
+                if not isinstance(item, str):
+                    errors.append(f"{prefix}{key}[{index}] must be a string")
+
+
+def _validate_handoff_brief(
+    handoff: dict[str, Any], label: str, brief_key: str, owner_key: str, errors: list[str]
+) -> None:
+    brief = handoff.get(brief_key)
+    _require(isinstance(brief, dict), errors, f"{label} {brief_key} must be an object")
+    if isinstance(brief, dict):
+        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
+            if not isinstance(brief.get(key), str):
+                errors.append(f"{label} {brief_key}.{key} must be a string")
+        _validate_handoff_string_lists(brief, (owner_key, "hermes_owns"), f"{label} {brief_key}.", errors)
+    errors.extend(_validate_prompting_task_source_alignment(handoff, brief_key=brief_key, label=label))
+
+
+def _validate_handoff_scope(handoff: dict[str, Any], label: str, errors: list[str]) -> None:
+    _validate_handoff_string_lists(
+        handoff, ("scope", "non_goals", "acceptance_criteria", "verification"), f"{label} ", errors
+    )
+    review = handoff.get("review")
+    _require(isinstance(review, dict), errors, f"{label} review must be an object")
+    if isinstance(review, dict):
+        _require(isinstance(review.get("required"), bool), errors, f"{label} review.required must be boolean")
+        _require(
+            review.get("workflow") is None or isinstance(review.get("workflow"), str),
+            errors,
+            f"{label} review.workflow must be a string or null",
+        )
+        _require(
+            isinstance(review.get("evidence_required"), str),
+            errors,
+            f"{label} review.evidence_required must be a string",
+        )
+
+
+def _validate_handoff_attachments(handoff: dict[str, Any], lane: str, errors: list[str]) -> None:
+    label = f"coding_delegation {lane}"
+    if "harness_quality" in handoff:
+        errors.extend(validate_harness_quality(handoff["harness_quality"], f"{label} harness_quality"))
+    if "executor_readiness" in handoff:
+        errors.extend(
+            validate_executor_readiness(
+                handoff["executor_readiness"],
+                f"{label} executor_readiness",
+                expected_profile=str(handoff.get("selected_executor_profile", "")),
+            )
+        )
+    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), f"{label} isolation_plan"))
+    errors.extend(validate_handoff_context_pack_fields(handoff, label))
+    errors.extend(validate_optional_governance_and_family(handoff, label))
+    errors.extend(validate_optional_task_authority_envelope(handoff, label, lane))
+
+
+def validate_coding_executor_handoff(handoff: Any) -> list[str]:
+    if not isinstance(handoff, dict):
+        return ["coding_delegation executor_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_EXECUTOR_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation executor_handoff has unsupported keys: {sorted(extra_keys)}")
+    _check_schema(handoff, CODING_EXECUTOR_HANDOFF_SCHEMA_VERSION, "coding_delegation executor_handoff", errors)
     _require(handoff.get("work_owner_mode") == "external_executor", errors, "coding_delegation executor_handoff work_owner_mode must be external_executor")
     _require(handoff.get("selected_executor_profile") == "codex", errors, "coding_delegation executor_handoff selected_executor_profile must be codex")
     _require(handoff.get("dispatch_policy") == "ask_before_dispatch", errors, "coding_delegation executor_handoff dispatch_policy must be ask_before_dispatch")
@@ -3316,24 +3305,20 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
         f"coding_delegation executor_handoff executor_target is invalid: {handoff.get('executor_target')!r}",
     )
     for key in ("handoff_mode", "send_action", "codex_skill", "status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation executor_handoff {key} must be a string")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation executor_handoff {key} must be a string")
     _require(handoff.get("send_action") == "send_to_executor", errors, "coding_delegation executor_handoff send_action must be send_to_executor")
-    _require(str(handoff.get("codex_skill", "")).startswith("$"), errors, "coding_delegation executor_handoff codex_skill must start with $")
-    _require(
-        handoff.get("status") == "prepared_not_observed",
-        errors,
-        "coding_delegation executor_handoff status must be prepared_not_observed",
-    )
-    _require(
-        "{message}" in str(handoff.get("prompt_template", "")),
-        errors,
-        "coding_delegation executor_handoff prompt_template must keep {message} placeholder",
-    )
+    if not str(handoff.get("codex_skill", "")).startswith("$"):
+        errors.append("coding_delegation executor_handoff codex_skill must start with $")
+    _check_prepared(handoff, "coding_delegation executor_handoff", errors)
+    if "{message}" not in str(handoff.get("prompt_template", "")):
+        errors.append("coding_delegation executor_handoff prompt_template must keep {message} placeholder")
     invocation = handoff.get("codex_invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation executor_handoff codex_invocation must be an object")
     if isinstance(invocation, dict):
         for key in ("syntax", "skill", "dispatch_text_template", "message_placeholder", "wrapper_note"):
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation executor_handoff codex_invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation executor_handoff codex_invocation.{key} must be a string")
         _require(invocation.get("syntax") == "$skill", errors, "coding_delegation executor_handoff codex_invocation.syntax must be $skill")
         _require(invocation.get("skill") == handoff.get("codex_skill"), errors, "coding_delegation executor_handoff codex_invocation.skill must match codex_skill")
         _require(
@@ -3341,114 +3326,21 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
             errors,
             "coding_delegation executor_handoff codex_invocation.dispatch_text_template must keep {message} placeholder",
         )
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation executor_handoff executor_local_capability_strategy",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation executor_handoff executor_local_workflow",
-            "executor_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation executor_handoff executor_capability_snapshot",
-            expected_executor="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation executor_handoff task_prompt_contract",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation executor_handoff executor_prompting_contract",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_codex_session_observation_contract(
-            handoff,
-            "coding_delegation executor_handoff session_observation_contract",
-        )
-    )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation executor_handoff local_capability_report_contract",
-            expected_profile="codex",
-        )
-    )
+    _validate_handoff_options(handoff, "executor_handoff", errors)
     errors.extend(_validate_optional_specialist_work_quality(handoff, "coding_delegation executor_handoff"))
-    brief = handoff.get("execution_brief")
-    _require(isinstance(brief, dict), errors, "coding_delegation executor_handoff execution_brief must be an object")
-    if isinstance(brief, dict):
-        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
-            _require(isinstance(brief.get(key), str), errors, f"coding_delegation executor_handoff execution_brief.{key} must be a string")
-        for key in ("codex_owns", "hermes_owns"):
-            _require(isinstance(brief.get(key), list), errors, f"coding_delegation executor_handoff execution_brief.{key} must be a list")
-            if isinstance(brief.get(key), list):
-                for index, value in enumerate(brief[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation executor_handoff execution_brief.{key}[{index}] must be a string")
-    errors.extend(
-        _validate_prompting_task_source_alignment(
-            handoff,
-            brief_key="execution_brief",
-            label="coding_delegation executor_handoff",
-        )
-    )
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation executor_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation executor_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation executor_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation executor_handoff review.required must be boolean")
-        _require(
-            review.get("workflow") is None or isinstance(review.get("workflow"), str),
-            errors,
-            "coding_delegation executor_handoff review.workflow must be a string or null",
-        )
-        _require(
-            isinstance(review.get("evidence_required"), str),
-            errors,
-            "coding_delegation executor_handoff review.evidence_required must be a string",
-        )
+    _validate_handoff_brief(handoff, "coding_delegation executor_handoff", "execution_brief", "codex_owns", errors)
+    _validate_handoff_scope(handoff, "coding_delegation executor_handoff", errors)
     for key in ("report_contract", "evidence_contract"):
         contract = handoff.get(key)
-        _require(isinstance(contract, dict), errors, f"coding_delegation executor_handoff {key} must be an object")
-        if isinstance(contract, dict):
+        if not isinstance(contract, dict):
+            errors.append(f"coding_delegation executor_handoff {key} must be an object")
+        else:
             for nested_key, nested_value in contract.items():
                 _require(isinstance(nested_value, list), errors, f"coding_delegation executor_handoff {key}.{nested_key} must be a list")
                 if isinstance(nested_value, list):
                     for index, item in enumerate(nested_value):
                         _require(isinstance(item, str), errors, f"coding_delegation executor_handoff {key}.{nested_key}[{index}] must be a string")
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation executor_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation executor_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation executor_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation executor_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation executor_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation executor_handoff", "executor_handoff"))
+    _validate_handoff_attachments(handoff, "executor_handoff", errors)
     return errors
 
 
@@ -3457,8 +3349,7 @@ def validate_executor_selection(selection: Any, label: str) -> list[str]:
     _require(isinstance(selection, dict), errors, f"{label} must be an object")
     if not isinstance(selection, dict):
         return errors
-    extra_keys = sorted(set(selection) - set(CODING_EXECUTOR_SELECTION_KEYS))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
+    _check_keys(selection, CODING_EXECUTOR_SELECTION_KEYS, label, errors)
     _require(selection.get("status") in CODING_EXECUTOR_SELECTION_STATUSES, errors, f"{label} status is invalid: {selection.get('status')!r}")
     _require(isinstance(selection.get("choice_required"), bool), errors, f"{label} choice_required must be boolean")
     _require(isinstance(selection.get("options"), list), errors, f"{label} options must be a list")
@@ -3467,7 +3358,7 @@ def validate_executor_selection(selection: Any, label: str) -> list[str]:
         if not isinstance(option, dict):
             continue
         expected = {"profile", "label", "work_owner_mode", "dispatchable", "recommended_for", "readiness_probe"}
-        _require(not (set(option) - expected), errors, f"{label} options[{index}] has unsupported keys: {sorted(set(option) - expected)}")
+        _check_keys(option, expected, f"{label} options[{index}]", errors)
         _require(option.get("profile") in (*CODING_SELECTED_EXECUTOR_PROFILES, "hermes"), errors, f"{label} options[{index}].profile is invalid: {option.get('profile')!r}")
         _require(option.get("work_owner_mode") in CODING_WORK_OWNER_MODES, errors, f"{label} options[{index}].work_owner_mode is invalid")
         _require(isinstance(option.get("dispatchable"), bool), errors, f"{label} options[{index}].dispatchable must be boolean")
@@ -3487,24 +3378,13 @@ def validate_executor_local_capability_strategy(strategy: Any, label: str, *, ex
     _require(isinstance(strategy, dict), errors, f"{label} must be an object")
     if not isinstance(strategy, dict):
         return errors
-    extra_keys = sorted(set(strategy) - set(EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS))
-    missing_keys = sorted(set(EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS) - set(strategy))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(
-        strategy.get("schema_version") == EXECUTOR_LOCAL_CAPABILITY_STRATEGY_SCHEMA_VERSION,
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_keys(strategy, EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS, label, errors, require_all=True)
+    _check_schema(strategy, EXECUTOR_LOCAL_CAPABILITY_STRATEGY_SCHEMA_VERSION, label, errors)
     _require(strategy.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
     _require(strategy.get("mode") == "discover_then_use_when_helpful", errors, f"{label} mode is invalid")
     _require(strategy.get("installation_observed") is False, errors, f"{label} installation_observed must be false")
     _require(strategy.get("execution_observed") is False, errors, f"{label} execution_observed must be false")
-    for key in ("preferred_sources",):
-        _require(isinstance(strategy.get(key), list), errors, f"{label} {key} must be a list")
-        if isinstance(strategy.get(key), list):
-            for index, value in enumerate(strategy[key]):
-                _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
+    _validate_handoff_string_lists(strategy, ("preferred_sources",), f"{label} ", errors)
     stage_guidance = strategy.get("stage_guidance")
     _require(isinstance(stage_guidance, dict), errors, f"{label} stage_guidance must be an object")
     if isinstance(stage_guidance, dict):
@@ -3531,13 +3411,10 @@ def validate_local_capability_report_contract(contract: Any, label: str, *, expe
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS))
-    missing_keys = sorted(set(LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(contract.get("schema_version") == LOCAL_CAPABILITY_REPORT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_keys(contract, LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS, label, errors, require_all=True)
+    _check_schema(contract, LOCAL_CAPABILITY_REPORT_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
 
     list_requirements = {
         "required_fields": LOCAL_CAPABILITY_REPORT_REQUIRED_FIELDS,
@@ -3545,14 +3422,7 @@ def validate_local_capability_report_contract(contract: Any, label: str, *, expe
         "allowed_capability_kinds": LOCAL_CAPABILITY_REPORT_ALLOWED_KINDS,
     }
     for key, required_values in list_requirements.items():
-        values = contract.get(key)
-        _require(isinstance(values, list), errors, f"{label} {key} must be a list")
-        if not isinstance(values, list):
-            continue
-        for index, value in enumerate(values):
-            _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
-        missing_values = sorted(set(required_values) - {str(value) for value in values})
-        _require(not missing_values, errors, f"{label} {key} must include required values: {missing_values}")
+        _validate_required_strings(contract.get(key), required_values, f"{label} {key}", errors)
 
     for key in ("empty_report_policy", "evidence_rule", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
@@ -3616,23 +3486,19 @@ def validate_optional_executor_capability_snapshot(
 
 
 def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation runtime_handoff must be an object")
     if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_RUNTIME_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation runtime_handoff has unsupported keys: {extra_keys}")
-    _require(
-        handoff.get("schema_version") == CODING_RUNTIME_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation runtime_handoff schema_version is invalid",
-    )
+        return ["coding_delegation runtime_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_RUNTIME_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation runtime_handoff has unsupported keys: {sorted(extra_keys)}")
+    _check_schema(handoff, CODING_RUNTIME_HANDOFF_SCHEMA_VERSION, "coding_delegation runtime_handoff", errors)
     _require(handoff.get("work_owner_mode") == "runtime_handoff", errors, "coding_delegation runtime_handoff work_owner_mode must be runtime_handoff")
     _require(handoff.get("selected_executor_profile") in CODING_RUNTIME_TARGETS, errors, "coding_delegation runtime_handoff selected_executor_profile is invalid")
     _require(handoff.get("dispatchable") is False, errors, "coding_delegation runtime_handoff dispatchable must be false")
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation runtime_handoff {key} must be a string")
-    _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff status must be prepared_not_observed")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation runtime_handoff {key} must be a string")
+    _check_prepared(handoff, "coding_delegation runtime_handoff", errors)
     _require(handoff.get("recording_contract") == "runtime_prepared_not_started", errors, "coding_delegation runtime_handoff recording_contract is invalid")
     _require(
         handoff.get("dispatch_contract") == "wrapper_or_user_starts_runtime; omh_does_not_execute_runtime",
@@ -3643,15 +3509,16 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require("{message}" in str(handoff.get("prompt_template", "")), errors, "coding_delegation runtime_handoff prompt_template must keep {message} placeholder")
     forbidden = ("codex_skill", "codex_invocation", "executor_handoff", "prompt_handoff", "session_observation_contract", "run_id")
     for key in forbidden:
-        _require(key not in handoff, errors, f"coding_delegation runtime_handoff must not contain {key}")
+        if key in handoff:
+            errors.append(f"coding_delegation runtime_handoff must not contain {key}")
 
     runtime_profile = handoff.get("runtime_profile")
     _require(isinstance(runtime_profile, dict), errors, "coding_delegation runtime_handoff runtime_profile must be an object")
     if isinstance(runtime_profile, dict):
-        extra_profile_keys = sorted(set(runtime_profile) - set(CODING_RUNTIME_PROFILE_KEYS))
-        _require(not extra_profile_keys, errors, f"coding_delegation runtime_handoff runtime_profile has unsupported keys: {extra_profile_keys}")
+        _check_keys(runtime_profile, CODING_RUNTIME_PROFILE_KEYS, "coding_delegation runtime_handoff runtime_profile", errors)
         for key in ("profile", "label", "runtime_family", "underlying_agent"):
-            _require(isinstance(runtime_profile.get(key), str), errors, f"coding_delegation runtime_handoff runtime_profile.{key} must be a string")
+            if not isinstance(runtime_profile.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff runtime_profile.{key} must be a string")
         _require(runtime_profile.get("profile") == handoff.get("selected_executor_profile"), errors, "coding_delegation runtime_handoff runtime_profile.profile must match selected executor")
         for key in (
             "supports_team_swarm",
@@ -3660,7 +3527,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
             "supports_hermes_coding_team_path",
             "requires_operator_runtime",
         ):
-            _require(isinstance(runtime_profile.get(key), bool), errors, f"coding_delegation runtime_handoff runtime_profile.{key} must be boolean")
+            if not isinstance(runtime_profile.get(key), bool):
+                errors.append(f"coding_delegation runtime_handoff runtime_profile.{key} must be boolean")
         if "supports_tmux_workers" in runtime_profile:
             _require(isinstance(runtime_profile.get("supports_tmux_workers"), bool), errors, "coding_delegation runtime_handoff runtime_profile.supports_tmux_workers must be boolean")
             _require(runtime_profile.get("supports_tmux_workers") is True, errors, "coding_delegation runtime_handoff must support tmux-style worker guidance")
@@ -3671,71 +3539,14 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     invocation = handoff.get("invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation runtime_handoff invocation must be an object")
     if isinstance(invocation, dict):
-        extra_invocation_keys = sorted(set(invocation) - set(CODING_RUNTIME_HANDOFF_INVOCATION_KEYS))
-        _require(not extra_invocation_keys, errors, f"coding_delegation runtime_handoff invocation has unsupported keys: {extra_invocation_keys}")
+        _check_keys(invocation, CODING_RUNTIME_HANDOFF_INVOCATION_KEYS, "coding_delegation runtime_handoff invocation", errors)
         for key in CODING_RUNTIME_HANDOFF_INVOCATION_KEYS:
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation runtime_handoff invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff invocation.{key} must be a string")
         _require("{message}" in str(invocation.get("dispatch_text_template", "")), errors, "coding_delegation runtime_handoff invocation.dispatch_text_template must keep {message}")
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation runtime_handoff executor_local_capability_strategy",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation runtime_handoff executor_local_workflow",
-            "runtime_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation runtime_handoff executor_capability_snapshot",
-            expected_executor=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation runtime_handoff task_prompt_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation runtime_handoff executor_prompting_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation runtime_handoff local_capability_report_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
+    _validate_handoff_options(handoff, "runtime_handoff", errors)
 
-    brief = handoff.get("runtime_brief")
-    _require(isinstance(brief, dict), errors, "coding_delegation runtime_handoff runtime_brief must be an object")
-    if isinstance(brief, dict):
-        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
-            _require(isinstance(brief.get(key), str), errors, f"coding_delegation runtime_handoff runtime_brief.{key} must be a string")
-        for key in ("runtime_owns", "hermes_owns"):
-            _require(isinstance(brief.get(key), list), errors, f"coding_delegation runtime_handoff runtime_brief.{key} must be a list")
-            if isinstance(brief.get(key), list):
-                for index, value in enumerate(brief[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff runtime_brief.{key}[{index}] must be a string")
-    errors.extend(
-        _validate_prompting_task_source_alignment(
-            handoff,
-            brief_key="runtime_brief",
-            label="coding_delegation runtime_handoff",
-        )
-    )
+    _validate_handoff_brief(handoff, "coding_delegation runtime_handoff", "runtime_brief", "runtime_owns", errors)
 
     templates = handoff.get("runtime_templates")
     _require(isinstance(templates, list), errors, "coding_delegation runtime_handoff runtime_templates must be a list")
@@ -3750,14 +3561,13 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
             _require(isinstance(template, dict), errors, f"coding_delegation runtime_handoff runtime_templates[{index}] must be an object")
             if not isinstance(template, dict):
                 continue
-            extra_template_keys = sorted(set(template) - set(CODING_RUNTIME_TEMPLATE_KEYS))
-            _require(
-                not extra_template_keys,
-                errors,
-                f"coding_delegation runtime_handoff runtime_templates[{index}] has unsupported keys: {extra_template_keys}",
+            _check_keys(
+                template, CODING_RUNTIME_TEMPLATE_KEYS,
+                f"coding_delegation runtime_handoff runtime_templates[{index}]", errors,
             )
             for key in CODING_RUNTIME_TEMPLATE_KEYS:
-                _require(isinstance(template.get(key), str), errors, f"coding_delegation runtime_handoff runtime_templates[{index}].{key} must be a string")
+                if not isinstance(template.get(key), str):
+                    errors.append(f"coding_delegation runtime_handoff runtime_templates[{index}].{key} must be a string")
             _require(
                 "{message}" in str(template.get("command_template", "")),
                 errors,
@@ -3773,12 +3583,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require(isinstance(team_contract, dict), errors, "coding_delegation runtime_handoff team_contract must be an object")
     if isinstance(team_contract, dict):
         expected = {"modes", "leader_owns", "worker_protocol", "fanout_when", "do_not_fanout_when"}
-        _require(not (set(team_contract) - expected), errors, f"coding_delegation runtime_handoff team_contract has unsupported keys: {sorted(set(team_contract) - expected)}")
-        for key in expected:
-            _require(isinstance(team_contract.get(key), list), errors, f"coding_delegation runtime_handoff team_contract.{key} must be a list")
-            if isinstance(team_contract.get(key), list):
-                for index, value in enumerate(team_contract[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff team_contract.{key}[{index}] must be a string")
+        _check_keys(team_contract, expected, "coding_delegation runtime_handoff team_contract", errors)
+        _validate_handoff_string_lists(team_contract, expected, "coding_delegation runtime_handoff team_contract.", errors)
         _require("team" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include team")
         _require("swarm" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include swarm")
 
@@ -3786,24 +3592,27 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require(isinstance(worktree_contract, dict), errors, "coding_delegation runtime_handoff worktree_contract must be an object")
     if isinstance(worktree_contract, dict):
         expected = {"policy", "isolation", "required_before", "not_observed_by_omh"}
-        _require(not (set(worktree_contract) - expected), errors, f"coding_delegation runtime_handoff worktree_contract has unsupported keys: {sorted(set(worktree_contract) - expected)}")
+        _check_keys(worktree_contract, expected, "coding_delegation runtime_handoff worktree_contract", errors)
         for key in ("policy", "isolation"):
-            _require(isinstance(worktree_contract.get(key), str), errors, f"coding_delegation runtime_handoff worktree_contract.{key} must be a string")
-        for key in ("required_before", "not_observed_by_omh"):
-            _require(isinstance(worktree_contract.get(key), list), errors, f"coding_delegation runtime_handoff worktree_contract.{key} must be a list")
-            if isinstance(worktree_contract.get(key), list):
-                for index, value in enumerate(worktree_contract[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff worktree_contract.{key}[{index}] must be a string")
+            if not isinstance(worktree_contract.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff worktree_contract.{key} must be a string")
+        _validate_handoff_string_lists(
+            worktree_contract,
+            ("required_before", "not_observed_by_omh"),
+            "coding_delegation runtime_handoff worktree_contract.",
+            errors,
+        )
 
     observation_contract = handoff.get("observation_contract")
     _require(isinstance(observation_contract, dict), errors, "coding_delegation runtime_handoff observation_contract must be an object")
     if isinstance(observation_contract, dict):
-        extra_observation_keys = sorted(set(observation_contract) - set(CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS))
-        missing_observation_keys = sorted(set(CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS) - set(observation_contract))
-        _require(not extra_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract has unsupported keys: {extra_observation_keys}")
-        _require(not missing_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract is missing keys: {missing_observation_keys}")
+        _check_keys(
+            observation_contract, CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS,
+            "coding_delegation runtime_handoff observation_contract", errors, require_all=True,
+        )
         for key in ("record_schema", "record_with", "claim_boundary"):
-            _require(isinstance(observation_contract.get(key), str), errors, f"coding_delegation runtime_handoff observation_contract.{key} must be a string")
+            if not isinstance(observation_contract.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff observation_contract.{key} must be a string")
         _require(
             observation_contract.get("record_schema") == RUNTIME_OBSERVATION_SCHEMA_VERSION,
             errors,
@@ -3821,24 +3630,14 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
                 f"coding_delegation runtime_handoff observation_contract.{key} must include required events: {missing_values}",
             )
 
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation runtime_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation runtime_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation runtime_handoff review.required must be boolean")
-        _require(review.get("workflow") is None or isinstance(review.get("workflow"), str), errors, "coding_delegation runtime_handoff review.workflow must be a string or null")
-        _require(isinstance(review.get("evidence_required"), str), errors, "coding_delegation runtime_handoff review.evidence_required must be a string")
+    _validate_handoff_scope(handoff, "coding_delegation runtime_handoff", errors)
     contract = handoff.get("evidence_contract")
     _require(isinstance(contract, dict), errors, "coding_delegation runtime_handoff evidence_contract must be an object")
     if isinstance(contract, dict):
-        extra_contract_keys = sorted(set(contract) - set(CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS))
-        missing_contract_keys = sorted(set(CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS) - set(contract))
-        _require(not extra_contract_keys, errors, f"coding_delegation runtime_handoff evidence_contract has unsupported keys: {extra_contract_keys}")
-        _require(not missing_contract_keys, errors, f"coding_delegation runtime_handoff evidence_contract is missing keys: {missing_contract_keys}")
+        _check_keys(
+            contract, CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS,
+            "coding_delegation runtime_handoff evidence_contract", errors, require_all=True,
+        )
         for nested_key in CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS:
             nested_value = contract.get(nested_key)
             _require(isinstance(nested_value, list), errors, f"coding_delegation runtime_handoff evidence_contract.{nested_key} must be a list")
@@ -3858,20 +3657,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         errors.extend(validate_hermes_coding_team_path(handoff["hermes_coding_team_path"], selected=str(handoff.get("selected_executor_profile", ""))))
     if "hermes_coding_harness" in handoff:
         errors.extend(_validate_runtime_hermes_coding_harness(handoff["hermes_coding_harness"], selected=str(handoff.get("selected_executor_profile", ""))))
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation runtime_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation runtime_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation runtime_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation runtime_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation runtime_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation runtime_handoff", "runtime_handoff"))
+    _validate_handoff_attachments(handoff, "runtime_handoff", errors)
     return errors
 
 
@@ -3900,19 +3686,17 @@ def validate_hermes_coding_team_path(path: Any, *, selected: str) -> list[str]:
         "not_observed_by_omh",
         "claim_boundary",
     }
-    extra_keys = sorted(set(path) - allowed_keys)
-    _require(not extra_keys, errors, f"coding_delegation runtime_handoff hermes_coding_team_path has unsupported keys: {extra_keys}")
+    _check_keys(path, allowed_keys, "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     _require(selected == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path is only valid for hermes")
-    _require(path.get("schema_version") == "hermes_coding_team_path/v1", errors, "coding_delegation runtime_handoff hermes_coding_team_path schema_version is invalid")
+    _check_schema(path, "hermes_coding_team_path/v1", "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     _require(path.get("profile") == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path profile must be hermes")
-    _require(path.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff hermes_coding_team_path status must be prepared_not_observed")
+    _check_prepared(path, "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     for key in ("purpose", "claim_boundary"):
         _require(isinstance(path.get(key), str), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key} must be a string")
-    for key in ("leader_contract", "worker_contract", "status_ladder", "wrapper_actions", "not_observed_by_omh"):
-        _require(isinstance(path.get(key), list), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key} must be a list")
-        if isinstance(path.get(key), list):
-            for index, value in enumerate(path[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key}[{index}] must be a string")
+    _validate_handoff_string_lists(
+        path, ("leader_contract", "worker_contract", "status_ladder", "wrapper_actions", "not_observed_by_omh"),
+        "coding_delegation runtime_handoff hermes_coding_team_path.", errors,
+    )
     start_modes = path.get("start_modes")
     _require(isinstance(start_modes, list), errors, "coding_delegation runtime_handoff hermes_coding_team_path.start_modes must be a list")
     if isinstance(start_modes, list):
@@ -3972,104 +3756,42 @@ def validate_hermes_coding_team_path(path: Any, *, selected: str) -> list[str]:
 
 
 def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation prompt_handoff must be an object")
     if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_PROMPT_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation prompt_handoff has unsupported keys: {extra_keys}")
-    _require(
-        handoff.get("schema_version") == CODING_PROMPT_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation prompt_handoff schema_version is invalid",
-    )
+        return ["coding_delegation prompt_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_PROMPT_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation prompt_handoff has unsupported keys: {sorted(extra_keys)}")
+    _check_schema(handoff, CODING_PROMPT_HANDOFF_SCHEMA_VERSION, "coding_delegation prompt_handoff", errors)
     _require(handoff.get("work_owner_mode") == "prompt_only_handoff", errors, "coding_delegation prompt_handoff work_owner_mode must be prompt_only_handoff")
     _require(handoff.get("selected_executor_profile") in CODING_SELECTED_EXECUTOR_PROFILES, errors, "coding_delegation prompt_handoff selected_executor_profile is invalid")
     _require(handoff.get("selected_executor_profile") != "codex", errors, "coding_delegation prompt_handoff must not target codex")
     _require(handoff.get("selected_executor_profile") not in CODING_RUNTIME_TARGETS, errors, "coding_delegation prompt_handoff must not target a runtime profile")
     _require(handoff.get("dispatchable") is False, errors, "coding_delegation prompt_handoff dispatchable must be false")
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation prompt_handoff {key} must be a string")
-    _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation prompt_handoff status must be prepared_not_observed")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation prompt_handoff {key} must be a string")
+    _check_prepared(handoff, "coding_delegation prompt_handoff", errors)
     _require(handoff.get("recording_contract") == "prompt_prepared_not_dispatched", errors, "coding_delegation prompt_handoff recording_contract is invalid")
     _require(handoff.get("dispatch_contract") == "prompt_only_no_dispatch", errors, "coding_delegation prompt_handoff dispatch_contract is invalid")
     _require("{message}" in str(handoff.get("prompt_template", "")), errors, "coding_delegation prompt_handoff prompt_template must keep {message} placeholder")
     forbidden = ("codex_skill", "codex_invocation", "executor_handoff", "run_id")
     for key in forbidden:
-        _require(key not in handoff, errors, f"coding_delegation prompt_handoff must not contain {key}")
+        if key in handoff:
+            errors.append(f"coding_delegation prompt_handoff must not contain {key}")
     if "session_observation_contract" in handoff and handoff.get("selected_executor_profile") != "claude-code":
         errors.append("coding_delegation prompt_handoff session_observation_contract is only valid for claude-code")
     invocation = handoff.get("invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation prompt_handoff invocation must be an object")
     if isinstance(invocation, dict):
-        extra_invocation_keys = sorted(set(invocation) - set(CODING_PROMPT_HANDOFF_INVOCATION_KEYS))
-        _require(not extra_invocation_keys, errors, f"coding_delegation prompt_handoff invocation has unsupported keys: {extra_invocation_keys}")
+        _check_keys(invocation, CODING_PROMPT_HANDOFF_INVOCATION_KEYS, "coding_delegation prompt_handoff invocation", errors)
         for key in CODING_PROMPT_HANDOFF_INVOCATION_KEYS:
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation prompt_handoff invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation prompt_handoff invocation.{key} must be a string")
         _require(invocation.get("mode") == "copy_prompt", errors, "coding_delegation prompt_handoff invocation.mode must be copy_prompt")
         _require("{message}" in str(invocation.get("dispatch_text_template", "")), errors, "coding_delegation prompt_handoff invocation.dispatch_text_template must keep {message}")
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation prompt_handoff executor_local_capability_strategy",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation prompt_handoff executor_local_workflow",
-            "prompt_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation prompt_handoff executor_capability_snapshot",
-            expected_executor=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation prompt_handoff task_prompt_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation prompt_handoff executor_prompting_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    if handoff.get("selected_executor_profile") == "claude-code":
-        errors.extend(
-            validate_optional_session_observation_contract(
-                handoff,
-                "coding_delegation prompt_handoff session_observation_contract",
-                expected_profile="claude-code",
-            )
-        )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation prompt_handoff local_capability_report_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
+    _validate_handoff_options(handoff, "prompt_handoff", errors)
     errors.extend(_validate_optional_specialist_work_quality(handoff, "coding_delegation prompt_handoff"))
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation prompt_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation prompt_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation prompt_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation prompt_handoff review.required must be boolean")
-        _require(review.get("workflow") is None or isinstance(review.get("workflow"), str), errors, "coding_delegation prompt_handoff review.workflow must be a string or null")
-        _require(isinstance(review.get("evidence_required"), str), errors, "coding_delegation prompt_handoff review.evidence_required must be a string")
+    _validate_handoff_scope(handoff, "coding_delegation prompt_handoff", errors)
     contract = handoff.get("evidence_contract")
     _require(isinstance(contract, dict), errors, "coding_delegation prompt_handoff evidence_contract must be an object")
     if isinstance(contract, dict):
@@ -4078,20 +3800,7 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
             if isinstance(nested_value, list):
                 for index, item in enumerate(nested_value):
                     _require(isinstance(item, str), errors, f"coding_delegation prompt_handoff evidence_contract.{nested_key}[{index}] must be a string")
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation prompt_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation prompt_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation prompt_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation prompt_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation prompt_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation prompt_handoff", "prompt_handoff"))
+    _validate_handoff_attachments(handoff, "prompt_handoff", errors)
     return errors
 
 
@@ -4134,22 +3843,18 @@ def validate_isolation_plan(value: Any, label: str) -> list[str]:
     _require(isinstance(value, dict), errors, f"{label} must be an object")
     if not isinstance(value, dict):
         return errors
-    extra_keys = sorted(set(value) - set(ISOLATION_PLAN_KEYS))
-    missing_keys = sorted(set(ISOLATION_PLAN_KEYS) - set(value))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
-    _require(value.get("schema_version") == ISOLATION_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_keys(value, ISOLATION_PLAN_KEYS, label, errors, require_all=True)
+    _check_schema(value, ISOLATION_SCHEMA_VERSION, label, errors)
     _require(value.get("status") in ISOLATION_STATUSES, errors, f"{label} status is invalid: {value.get('status')!r}")
     _require(value.get("strategy") in ISOLATION_STRATEGIES, errors, f"{label} strategy is invalid: {value.get('strategy')!r}")
     _require(value.get("risk_level") in ISOLATION_RISK_LEVELS, errors, f"{label} risk_level is invalid: {value.get('risk_level')!r}")
     for key in ("workspace_policy", "session_binding", "claim_boundary"):
         _require(isinstance(value.get(key), str), errors, f"{label} {key} must be a string")
     _require("not proof" in str(value.get("claim_boundary", "")).lower(), errors, f"{label} claim_boundary must preserve observed-evidence boundary")
-    for key in ("reason_codes", "required_before", "recommended_when", "wrapper_actions", "observation_events", "not_observed_by_omh"):
-        _require(isinstance(value.get(key), list), errors, f"{label} {key} must be a list")
-        if isinstance(value.get(key), list):
-            for index, item in enumerate(value[key]):
-                _require(isinstance(item, str), errors, f"{label} {key}[{index}] must be a string")
+    _validate_handoff_string_lists(
+        value, ("reason_codes", "required_before", "recommended_when", "wrapper_actions", "observation_events", "not_observed_by_omh"),
+        f"{label} ", errors,
+    )
     if value.get("strategy") != "same_workspace_ok":
         actions = value.get("wrapper_actions", [])
         _require("prepare_worktree" in actions, errors, f"{label} wrapper_actions must include prepare_worktree when isolation is recommended")
@@ -4194,9 +3899,8 @@ def validate_executor_readiness(value: Any, label: str, *, expected_profile: str
         "command_path",
         "summary",
     }
-    extra_keys = sorted(set(value) - allowed_keys)
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(value.get("schema_version") == EXECUTOR_READINESS_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_keys(value, allowed_keys, label, errors)
+    _check_schema(value, EXECUTOR_READINESS_SCHEMA_VERSION, label, errors)
     profile = str(value.get("profile", ""))
     _require(profile in ("choose", *CODING_SELECTED_EXECUTOR_PROFILES), errors, f"{label} profile is invalid: {profile!r}")
     if expected_profile:
@@ -4211,20 +3915,16 @@ def validate_executor_readiness(value: Any, label: str, *, expected_profile: str
         _require(isinstance(probe, dict), errors, f"{label} probe must be an object")
         if isinstance(probe, dict):
             expected_probe_keys = {"kind", "command", "args", "timeout_seconds", "captures"}
-            _require(not (set(probe) - expected_probe_keys), errors, f"{label} probe has unsupported keys: {sorted(set(probe) - expected_probe_keys)}")
+            _check_keys(probe, expected_probe_keys, f"{label} probe", errors)
             for key in ("kind", "command"):
                 _require(isinstance(probe.get(key), str), errors, f"{label} probe.{key} must be a string")
             _require(isinstance(probe.get("timeout_seconds"), int), errors, f"{label} probe.timeout_seconds must be an integer")
-            for key in ("args", "captures"):
-                _require(isinstance(probe.get(key), list), errors, f"{label} probe.{key} must be a list")
-                if isinstance(probe.get(key), list):
-                    for index, item in enumerate(probe[key]):
-                        _require(isinstance(item, str), errors, f"{label} probe.{key}[{index}] must be a string")
+            _validate_handoff_string_lists(probe, ("args", "captures"), f"{label} probe.", errors)
     fallback = value.get("fallback_policy")
     _require(isinstance(fallback, dict), errors, f"{label} fallback_policy must be an object")
     if isinstance(fallback, dict):
         expected_fallback_keys = {"when_missing", "retry_after_state_change", "retry_limit", "suggested_actions"}
-        _require(not (set(fallback) - expected_fallback_keys), errors, f"{label} fallback_policy has unsupported keys: {sorted(set(fallback) - expected_fallback_keys)}")
+        _check_keys(fallback, expected_fallback_keys, f"{label} fallback_policy", errors)
         _require(isinstance(fallback.get("when_missing"), str), errors, f"{label} fallback_policy.when_missing must be a string")
         _require(isinstance(fallback.get("retry_after_state_change"), bool), errors, f"{label} fallback_policy.retry_after_state_change must be boolean")
         _require(isinstance(fallback.get("retry_limit"), int), errors, f"{label} fallback_policy.retry_limit must be an integer")
@@ -4330,9 +4030,8 @@ def validate_harness_quality(value: Any, label: str = "harness_quality") -> list
     _require(isinstance(value, dict), errors, f"{label} must be an object")
     if not isinstance(value, dict):
         return errors
-    extra_keys = sorted(set(value) - set(HARNESS_QUALITY_KEYS))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(value.get("schema_version") == HARNESS_QUALITY_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_keys(value, HARNESS_QUALITY_KEYS, label, errors)
+    _check_schema(value, HARNESS_QUALITY_SCHEMA_VERSION, label, errors)
     for key in ("harness", "quality_tier"):
         _require(isinstance(value.get(key), str), errors, f"{label} {key} must be a string")
         _require(bool(str(value.get(key, ""))), errors, f"{label} {key} is required")

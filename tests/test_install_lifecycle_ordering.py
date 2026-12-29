@@ -16,9 +16,7 @@ from omh.config_adapter import external_dirs, plugin_omh_home_setting
 
 class LifecycleOrderingTests(unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory(prefix="lifecycle-ordering-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="lifecycle-ordering-")))
         self.hermes = self.root / "hermes"
         self.bot = self.hermes / "profiles" / "bot"
         self.bot.mkdir(parents=True)

@@ -2,31 +2,14 @@
 // routines" while the new bot's list is still out, the sidebar's lower half one frame behind the bot list, the look
 // attributes one at a time, and a duplicate-key warning in the keyboard list. Each test fails if its flash or jump
 // comes back.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the chat pane says nothing while the bot list is still out", async ({ page }) => {
   // every line that pane can show is wrong for the frames before `bots.list` is back ("Hermes has no bot yet" while
@@ -76,13 +59,7 @@ test("a bot list that never answers is not a blank chat pane for long", async ({
 
 test("switching bots does not say 'No routines' while the new bot's list is out", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       // the new bot's routines are 400 ms out

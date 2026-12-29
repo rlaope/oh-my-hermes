@@ -20,11 +20,12 @@ from test_tui_modes import PLAN_PROMPT, SID, answer, drawn, make_app, notices, t
 from omh.tui import gateway_contract as contract
 from omh.tui.app import App
 from omh.tui.gateway import Event, Response
-from omh.tui.keys import DOWN, ENTER, TAB, UP, Key
+from omh.tui.keys import DOWN, ENTER, TAB, UP, Key, CHAR
 from omh.tui.theme import DEFAULT_THEME as THEME
 from omh.tui.transcript import (
     NOTICE_INFO, NOTICE_WARN, OUTPUT_MARKED, OUTPUT_PREVIEW_ROWS, CommandBlock, NoticeBlock, UserBlock, block_rows,
 )
+from omh.tui.pager import HistoryPager
 
 
 def send(app: App, text: str) -> None:
@@ -511,9 +512,6 @@ class SkillCommandRowTests(unittest.TestCase):
 
 class DetailsViewTests(unittest.TestCase):
     def test_ctrl_o_opens_the_whole_transcript_with_details_at_its_end(self) -> None:
-        from omh.tui.keys import CHAR
-        from omh.tui.pager import HistoryPager
-
         app, client = make_app(rows=12, cols=80)
         for number in range(30):
             app.transcript.add_notice(f"notice {number}")
@@ -525,9 +523,6 @@ class DetailsViewTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
     def test_the_key_a_cut_output_names_is_the_one_that_shows_what_it_cut(self) -> None:
-        from omh.tui.gateway import Event
-        from omh.tui.keys import CHAR
-
         for kind in ("tool", "command"):
             with self.subTest(output=kind):
                 app, client = make_app(rows=40, cols=80)
@@ -552,9 +547,6 @@ class DetailsViewTests(unittest.TestCase):
 
     def test_ctrl_o_over_an_open_question_pages_the_question_not_the_transcript(self) -> None:
         from omh.tui.gateway import ServerRequest
-        from omh.tui.keys import CHAR
-        from omh.tui.pager import HistoryPager
-
         app, client = make_app()
         app.transcript.add_notice("something to show")  # so a view would have rows to open on
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))

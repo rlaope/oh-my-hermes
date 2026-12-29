@@ -12,36 +12,14 @@
 // Shots (taken first): OMHER_SHOTS=<dir> -> termsessions-{sidebar-dark,sidebar-light,many-scroll,plus-menu}.png,
 // sidebar-dock-{dark,light}.png, terminals-groups-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { openBotList } from "./chat-actions";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 const FOLDERS = ["/home/you/code/web-app", "/home/you/code/omher"];
 
@@ -61,8 +39,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; roster?: string[]
     },
     [o.theme ?? null, FOLDERS, o.roster ?? null, !!o.keep] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Start `agent` (or `shell`) from the TERMINALS + menu in `folder` (one of the recent folders, else the picker's). */
@@ -112,9 +89,7 @@ async function seedTerminals(page: Page) {
   return { claude, codex, shellGrok, shell, done };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2 });
@@ -175,13 +150,11 @@ test("the + menu: Shell first, then CLIs with official marks; no chat choice; pi
   await expect(page.getByTestId("session-way")).toHaveCount(0);
   // the folder chip: home with no recent folder; Choose folder… picks another
   await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you");
-  await menu.getByTestId("session-folder").click();
-  await menu.getByTestId("session-choose").click();
+  for (const id of ["session-folder", "session-choose"]) await menu.getByTestId(id).click();
   await expect(menu.getByTestId("session-folder")).toContainText("web-app");
   await menu.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.getByTestId("session-chat")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveCount(0);
+  for (const id of ["session-chat", "composer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // the terminal view shows before its program is started (the start waits on the host's reset), so a slow runner
   // reads the calls before the start is in them: wait for it
   const calls = () => page.evaluate(() => (window as unknown as { __omherSessionCalls?: { op: string; agent?: string; cwd?: string }[] }).__omherSessionCalls ?? []);
@@ -302,8 +275,7 @@ test("a saved chat-mode session is not listed; a saved terminal one is", async (
       sessionStorage.setItem("__seeded", "1");
     }
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await expect(page.getByTestId("session-s2")).toBeVisible();
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
 });
@@ -402,8 +374,7 @@ test("⌘N opens the TERMINALS + menu and arrow keys move focus", async ({ page 
   const mod = mac ? "Meta" : "Control";
   await page.locator("body").click({ position: { x: 900, y: 450 } });
   await page.keyboard.press(`${mod}+n`);
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
   const initialFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
   await page.keyboard.press("ArrowDown");
   const nextFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");

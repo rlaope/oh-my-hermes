@@ -18,7 +18,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from test_dag_tool import PARENT, call, child_started, choose, handoff, homes, node, slots_table
+from test_dag_tool import PARENT, call, child_started, choose, handoff, homes, node
 from test_plugin_dag_owner_executors import DEVIN, owned, write_executors
 
 from omh.capabilities.toggles import (
@@ -228,8 +228,7 @@ class OnlyThePersonSetsTheOwnerTests(unittest.TestCase):
 class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_policy_on_exports_explicitly_owned_build_node_without_request_naming(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
 
@@ -255,8 +254,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_policy_on_defaults_unowned_build_nodes_and_keeps_verify_review_native(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
 
@@ -295,8 +293,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_per_request_naming_wins_over_standing_default(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
             choose(home, "codex")
@@ -319,8 +316,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_policy_on_does_not_override_explicit_different_owner_or_local_node(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
 
@@ -346,8 +342,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_policy_off_restores_request_only_behavior(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             paths = resolve_paths(home.omh, home.hermes)
             write_default_build_owner_policy(paths, "devin")
@@ -365,8 +360,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_repair_inherits_run_default_build_owner(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
 
@@ -396,8 +390,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
 
     @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_removed_standing_owner_after_define_is_held_not_native(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             write_executors(home, "schema_version = 1\n" + DEVIN)
             write_default_build_owner_policy(resolve_paths(home.omh, home.hermes), "devin")
 

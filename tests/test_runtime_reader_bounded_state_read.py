@@ -19,9 +19,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_path
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import runtime_reader  # noqa: E402
 
@@ -54,8 +53,7 @@ def _filler_row(index: int) -> dict[str, object]:
 
 class ReversedJsonlLinesTests(unittest.TestCase):
     def test_yields_every_line_newest_first(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "events.jsonl"
+        with temporary_path("events.jsonl") as path:
             path.write_bytes(b"a\nbb\nccc\n")
             self.assertEqual(
                 list(runtime_reader._iter_jsonl_lines_reversed(path)),
@@ -63,8 +61,7 @@ class ReversedJsonlLinesTests(unittest.TestCase):
             )
 
     def test_order_survives_tiny_chunks_that_split_every_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "events.jsonl"
+        with temporary_path("events.jsonl") as path:
             path.write_bytes(b"a\nbb\nccc\n")
             for chunk_size in (1, 2, 3, 4, 5, 7):
                 with self.subTest(chunk_size=chunk_size):
@@ -81,6 +78,13 @@ class ReversedJsonlLinesTests(unittest.TestCase):
             )
 
 
+def _last_progress_row(path, binding_id, instance_id):
+    return runtime_reader._last_valid_jsonl_row(
+        path, runtime_reader._valid_progress_event, binding_id, instance_id,
+        canonical=runtime_reader.canonical_progress_record,
+    )
+
+
 class LastValidProgressRowTests(unittest.TestCase):
     def test_reads_only_the_tail_of_a_large_log(self) -> None:
         binding_id = "run:run-a:codex"
@@ -89,8 +93,7 @@ class LastValidProgressRowTests(unittest.TestCase):
         rows.append(_progress_event(binding_id, instance_id, 20_000))
         read_bytes = {"total": 0}
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "events.jsonl"
+        with temporary_path("events.jsonl") as path:
             _write_jsonl(path, rows)
             size = path.stat().st_size
             real_open = io.open
@@ -108,13 +111,7 @@ class LastValidProgressRowTests(unittest.TestCase):
                 return handle
 
             with patch.object(io, "open", side_effect=counting_open):
-                row = runtime_reader._last_valid_jsonl_row(
-                    path,
-                    runtime_reader._valid_progress_event,
-                    binding_id,
-                    instance_id,
-                    canonical=runtime_reader.canonical_progress_record,
-                )
+                row = _last_progress_row(path, binding_id, instance_id)
 
         self.assertEqual(row, _progress_event(binding_id, instance_id, 20_000))
         # The answer sits in the final line, so one chunk is the whole read.
@@ -129,41 +126,26 @@ class LastValidProgressRowTests(unittest.TestCase):
         ]
         rows.extend(_filler_row(index) for index in range(50, 400))
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "events.jsonl"
+        with temporary_path("events.jsonl") as path:
             _write_jsonl(path, rows)
             expected = [
                 event
                 for event in runtime_reader._read_jsonl(path)
                 if runtime_reader._valid_progress_event(event, binding_id, instance_id)
             ][-1]
-            row = runtime_reader._last_valid_jsonl_row(
-                path,
-                runtime_reader._valid_progress_event,
-                binding_id,
-                instance_id,
-                canonical=runtime_reader.canonical_progress_record,
-            )
+            row = _last_progress_row(path, binding_id, instance_id)
 
         self.assertEqual(row, expected)
 
     def test_absent_log_reads_as_empty(self) -> None:
         with TemporaryDirectory() as tmp:
-            row = runtime_reader._last_valid_jsonl_row(
-                Path(tmp) / "absent.jsonl",
-                runtime_reader._valid_progress_event,
-                "run:run-a:codex",
-                "inst-a",
-                canonical=runtime_reader.canonical_progress_record,
-            )
+            row = _last_progress_row(Path(tmp) / "absent.jsonl", "run:run-a:codex", "inst-a")
         self.assertEqual(row, {})
 
 
 class JournalForRunsTests(unittest.TestCase):
     def _journal(self, rows: list[dict[str, object]]) -> Path:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "events.jsonl"
+        path = Path(self.enterContext(TemporaryDirectory())) / "events.jsonl"
         _write_jsonl(path, rows)
         return path
 
@@ -235,8 +217,7 @@ class JournalForRunsTests(unittest.TestCase):
             self.assertEqual(runtime_reader._read_jsonl_for_runs(Path(tmp) / "absent.jsonl", {"run-a"}), [])
 
     def test_undecodable_row_is_skipped_not_raised(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "events.jsonl"
+        with temporary_path("events.jsonl") as path:
             path.write_bytes(
                 b'{"schema_version":"x","run_id":"run-a"}\n\xff\xfe broken\n'
                 b'{"schema_version":"x","run_id":"run-a","event_id":"second"}\n'

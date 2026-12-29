@@ -6,11 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _projection_cli_support import create_projection_fixture, run_omh  # noqa: E402
+
+
+def _show_shape(root, *options):
+    return run_omh(root, "runtime", "artifacts", "show-shape", *options, "--json")
 
 
 class WorkArtifactVisualProjectionTests(unittest.TestCase):
@@ -18,17 +20,7 @@ class WorkArtifactVisualProjectionTests(unittest.TestCase):
         with TemporaryDirectory(prefix="omh-work-shape-") as raw:
             root = Path(raw) / "fixture"
             metadata = create_projection_fixture(root, "happy")
-            payload = run_omh(
-                root,
-                "runtime",
-                "artifacts",
-                "show-shape",
-                "--artifact-id",
-                str(metadata["artifact_id"]),
-                "--lens",
-                "flow",
-                "--json",
-            )
+            payload = _show_shape(root, "--artifact-id", str(metadata["artifact_id"]), "--lens", "flow")
 
             shape = payload["shape"]
             self.assertEqual(shape["availability"], "available")
@@ -47,31 +39,12 @@ class WorkArtifactVisualProjectionTests(unittest.TestCase):
         with TemporaryDirectory(prefix="omh-work-shape-bad-") as raw:
             root = Path(raw) / "fixture"
             metadata = create_projection_fixture(root, "adversarial")
-            unknown = run_omh(
-                root,
-                "runtime",
-                "artifacts",
-                "show-shape",
-                "--session-id",
-                str(metadata["selected_session_id"]),
-                "--artifact-id",
-                "unknown-artifact",
-                "--lens",
-                "flow",
-                "--json",
+            unknown = _show_shape(
+                root, "--session-id", str(metadata["selected_session_id"]), "--artifact-id",
+                "unknown-artifact", "--lens", "flow",
             )
-            mermaid = run_omh(
-                root,
-                "runtime",
-                "artifacts",
-                "show-shape",
-                "--artifact-id",
-                "handoff_prompt",
-                "--lens",
-                "structure",
-                "--format",
-                "mermaid",
-                "--json",
+            mermaid = _show_shape(
+                root, "--artifact-id", "handoff_prompt", "--lens", "structure", "--format", "mermaid",
             )
 
             self.assertEqual(unknown["shape"]["reason"], "unknown_artifact_id")

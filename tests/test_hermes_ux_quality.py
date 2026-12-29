@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.hermes_ux_quality import build_hermes_ux_quality_demo, hermes_ux_quality_errors
 from omh.quality.routing_precision import build_routing_precision_demo
@@ -12,22 +13,15 @@ class HermesUxQualityTests(unittest.TestCase):
     def test_hermes_ux_quality_rolls_up_user_visible_contracts(self) -> None:
         payload = build_hermes_ux_quality_demo(source="discord")
 
-        self.assertEqual(payload["schema_version"], "hermes_ux_quality/v1")
-        self.assertEqual(payload["source"], "discord")
-        self.assertEqual(payload["status"], "passed")
-        self.assertEqual(payload["score"], 100)
-        self.assertEqual(payload["summary"]["gate_count"], 9)
-        self.assertEqual(payload["summary"]["passing_gate_count"], 9)
-        self.assertEqual(payload["summary"]["grounded_score_scenarios"], 50)
-        self.assertEqual(payload["summary"]["grounded_score_average"], 10.0)
-        self.assertEqual(payload["summary"]["chat_card_cases"], 90)
-        self.assertEqual(payload["summary"]["chat_card_generic_ack_count"], 0)
-        self.assertEqual(payload["summary"]["route_hint_cases"], 217)
-        self.assertEqual(payload["summary"]["route_hint_aligned_count"], 217)
-        self.assertEqual(payload["summary"]["route_hint_missing_count"], 0)
-        self.assertEqual(payload["summary"]["route_hint_mismatch_count"], 0)
-        self.assertEqual(payload["summary"]["context_brief_cases"], 12)
-        self.assertEqual(payload["summary"]["context_brief_passing_count"], 12)
+        assert_fields(self, payload,
+            schema_version="hermes_ux_quality/v1", source="discord", status="passed", score=100,
+        )
+        assert_fields(self, payload, "summary",
+            gate_count=9, passing_gate_count=9, grounded_score_scenarios=50, grounded_score_average=10.0,
+            chat_card_cases=90, chat_card_generic_ack_count=0, route_hint_cases=217,
+            route_hint_aligned_count=217, route_hint_missing_count=0, route_hint_mismatch_count=0,
+            context_brief_cases=12, context_brief_passing_count=12,
+        )
         # Routing totals agree with their producer; the reviewed pins are in
         # tests/test_routing_precision.py and src/maintenance/drift.py.
         routing = build_routing_precision_demo(source="discord")["summary"]
@@ -40,20 +34,15 @@ class HermesUxQualityTests(unittest.TestCase):
         self.assertEqual(
             payload["summary"]["routing_precision_intervention_passing_count"], routing["intervention_case_count"]
         )
-        self.assertEqual(payload["summary"]["routing_precision_missed_intervention_count"], 0)
-        self.assertEqual(payload["summary"]["native_competition_cases"], 13)
-        self.assertEqual(payload["summary"]["native_competition_passing_count"], 13)
-        self.assertEqual(payload["summary"]["localized_chat_copy_cases"], 8)
-        self.assertEqual(payload["summary"]["localized_chat_copy_passing_count"], 8)
-        self.assertEqual(payload["summary"]["localized_chat_copy_locale_count"], 6)
-        self.assertEqual(payload["summary"]["router_fast_path_cases"], 11)
-        self.assertEqual(payload["summary"]["router_fast_path_passing_count"], 11)
-        self.assertEqual(payload["summary"]["router_fast_path_missing_marker_count"], 0)
-        self.assertEqual(payload["summary"]["common_request_cases"], 92)
-        self.assertEqual(payload["summary"]["common_request_passing_count"], 92)
-        self.assertEqual(payload["summary"]["common_request_coverage_percent"], 100.0)
-        self.assertEqual(payload["summary"]["common_request_target_percent"], 95.0)
-        self.assertEqual(payload["summary"]["common_request_generic_ack_count"], 0)
+        assert_fields(self, payload, "summary",
+            routing_precision_missed_intervention_count=0, native_competition_cases=13,
+            native_competition_passing_count=13, localized_chat_copy_cases=8,
+            localized_chat_copy_passing_count=8, localized_chat_copy_locale_count=6,
+            router_fast_path_cases=11, router_fast_path_passing_count=11,
+            router_fast_path_missing_marker_count=0, common_request_cases=92,
+            common_request_passing_count=92, common_request_coverage_percent=100.0,
+            common_request_target_percent=95.0, common_request_generic_ack_count=0,
+        )
         self.assertEqual(hermes_ux_quality_errors(payload), [])
 
         gates = {gate["id"]: gate for gate in payload["gates"]}
@@ -104,24 +93,18 @@ class HermesUxQualityTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
-        self.assertIn("OMH Hermes UX quality", stdout)
-        self.assertIn("Status: passed (100/100)", stdout)
-        self.assertIn("Gates: 9/9", stdout)
-        self.assertIn("generic ack 0", stdout)
-        self.assertIn("route mismatches 0", stdout)
-        self.assertIn("precision overroutes 0", stdout)
-        self.assertIn("missed interventions 0", stdout)
-        self.assertIn("localized 8/8", stdout)
-        self.assertIn("fast paths 11/11", stdout)
-        self.assertIn("common requests 92/92", stdout)
+        assert_contains(self, stdout,
+            "OMH Hermes UX quality", "Status: passed (100/100)", "Gates: 9/9", "generic ack 0",
+            "route mismatches 0", "precision overroutes 0", "missed interventions 0", "localized 8/8",
+            "fast paths 11/11", "common requests 92/92",
+        )
 
         status, stdout, stderr = run_cli(["demo", "hermes-ux-quality", "--json"], output_json=False)
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_ux_quality/v1")
-        self.assertEqual(payload["status"], "passed")
+        assert_fields(self, payload, schema_version="hermes_ux_quality/v1", status="passed")
 
 
 if __name__ == "__main__":

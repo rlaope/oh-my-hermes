@@ -15,9 +15,7 @@ import subprocess
 import sys
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.bare_launch import add_top_level_options  # noqa: E402
 from omh.commands.fast_dispatch import SUBCOMMAND_REGISTRARS, build_fast_parser, registrar_for  # noqa: E402
@@ -34,14 +32,19 @@ def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentP
 
 
 def _shape(parser: argparse.ArgumentParser) -> list[object]:
-    """What a parser accepts: every option's strings, dest, nargs, choices, default and help, recursively."""
-    shape: list[object] = []
+    """Compare argument order, validation, exclusive groups and bound handlers recursively."""
+    # Some registrars create a fresh local handler for each parser.
+    defaults = {key: getattr(value, "__code__", value) for key, value in parser._defaults.items()}
+    shape: list[object] = [("defaults", defaults)]
+    for group in parser._mutually_exclusive_groups:
+        shape.append(("exclusive", group.required, tuple(a.dest for a in group._group_actions)))
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
-            shape.append(("sub", action.dest, {name: _shape(sub) for name, sub in action.choices.items()}))
+            shape.append(("sub", action.dest, action.required, tuple(action.choices),
+                          {name: _shape(sub) for name, sub in action.choices.items()}))
         else:
             shape.append((tuple(action.option_strings), action.dest, action.nargs, action.choices, repr(action.default),
-                          action.help, type(action).__name__))
+                          action.help, type(action).__name__, action.type, action.required, action.const, action.metavar))
     return shape
 
 
@@ -82,9 +85,10 @@ class FastDispatchTableTests(unittest.TestCase):
             ["update-check", "status"],
             ["auto-resume", "shell", "install", "--shell", "bash", "--dry-run"],
         ]
+        parser = build_parser()
         for argv in cases:
             with self.subTest(argv=argv):
-                full = vars(build_parser().parse_args(argv))
+                full = vars(parser.parse_args(argv))
                 fast = vars(build_fast_parser(registrar_for(argv)).parse_args(argv))
                 self.assertEqual(fast, full)
 
@@ -136,14 +140,18 @@ for argv in ([], ["-h"], ["--help"], ["help"], ["--version"], ["-V"]):
         self.assertIn("command tree imported: False", done.stdout)
 
     def test_help_and_errors_print_what_the_full_parser_prints(self) -> None:
-        full = "import sys; from omh.commands.main import main; sys.exit(main(sys.argv[1:]))"
-        fast = "import sys; from omh.cli import main; sys.exit(main(sys.argv[1:]))"
-        env = {**os.environ, "COLUMNS": "100", "NO_COLOR": "1"}
-        for argv in (["--help"], ["--version"], ["--pretty", "hud", "--help"], ["--pretty", "hud", "--limit", "x"],
-                     ["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"]):
+        from _cli_harness import cli_entry
+        from omh.commands.main import main as full_main
+
+        cases = (
+            ["--help"], ["--version"], ["--pretty", "hud", "--help"], ["--pretty", "hud", "--limit", "x"],
+            ["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"],
+        )
+        env = {"COLUMNS": "100", "NO_COLOR": "1"}
+        for argv in cases:
             with self.subTest(argv=argv):
-                a = subprocess.run([sys.executable, "-c", full, *argv], capture_output=True, text=True, timeout=120, env=env)
-                b = subprocess.run([sys.executable, "-c", fast, *argv], capture_output=True, text=True, timeout=120, env=env)
+                a = cli_entry(argv, full_main, **env)
+                b = cli_entry(argv, **env)
                 self.assertEqual((b.returncode, b.stdout, b.stderr), (a.returncode, a.stdout, a.stderr))
 
 

@@ -11,6 +11,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from _assertions import IS_NONE, assert_field_checks
 from _handoff_risk_fixture import git, invoke, repository
 from omh.quality import handoff_risk_repository as metadata
 
@@ -30,8 +31,7 @@ class HandoffRiskRepositoryTests(unittest.TestCase):
             code, report = invoke(["--repo", str(clone)])
             # Then: missing tree metadata is an error, never permission to fetch.
             self.assertEqual(code, 2)
-            self.assertEqual(report["status"], "scan_error")
-            self.assertIsNone(report["verdict"])
+            assert_field_checks(self, report, status="scan_error", verdict=IS_NONE)
             self.assertEqual(before, {str(path.relative_to(clone)): path.read_bytes() for path in clone.rglob("*") if path.is_file()})
 
     def test_S5_error_when_git_output_pipe_overflows(self):
@@ -93,8 +93,7 @@ class HandoffRiskRepositoryTests(unittest.TestCase):
                         code, report = invoke(["--repo", str(repo)])
                     # Then
                     self.assertEqual(code, 2)
-                    self.assertEqual(report["error_category"], "metadata_oversized")
-                    self.assertIsNone(report["verdict"])
+                    assert_field_checks(self, report, error_category="metadata_oversized", verdict=IS_NONE)
 
     def test_S5_clear_when_git_listings_exceed_budget_but_kept_metadata_fits(self):
         with tempfile.TemporaryDirectory() as root:
@@ -184,8 +183,7 @@ class HandoffRiskRepositoryTests(unittest.TestCase):
                         code, report = invoke(["--repo", str(repo)])
                     # Then: the scan stops at the listing that crossed the limit.
                     self.assertEqual(code, 2)
-                    self.assertEqual(report["error_category"], "metadata_oversized")
-                    self.assertIsNone(report["verdict"])
+                    assert_field_checks(self, report, error_category="metadata_oversized", verdict=IS_NONE)
                     self.assertEqual(calls[-1], last)
 
     def test_S5_error_when_git_listing_overflows_read_cap_and_child_reaped(self):

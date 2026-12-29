@@ -1,37 +1,12 @@
 // Bot chat composers (main chat and threads) do NOT hijack ArrowUp/ArrowDown or Alt+ArrowUp/ArrowDown
 // to overwrite the draft with earlier sent prompts; arrow keys stay strictly for caret movement and open pickers.
 import { expect, test, type Page } from "@playwright/test";
+import { openFriren } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-
-async function openFriren(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("bot-friren").click();
-  await expect(page.getByTestId("header").getByText("Friren", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("composer")).toBeEnabled();
-  await page.getByTestId("composer").click();
-}
+test.beforeEach(mockResetHook(mock));
 
 async function say(page: Page, text: string) {
   await page.getByTestId("composer").fill(text);

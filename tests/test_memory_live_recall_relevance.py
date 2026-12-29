@@ -30,9 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import included_ids, payload, reviewed, selection  # noqa: E402
 from project_identity_fixture import memory_paths as resolve_paths, seed_project_identity  # noqa: E402
 from omh.plugin_bundle.omh import memory_prefetch_receipt as receipts  # noqa: E402
@@ -155,9 +153,7 @@ class SanitizedHostOnlyTests(unittest.TestCase):
 
 class ProviderLiveRecallTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         (self.root / ".hermes").mkdir()
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
 
@@ -357,9 +353,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
 
 class ToolRecallRelevanceTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         seed_project_identity(self.root)
         (self.root / ".hermes").mkdir()
         self.enterContext(patch.dict(os.environ, {"OMH_HOME": str(self.root / ".omh"), "HERMES_HOME": str(self.root / ".hermes")}))

@@ -1,3 +1,4 @@
+from _assertions import FALSY, assert_field_checks, assert_fields
 import json
 import tempfile
 import unittest
@@ -22,32 +23,27 @@ class SkillGovernanceTests(unittest.TestCase):
         )
         result = resolve_skill_governance(policy)
         self.assertEqual(result["selected_skills"], ["project"])
-        self.assertEqual(result["selected_policy"]["priority"], "project")
-        self.assertEqual(result["selected_policy"]["runtime_priority"], "user")
+        assert_fields(self, result, "selected_policy", priority="project", runtime_priority="user")
         self.assertEqual(result["runtime_priority_observed"], False)
-        self.assertEqual(result["native_recommendations"], ["native"])
-        self.assertEqual(result["selected_native_skills"], [])
+        assert_fields(self, result, native_recommendations=["native"], selected_native_skills=[])
 
     def test_native_cannot_override_omh(self) -> None:
         result = resolve_skill_governance(
             build_skill_governance_policy(builtin_omh={"skills": ["omh"]}, native_hermes={"skills": ["native"]})
         )
-        self.assertEqual(result["selected_skills"], ["omh"])
-        self.assertEqual(result["selected_native_skills"], [])
+        assert_fields(self, result, selected_skills=["omh"], selected_native_skills=[])
 
     def test_unknown_and_conflicting_policy_fail_closed(self) -> None:
         unknown = {"schema_version": "skill_governance_policy/v9", "project": {"typo": 1}}
         self.assertFalse(validate_skill_governance_policy(unknown)["valid"])
         conflict = build_skill_governance_policy(project=[{"skills": ["a"]}, {"skills": ["b"]}])
         result = resolve_skill_governance(conflict)
-        self.assertEqual(result["status"], "fail_closed")
-        self.assertEqual(result["selected_native_skills"], [])
+        assert_fields(self, result, status="fail_closed", selected_native_skills=[])
 
     def test_prepared_policy_is_not_observed_without_explicit_record(self) -> None:
         prepared = resolve_skill_governance(build_skill_governance_policy(builtin_omh={"priority": "high"}))
         self.assertTrue(prepared["policy_prepared"])
-        self.assertEqual(prepared["prepared_status"], "policy_prepared")
-        self.assertEqual(prepared["evidence_boundary"], "prepared_not_observed")
+        assert_fields(self, prepared, prepared_status="policy_prepared", evidence_boundary="prepared_not_observed")
         self.assertFalse(prepared["runtime_priority_observed"])
         policy = build_skill_governance_policy(
                 builtin_omh={
@@ -76,8 +72,7 @@ class SkillGovernanceTests(unittest.TestCase):
         result = resolve_skill_governance(build_skill_governance_policy(
             project={"runtime_priority": "project"}, builtin_omh={"runtime_priority": "builtin", "omh_observed_record": record}, source=source,
         ))
-        self.assertEqual(result["status"], "fail_closed")
-        self.assertFalse(result["runtime_priority_observed"])
+        assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_policy_applied_record_requires_source_executor_and_priority(self) -> None:
         source = {"repository_id": "repo", "commit_sha": "commit", "tree_sha": "tree"}
@@ -88,8 +83,7 @@ class SkillGovernanceTests(unittest.TestCase):
             result = resolve_skill_governance(build_skill_governance_policy(
                 builtin_omh={"omh_observed_record": record}, source=source,
             ))
-            self.assertEqual(result["status"], "fail_closed")
-            self.assertFalse(result["runtime_priority_observed"])
+            assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_local_omh_record_is_required_for_observation(self) -> None:
         source = {"repository_id": "repo", "commit_sha": "commit", "tree_sha": "tree"}
@@ -117,8 +111,7 @@ class SkillGovernanceTests(unittest.TestCase):
             {"provenance": "omh_observed_record", "ref": "x", "extra": True},
         ):
             result = resolve_skill_governance(build_skill_governance_policy(builtin_omh={"omh_observed_record": record}))
-            self.assertEqual(result["status"], "fail_closed")
-            self.assertFalse(result["runtime_priority_observed"])
+            assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_skills_are_nonempty_unique_strings(self) -> None:
         result = resolve_skill_governance(build_skill_governance_policy(project={"skills": ["same", "same"]}))
@@ -138,8 +131,7 @@ class SkillGovernanceTests(unittest.TestCase):
 
     def test_falsey_malformed_levels_do_not_become_empty_policy(self) -> None:
         result = resolve_skill_governance(build_skill_governance_policy(project=""))
-        self.assertEqual(result["status"], "fail_closed")
-        self.assertEqual(result["errors"], ["malformed_policy"])
+        assert_fields(self, result, status="fail_closed", errors=["malformed_policy"])
 
     def test_explicit_null_policy_levels_fail_closed(self) -> None:
         for level in ("project", "user", "builtin_omh", "native_hermes"):
@@ -149,8 +141,7 @@ class SkillGovernanceTests(unittest.TestCase):
                     level: None,
                 }
                 result = resolve_skill_governance(policy)
-                self.assertEqual(result["status"], "fail_closed")
-                self.assertEqual(result["errors"], ["malformed_policy"])
+                assert_fields(self, result, status="fail_closed", errors=["malformed_policy"])
 
     def test_chat_route_applies_omh_policy_and_keeps_native_as_recommendation(self) -> None:
         policy = build_skill_governance_policy(

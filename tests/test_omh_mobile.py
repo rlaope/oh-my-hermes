@@ -16,10 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import mobile as mobile_command  # noqa: E402
 from omh.commands.fast_dispatch import SUBCOMMAND_REGISTRARS, registrar_for  # noqa: E402
@@ -175,8 +173,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         })
         host = mobile_status.host_snapshot(platform="darwin", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="darwin", run=run, read=_reader({}))
-        self.assertEqual(host["os"], "darwin")
-        self.assertEqual(host["uptime_seconds"], 86400)
+        assert_fields(self, host, os="darwin", uptime_seconds=86400)
         self.assertEqual(system["memory"], {"total_bytes": 34359738368, "used_bytes": 125000 * 16384})
         self.assertEqual(system["battery"], {"percent": 87, "charging": True, "source": "ac"})
         self.assertEqual(system["disk"]["path"], "/")
@@ -188,8 +185,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         host = mobile_status.host_snapshot(platform="darwin", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="darwin", run=run, read=_reader({}))
         self.assertIsNone(host["uptime_seconds"])
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
 
     def test_linux_snapshot_from_proc(self) -> None:
         files = {
@@ -212,8 +208,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         host = mobile_status.host_snapshot(platform="sunos5", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="sunos5", run=run, read=_reader({}))
         self.assertIsNone(host["uptime_seconds"])
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
         self.assertEqual(run.calls, [])  # type: ignore[attr-defined]
 
     def test_load_average_is_null_where_the_os_has_none(self) -> None:
@@ -232,8 +227,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
                 mock.patch.object(mobile_status, "_windows_kernel32", return_value=None):
             system = mobile_status.system_snapshot(platform="win32", run=_runner({}), read=_reader({}))
         self.assertEqual(system["disk"]["path"], "D:\\")
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
 
 
 class SessionSnapshotTests(unittest.TestCase):
@@ -254,8 +248,7 @@ class SessionSnapshotTests(unittest.TestCase):
         run = _runner({TMUX_LIST: (1, "", "no server running on /tmp/tmux-501/default\n")})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
         self.assertEqual((session["tmux_available"], session["exists"]), (True, False))
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
+        assert_each_field(self.assertIsNone, session, "attached_clients", "created_at")
 
     def test_tmux_whose_socket_is_gone_means_no_session(self) -> None:
         stderr = "error connecting to /tmp/tmux-501/default (No such file or directory)\n"
@@ -268,20 +261,16 @@ class SessionSnapshotTests(unittest.TestCase):
         run = _runner({TMUX_LIST: (1, "", stderr)})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
         self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
+        assert_each_field(self.assertIsNone, session, "exists", "attached_clients", "created_at")
 
     def test_tmux_error_of_another_kind_is_unknown(self) -> None:
         run = _runner({TMUX_LIST: (1, "", "something else\n")})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
+        assert_field_checks(self, session, tmux_available=TRUTHY, exists=IS_NONE)
 
     def test_tmux_that_times_out_is_unknown(self) -> None:
         session = mobile_status.session_snapshot(platform="darwin", run=_runner({}), which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
+        assert_field_checks(self, session, tmux_available=TRUTHY, exists=IS_NONE)
 
     def test_running_session(self) -> None:
         created = int(datetime(2026, 12, 9, 2, 40, tzinfo=timezone.utc).timestamp())
@@ -296,8 +285,7 @@ class SessionSnapshotTests(unittest.TestCase):
     def test_server_running_other_sessions_only(self) -> None:
         run = _runner({TMUX_LIST: (0, "omh-mobile-old\t0\t100\n", "")})
         session = mobile_status.session_snapshot(platform="linux", run=run, which=_tmux)
-        self.assertFalse(session["exists"])
-        self.assertIsNone(session["attached_clients"])
+        assert_field_checks(self, session, exists=FALSY, attached_clients=IS_NONE)
 
 
 class ProjectionTests(unittest.TestCase):
@@ -318,8 +306,7 @@ class ProjectionTests(unittest.TestCase):
             projected["todo"],
             {"title": "Ship", "done": 1, "total": 3, "status": "active", "items": [], "updated_at": None},
         )
-        self.assertEqual(projected["open_call_count"], 2)
-        self.assertEqual(projected["evidence_boundary"], "HUD is metadata-only.")
+        assert_fields(self, projected, open_call_count=2, evidence_boundary="HUD is metadata-only.")
 
     def test_todo_items_are_the_huds_rows_bounded(self) -> None:
         items = [{"phase": "I. Scope", "state": "done", "text": "Read the repo"}]
@@ -366,8 +353,7 @@ class ProjectionTests(unittest.TestCase):
             "hermes_sessions": {"observed": False, "live": 0, "open": 0, "total": 0},
             "current_external_coding_executor": {"selected": False},
         })
-        self.assertIsNone(projected["hermes_sessions"])
-        self.assertIsNone(projected["coding_run"])
+        assert_each_field(self.assertIsNone, projected, "hermes_sessions", "coding_run")
 
 
 class DagProjectionTests(unittest.TestCase):
@@ -398,8 +384,7 @@ class DagProjectionTests(unittest.TestCase):
         with self.listed([{"run": "r", "counts": {"total": True, "done": "3"}, "updated": None}]):
             run = mobile_status.dag_projection(self.PATHS)["runs"][0]
         self.assertEqual(run["counts"], {"total": None, "done": None, "running": None, "failed": None, "waiting": None})
-        self.assertIsNone(run["updated_at"])
-        self.assertIsNone(run["verdict"])
+        assert_each_field(self.assertIsNone, run, "updated_at", "verdict")
 
     def test_no_runs_or_an_unreadable_store_is_null(self) -> None:
         with self.listed([]):
@@ -425,8 +410,7 @@ class PayloadTests(_Homes):
             paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,
         )
         self.assertEqual(set(payload), TOP_LEVEL_KEYS)
-        self.assertEqual(payload["schema_version"], "omh_mobile_status/v1")
-        self.assertEqual(payload["generated_at"], "2026-12-09T03:00:00Z")
+        assert_fields(self, payload, schema_version="omh_mobile_status/v1", generated_at="2026-12-09T03:00:00Z")
         self.assertEqual(set(payload["host"]), HOST_KEYS)
         self.assertEqual(set(payload["system"]), SYSTEM_KEYS)
         self.assertEqual(set(payload["system"]["cpu"]), {"cores", "load_1m", "load_5m", "load_15m"})
@@ -444,8 +428,7 @@ class PayloadTests(_Homes):
         json.loads(json.dumps(payload))
 
     def test_hud_line_is_the_line_omh_hud_prints(self) -> None:
-        code, stdout, stderr = run_cli([*self.homes(), "hud"], output_json=False)
-        self.assertEqual(code, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli([*self.homes(), "hud"], output_json=False))
         paths = resolve_paths(self.omh_home, self.hermes_home)
         payload = mobile_status.build_mobile_status_payload(
             paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,

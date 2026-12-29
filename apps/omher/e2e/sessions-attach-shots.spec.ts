@@ -1,6 +1,8 @@
 // Shots for the SESSIONS attach work: paste a picture, drop a file, and the sent bubble, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { startClaudeChat } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,38 +14,9 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-
-async function running(page: Page, theme: string) {
-  await page.addInitScript((t) => {
-    localStorage.setItem("omher.theme", t);
-    localStorage.removeItem("omher.sessions.recent");
-    (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
-  }, theme);
-  await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-}
+test.beforeEach(mockResetHook(mock));
 
 async function paste(page: Page, png: number[]) {
   await page.getByTestId("composer").focus();
@@ -59,7 +32,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`shots ${theme}`, async ({ page }) => {
     test.skip(!SHOTS, "no shot folder");
     mkdirSync(SHOTS, { recursive: true });
-    await running(page, theme);
+    await startClaudeChat(page, theme, "/status");
     await page.getByTestId("composer").fill("What does this picture say?");
     await paste(page, [...PNG]);
     await page.waitForTimeout(300);
@@ -72,8 +45,7 @@ for (const theme of ["dark", "light"] as const) {
       return d;
     });
     const pane = page.locator(".pane");
-    await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-    await pane.dispatchEvent("dragover", { dataTransfer: dt });
+    for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
     await page.waitForTimeout(200);
     await page.screenshot({ path: join(SHOTS, `sessions-attach-drop-${TAG}-${theme}.png`), animations: "disabled" });
     await pane.dispatchEvent("drop", { dataTransfer: dt });

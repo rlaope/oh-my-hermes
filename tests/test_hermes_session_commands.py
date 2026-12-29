@@ -12,14 +12,13 @@ must keep routing.
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import hashlib
 import json
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
 from omh.plugin_bundle.omh.context_brief import build_context_brief
@@ -928,12 +927,9 @@ class HostTurnRouterTest(unittest.TestCase):
                     response = payload["chat_response"]
                     self.assertEqual(payload["route_decision"]["action"], "fallback")
                     self.assertEqual(payload["route_decision"]["reason_code"], "host_command_turn")
-                    self.assertEqual(payload["route_hint"]["hints"], [])
-                    self.assertEqual(payload["route_hint"]["selected_workflow"], "")
-                    self.assertEqual(response["kind"], "direct_answer_route_hint")
-                    self.assertEqual(response["actions"], [])
-                    self.assertEqual(response["state"]["selected_workflow"], "")
-                    self.assertEqual(response["state"]["next_action"], "answer_directly")
+                    assert_fields(self, payload, "route_hint", hints=[], selected_workflow="")
+                    assert_fields(self, response, kind="direct_answer_route_hint", actions=[])
+                    assert_fields(self, response, "state", selected_workflow="", next_action="answer_directly")
 
     def test_the_same_bodies_without_their_frame_keep_their_wrapper_hint(self):
         # Measured on the bodies above: without the frame each of these is

@@ -17,9 +17,8 @@ import json
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.evidence import labels
 from omh.plugin_bundle.omh import kanban_readback
 from omh.plugin_bundle.omh.code_mode_guidance import _reset_delivery_state
@@ -157,8 +156,7 @@ class KanbanShowBoundTest(unittest.TestCase):
         readback = payload[KANBAN_READBACK_KEY]
         self.assertIs(readback["truncated"], True)
         self.assertEqual(readback["label"], label.removeprefix("[OMH board readback] "))
-        self.assertEqual(readback["dropped_comments"], 0)
-        self.assertEqual(readback["dropped_runs"], 0)
+        assert_fields(self, readback, dropped_comments=0, dropped_runs=0)
 
     def test_completed_is_reported_done_never_observed_or_verified(self) -> None:
         label, payload = _split(transform_kanban_readback("kanban_show", _show()))
@@ -306,8 +304,7 @@ class KanbanListAndAttachmentsTest(unittest.TestCase):
         readback = payload[KANBAN_READBACK_KEY]
         self.assertEqual(readback["dropped_tasks"], 10)
         self.assertIs(readback["truncated"], True)
-        self.assertIn("50 of 60 tasks shown (10 dropped)", label)
-        self.assertIn("done means reported done, not verified", label)
+        assert_contains(self, label, "50 of 60 tasks shown (10 dropped)", "done means reported done, not verified")
         # The host's own `truncated` flag is left alone.
         self.assertIs(payload["truncated"], False)
 
@@ -322,8 +319,7 @@ class KanbanListAndAttachmentsTest(unittest.TestCase):
             {"ok": True, "task_id": "t", "attachments": [{"id": 1, "filename": "a.txt"}]}
         )
         label, payload = _split(transform_kanban_readback("kanban_attachments", result))
-        self.assertIn("1 of 1 attachments listed", label)
-        self.assertIn("not evidence any file was read", label)
+        assert_contains(self, label, "1 of 1 attachments listed", "not evidence any file was read")
         self.assertIs(payload[KANBAN_READBACK_KEY]["truncated"], False)
 
 
@@ -347,8 +343,7 @@ class MalformedRowListTest(unittest.TestCase):
     def test_a_malformed_run_list_is_not_a_task_that_never_ran(self) -> None:
         label, payload = _split(transform_kanban_readback("kanban_show", _show(runs="not a list")))
         self.assertIn("runs not read (malformed row list)", label)
-        self.assertNotIn("no runs", label)
-        self.assertNotIn("nothing has run yet", label)
+        assert_excludes(self, label, "no runs", "nothing has run yet")
         readback = payload[KANBAN_READBACK_KEY]
         self.assertEqual(readback["malformed_rows"], ["runs"])
         # The confidence still fails closed; only the prose stops claiming the
@@ -361,8 +356,7 @@ class MalformedRowListTest(unittest.TestCase):
                 "kanban_attachments", json.dumps({"task_id": "t", "attachments": {"a": 1}})
             )
         )
-        self.assertIn("attachments not read (malformed row list)", label)
-        self.assertIn("not evidence any file was read", label)
+        assert_contains(self, label, "attachments not read (malformed row list)", "not evidence any file was read")
         self.assertEqual(payload[KANBAN_READBACK_KEY]["malformed_rows"], ["attachments"])
 
     def test_an_empty_or_null_row_list_is_not_malformed(self) -> None:
@@ -483,8 +477,7 @@ class FailOpenTest(unittest.TestCase):
         self.assertEqual(
             payload[KANBAN_READBACK_KEY]["malformed_rows"], ["runs", "comments", "events"]
         )
-        self.assertEqual(payload["comments"], [1, "two", None])
-        self.assertEqual(payload["runs"], "not a list")
+        assert_fields(self, payload, comments=[1, "two", None], runs="not a list")
 
     def test_tool_error_shape_passes_through_labelled(self) -> None:
         # `tool_error` results are objects too; they carry no runs and are

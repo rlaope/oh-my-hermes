@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
 import io
 import json
 import subprocess
@@ -21,9 +22,7 @@ import tracemalloc
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding import hermes_child_dispatch  # noqa: E402
 from omh.coding.hermes_child_dispatch import (  # noqa: E402
@@ -161,6 +160,10 @@ print("fake Hermes provider response")
 """
 
 
+def _dispatch_confirmed(request: HermesChildRequest, **options) -> hermes_child_dispatch.HermesChildResult:
+    return dispatch_hermes_child(request, dispatch_policy="ask_before_dispatch", confirmed=True, **options)
+
+
 class HermesChildDispatchTests(unittest.TestCase):
     def test_truncated_complete_secret_prefix_is_redacted(self) -> None:
         output = bounded_redacted_output(
@@ -171,9 +174,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertIn("[redacted]", output)
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-hermes-child-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-hermes-child-")))
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)
@@ -209,8 +210,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         def refuse(_spawn: Callable[[], subprocess.Popen[bytes]]) -> subprocess.Popen[bytes]:
             raise RuntimeError('test_capacity_blocked')
         with self.assertRaisesRegex(RuntimeError, '^test_capacity_blocked$'):
-            _ = dispatch_hermes_child(self.request(), dispatch_policy='ask_before_dispatch',
-                                      confirmed=True, launch=refuse)
+            _ = _dispatch_confirmed(self.request(), launch=refuse)
         self.assertFalse((self.root / 'started').exists(), 'Hermes launched despite the supplied gate')
 
     def test_capacity_recovery_path_reaches_the_same_actual_popen_gate(self) -> None:
@@ -259,11 +259,7 @@ class HermesChildDispatchTests(unittest.TestCase):
 
     def test_depth_one_child_cannot_recursively_dispatch(self) -> None:
         with self.assertRaises(DispatchRecursionError):
-            dispatch_hermes_child(
-                self.request(depth=1),
-                dispatch_policy="ask_before_dispatch",
-                confirmed=True,
-            )
+            _dispatch_confirmed(self.request(depth=1))
         self.assertFalse((self.root / "started").exists())
 
     def test_prompt_reaches_the_child_over_query_file_stdin(self) -> None:
@@ -272,26 +268,18 @@ class HermesChildDispatchTests(unittest.TestCase):
         # contract, so this passes only when the transport is the one Hermes
         # reads from stdin.
         prompt = "PING789 reply with exactly this token"
-        result = dispatch_hermes_child(
-            self.request(prompt), dispatch_policy="ask_before_dispatch", confirmed=True
-        )
+        result = _dispatch_confirmed(self.request(prompt))
         argv = json.loads((self.root / "argv.json").read_text(encoding="utf-8"))
         self.assertEqual(result.status, "completed")
         self.assertEqual((self.root / "prompt-seen").read_text(encoding="utf-8"), prompt)
         self.assertEqual(argv[:3], ["chat", "--query-file", "-"])
-        self.assertNotIn("--oneshot", argv)
-        self.assertNotIn("-z", argv)
+        assert_excludes(self, argv, "--oneshot", "-z")
         self.assertNotIn(prompt, json.dumps(argv))
 
     def test_real_fake_hermes_uses_secret_free_argv_and_reports_state_db_usage(self) -> None:
         secret = "SECRET_PROMPT_84f3c7"
         observed = []
-        result = dispatch_hermes_child(
-            self.request(f"do work with {secret}"),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
-            observe=observed.append,
-        )
+        result = _dispatch_confirmed(self.request(f"do work with {secret}"), observe=observed.append)
 
         argv = json.loads((self.root / "argv.json").read_text(encoding="utf-8"))
         child_env = json.loads((self.root / "env.json").read_text(encoding="utf-8"))
@@ -343,14 +331,12 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertNotIn("SECRET_TITLE_TEXT", repr(result.usage))
         self.assertEqual([item.status for item in observed], ["prepared", "running", "completed"])
         self.assertTrue(all(secret not in repr(item) for item in observed))
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_ROUTING"], "disabled")
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_MAX_DEPTH"], "1")
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_DEPTH"], "1")
-        self.assertEqual(child_env["HERMES_SAFE_MODE"], "1")
-        self.assertEqual(child_env["HERMES_IGNORE_USER_CONFIG"], "1")
-        self.assertEqual(child_env["HERMES_IGNORE_RULES"], "1")
-        self.assertNotIn("parent-123", child_env["OMH_ISOLATED_HERMES_PARENT"])
-        self.assertNotIn("child-456", child_env["OMH_ISOLATED_HERMES_PARENT"])
+        assert_fields(self, child_env,
+            OMH_ISOLATED_HERMES_ROUTING="disabled", OMH_ISOLATED_HERMES_MAX_DEPTH="1",
+            OMH_ISOLATED_HERMES_DEPTH="1", HERMES_SAFE_MODE="1", HERMES_IGNORE_USER_CONFIG="1",
+            HERMES_IGNORE_RULES="1",
+        )
+        assert_excludes_at(self, child_env, ("OMH_ISOLATED_HERMES_PARENT",), "parent-123", "child-456")
         self.assertTrue(result.cleanup_verified)
         isolated = json.loads((self.root / "isolated-paths.json").read_text(encoding="utf-8"))
         self.assertFalse(Path(isolated["HOME"]).exists())
@@ -375,14 +361,12 @@ class HermesChildDispatchTests(unittest.TestCase):
             "rev-1",
         )
         events = []
-        dispatch_hermes_child(
+        _dispatch_confirmed(
             self.request(
                 model="actual-model",
                 timeout_seconds=3.0,
                 evaluation_context=context,
             ),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
             observe=events.append,
         )
         terminal = events[-1]
@@ -422,11 +406,7 @@ class HermesChildDispatchTests(unittest.TestCase):
     def test_env_override_cannot_remove_parent_recursion_marker(self) -> None:
         with patch.dict(os.environ, {"OMH_ISOLATED_HERMES_PARENT": "v1.opaque.signature"}):
             with self.assertRaises(DispatchRecursionError):
-                dispatch_hermes_child(
-                    self.request(env={}),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                )
+                _dispatch_confirmed(self.request(env={}))
         self.assertFalse((self.root / "started").exists())
 
     def test_active_in_process_dispatch_cannot_reenter_from_observer(self) -> None:
@@ -436,17 +416,11 @@ class HermesChildDispatchTests(unittest.TestCase):
             if getattr(item, "status", "") != "running":
                 return
             try:
-                dispatch_hermes_child(
-                    self.request(env={}),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                )
+                _dispatch_confirmed(self.request(env={}))
             except DispatchRecursionError as exc:
                 recursion_errors.append(exc)
 
-        result = dispatch_hermes_child(
-            self.request(), dispatch_policy="ask_before_dispatch", confirmed=True, observe=observe
-        )
+        result = _dispatch_confirmed(self.request(), observe=observe)
         self.assertEqual(result.status, "completed")
         self.assertEqual(len(recursion_errors), 1)
 
@@ -459,11 +433,7 @@ class HermesChildDispatchTests(unittest.TestCase):
             "AWS_SECRET_ACCESS_KEY": aws_key,
             "UNRELATED_CREDENTIAL": "other-material-5511",
         }
-        result = dispatch_hermes_child(
-            self.request(provider="openai", env=env),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
-        )
+        result = _dispatch_confirmed(self.request(provider="openai", env=env))
         child_env = json.loads((self.root / "env.json").read_text(encoding="utf-8"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(child_env["OPENAI_API_KEY"], openai_key)
@@ -485,8 +455,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertEqual(selected["COMMANDCODE_BASE_URL"], env["COMMANDCODE_BASE_URL"])
         self.assertNotIn("OPENAI_API_KEY", selected)
         other = child("openai")
-        self.assertNotIn("COMMANDCODE_API_KEY", other)
-        self.assertNotIn("COMMANDCODE_BASE_URL", other)
+        assert_excludes(self, other, "COMMANDCODE_API_KEY", "COMMANDCODE_BASE_URL")
 
     def test_missing_working_directory_is_blocked_by_preflight_before_any_spawn(self) -> None:
         # Provider auth is deliberately NOT preflighted (see
@@ -496,11 +465,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         missing_cwd = self.root / "does-not-exist"
         with patch("omh.coding.hermes_child_dispatch.subprocess.Popen") as popen:
             with self.assertRaises(SpawnPreflightError) as ctx:
-                dispatch_hermes_child(
-                    self.request(cwd=missing_cwd),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                )
+                _dispatch_confirmed(self.request(cwd=missing_cwd))
         popen.assert_not_called()
         failed = {item["check"] for item in ctx.exception.verdict["failed_checks"]}
         self.assertIn("working_directory", failed)
@@ -508,13 +473,11 @@ class HermesChildDispatchTests(unittest.TestCase):
 
     def test_unknown_provider_cannot_project_dynamic_token(self) -> None:
         credential = "github-token-must-not-project"
-        result = dispatch_hermes_child(
+        result = _dispatch_confirmed(
             self.request(
                 provider="github",
                 env={"PATH": os.environ["PATH"], "GITHUB_TOKEN": credential},
             ),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
         )
         child_env = json.loads((self.root / "env.json").read_text(encoding="utf-8"))
         self.assertNotIn("GITHUB_TOKEN", child_env)
@@ -529,12 +492,7 @@ class HermesChildDispatchTests(unittest.TestCase):
                 raise RuntimeError("observer failed")
 
         with self.assertRaisesRegex(RuntimeError, "observer failed"):
-            dispatch_hermes_child(
-                self.request("hang", timeout_seconds=10),
-                dispatch_policy="ask_before_dispatch",
-                confirmed=True,
-                observe=observe,
-            )
+            _dispatch_confirmed(self.request("hang", timeout_seconds=10), observe=observe)
         self.assertTrue(observed_pid)
         self.assertTrue(process_absent(observed_pid[0]))
 
@@ -545,24 +503,17 @@ class HermesChildDispatchTests(unittest.TestCase):
 
         with patch("omh.coding.hermes_child_dispatch.subprocess.Popen") as popen:
             with self.assertRaisesRegex(RuntimeError, "prepared observer failed"):
-                dispatch_hermes_child(
-                    self.request(),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                    observe=observe,
-                )
+                _dispatch_confirmed(self.request(), observe=observe)
         popen.assert_not_called()
 
     def test_output_and_spawn_errors_are_bounded_and_redacted(self) -> None:
         credential = "opaque-auth-material-8842"
-        result = dispatch_hermes_child(
+        result = _dispatch_confirmed(
             self.request(
                 "leak-output",
                 provider="openai",
                 env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": credential},
             ),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
         )
         self.assertLessEqual(len(result.stdout), 16_500)
         self.assertNotIn(credential, result.stdout)
@@ -575,11 +526,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         # call would raise. Popen must never be called.
         with patch("omh.coding.hermes_child_dispatch.subprocess.Popen") as popen:
             with self.assertRaises(SpawnPreflightError) as ctx:
-                dispatch_hermes_child(
-                    self.request(hermes="/private/SECRET_EXECUTABLE_991/not-there"),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                )
+                _dispatch_confirmed(self.request(hermes="/private/SECRET_EXECUTABLE_991/not-there"))
         popen.assert_not_called()
         verdict = ctx.exception.verdict
         self.assertEqual(verdict["schema_version"], "omh_spawn_preflight_verdict/v1")
@@ -598,11 +545,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         }
         tracemalloc.start()
         try:
-            result = dispatch_hermes_child(
-                self.request("flood-both-100mb", timeout_seconds=10.0),
-                dispatch_policy="ask_before_dispatch",
-                confirmed=True,
-            )
+            result = _dispatch_confirmed(self.request("flood-both-100mb", timeout_seconds=10.0))
             _current_bytes, peak_bytes = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -621,8 +564,7 @@ class HermesChildDispatchTests(unittest.TestCase):
             (result.stdout, result.stdout_truncation),
             (result.stderr, result.stderr_truncation),
         ):
-            self.assertEqual(record["reason_code"], "capture_cap")
-            self.assertEqual(record["kept_bytes"], 16_384)
+            assert_fields(self, record, reason_code="capture_cap", kept_bytes=16_384)
             self.assertGreaterEqual(record["original_bytes"], 100 * 1024 * 1024)
             self.assertEqual(record["spill_status"], "content_not_retained")
             self.assertNotIn("spill", record)
@@ -640,9 +582,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertEqual(remaining, prior_drainers)
 
     def test_nonzero_exit_is_failed_and_usage_is_still_read(self) -> None:
-        result = dispatch_hermes_child(
-            self.request("fail"), dispatch_policy="ask_before_dispatch", confirmed=True
-        )
+        result = _dispatch_confirmed(self.request("fail"))
         self.assertEqual(
             (result.status, result.exit_code, result.usage["api_calls"], result.usage["total_tokens"]),
             ("failed", 9, 1, 18),
@@ -655,20 +595,14 @@ class HermesChildDispatchTests(unittest.TestCase):
         # read as no usage, and the disposable home is removed either way.
         for prompt in ("no-state-db", "state-db-not-sqlite"):
             with self.subTest(prompt=prompt):
-                result = dispatch_hermes_child(
-                    self.request(prompt), dispatch_policy="ask_before_dispatch", confirmed=True
-                )
+                result = _dispatch_confirmed(self.request(prompt))
                 self.assertEqual((result.status, result.usage), ("completed", {}))
                 self.assertTrue(result.cleanup_verified)
                 isolated = json.loads((self.root / "isolated-paths.json").read_text(encoding="utf-8"))
                 self.assertFalse(Path(isolated["HERMES_HOME"]).exists())
 
     def test_timeout_sends_sigterm_then_sigkill_and_leaves_no_orphan(self) -> None:
-        result = dispatch_hermes_child(
-            self.request("spawn-descendant ignore-term hang", timeout_seconds=1.0),
-            dispatch_policy="ask_before_dispatch",
-            confirmed=True,
-        )
+        result = _dispatch_confirmed(self.request("spawn-descendant ignore-term hang", timeout_seconds=1.0))
         pid = int((self.root / "descendant.pid").read_text(encoding="utf-8"))
         self.assertTrue(process_absent(pid))
         self.assertEqual(result.status, "timed_out")
@@ -692,13 +626,11 @@ class HermesChildDispatchTests(unittest.TestCase):
         def run() -> None:
             try:
                 outcome.append(
-                    dispatch_hermes_child(
+                    _dispatch_confirmed(
                         self.request(
                             f"spawn-descendant notify-port={port} cancel",
                             timeout_seconds=10,
                         ),
-                        dispatch_policy="ask_before_dispatch",
-                        confirmed=True,
                         cancellation=token,
                     )
                 )
@@ -742,12 +674,7 @@ class HermesChildDispatchTests(unittest.TestCase):
             ),
         ):
             with self.assertRaises(KeyboardInterrupt):
-                dispatch_hermes_child(
-                    self.request(),
-                    dispatch_policy="ask_before_dispatch",
-                    confirmed=True,
-                    observe=events.append,
-                )
+                _dispatch_confirmed(self.request(), observe=events.append)
         self.assertEqual(events[-1].status, "cancelled")
 
 
@@ -765,9 +692,7 @@ class ScratchHomeCleanupTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-scratch-test-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-scratch-test-")))
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)
@@ -798,7 +723,7 @@ class ScratchHomeCleanupTests(unittest.TestCase):
             parent_run_id="parent-123", run_id="child-456", timeout_seconds=timeout,
             termination_grace_seconds=0.2, hermes=str(self.hermes), cwd=self.root, env=self.env,
         )
-        return dispatch_hermes_child(request, dispatch_policy="ask_before_dispatch", confirmed=True)
+        return _dispatch_confirmed(request)
 
     def scratch_dir(self) -> Path:
         """The one scratch home of the running dispatch (a fake removal may get only an entry name and a dir_fd)."""
@@ -895,8 +820,7 @@ class ScratchHomeCleanupTests(unittest.TestCase):
             run_id="child-456", timeout_seconds=float("nan"), hermes=str(self.hermes), cwd=self.root, env=self.env,
         )
         with self.assertRaisesRegex(ValueError, "positive timeout"):
-            dispatch_hermes_child(request, dispatch_policy="ask_before_dispatch", confirmed=True,
-                                  observe=observed.append)
+            _dispatch_confirmed(request, observe=observed.append)
         self.assertEqual(observed, [])
         self.assertEqual(list(self.tmp.iterdir()), [])
 

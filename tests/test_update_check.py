@@ -14,6 +14,8 @@ none of them may spawn a real process or reach a real socket.
 
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_project
 import json
 import subprocess
 import unittest
@@ -106,28 +108,24 @@ def _write_local_commit(paths: OmhPaths, sha: str) -> None:
 
 class UpdateCheckPolicyTests(unittest.TestCase):
     def test_default_policy_is_off_with_the_24h_interval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             policy = read_update_check_policy(paths)
             self.assertEqual(policy["mode"], DEFAULT_UPDATE_CHECK_MODE)
             self.assertEqual(policy["mode"], "off")
             self.assertEqual(policy["interval_hours"], DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
 
     def test_write_then_read_round_trips_and_preserves_other_profile_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             atomic_write_json(paths.setup_profile_path, {"unrelated": "kept"})
             policy = write_update_check_policy(paths, mode="notify", interval_hours=6)
-            self.assertEqual(policy["mode"], "notify")
-            self.assertEqual(policy["interval_hours"], 6.0)
+            assert_fields(self, policy, mode="notify", interval_hours=6.0)
             self.assertEqual(read_update_check_policy(paths), policy)
             profile = read_json_object(paths.setup_profile_path)
             self.assertEqual(profile["unrelated"], "kept")
 
     def test_write_rejects_unknown_mode_and_non_positive_interval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(ValueError):
                 write_update_check_policy(paths, mode="sometimes")
             with self.assertRaises(ValueError):
@@ -173,8 +171,7 @@ class UpdateCheckPolicyTests(unittest.TestCase):
                 self.assertEqual(read_update_check_policy(paths)["mode"], DEFAULT_UPDATE_CHECK_MODE)
 
     def test_recorded_is_false_when_no_profile_exists_at_all(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertFalse(paths.setup_profile_path.exists())
             self.assertFalse(update_check_policy_recorded(paths))
 
@@ -252,8 +249,7 @@ class FetchRemoteMainIdentityTests(unittest.TestCase):
 
 class EvaluateUpdateCheckTests(unittest.TestCase):
     def test_cache_redacts_and_refuses_malformed_remote_commit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             path = update_check_cache_path(paths)
             path.parent.mkdir(parents=True)
             unsafe = "\x1b]8;;file:///Users/alice/.ssh/id_rsa\x07"
@@ -271,25 +267,20 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
                 write_update_check_cache(paths, {"remote_commit": unsafe})
 
     def test_off_mode_makes_zero_network_attempts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             result = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertEqual(result["mode"], "off")
-            self.assertEqual(result["outcome"], "skipped_off")
-            self.assertFalse(result["checked"])
-            self.assertFalse(result["should_auto_update"])
+            assert_fields(self, result, mode="off", outcome="skipped_off")
+            assert_each_field(self.assertFalse, result, "checked", "should_auto_update")
 
     def test_no_local_identity_is_inconclusive_not_a_false_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             result = evaluate_update_check(paths, runner=_ok_runner("a" * 40))
             self.assertEqual(result["outcome"], "inconclusive")
             self.assertEqual(format_notice_line(result), "OMH update check inconclusive -- run `omh update`.")
 
     def test_matching_identity_is_up_to_date(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_ok_runner("a" * 40))
@@ -297,19 +288,16 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             self.assertEqual(format_notice_line(result), "")
 
     def test_differing_identity_is_behind_and_formats_a_short_notice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
             self.assertEqual(result["outcome"], "behind")
             notice = format_notice_line(result)
-            self.assertIn("OMH update available: aaaaaaa -> bbbbbbb", notice)
-            self.assertIn("omh update", notice)
+            assert_contains(self, notice, "OMH update available: aaaaaaa -> bbbbbbb", "omh update")
 
     def test_auto_mode_flags_should_auto_update_only_when_behind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             behind = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
@@ -324,26 +312,20 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
         # cached "behind" outcome served without a fresh probe (interval not
         # elapsed) must never set should_auto_update on its own -- only a
         # fresh probe in this same call may.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto", interval_hours=24)
             _write_local_commit(paths, "a" * 40)
             first = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
-            self.assertTrue(first["checked"])
-            self.assertTrue(first["should_auto_update"])
+            assert_each_field(self.assertTrue, first, "checked", "should_auto_update")
 
             second = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(second["checked"])
-            self.assertEqual(second["outcome"], "behind")
-            self.assertFalse(second["should_auto_update"])
+            assert_field_checks(self, second, checked=FALSY, outcome="behind", should_auto_update=FALSY)
 
             third = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(third["checked"])
-            self.assertFalse(third["should_auto_update"])
+            assert_each_field(self.assertFalse, third, "checked", "should_auto_update")
 
     def test_network_failure_is_a_silent_skip_that_keeps_the_previous_outcome(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             first = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
@@ -352,26 +334,22 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             second = evaluate_update_check(
                 paths, force=True, runner=_raising_runner(subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5))
             )
-            self.assertEqual(second["outcome"], "behind")
-            self.assertTrue(second["checked"])
+            assert_field_checks(self, second, outcome="behind", checked=TRUTHY)
             cache = read_update_check_cache(paths)
             self.assertEqual(cache["outcome"], "behind")
 
     def test_interval_not_elapsed_serves_the_cache_without_a_network_attempt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify", interval_hours=24)
             _write_local_commit(paths, "a" * 40)
             first = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
             self.assertTrue(first["checked"])
 
             second = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(second["checked"])
-            self.assertEqual(second["outcome"], "behind")
+            assert_field_checks(self, second, checked=FALSY, outcome="behind")
 
     def test_elapsed_interval_triggers_a_fresh_probe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify", interval_hours=1)
             _write_local_commit(paths, "a" * 40)
             now = datetime.now(timezone.utc)
@@ -382,8 +360,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             self.assertEqual(result["remote_commit"], "c" * 40)
 
     def test_not_modified_reuses_the_cached_remote_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify", interval_hours=1)
             _write_local_commit(paths, "a" * 40)
             now = datetime.now(timezone.utc)
@@ -397,13 +374,11 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
 
 class LocalInstalledCommitTests(unittest.TestCase):
     def test_absent_state_reads_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(local_installed_commit(paths), "")
 
     def test_record_remote_commit_for_install_is_best_effort(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(
                 record_remote_commit_for_install(
                     paths, runner=_raising_runner(subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5))
@@ -415,16 +390,14 @@ class LocalInstalledCommitTests(unittest.TestCase):
 
 class AutoUpdateLockTests(unittest.TestCase):
     def test_lock_is_exclusive_and_non_blocking(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with acquire_auto_update_lock(paths):
                 with self.assertRaises(FileLockTimeout):
                     with acquire_auto_update_lock(paths):
                         pass
 
     def test_lock_path_is_the_cache_sidecar(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             cache_path = update_check_cache_path(paths)
             with acquire_auto_update_lock(paths):
                 sidecar = cache_path.with_name(f".{cache_path.name}.lock")
@@ -433,13 +406,11 @@ class AutoUpdateLockTests(unittest.TestCase):
 
 class LocalInstalledChannelTests(unittest.TestCase):
     def test_absent_state_reads_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(local_installed_channel(paths), "")
 
     def test_reads_the_recorded_channel(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
             atomic_write_json(paths.runtime_state_path, {"release_channel": "stable"})
             self.assertEqual(local_installed_channel(paths), "stable")
@@ -462,8 +433,7 @@ class FormatNoticeLineChannelAwarenessTests(unittest.TestCase):
 
 class RefreshCacheAfterAutoUpdateTests(unittest.TestCase):
     def test_marks_up_to_date_when_local_commit_now_matches_the_cached_remote(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(paths, runner=_ok_runner("b" * 40))
@@ -474,8 +444,7 @@ class RefreshCacheAfterAutoUpdateTests(unittest.TestCase):
             self.assertEqual(read_update_check_cache(paths)["outcome"], "up_to_date")
 
     def test_marks_inconclusive_when_the_local_identity_still_does_not_match(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(paths, runner=_ok_runner("b" * 40))
@@ -486,28 +455,24 @@ class RefreshCacheAfterAutoUpdateTests(unittest.TestCase):
 
 class IntervalHoursBoundsTests(unittest.TestCase):
     def test_write_rejects_an_interval_below_the_minimum(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(ValueError):
                 write_update_check_policy(paths, interval_hours=MIN_UPDATE_CHECK_INTERVAL_HOURS / 2)
 
     def test_write_rejects_an_interval_above_the_maximum(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(ValueError):
                 write_update_check_policy(paths, interval_hours=MAX_UPDATE_CHECK_INTERVAL_HOURS * 2)
 
     def test_write_rejects_an_infinite_interval(self) -> None:
         # Regression: `timedelta(hours=...)` raises OverflowError on `inf`,
         # which would otherwise crash `_interval_elapsed` on every launch.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(ValueError):
                 write_update_check_policy(paths, interval_hours=float("inf"))
 
     def test_read_ignores_a_stored_out_of_range_interval_and_falls_back_to_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             atomic_write_json(
                 paths.setup_profile_path,
@@ -522,8 +487,7 @@ class CorruptDiskStateNeverRaisesTests(unittest.TestCase):
     read the same as an absent one everywhere on the update-check path."""
 
     def test_corrupt_setup_profile_reads_as_the_default_policy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             paths.setup_profile_path.write_text("{not json", encoding="utf-8")
             policy = read_update_check_policy(paths)
@@ -531,23 +495,20 @@ class CorruptDiskStateNeverRaisesTests(unittest.TestCase):
             self.assertEqual(policy["interval_hours"], DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
 
     def test_corrupt_cache_reads_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
             update_check_cache_path(paths).write_text("{not json", encoding="utf-8")
             self.assertEqual(read_update_check_cache(paths), {})
 
     def test_state_json_as_a_json_array_reads_as_no_local_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
             paths.runtime_state_path.write_text("[]", encoding="utf-8")
             self.assertEqual(local_installed_commit(paths), "")
             self.assertEqual(local_installed_channel(paths), "")
 
     def test_evaluate_update_check_never_raises_on_a_corrupt_cache(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
             update_check_cache_path(paths).write_text("not json at all", encoding="utf-8")

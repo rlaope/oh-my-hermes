@@ -2,26 +2,11 @@
 // with no buttons, never "Not sent · a turn is running"), goes out after that turn with `chat.send {session, queued}`,
 // and one typed mid-turn is steered into that thread's running turn (`chat.steer {session}`). Main-chat cases: steer-queue.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
+import { sendComposer as say, openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -29,8 +14,7 @@ const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls"))
 async function runningThread(page: Page): Promise<string> {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Steer neighbour", cwd: "/work/steer", ago: 1 }] });
   const id = threads[0] as string;
@@ -40,11 +24,6 @@ async function runningThread(page: Page): Promise<string> {
   await expect(page.getByTestId("stop")).toBeVisible();
   return id;
 }
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 test("a follow-up whose steer the thread refuses is held with queue actions and goes out after turn.end, never an error", async ({ page }) => {
   const id = await runningThread(page); // resets the mock: refuse steers after it
   await mock("mock.steerMode", { bot: "kami", mode: "reject" });
@@ -52,8 +31,7 @@ test("a follow-up whose steer the thread refuses is held with queue actions and 
   const b = page.locator("[data-testid=bubble-user][data-held]", { hasText: "keep the old timeout" });
   await expect(b).toBeVisible();
   await expect(b.getByTestId("queue-acts")).toBeVisible();
-  await expect(b.locator(".msg-wait")).toHaveCount(0);
-  await expect(b.locator(".msg-err")).toHaveCount(0);
+  for (const selector of [".msg-wait", ".msg-err"]) await expect(b.locator(selector)).toHaveCount(0);
   // held in omher: only the first message went to the thread
   expect((await calls("chat.send")).map((c) => c.params.text)).toEqual(["first running task"]);
   await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", session: id, outcome: "done" }] });
@@ -112,8 +90,7 @@ test("typed during a thread's turn it is steered into that turn at once (chat.st
 test("removing a thread that holds messages never sends them; the main chat and another thread still drain", async ({ page }) => {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", {
     bot: "kami",

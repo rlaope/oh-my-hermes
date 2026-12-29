@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Iterable, Mapping
 
-from ..coding.skill_load_observation import (
+from ..coding.skill_load_protocol import (
     skill_load_observation_is_fresh,
     validate_skill_load_observation,
 )

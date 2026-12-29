@@ -106,10 +106,10 @@ def skill_records(
     # path the install renders. Recorded by its on-disk spelling it became a
     # skill the catalog does not ship, and the orphan pruner deleted the
     # directory the same install had just rendered into.
-    render_by_folded_path = {
-        omh_skill_install_path(template.name).casefold(): (template.name, omh_skill_install_path(template.name))
-        for template in catalog_templates
-    }
+    render_by_folded_path = {}
+    for template in catalog_templates:
+        rendered_path = omh_skill_install_path(template.name)
+        render_by_folded_path[rendered_path.casefold()] = (template.name, rendered_path)
     hashes = known_hashes or {}
     for skill_file, rel_posix in _scan_skill_files(skills_dir):
         directory = skill_file.parent.name
@@ -123,14 +123,12 @@ def skill_records(
         ):
             name, path = rendered[0], f"{rendered[1]}/SKILL.md"
         digest = hashes.get(path)
+        if digest is None and digest_cache is not None:
+            digest = digest_cache.get(skill_file)
         if digest is None:
+            digest = sha256_file(skill_file)
             if digest_cache is not None:
-                digest = digest_cache.get(skill_file)
-                if digest is None:
-                    digest = sha256_file(skill_file)
-                    digest_cache[skill_file] = digest
-            else:
-                digest = sha256_file(skill_file)
+                digest_cache[skill_file] = digest
         records.append(SkillRecord(name=name, path=path, sha256=digest, source=source))
     return records
 
@@ -160,6 +158,15 @@ def local_modifications(
     """
     if not manifest:
         return []
+
+    def observed_digest(path: Path) -> str:
+        if digest_cache is not None and path in digest_cache:
+            return digest_cache[path]
+        observed = sha256_file(path)
+        if digest_cache is not None:
+            digest_cache[path] = observed
+        return observed
+
     incoming = incoming or {}
     modified: list[str] = []
     for record in manifest.get("skills", []):
@@ -171,12 +178,7 @@ def local_modifications(
         if not path.exists():
             modified.append(str(rel))
             continue
-        if digest_cache is not None and path in digest_cache:
-            observed = digest_cache[path]
-        else:
-            observed = sha256_file(path)
-            if digest_cache is not None:
-                digest_cache[path] = observed
+        observed = observed_digest(path)
         if observed != expected and observed != incoming.get(str(rel)):
             modified.append(str(rel))
     from .support_materialization import support_records, support_path
@@ -184,13 +186,6 @@ def local_modifications(
     for relative, expected in support_records(manifest).items():
         path = support_path(skills_dir, relative)
         # Missing support is safe repair, not user-authored modification.
-        if path.is_file():
-            if digest_cache is not None and path in digest_cache:
-                observed = digest_cache[path]
-            else:
-                observed = sha256_file(path)
-                if digest_cache is not None:
-                    digest_cache[path] = observed
-            if observed != expected:
-                modified.append(relative)
+        if path.is_file() and observed_digest(path) != expected:
+            modified.append(relative)
     return modified
