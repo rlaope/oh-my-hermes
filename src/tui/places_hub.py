@@ -45,6 +45,7 @@ _EMPTY = {
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
+    "e": "This job has no earlier runs.",
     "m": "Only an unread, finished run on a live gateway can be marked read.",
     "n": "A new chat opens from an Inbox run, once Chat is idle.",
     "p": "A ticket needs an active, verified signal and a usable current board, one at a time.",
@@ -68,6 +69,7 @@ class _Item:
     messages: tuple[MessageRow, ...] = ()
     detail_error: str = ""
     ref: str = ""  # what `c` copies when the target does not say
+    job: str = ""  # set on the row that stands for a job with earlier runs
 
 
 @dataclass
@@ -91,11 +93,17 @@ class _Pane:
         old = self.selected
         anchor = self.items[self.top].id if self.top < len(self.items) else None
         indices = {row.id: i for i, row in enumerate(items)}
-        self.index = indices.get(old.id, min(self.index, max(0, len(items) - 1))) if old else 0
+        wanted = old.id if old else None
+        if old is not None and wanted not in indices and isinstance(old.target, InboxEntry):
+            # A job's first second run turns its row into a job row, and the last but one turns it back.
+            wanted = next((row.id for row in items if row.id == _job(old.target)
+                           or getattr(row.target, "id", None) == old.target.id), wanted)
+        self.index = indices.get(wanted, min(self.index, max(0, len(items) - 1))) if old else 0
         self.top = indices.get(anchor, min(self.top, max(0, len(items) - 1)))
         self.items = items
         current = self.selected
-        if old is None or current is None or current.id != old.id:
+        if (old is None or current is None or current.id != old.id
+                or (current.job and getattr(old.target, "id", None) != getattr(current.target, "id", None))):
             self.detail_top = 0
             self.new_below = False
             self.detail = False
@@ -134,6 +142,37 @@ def _inbox_item(entry: InboxEntry) -> _Item:
     title = " · ".join(filter(None, (entry.job_name or entry.job_id, _age(entry.delivered_at), said)))
     return _Item(entry.id, title, state, glyph, entry.preview,
                  f"{entry.source} · session …{entry.session_id[-8:]}", entry)
+
+
+def _job(entry: InboxEntry) -> str:
+    return f"job:{entry.profile}:{entry.job_id}" if entry.job_id else entry.id
+
+
+def _inbox_items(entries: Sequence[InboxEntry], open_jobs: set[str]) -> list[_Item]:
+    """One row per job, standing for its latest run; `open_jobs` also lists the earlier ones under it."""
+    jobs: dict[str, list[InboxEntry]] = {}
+    for entry in entries:
+        jobs.setdefault(_job(entry), []).append(entry)
+    rows: list[_Item] = []
+    for key, runs in jobs.items():
+        latest, *earlier = sorted(runs, key=lambda run: -run.delivered_at)
+        head = _inbox_item(latest)
+        if not earlier:
+            rows.append(head)
+            continue
+        name = latest.job_name or latest.job_id
+        # The count sits in the reserved state column, where a long title cannot cut it off.
+        unread = sum(run.unread and not run.running for run in runs)
+        if unread and not latest.running:
+            head = replace(head, state=f"{unread}/{len(runs)} unread", glyph="◆")
+        else:
+            head = replace(head, state=f"{head.state} ×{len(runs)}")
+        rows.append(replace(head, id=key, job=key))
+        if key in open_jobs:
+            for run in earlier:
+                row = _inbox_item(run)
+                rows.append(replace(row, title=f"↳ {row.title.removeprefix(f'{name} · ')}"))
+    return rows
 
 
 def _artifact_item(entry: ArtifactEntry) -> _Item:
@@ -258,6 +297,8 @@ class PlacesHub(Pager):
         self.ticket_board_ok = True  # the owner reads the board off the UI thread; the footer only shows its answer
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
+        self._runs: tuple[InboxEntry, ...] = ()  # the last Inbox read, to fold and unfold without another
+        self._open_jobs: set[str] = set()
         self._said = ""  # what the last key or answer came to, until the next key
         self._pointer_x = 0  # column of the last mouse report
         self._query, self._typing = "", False
@@ -318,6 +359,7 @@ class PlacesHub(Pager):
             self._panes = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
             self._bot_panes = {self.bot_view: _Pane()}
             self._landing = None
+            self._runs, self._open_jobs = (), set()
         self._scope = scope
         self._scope_ok = snapshot.inspection.ok
         pane = self._pane
@@ -338,17 +380,20 @@ class PlacesHub(Pager):
             inbox = snapshot.inbox
             pane.notice = ""
             if inbox is None:
+                self._runs = ()
                 self._replace(())
             else:
                 pane.notice = f"{inbox.unread_count} unread"
                 if inbox.read_only_fallback:
                     pane.notice = f"Read-only; mark-read unavailable · {pane.notice}"
-                old = {row.id: row for row in pane.items}
-                self._replace(tuple(
-                    replace(_inbox_item(row), messages=old[row.id].messages, detail_error=old[row.id].detail_error)
-                    if row.id in old and old[row.id].target == row else _inbox_item(row)
-                    for row in inbox.items
-                ))
+                if self._landing is not None and self._landing[0] == "inbox":
+                    # Landing on an earlier run opens its job, so the run it names is on screen.
+                    wanted = next((run for run in inbox.items if run.id == self._landing[1]), None)
+                    if wanted is not None and any(_job(run) == _job(wanted) and run.delivered_at > wanted.delivered_at
+                                                  for run in inbox.items):
+                        self._open_jobs.add(_job(wanted))
+                self._runs = tuple(inbox.items)
+                self._replace(self._inbox_rows())
         elif snapshot.view == "signals":
             self._replace(_signal_items(snapshot))
         elif snapshot.view == "artifacts":
@@ -356,13 +401,23 @@ class PlacesHub(Pager):
             self._replace(tuple(_artifact_item(row) for row in snapshot.artifacts.items) if snapshot.artifacts else ())
         return True
 
+    def _inbox_rows(self) -> tuple[_Item, ...]:
+        """The Inbox rows, keeping a transcript already read for a run that has not changed."""
+        old = {row.target.id: row for row in self._pane.items if isinstance(row.target, InboxEntry)}
+        return tuple(
+            replace(row, messages=old[row.target.id].messages, detail_error=old[row.target.id].detail_error)
+            if row.target.id in old and old[row.target.id].target == row.target else row
+            for row in _inbox_items(self._runs, self._open_jobs)
+        )
+
     def _replace(self, items: tuple[_Item, ...]) -> None:
         pane = self._pane
         pane.loading = False
         pane.replace(items)
         if self._landing is not None and self._landing[0] == self.place and items:
             _, target_id = self._landing
-            pane.index = next((i for i, row in enumerate(items) if row.id == target_id), pane.index)
+            pane.index = next((i for i, row in enumerate(items)
+                               if target_id in (row.id, getattr(row.target, "id", None))), pane.index)
             self._landing = None
         if self._confirmation is not None and not self._still_selected(self._confirmation[1]):
             self.disarm()
@@ -420,7 +475,7 @@ class PlacesHub(Pager):
         pane = self._pane
         clean_error = sanitize_inline(error, max_chars=240)
         self._replace(tuple(
-            replace(row, messages=tuple(messages), detail_error=clean_error) if row.id == entry.id else row
+            replace(row, messages=tuple(messages), detail_error=clean_error) if row.target == entry else row
             for row in pane.items
         ))
         return True
@@ -517,6 +572,19 @@ class PlacesHub(Pager):
         elif char == "c" and self.on_copy is not None:
             found = self._copyable()
             self.say(self.on_copy(found[1]) if found else "This row has nothing to copy.")
+        elif char == "e" and self.place == "inbox":
+            item = pane.selected
+            # From a job row or one of its earlier runs: fold or unfold that job, and stay on its row.
+            key = _job(item.target) if item is not None and isinstance(item.target, InboxEntry) else ""
+            head = next((i for i, row in enumerate(pane.items) if key and row.job == key), None)
+            if head is None:
+                self.say(_REFUSED["e"])
+            else:
+                self.disarm()
+                self.clear_selection()
+                self._open_jobs ^= {key}
+                pane.index = head
+                self._replace(self._inbox_rows())
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -728,7 +796,10 @@ class PlacesHub(Pager):
             ticket = act and target.structured_diagnosis and self.ticket_board_ok
             return (*act, "s stage", *(("p ticket",) if ticket else ()))
         if isinstance(target, InboxEntry):
-            return (*(("m read",) if self._can_mark_read(target) else ()), "n new chat", "s stage")
+            job = _job(target)
+            grouped = any(row.job == job for row in self._pane.items)
+            fold = ("e fold runs" if job in self._open_jobs else "e earlier runs",) if grouped else ()
+            return (*fold, *(("m read",) if self._can_mark_read(target) else ()), "n new chat", "s stage")
         return ("s stage",) if isinstance(target, ArtifactEntry) else ()
 
     def footer(self, position: str, theme: Theme) -> list[Line]:

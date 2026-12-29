@@ -13,7 +13,7 @@ from test_tui_places_hub import draw, inbox, press, snapshot
 
 LONG = InboxEntry("a1b2c3d4e5f6", "session-0123456789abcdef", "job", "Nightly backup of every ledger " * 4, 1,
                   "disk is full", True, False)
-RUNS = (LONG, *(InboxEntry(f"r{n}", "s", "job", f"Report {n:02d}", 1, "line\n" * 60, False, False) for n in range(40)))
+RUNS = (LONG, *(InboxEntry(f"r{n}", "s", f"job{n}", f"Report {n:02d}", 1, "line\n" * 60, False, False) for n in range(40)))
 
 
 def opened(*rows: InboxEntry, **hooks) -> PlacesHub:

@@ -69,6 +69,42 @@ class PlacesHubTests(unittest.TestCase):
         self.assertEqual(copied, [])
         self.assertIn("nothing to copy", draw(hub, 120, 40))
 
+    def test_one_row_per_job_and_e_unfolds_the_earlier_runs(self) -> None:
+        runs = tuple(replace(RUN, id=f"run{n}", session_id=f"session{n}", delivered_at=n,
+                             preview=f"result {n}", unread=n < 3) for n in (3, 2, 1))
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(*runs)))
+        folded = draw(hub, 80, 24)
+        assert_contains(self, folded, "result 3", "2/3 unread", "e earlier runs")
+        assert_excludes(self, folded, "result 2", "result 1")
+        press(hub, "e")
+        assert_contains(self, draw(hub, 80, 24), "↳", "result 2", "result 1", "e fold runs")
+        press(hub, "j")
+        press(hub, "e")  # from an earlier run it folds back to the job row
+        self.assertEqual(hub.selected_id, "job:default:job")
+        assert_excludes(self, draw(hub, 80, 24), "result 2")
+
+    def test_the_selection_follows_a_job_that_gains_its_second_run(self) -> None:
+        other = replace(RUN, id="other", job_id="other", job_name="Other job", delivered_at=5)
+        first = replace(RUN, id="run1", delivered_at=1)
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(other, first)))
+        press(hub, "j")
+        hub.take(snapshot(inbox=inbox(replace(RUN, id="run2", delivered_at=9), other, first)))
+        self.assertEqual(hub.selected_id, "job:default:job")
+
+    def test_the_job_row_stays_selected_when_a_new_run_lands(self) -> None:
+        other = replace(RUN, id="other", job_id="other", job_name="Other job", delivered_at=5)
+        first = replace(RUN, id="run1", delivered_at=1)
+        second = replace(RUN, id="run2", delivered_at=2)
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(other, second, first)))
+        press(hub, "j")
+        newest = replace(RUN, id="run9", delivered_at=9, preview="newest result")
+        hub.take(snapshot(inbox=inbox(newest, other, second, first)))
+        self.assertEqual(hub.selected_id, "job:default:job")
+        assert_contains(self, draw(hub, 80, 24), "newest result", "3/3 unread")
+
     def test_compact_split_tiny_and_exit_first(self) -> None:
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(RUN)))
@@ -107,7 +143,7 @@ class PlacesHubTests(unittest.TestCase):
 
     def test_no_color_and_reduced_motion_have_identical_settled_content(self) -> None:
         hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN, replace(RUN, id="running", unread=False, running=True))))
+        hub.take(snapshot(inbox=inbox(RUN, replace(RUN, id="running", job_id="other", unread=False, running=True))))
         base = draw(hub, 120, 40)
         for env, theme in (({"NO_COLOR": "1"}, without_colour(DEFAULT_THEME)),
                            ({"OMH_TUI_REDUCED_MOTION": "1"}, DEFAULT_THEME)):
@@ -117,12 +153,12 @@ class PlacesHubTests(unittest.TestCase):
         assert_contains(self, base, "◆", "○")
 
     def test_refresh_preserves_stable_selection_and_visible_list_anchor(self) -> None:
-        rows = tuple(replace(RUN, id=str(n), job_name=f"item-{n:02}") for n in range(50))
+        rows = tuple(replace(RUN, id=str(n), job_id=f"job{n}", job_name=f"item-{n:02}") for n in range(50))
         hub = PlacesHub(target_id="30")
         hub.take(snapshot(inbox=inbox(*rows)))
         before = draw(hub)
         self.assertIn("❯ ◆ item-30", before)
-        refreshed = (replace(RUN, id="new", job_name="Prepended"), *rows)
+        refreshed = (replace(RUN, id="new", job_id="prepended", job_name="Prepended"), *rows)
         hub.take(snapshot(inbox=inbox(*refreshed)))
         self.assertEqual(draw(hub), before.replace("31/50", "32/51").replace("50 unread", "51 unread"))
         self.assertEqual(hub.selected_id, "30")
@@ -351,11 +387,11 @@ class PlacesHubTests(unittest.TestCase):
     def test_a_refresh_keeps_the_question_only_while_its_item_is_the_same(self) -> None:
         done = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?", on_confirm=lambda key, target: done.append(target))
-        other = replace(RUN, id="other", session_id="other", job_name="Other run")
+        other = replace(RUN, id="other", job_id="other", session_id="other", job_name="Other run")
         hub.take(snapshot(inbox=inbox(RUN, other)))
         draw(hub)
         press(hub, "m")
-        hub.take(snapshot(inbox=inbox(replace(other, id="new", session_id="new"), RUN, other), fetched_at=9.0))
+        hub.take(snapshot(inbox=inbox(replace(other, id="new", job_id="new", session_id="new"), RUN, other), fetched_at=9.0))
         hub.take_inbox_transcript(RUN, (MessageRow("assistant", "arrived meanwhile", 0),))
         self.assertIn("Mark read? [y/Esc]", draw(hub))
         press(hub, "y")
@@ -406,7 +442,7 @@ class PlacesHubTests(unittest.TestCase):
 
     def test_runs_of_one_job_differ_by_age_and_first_line(self) -> None:
         first = InboxEntry("a", "s1", "job", "Digest", 1, "## Disk is full\nmore", True, False)
-        second = InboxEntry("b", "s2", "job", "Digest", 1, "\nAll green", True, False)
+        second = InboxEntry("b", "s2", "digest2", "Digest", 1, "\nAll green", True, False)
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(first, second)))
         screen = draw(hub, 80, 24)
@@ -458,7 +494,7 @@ class PlacesHubTests(unittest.TestCase):
 
         long = replace(RUN, preview="head\n" + "\n".join(f"line {number:02d}" for number in range(60)))
         hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(long, InboxEntry("second", "other", "job", "Evening report", 1, "Run preview", True, False))))
+        hub.take(snapshot(inbox=inbox(long, InboxEntry("second", "other", "evening", "Evening report", 1, "Run preview", True, False))))
         draw(hub, 120, 24)
         hub.handle_mouse(Mouse(WHEEL_DOWN, 100, 8, True, False), 24, 1.0)
         screen = draw(hub, 120, 24)
@@ -499,7 +535,7 @@ class PlacesHubTests(unittest.TestCase):
         outcomes: list[object] = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
                         on_confirm=lambda key, target: outcomes.append(target))
-        second = InboxEntry("second", "other", "job", "Evening report", 1, "Run preview", True, False)
+        second = InboxEntry("second", "other", "evening", "Evening report", 1, "Run preview", True, False)
         hub.take(snapshot(inbox=inbox(RUN, second)))
         draw(hub)
         press(hub, "m")
@@ -515,7 +551,7 @@ class PlacesHubTests(unittest.TestCase):
         self.assertEqual(outcomes, [second])
 
     def test_long_lists_show_a_position_and_slash_searches_them(self) -> None:
-        rows = tuple(InboxEntry(f"r{n}", "s", "job", f"Report {n:02d}", 1, "p", True, False) for n in range(40))
+        rows = tuple(InboxEntry(f"r{n}", "s", f"job{n}", f"Report {n:02d}", 1, "p", True, False) for n in range(40))
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(*rows)))
         self.assertIn("1/40", draw(hub))

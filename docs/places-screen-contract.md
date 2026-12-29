@@ -16,6 +16,9 @@ Two rows can be told apart without opening them. A raw id is never the title.
 | Board | ticket title |
 | Bots | bot or session name, with a plain fallback |
 
+The Inbox has one row per job: its run count and latest result. `Enter`, `m`, `n`, `s` and `c` on that row
+act on the latest run. Unread runs are counted on it, and landing on an earlier unread run unfolds its job.
+
 ## Status
 
 The glyph and the word carry the state; color only repeats it, so `NO_COLOR` loses nothing.
@@ -47,6 +50,7 @@ One pane below 100 columns, two from 100, one notice below 40x10.
 | `/` | search; `n`/`N` step through matches and `Esc` ends it |
 | `?` | every key for this place |
 | `c` | copy the path or id of the selected row |
+| `e` | unfold or fold the earlier runs of an Inbox job |
 | `d u m n p s` | act on the selected row |
 | `y` | confirm; any other key says "Cancelled", and a navigation key still moves |
 | wheel | scroll the pane under the pointer |
