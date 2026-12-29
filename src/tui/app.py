@@ -13000,8 +13000,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _places_link(self, arg: str) -> None:
         from .places_store import PLACES_ORDER
 
-        place = next((place for place in PLACES_ORDER if place == (arg.strip().lower() or "inbox")), None)
-        if place is None:
+        wanted = arg.strip().lower()
+        place = next((place for place in PLACES_ORDER if place == wanted), None)
+        if wanted and place is None:
             self.transcript.add_notice("Use /places [inbox|signals|artifacts|board|bots].")
         else:
             self._open_places(place)

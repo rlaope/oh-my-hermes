@@ -2306,7 +2306,8 @@ switch Places, `j` / `k` or `↑` / `↓` (plus `Space` / `b`, `PageUp` /
 refresh, and `q` (or `Esc` at the top level) to return to Chat. A terminal
 under 100 columns shows a single-pane list or detail view; 100 columns or wider
 shows a split master/detail view; below `40 × 10` it refuses to open (or
-returns to Chat on resize) with a muted size notice. `Ctrl+S` lands on the most
+returns to Chat on resize) with a muted size notice. `Ctrl+S` and a bare
+`/places` land on the most
 urgent active failure/watch signal, then a waiting/review signal, then an
 unread Inbox run, otherwise the last visited Place or Bots on first open. When
 any count is positive, the info line shows one quiet chip (`watch`, `signal`,
