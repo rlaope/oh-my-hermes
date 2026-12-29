@@ -467,7 +467,7 @@ function AnswerText({
   const voice = useReadAloud(speak && text.trim() ? speak : undefined, text, { allowBrowserFallback: Boolean(speakFallback) && Boolean(text.trim()) });
   return (
     <>
-      <div className="b md" lang={koText(text)}>
+      <div className="b md" lang={koText(text)} data-quotable-answer={replyId && onReplyTarget ? replyStamp : undefined}>
         <Markdown text={text} allowImages={allowImages} genuiBot={genuiBot} />
         {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
         {!streaming && text.trim() && <CopyButton className="msg-copy" text={() => text} testId="copy-answer" />}
