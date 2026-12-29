@@ -83,6 +83,10 @@ def _search_directive(digest: str, *, home: str, now):
     )
 
 
+def _record_search(home, now, digest, session):
+    return record_tool_call("search_files", omh_home=home, now=now, args_digest=digest, session_id=session)
+
+
 class RepeatCallBreakerTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -225,13 +229,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
     def test_the_staleness_window_clears_both_counters(self):
         digest = tool_args_digest(BURN_ARGS)
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW, digest, "session-a")
         for _ in range(REPEAT_CALL_APPROVAL_THRESHOLD - REPEAT_CALL_BLOCK_THRESHOLD):
             record_repeat_refusal(
                 tool_name="search_files",
@@ -415,13 +413,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
         """
         digest = tool_args_digest(BURN_ARGS)
         for index in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW + index,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW + index, digest, "session-a")
         last_call = NOW + REPEAT_CALL_BLOCK_THRESHOLD - 1
 
         # One second inside the row-level window, so the row itself is not
@@ -441,13 +433,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
     def test_a_streak_older_than_the_window_is_not_a_loop(self):
         digest = tool_args_digest(BURN_ARGS)
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW, digest, "session-a")
 
         self.assertIsNotNone(
             _search_directive(digest, home=str(self.home), now=NOW + REPEAT_STREAK_WINDOW_SECONDS)

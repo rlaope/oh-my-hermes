@@ -266,6 +266,10 @@ class SharedStoreUninstallTests(_Fixture):
                          "dry-run advertises destructive shared-store removal")
 
 
+def _install_args(case):
+    return Namespace(omh_home=str(case.omh), hermes_home=str(case.hermes), scope=None, force=False, dry_run=False)
+
+
 class RegistrationOptOutTests(_Fixture):
     """F2: opt-out follows the managed skills registration, not the runtime."""
 
@@ -320,10 +324,7 @@ class RegistrationOptOutTests(_Fixture):
             self.assertIn(directory.resolve(), _external_paths(config))
             self.assertTrue((directory / "personal" / "SKILL.md").is_file())
         # Unregistered is one way to switch OMH off, and the sync keeps it.
-        rows = _sync_hermes_profiles(Namespace(
-            omh_home=str(self.omh), hermes_home=str(self.hermes),
-            scope=None, force=False, dry_run=False,
-        ))
+        rows = _sync_hermes_profiles(_install_args(self))
         self.assertEqual({row["profile"]: row for row in rows}["bot"]["status"], "off")
         self.assertNotIn((self.omh / "skills").resolve(),
                          _external_paths(read_config(bot / "config.yaml")))
@@ -425,13 +426,7 @@ class CorruptProfileUpdateTests(_Fixture):
         (bad / "config.yaml").write_bytes(b"plugins:\n  x: \xff\n")
         bad_before = self._file_snapshot(bad)
 
-        args = Namespace(
-            omh_home=str(self.omh),
-            hermes_home=str(self.hermes),
-            scope=None,
-            force=False,
-            dry_run=False,
-        )
+        args = _install_args(self)
         rows = self._sync_rows(args)
 
         by_profile = {row["profile"]: row for row in rows}
@@ -469,13 +464,7 @@ class CorruptProfileUpdateTests(_Fixture):
                 raise OSError("permission denied for a-bad/config.yaml")
             return read_config(path, *args, **kwargs)
 
-        args = Namespace(
-            omh_home=str(self.omh),
-            hermes_home=str(self.hermes),
-            scope=None,
-            force=False,
-            dry_run=False,
-        )
+        args = _install_args(self)
         with mock.patch("omh.commands.setup.read_config", side_effect=read_one_profile), mock.patch(
             "omh.commands.setup.install_plugin_bundle", wraps=setup_cmd.install_plugin_bundle
         ) as bundle:

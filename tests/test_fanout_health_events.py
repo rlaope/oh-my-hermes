@@ -32,15 +32,21 @@ from omh.system.local_store import read_jsonl_objects  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 
 
+def _dispatch_with_health_clock(paths, contract, repo, sha):
+    return dispatch_fanout(
+        paths, contract, goal_text="health telemetry", repo_root=repo, base_sha=sha,
+        runner=_runner, readiness=_ready, emit_health_events=True, health_clock=_Clock(),
+    )
+
+
+def _health_events(emit, clock):
+    return FanoutHealthEvents(fanout_id="fanout-abcdef123456", revision=_SHA, emit=emit, clock=clock)
+
+
 class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
     def test_explicit_missing_stage_revision_is_not_replaced_by_the_base(self) -> None:
         recorded = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456",
-            revision=_SHA,
-            emit=recorded.append,
-            clock=_Clock(),
-        )
+        events = _health_events(recorded.append, _Clock())
 
         events.queued(
             "core:verification",
@@ -61,12 +67,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_same_millisecond_lifecycle_is_preserved(self) -> None:
         recorded = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456",
-            revision=_SHA,
-            emit=recorded.append,
-            clock=lambda: 7,
-        )
+        events = _health_events(recorded.append, lambda: 7)
 
         events.queued("core", dependencies=(), resource_class="codex")
         events.started("core")
@@ -128,9 +129,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_revision_override_is_preserved_across_a_stage_lifecycle(self) -> None:
         observed = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456", revision=_SHA, emit=observed.append, clock=_Clock()
-        )
+        events = _health_events(observed.append, _Clock())
         producer_revision = "b" * 40
         integrated_revision = "c" * 40
 
@@ -159,17 +158,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
     def test_enabled_dispatch_writes_private_events_consumed_by_the_projector(self) -> None:
         with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text="health telemetry",
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner,
-                readiness=_ready,
-                emit_health_events=True,
-                health_clock=_Clock(),
-            )
+            summary = _dispatch_with_health_clock(paths, contract, repo, sha)
 
             fanout_id = str(contract["fanout_id"])
             path = fanout_health_events_path(paths, fanout_id)
@@ -200,17 +189,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
     def test_malformed_direct_journal_is_a_gap_not_a_legacy_timing_fallback(self) -> None:
         with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
             fanout_id = str(contract["fanout_id"])
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text="health telemetry",
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner,
-                readiness=_ready,
-                emit_health_events=True,
-                health_clock=_Clock(),
-            )
+            _dispatch_with_health_clock(paths, contract, repo, sha)
             fanout_health_events_path(paths, fanout_id).write_text("{not-json}\n", encoding="utf-8")
 
             projected = project_fanout_critical_path_health(paths, fanout_id)
@@ -235,17 +214,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
                 "omh.coding.fanout_dispatch.write_fanout_health_event",
                 side_effect=OSError("journal unavailable"),
             ):
-                failed = dispatch_fanout(
-                    failed_paths,
-                    failed_contract,
-                    goal_text="health telemetry",
-                    repo_root=failed_repo,
-                    base_sha=failed_sha,
-                    runner=_runner,
-                    readiness=_ready,
-                    emit_health_events=True,
-                    health_clock=_Clock(),
-                )
+                failed = _dispatch_with_health_clock(failed_paths, failed_contract, failed_repo, failed_sha)
 
             baseline_unit = baseline["units"][0]
             failed_unit = failed["units"][0]
@@ -257,10 +226,9 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_writer_failure_is_non_blocking_and_does_not_fabricate_lifecycle_events(self) -> None:
         attempts: list[str] = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456", revision=_SHA,
-            emit=lambda event: (attempts.append(event.event), (_ for _ in ()).throw(OSError("offline")))[1],
-            clock=_Clock(),
+        events = _health_events(
+            lambda event: (attempts.append(event.event), (_ for _ in ()).throw(OSError("offline")))[1],
+            _Clock(),
         )
 
         events.queued("core", dependencies=(), resource_class="codex")

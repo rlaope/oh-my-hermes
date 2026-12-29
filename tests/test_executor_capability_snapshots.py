@@ -46,6 +46,10 @@ def _local_workflow_capability(
     }
 
 
+def _codex_snapshot(capabilities, **options):
+    return build_executor_capability_snapshot(executor="codex", capabilities=capabilities, **options)
+
+
 class ExecutorCapabilitySnapshotTests(unittest.TestCase):
     def test_builds_host_observed_capability_with_bounded_evidence(self) -> None:
         snapshot = build_executor_capability_snapshot(
@@ -132,9 +136,7 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
                     }
                 },
             )
-        snapshot = build_executor_capability_snapshot(
-            executor="codex", capabilities={"parallel_agents": {"status": "unknown"}}
-        )
+        snapshot = _codex_snapshot({"parallel_agents": {"status": "unknown"}})
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "codex.json"
             write_executor_capability_snapshot(path, snapshot)
@@ -156,10 +158,8 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
             )
 
     def test_local_workflow_records_replay_for_observed_and_unavailable_statuses(self) -> None:
-        observed = build_executor_capability_snapshot(
-            executor="codex",
-            capabilities={"local_workflow": _local_workflow_capability()},
-            recorded_at="2026-08-02T00:00:01Z",
+        observed = _codex_snapshot(
+            {"local_workflow": _local_workflow_capability()}, recorded_at="2026-08-02T00:00:01Z",
         )
         unavailable = build_executor_capability_snapshot(
             executor="codex",
@@ -170,11 +170,7 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
             },
             recorded_at="2026-08-02T00:00:01Z",
         )
-        unknown = build_executor_capability_snapshot(
-            executor="codex",
-            capabilities={"local_workflow": {"status": "unknown"}},
-            recorded_at="2026-08-02T00:00:01Z",
-        )
+        unknown = _codex_snapshot({"local_workflow": {"status": "unknown"}}, recorded_at="2026-08-02T00:00:01Z")
         legacy = {
             "schema_version": "executor_capability_snapshot/v1",
             "executor": "codex",
@@ -229,9 +225,7 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
         with self.assertRaises(ExecutorCapabilitySnapshotError):
             build_executor_capability_snapshot(executor="codex", capabilities={"local_workflow": malformed})
         with self.assertRaisesRegex(ExecutorCapabilitySnapshotError, "status"):
-            build_executor_capability_snapshot(
-                executor="codex", capabilities={"local_workflow": {"status": "prepared"}}
-            )
+            _codex_snapshot({"local_workflow": {"status": "prepared"}})
 
     def test_local_workflow_rejects_hostile_metadata(self) -> None:
         valid = _local_workflow_capability()
@@ -246,11 +240,7 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
         for case, capability in hostile_cases:
             with self.subTest(case=case):
                 with self.assertRaises(ExecutorCapabilitySnapshotError):
-                    build_executor_capability_snapshot(
-                        executor="codex",
-                        capabilities={"local_workflow": capability},
-                        recorded_at="2026-08-02T00:00:01Z",
-                    )
+                    _codex_snapshot({"local_workflow": capability}, recorded_at="2026-08-02T00:00:01Z")
 
     def test_local_workflow_rejects_invalid_time_relation(self) -> None:
         valid = _local_workflow_capability()
@@ -260,8 +250,7 @@ class ExecutorCapabilitySnapshotTests(unittest.TestCase):
         ):
             with self.subTest(observed_at=observed_at):
                 with self.assertRaises(ExecutorCapabilitySnapshotError):
-                    build_executor_capability_snapshot(
-                        executor="codex",
-                        capabilities={"local_workflow": {**valid, "observed_at": observed_at}},
+                    _codex_snapshot(
+                        {"local_workflow": {**valid, "observed_at": observed_at}},
                         recorded_at="2026-08-02T00:00:01Z",
                     )

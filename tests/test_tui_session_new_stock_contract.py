@@ -319,6 +319,10 @@ def make_stock_env(tmp: Path, *, active_profile: str = "default") -> dict[str, s
     }
 
 
+def _append_user_message(db, session_id, content, timestamp, **options):
+    return stock_append_message(db, session_id, role="user", content=content, timestamp=timestamp, **options)
+
+
 class StockContractRedTests(unittest.TestCase):
     def test_f1_ack_rendered_rows_accepts_stock_blob_display_identity(self) -> None:
         with temporary_root() as tmp:
@@ -495,13 +499,7 @@ class StockContractRedTests(unittest.TestCase):
                 # Append 1 genuine visible assistant reply, then >64 model_only / [System: rows
                 stock_append_message(db, "sess-starve", role="assistant", content="Unread visible reply", timestamp=1002.0)
                 for i in range(70):
-                    stock_append_message(
-                        db,
-                        "sess-starve",
-                        role="user",
-                        content=f"[System: Noise {i}]",
-                        timestamp=1003.0 + i,
-                    )
+                    _append_user_message(db, "sess-starve", f"[System: Noise {i}]", 1003.0 + i)
 
             inv = Inventory.read(work_env)
             row = next(r for r in inv.rows if r.profile == "default")
@@ -518,14 +516,8 @@ class StockContractRedTests(unittest.TestCase):
                 # Compaction marks id1 compacted=1, active=0 and inserts copy at id2 with SAME display_identity
                 db.execute("UPDATE messages SET active = 0, compacted = 1 WHERE id = ?", (id1,))
                 db.commit()
-                id2, di2, uid2 = stock_append_message(
-                    db,
-                    "sess-compact",
-                    role="user",
-                    content="Protected tail",
-                    timestamp=1000.0,
-                    display_identity=di1,
-                    message_uid=uid1,
+                id2, di2, uid2 = _append_user_message(
+                    db, "sess-compact", "Protected tail", 1000.0, display_identity=di1, message_uid=uid1,
                 )
                 self.assertEqual(di1, di2)
 
@@ -538,14 +530,8 @@ class StockContractRedTests(unittest.TestCase):
             with closing(sqlite3.connect(db_path)) as db:
                 db.execute("UPDATE messages SET active = 0, compacted = 1 WHERE id = ?", (id2,))
                 db.commit()
-                stock_append_message(
-                    db,
-                    "sess-compact",
-                    role="user",
-                    content="Protected tail",
-                    timestamp=1000.0,
-                    display_identity=di1,
-                    message_uid=uid1,
+                _append_user_message(
+                    db, "sess-compact", "Protected tail", 1000.0, display_identity=di1, message_uid=uid1,
                 )
 
             inv = Inventory.read(work_env)

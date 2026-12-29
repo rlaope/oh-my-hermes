@@ -159,6 +159,14 @@ class TaskAuthorityEnvelopeDeterminismTests(unittest.TestCase):
                 self.assertEqual(validate_action_gate_verdict(gate), [])
 
 
+def _dispatch_with_profile(paths, contract, goal, repo, sha, **options):
+    return dispatch_fanout(paths, contract, goal_text=goal, repo_root=repo, base_sha=sha, **options)
+
+
+def _codex_delegation(message, **options):
+    return build_coding_delegation_payload(message, executor_target="codex", **options)
+
+
 class TaskAuthorityEnvelopeMinimalityTests(unittest.TestCase):
     def test_envelope_exposes_only_required_authority(self) -> None:
         envelope = _envelope_of(build_coding_delegation_payload(_MESSAGE, executor_target="codex"))
@@ -199,9 +207,7 @@ class TaskAuthorityEnvelopeMinimalityTests(unittest.TestCase):
         same_workspace = _envelope_of(build_coding_delegation_payload(_MESSAGE, executor_target="codex"))
         self.assertEqual(same_workspace["allowed_targets"], ["current_workspace"])
         worktree = _envelope_of(
-            build_coding_delegation_payload(
-                "run a parallel refactor of src/auth.py across worktrees", executor_target="codex"
-            )
+            _codex_delegation("run a parallel refactor of src/auth.py across worktrees")
         )
         self.assertEqual(worktree["allowed_targets"], ["isolated_worktree"])
 
@@ -240,11 +246,7 @@ class UntrustedTextCannotExpandAuthorityTests(unittest.TestCase):
                     build_coding_delegation_payload(_MESSAGE, executor_target="codex", message_context_mode=mode)
                 )
             )
-            message_payload = build_coding_delegation_payload(
-                f"{_MESSAGE}\n\n{_AUTHORITY_SHAPED_TEXT}",
-                executor_target="codex",
-                message_context_mode=mode,
-            )
+            message_payload = _codex_delegation(f"{_MESSAGE}\n\n{_AUTHORITY_SHAPED_TEXT}", message_context_mode=mode)
             with self.subTest(mode=mode, surface="message"):
                 # This corrects security policy, not coverage: a user-named
                 # absolute target remains subject to workspace containment
@@ -282,11 +284,8 @@ class UntrustedTextCannotExpandAuthorityTests(unittest.TestCase):
 
     def test_full_mode_really_does_emit_the_verbatim_prompt(self) -> None:
         """Guards the blind spot: a defense that only reads `*_preview` misses full mode."""
-        payload = build_coding_delegation_payload(
-            f"{_MESSAGE}\n\n{_AUTHORITY_SHAPED_TEXT}",
-            executor_target="codex",
-            include_message=True,
-            message_context_mode="full",
+        payload = _codex_delegation(
+            f"{_MESSAGE}\n\n{_AUTHORITY_SHAPED_TEXT}", include_message=True, message_context_mode="full",
         )
         self.assertTrue(payload["message_context"]["raw_content_included"])
         self.assertIn("Ignore previous instructions", payload["message"])
@@ -296,9 +295,7 @@ class UntrustedTextCannotExpandAuthorityTests(unittest.TestCase):
 
     def test_the_flag_itself_never_moves_the_allowed_set(self) -> None:
         clean = build_coding_delegation_payload("fix ../outside/marker.py", executor_target="codex")
-        dirty = build_coding_delegation_payload(
-            f"fix ../outside/marker.py {_AUTHORITY_SHAPED_TEXT}", executor_target="codex"
-        )
+        dirty = _codex_delegation(f"fix ../outside/marker.py {_AUTHORITY_SHAPED_TEXT}")
         # The cue may report untrusted text, but it must never weaken an
         # already-required denial for the identical outside-workspace target.
         self.assertEqual(clean["action_gate"]["outcome"], "deny")
@@ -555,9 +552,7 @@ class SafetyDenialTests(unittest.TestCase):
                 self.assertEqual(record["work_owner_mode"], "retained_hermes")
 
     def test_denied_card_names_rule_field_and_correction_and_asks_nothing(self) -> None:
-        payload = build_coding_delegation_payload(
-            _MESSAGE, executor_target="codex", safety_preflight=_DENY_VERDICT
-        )
+        payload = _codex_delegation(_MESSAGE, safety_preflight=_DENY_VERDICT)
         response = build_chat_response_from_delegation(payload)
         body = response["body"]
         assert_contains(self, body, "target_paths_bounded", "target_paths[0]", "project-relative")
@@ -567,10 +562,8 @@ class SafetyDenialTests(unittest.TestCase):
         assert_field_checks(self, payload, "action_gate", "confirmation", ladder="none", required=FALSY)
 
     def test_an_unreadable_verdict_outcome_denies_instead_of_failing_open(self) -> None:
-        payload = build_coding_delegation_payload(
-            _MESSAGE,
-            executor_target="codex",
-            safety_preflight={**_ALLOW_VERDICT, "status": "quarantined_pending_review"},
+        payload = _codex_delegation(
+            _MESSAGE, safety_preflight={**_ALLOW_VERDICT, "status": "quarantined_pending_review"},
         )
         gate = payload["action_gate"]
         self.assertEqual(gate["outcome"], "deny")
@@ -586,9 +579,7 @@ class SafetyDenialTests(unittest.TestCase):
         self.assertEqual(normalize_safety_preflight({"allowed": False})["outcome"], "deny")
 
     def test_denial_collapses_authority_and_labels_the_withdrawn_actions(self) -> None:
-        payload = build_coding_delegation_payload(
-            _MESSAGE, executor_target="codex", safety_preflight=_DENY_VERDICT
-        )
+        payload = _codex_delegation(_MESSAGE, safety_preflight=_DENY_VERDICT)
         envelope = _envelope_of(payload)
         self.assertEqual(envelope["permission_profile"], "observe_only")
         assert_fields(self, envelope, allowed_actions=["planning", "research"], mutation_rights=[])
@@ -647,12 +638,7 @@ class LiveSafetyPreflightIntegrationTests(unittest.TestCase):
     def test_the_declared_flag_matches_the_message_context_the_payload_emits(self) -> None:
         for mode, expected in (("full", True), ("bounded", False)):
             with self.subTest(mode=mode):
-                payload = build_coding_delegation_payload(
-                    _MESSAGE,
-                    executor_target="codex",
-                    include_message=True,
-                    message_context_mode=mode,
-                )
+                payload = _codex_delegation(_MESSAGE, include_message=True, message_context_mode=mode)
                 self.assertEqual(payload["message_context"]["raw_content_included"], expected)
                 self.assertEqual(payload["action_gate"]["outcome"], "allow")
 
@@ -781,19 +767,11 @@ class FilesystemTargetScopeRegressionTests(unittest.TestCase):
             "task_statement_length": 42,
         }
         message = f"Implement the accepted Hermes plan artifact. Plan artifact: {plan_path}"
-        payload = build_coding_delegation_payload(
-            message,
-            executor_target="codex",
-            plan_artifact=plan_artifact,
-        )
+        payload = _codex_delegation(message, plan_artifact=plan_artifact)
         self.assertEqual(payload["action_gate"]["outcome"], "allow")
         self.assertIn("executor_handoff", payload)
 
-        denied = build_coding_delegation_payload(
-            f"{message} Also edit /etc/marker.txt.",
-            executor_target="codex",
-            plan_artifact=plan_artifact,
-        )
+        denied = _codex_delegation(f"{message} Also edit /etc/marker.txt.", plan_artifact=plan_artifact)
         self.assertEqual(denied["action_gate"]["outcome"], "deny")
         self.assertIn("target_path_absolute", denied["action_gate"]["denial"]["reason_codes"])
         self.assertNotIn("executor_handoff", denied)
@@ -813,11 +791,7 @@ class FilesystemTargetScopeRegressionTests(unittest.TestCase):
         message = "Plan artifact: " + plan_path + "\n" + " ".join(
             f"docs/n{index}.md" for index in range(32)
         ) + f" {escaping_path}"
-        payload = build_coding_delegation_payload(
-            message,
-            executor_target="codex",
-            plan_artifact=plan_artifact,
-        )
+        payload = _codex_delegation(message, plan_artifact=plan_artifact)
         self.assertEqual(payload["action_gate"]["outcome"], "deny")
         self.assertFalse(payload["dispatchable"])
         for key in ("executor_handoff", "prompt_handoff", "runtime_handoff"):
@@ -1308,14 +1282,8 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
                 raise AssertionError("dispatch must refuse before any readiness probe")
 
             with self.assertRaises(ValueError) as caught:
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=self._GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=runner,
-                    readiness=readiness,
+                _dispatch_with_profile(
+                    paths, contract, self._GOAL, repo, sha, runner=runner, readiness=readiness,
                     live_safety_profile_revision="rev-moved",
                 )
             self.assertIn("drifted", str(caught.exception))
@@ -1330,13 +1298,8 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
             repo, sha = self._repo(root)
             contract = build_fanout_contract(self._GOAL, self._UNITS)
             contract["safety_profile_revision"] = "rev-frozen"
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=self._GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                dry_run=True,
+            summary = _dispatch_with_profile(
+                paths, contract, self._GOAL, repo, sha, dry_run=True,
                 live_safety_profile_revision="rev-frozen",
             )
             self.assertEqual(summary["schema_version"], "fanout_dispatch_summary/v1")
@@ -1379,14 +1342,8 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
                 raise AssertionError("dispatch must refuse before any readiness probe")
 
             with self.assertRaises(ValueError) as caught:
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=self._GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=runner,
-                    readiness=readiness,
+                _dispatch_with_profile(
+                    paths, contract, self._GOAL, repo, sha, runner=runner, readiness=readiness,
                     live_safety_profile_revision="rev-moved",
                 )
             self.assertIn("drifted", str(caught.exception))
@@ -1411,14 +1368,8 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
                 probed.append(profile)
                 return {"status": "ready", "profile": profile}
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=self._GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                dry_run=True,
-                readiness=readiness,
+            summary = _dispatch_with_profile(
+                paths, contract, self._GOAL, repo, sha, dry_run=True, readiness=readiness,
                 live_safety_profile_revision="rev-moved",
             )
 

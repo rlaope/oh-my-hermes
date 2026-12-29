@@ -84,18 +84,20 @@ def _source_file(root: Path, name: str, body: str) -> Path:
     return path
 
 
+def _mark_past_due(paths, record_id):
+    return _mutate_record(
+        paths, record_id, revalidation={"deadline": PAST},
+        staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
+    )
+
+
 class HandoffFreshnessWarningTests(unittest.TestCase):
     """AC1: warn before a stale or expired record influences a handoff."""
 
     def test_handoff_pack_names_the_stale_record_instead_of_dropping_it(self) -> None:
         with temporary_memory_paths() as paths:
             record = _approved(paths, "Release notes ship from the changelog", record_type="decision")
-            _mutate_record(
-                paths,
-                record["record_id"],
-                revalidation={"deadline": PAST},
-                staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-            )
+            _mark_past_due(paths, record["record_id"])
 
             pack = memory_recall_pack_for_handoff(paths, "release notes changelog", executor_target="codex", surface_class=SURFACE_OPERATOR_CONSOLE)
 
@@ -141,12 +143,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
     def test_include_stale_delivers_the_record_and_still_warns(self) -> None:
         with temporary_memory_paths() as paths:
             record = _approved(paths, "CI runner image is ubuntu-24.04")
-            _mutate_record(
-                paths,
-                record["record_id"],
-                revalidation={"deadline": PAST},
-                staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-            )
+            _mark_past_due(paths, record["record_id"])
 
             pack = build_project_memory_recall_pack(paths, "ci runner ubuntu", include_stale=True)
 
@@ -159,12 +156,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
     def test_the_warning_survives_delegation_and_its_brief(self) -> None:
         with temporary_memory_paths() as paths:
             record = _approved(paths, "Coverage gate sits at 80 percent")
-            _mutate_record(
-                paths,
-                record["record_id"],
-                revalidation={"deadline": PAST},
-                staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-            )
+            _mark_past_due(paths, record["record_id"])
             pack = memory_recall_pack_for_handoff(paths, "coverage gate percent", executor_target="codex", surface_class=SURFACE_OPERATOR_CONSOLE)
             assert pack is not None
 
@@ -1041,12 +1033,7 @@ class MemoryConfirmationTests(unittest.TestCase):
     def test_confirm_returns_a_review_due_record_to_recall(self) -> None:
         with temporary_memory_paths() as paths:
             record = _approved(paths, "staging runs postgres 15", tags=["staging"])
-            _mutate_record(
-                paths,
-                record["record_id"],
-                revalidation={"deadline": PAST},
-                staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-            )
+            _mark_past_due(paths, record["record_id"])
             dark = build_project_memory_recall_pack(paths, "postgres staging")
             self.assertEqual(dark["record_count"], 0)
             self.assertEqual(dark["excluded_records"][0]["reason"], "stale_review_required")
@@ -1160,12 +1147,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             source = _source_file(root, "cited.md", "the original claim\n")
             tainted = _approved(paths, "claim with a cited source", source_ref=str(source))
             for record_id in (overdue["record_id"], tainted["record_id"]):
-                _mutate_record(
-                    paths,
-                    record_id,
-                    revalidation={"deadline": PAST},
-                    staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-                )
+                _mark_past_due(paths, record_id)
             atomic_write_text(source, "the claim, edited\n")
 
             batch = memory_workflow.confirm_due_project_memory_records(paths)
@@ -1185,12 +1167,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             clean = _approved(paths, "a record that confirms cleanly", tags=["clean"])
             poisoned = _approved(paths, "a record whose write will be refused", tags=["poison"])
             for record_id in (clean["record_id"], poisoned["record_id"]):
-                _mutate_record(
-                    paths,
-                    record_id,
-                    revalidation={"deadline": PAST},
-                    staleness={"stale_after": PAST, "stale_after_days": None, "review_due_at": PAST},
-                )
+                _mark_past_due(paths, record_id)
             # An unknown top-level key makes `_write_project_memory_record`
             # raise at validation time -- after the gates, at the write. The
             # batch must absorb it, keep going, and say what happened.

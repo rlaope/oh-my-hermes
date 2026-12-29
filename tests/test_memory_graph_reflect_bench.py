@@ -88,6 +88,12 @@ def _record_uses_edge(
     )
 
 
+def _link_api_to_grpc(memory, scope_key, record_id):
+    return upsert_entity_edge(
+        memory, scope_key=scope_key, src_entity="api", relation="uses", dst_entity="grpc", record_id=record_id,
+    )
+
+
 class BitemporalEntityGraphTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = TemporaryDirectory(prefix="omh-graph-test-")
@@ -440,14 +446,7 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         linked_mem.parent.mkdir(parents=True)
         linked_mem.symlink_to(outside, target_is_directory=True)
         with self.assertRaises(OSError):
-            upsert_entity_edge(
-                linked_mem,
-                scope_key="project:repo:x",
-                src_entity="api",
-                relation="uses",
-                dst_entity="grpc",
-                record_id="r1",
-            )
+            _link_api_to_grpc(linked_mem, "project:repo:x", "r1")
 
         self.memory_dir.mkdir(parents=True)
         for suffix in ("", "-wal", "-shm", "-journal"):
@@ -455,14 +454,7 @@ class BitemporalEntityGraphTests(unittest.TestCase):
             target.symlink_to(victim)
             try:
                 with self.assertRaises(OSError):
-                    upsert_entity_edge(
-                        self.memory_dir,
-                        scope_key="project:repo:x",
-                        src_entity="api",
-                        relation="uses",
-                        dst_entity="grpc",
-                        record_id="r1",
-                    )
+                    _link_api_to_grpc(self.memory_dir, "project:repo:x", "r1")
                 with self.assertRaises(OSError):
                     query_entity_neighbors(self.memory_dir, ["api"], ["project:repo:x"], no_disk_writes=True)
             finally:
@@ -470,14 +462,7 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.assertEqual(victim.read_bytes(), b"do-not-touch")
         self.assertEqual(stat.S_IMODE(victim.stat().st_mode), 0o644)
 
-        upsert_entity_edge(
-            self.memory_dir,
-            scope_key="project:repo:perm",
-            src_entity="api",
-            relation="uses",
-            dst_entity="grpc",
-            record_id="r_perm",
-        )
+        _link_api_to_grpc(self.memory_dir, "project:repo:perm", "r_perm")
         self.assertEqual(stat.S_IMODE(graph_db_path(self.memory_dir).stat().st_mode), 0o600)
 
 

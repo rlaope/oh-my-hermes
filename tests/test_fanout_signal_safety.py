@@ -62,6 +62,12 @@ def _paths(tmp: str) -> OmhPaths:
     return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
 
+def _capture_runner_output(command, *, timeout, on_spawn, **options):
+    return signal_safe_unit_runner(
+        command, text=True, capture_output=True, timeout=timeout, on_spawn=on_spawn, **options,
+    )
+
+
 class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
     @posix_only
     def test_unit_runs_as_its_own_group_leader(self) -> None:
@@ -70,12 +76,8 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
         def on_spawn(process) -> None:
             seen["pid"] = process.pid
 
-        completed = signal_safe_unit_runner(
-            [sys.executable, "-c", "import os; print(os.getpgid(0))"],
-            text=True,
-            capture_output=True,
-            timeout=30,
-            on_spawn=on_spawn,
+        completed = _capture_runner_output(
+            [sys.executable, "-c", "import os; print(os.getpgid(0))"], timeout=30, on_spawn=on_spawn,
         )
         self.assertEqual(completed.returncode, 0)
         child_pgid = int(completed.stdout.strip())
@@ -104,13 +106,7 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
             'signal.pause()\n'
         )
         with self.assertRaises(subprocess.TimeoutExpired):
-            signal_safe_unit_runner(
-                [sys.executable, "-c", script],
-                text=True,
-                capture_output=True,
-                timeout=0.5,
-                on_spawn=on_spawn,
-            )
+            _capture_runner_output([sys.executable, "-c", script], timeout=0.5, on_spawn=on_spawn)
         # The leader AND its grandchild are gone: signalling the dead group
         # raises, which is the proof the tree did not outlive the timeout.
         with self.assertRaises(ProcessLookupError):
@@ -150,12 +146,8 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
                 if 'line-a' in text and not live_at_release:
                     live_at_release.append(spawned[0].poll() is None)
                     controls[0].sendall(b'F')
-            completed = signal_safe_unit_runner(
-                [sys.executable, "-c", script, str(address()[1])],
-                text=True,
-                capture_output=True,
-                timeout=30,
-                on_spawn=on_spawn,
+            completed = _capture_runner_output(
+                [sys.executable, "-c", script, str(address()[1])], timeout=30, on_spawn=on_spawn,
                 on_output=observed,
             )
         self.assertEqual(live_at_release, [True])
@@ -178,13 +170,9 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
         fanout_dispatch_module.UNIT_OUTPUT_POLL_SECONDS = 0.2
         try:
             with self.assertRaises(subprocess.TimeoutExpired):
-                signal_safe_unit_runner(
-                    [sys.executable, "-c", "import signal; signal.pause()"],
-                    text=True,
-                    capture_output=True,
-                    timeout=0.5,
-                    on_spawn=on_spawn,
-                    on_output=lambda text: None,
+                _capture_runner_output(
+                    [sys.executable, "-c", "import signal; signal.pause()"], timeout=0.5,
+                    on_spawn=on_spawn, on_output=lambda text: None,
                 )
         finally:
             fanout_dispatch_module.UNIT_OUTPUT_POLL_SECONDS = poll
@@ -223,9 +211,7 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
 
         def run() -> None:
             try:
-                signal_safe_unit_runner(
-                    ["sleep", "60"], text=True, capture_output=True, timeout=60, on_spawn=on_spawn
-                )
+                _capture_runner_output(["sleep", "60"], timeout=60, on_spawn=on_spawn)
             except (subprocess.SubprocessError, OSError):
                 pass
 

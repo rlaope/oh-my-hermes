@@ -385,6 +385,13 @@ class MultiLangCheckTests(unittest.TestCase):
             self.assertNotIn("src/other.rs", note)
 
 
+def _successful_shell_round(command, session_id, **options):
+    return verify_hooks.annotate_shell_round_end(
+        tool_name="terminal", args={"command": command}, result='{"output": "ok", "exit_code": 0}',
+        session_id=session_id, turn_id="t1", **options,
+    )
+
+
 class ReadOnlyShellFastPathTests(unittest.TestCase):
     def setUp(self) -> None:
         ct.reset()
@@ -402,13 +409,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
             "ls -la src/",
         ):
             with self.subTest(cmd=cmd), mock.patch.object(verify_hooks, "shell_round_end_note") as mocked:
-                res = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": cmd},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id="s-ro",
-                    turn_id="t1",
-                )
+                res = _successful_shell_round(cmd, "s-ro")
                 self.assertIsNone(res)
                 mocked.assert_not_called()
 
@@ -436,13 +437,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
             "python3 -c 'open(\"a.py\",\"w\").write(\"x=1\")'",
         ):
             with self.subTest(cmd=cmd), mock.patch.object(verify_hooks, "shell_round_end_note", return_value="") as mocked:
-                verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": cmd},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id="s-rw",
-                    turn_id="t1",
-                )
+                _successful_shell_round(cmd, "s-rw")
                 mocked.assert_called_once()
 
     def test_batched_mutating_then_readonly_terminal_still_runs_round_end(self) -> None:
@@ -477,14 +472,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
                 )
                 self.assertIsNotNone(res1)
                 assert_contains(self, res1, "omh_round_end", "foo")
-                res2 = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": "pytest -q"},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id=sid,
-                    turn_id="t1",
-                    tool_call_id="tc2",
-                )
+                res2 = _successful_shell_round("pytest -q", sid, tool_call_id="tc2")
                 self.assertIsNone(res2)
 
     def test_batched_payload_without_arguments_still_runs_deferred_check(self) -> None:
@@ -515,14 +503,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
                 self.assertIsNone(res1)
                 self.assertTrue(ct.has_deferred_shell_call(sid))
                 # tc2 runs `pytest -q`, but because tc1 deferred to it, it MUST NOT skip!
-                res2 = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": "pytest -q"},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id=sid,
-                    turn_id="t1",
-                    tool_call_id="tc2",
-                )
+                res2 = _successful_shell_round("pytest -q", sid, tool_call_id="tc2")
                 self.assertIsNotNone(res2)
                 assert_contains(self, res2, "omh_round_end", "foo")
 

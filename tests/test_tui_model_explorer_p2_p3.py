@@ -694,6 +694,12 @@ class ReviewRegressionTests(unittest.TestCase):
 # ── Connect / Disconnect Sync, Secret Safety, and Polish Regression Tests ────────────────────────
 
 
+def _unauthenticated_provider(slug, name, key_env):
+    return {
+        "slug": slug, "name": name, "authenticated": False, "auth_type": "api_key", "key_env": key_env, "models": [],
+    }
+
+
 class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
     def test_secret_never_leaks_on_respawn_success_during_masked_key_entry(self) -> None:
         from test_tui_respawn import RespawnClient, Spawner, crash, crashing
@@ -834,14 +840,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
             "model": "claude-opus-5-5",
             "provider": "anthropic",
             "providers": [
-                {
-                    "slug": "anthropic",
-                    "name": "Anthropic",
-                    "authenticated": False,
-                    "auth_type": "api_key",
-                    "key_env": "ANTHROPIC_API_KEY",
-                    "models": [],
-                },
+                _unauthenticated_provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY"),
                 *RICH_OPTIONS["providers"][1:],
             ],
         }
@@ -893,22 +892,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
             "model": "qwen-max",
             "provider": "alibaba",
             "providers": [
-                {
-                    "slug": "alibaba",
-                    "name": "Alibaba",
-                    "authenticated": False,
-                    "auth_type": "api_key",
-                    "key_env": "DASHSCOPE_API_KEY",
-                    "models": [],
-                },
-                {
-                    "slug": "alibaba-cn",
-                    "name": "Alibaba CN",
-                    "authenticated": False,
-                    "auth_type": "api_key",
-                    "key_env": "DASHSCOPE_API_KEY",
-                    "models": [],
-                },
+                _unauthenticated_provider("alibaba", "Alibaba", "DASHSCOPE_API_KEY"),
+                _unauthenticated_provider("alibaba-cn", "Alibaba CN", "DASHSCOPE_API_KEY"),
             ],
         }
         send(app, "/model")

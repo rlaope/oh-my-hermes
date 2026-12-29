@@ -95,6 +95,12 @@ class _TodoHomeTest(unittest.TestCase):
         return advance_todo_item(self.home, **payload)
 
 
+def _advance_session_item(home, index, text, state):
+    return advance_todo_item(
+        home, item=index, item_text=text, state=state, source="omh_todo", session_ref=SESSION,
+    )
+
+
 class ByteEqualityTest(_TodoHomeTest):
     """The acceptance: the two routes reach one record.
 
@@ -134,23 +140,9 @@ class ByteEqualityTest(_TodoHomeTest):
             build_todo_record("plan", self.ITEMS, source="omh_todo", session_ref=SESSION),
         )
         for index, item in enumerate(self.ITEMS, start=1):
-            _ = advance_todo_item(
-                home,
-                item=index,
-                item_text=item["text"],
-                state="done",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _ = _advance_session_item(home, index, item["text"], "done")
             if index < len(self.ITEMS):
-                _ = advance_todo_item(
-                    home,
-                    item=index + 1,
-                    item_text=self.ITEMS[index]["text"],
-                    state="active",
-                    source="omh_todo",
-                    session_ref=SESSION,
-                )
+                _ = _advance_session_item(home, index + 1, self.ITEMS[index]["text"], "active")
         return todo_path(home, SESSION).read_bytes()
 
     def test_a_plan_walked_through_advance_is_byte_equal_to_one_walked_through_set(self):
@@ -248,14 +240,7 @@ class RefusalTest(_TodoHomeTest):
         empty = Path(self._tmp.name) / "never-used"
 
         with self.assertRaises(TodoValidationError) as caught:
-            _ = advance_todo_item(
-                empty,
-                item=1,
-                item_text="land the fix",
-                state="done",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _ = _advance_session_item(empty, 1, "land the fix", "done")
 
         self.assertIn("no todo record", str(caught.exception))
         self.assertFalse(empty.exists())

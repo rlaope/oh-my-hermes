@@ -347,6 +347,13 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(refused, [], family_id)
 
 
+def _before_family_turn(message, session, paths, *, is_first_turn):
+    return llm_hooks.pre_llm_call(
+        user_message=message, session_id=session, omh_home=str(paths.omh_home),
+        hermes_home=str(paths.hermes_home), is_first_turn=is_first_turn,
+    )
+
+
 class PreLlmCallTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_installed_skill_cache()
@@ -356,13 +363,7 @@ class PreLlmCallTests(unittest.TestCase):
 
     def _context(self, paths: OmhPaths, message: str, session: str) -> str:
         skill_shortlist.reset_candidate_line_state()
-        result = llm_hooks.pre_llm_call(
-            user_message=message,
-            session_id=session,
-            omh_home=str(paths.omh_home),
-            hermes_home=str(paths.hermes_home),
-            is_first_turn=False,
-        )
+        result = _before_family_turn(message, session, paths, is_first_turn=False)
         return str((result or {}).get("context", ""))
 
     def test_a_turned_off_family_is_named_off_and_neither_hinted_nor_listed(self) -> None:
@@ -405,12 +406,8 @@ class PreLlmCallTests(unittest.TestCase):
                         continue
                     checked += 1
                     skill_shortlist.reset_candidate_line_state()
-                    result = llm_hooks.pre_llm_call(
-                        user_message=case.message,
-                        session_id=f"note-{family_id}-{case.id}",
-                        omh_home=str(paths.omh_home),
-                        hermes_home=str(paths.hermes_home),
-                        is_first_turn=True,
+                    result = _before_family_turn(
+                        case.message, f"note-{family_id}-{case.id}", paths, is_first_turn=True,
                     )
                     context = str((result or {}).get("context", ""))
                     self.assertEqual(_SELECTED.findall(context), [], (family_id, case.id))
@@ -424,13 +421,7 @@ class PreLlmCallTests(unittest.TestCase):
                 paths = _home(Path(tmp) / str(index), family_id)
                 for first in (True, False):
                     skill_shortlist.reset_candidate_line_state()
-                    result = llm_hooks.pre_llm_call(
-                        user_message=message,
-                        session_id=f"neg-{index}-{first}",
-                        omh_home=str(paths.omh_home),
-                        hermes_home=str(paths.hermes_home),
-                        is_first_turn=first,
-                    )
+                    result = _before_family_turn(message, f"neg-{index}-{first}", paths, is_first_turn=first)
                     self.assertNotIn("[OMH Capability Off]", str((result or {}).get("context", "")), message)
 
     def test_an_unreadable_policy_is_reported_as_a_degradation(self) -> None:
@@ -438,13 +429,7 @@ class PreLlmCallTests(unittest.TestCase):
             paths = _paths(Path(tmp))
             paths.omh_home.mkdir(parents=True)
             paths.setup_profile_path.write_text("{not json", encoding="utf-8")
-            result = llm_hooks.pre_llm_call(
-                user_message=NATURAL,
-                session_id="s-bad-policy",
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                is_first_turn=False,
-            )
+            result = _before_family_turn(NATURAL, "s-bad-policy", paths, is_first_turn=False)
         components = (result or {}).get("omh_degradation", {}).get("components", [])
         self.assertIn("capability_policy_read", [row.get("component") for row in components])
 

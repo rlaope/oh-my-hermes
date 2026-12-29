@@ -91,11 +91,15 @@ class ParityWithTheScorerTests(unittest.TestCase):
                 self.assertEqual(resolve_action(fits, choice), expected)
 
 
+def _model_answer(digest, choice, **options):
+    return build_route_answer_record(
+        question_digest=digest, answered_by="main_model", route_choice=choice, **options,
+    )
+
+
 class RouteAnswerRecordTests(unittest.TestCase):
     def test_a_main_model_answer_is_self_reported(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan"
-        )
+        record = _model_answer("ab12", "plan")
 
         self.assertEqual(record["confidence_source"], "self_reported")
         self.assertEqual(confidence_source_for("main_model"), "self_reported")
@@ -109,9 +113,7 @@ class RouteAnswerRecordTests(unittest.TestCase):
         self.assertNotIn("calibrated", json.dumps(record))
 
     def test_the_claim_boundary_refuses_execution_evidence(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="none"
-        )
+        record = _model_answer("ab12", "none")
 
         self.assertIn("not execution, review, CI, or merge evidence", record["claim_boundary"])
         self.assertIn("does not change the route", record["claim_boundary"])
@@ -122,20 +124,13 @@ class RouteAnswerRecordTests(unittest.TestCase):
         to the wrong corpus item. The row repeats the hash because a row read
         out of a JSONL file arrives without the record around it."""
         digest = message_digest(UNDECIDABLE_MESSAGE)
-        record = build_route_answer_record(
-            question_digest="ab12",
-            answered_by="main_model",
-            route_choice="plan",
-            message_sha256=digest,
-        )
+        record = _model_answer("ab12", "plan", message_sha256=digest)
 
         self.assertEqual(record["message_sha256"], digest)
         self.assertEqual(record["answer"]["message_sha256"], digest)
 
     def test_an_unidentified_request_is_an_empty_hash_and_not_a_hash_of_nothing(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="none"
-        )
+        record = _model_answer("ab12", "none")
 
         self.assertEqual(record["message_sha256"], "")
         self.assertEqual(record["answer"]["message_sha256"], "")
@@ -146,19 +141,11 @@ class RouteAnswerRecordTests(unittest.TestCase):
         for value in ("abc123", "Z" * 64, "ab" * 33, "AB" * 32):
             with self.subTest(value=value):
                 with self.assertRaises(RouteAnswerValidationError):
-                    build_route_answer_record(
-                        question_digest="ab12",
-                        answered_by="main_model",
-                        route_choice="none",
-                        message_sha256=value,
-                    )
+                    _model_answer("ab12", "none", message_sha256=value)
 
     def test_the_embedded_row_carries_both_question_kinds(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12",
-            answered_by="main_model",
-            route_choice="plan",
-            fits={"plan": 0.9, "deep-interview": 0.1},
+        record = _model_answer(
+            "ab12", "plan", fits={"plan": 0.9, "deep-interview": 0.1},
             choice_probabilities={"plan": 0.8, "none": 0.2},
         )
         answers = record["answer"]["answers"]
@@ -168,12 +155,8 @@ class RouteAnswerRecordTests(unittest.TestCase):
         self.assertEqual(record["action"], "dispatch")
 
     def test_a_weak_fit_records_a_clarify_and_a_weaker_one_records_none(self) -> None:
-        clarify = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan", fits={"plan": 0.6}
-        )
-        nothing = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan", fits={"plan": 0.1}
-        )
+        clarify = _model_answer("ab12", "plan", fits={"plan": 0.6})
+        nothing = _model_answer("ab12", "plan", fits={"plan": 0.1})
 
         self.assertEqual(clarify["action"], "clarify")
         self.assertEqual(nothing["action"], "none")
@@ -361,11 +344,8 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
         with temporary_root(resolve=True) as home:
             write_route_answer(
                 home,
-                build_route_answer_record(
-                    question_digest=question["question_digest"],
-                    answered_by="main_model",
-                    route_choice=choice,
-                    fits={choice: 0.95} if choice != "none" else {},
+                _model_answer(
+                    question["question_digest"], choice, fits={choice: 0.95} if choice != "none" else {},
                     session_ref="session-live",
                     message_sha256=routing_record_payload(live, item["message"])["message_sha256"],
                 ),

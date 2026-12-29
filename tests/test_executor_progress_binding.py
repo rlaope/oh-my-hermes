@@ -23,6 +23,10 @@ from _executor_progress_fixtures import build_run_binding, explicit_signal, writ
 from omh.paths import resolve_paths
 
 
+def _bind_first_run(paths, **options):
+    return write_run_binding(paths, "run-1", "codex", **options)
+
+
 class ExecutorProgressBindingTests(unittest.TestCase):
     def test_profile_boundaries_normalize_coding_executors_without_promoting_hermes(self) -> None:
         self.assertEqual(normalize_executor_profile("codex"), "codex")
@@ -78,10 +82,8 @@ class ExecutorProgressBindingTests(unittest.TestCase):
 
     def test_observe_progress_reports_once_for_duplicate_transition(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            binding = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                evidence_refs=["codex-jsonl"],
+            binding = _bind_first_run(
+                paths, codex_session_ref="codex-session-1", evidence_refs=["codex-jsonl"],
                 now="2026-06-24T00:00:00Z",
             )
             signal = explicit_signal(
@@ -106,11 +108,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
 
     def test_projection_groups_run_and_wrapper_bindings_by_correlation_root(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run_binding = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            run_binding = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             wrapper_binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -139,11 +137,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
 
     def test_rebinding_target_filters_old_executor_events_by_binding_id(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            codex = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            codex = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             observe_executor_progress(
                 paths,
                 codex,
@@ -169,22 +163,14 @@ class ExecutorProgressBindingTests(unittest.TestCase):
 
     def test_rebinding_same_target_profile_filters_old_events_by_instance_id(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            first = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            first = _bind_first_run(paths, codex_session_ref="codex-session-1", now="2026-06-24T00:00:00Z")
             observe_executor_progress(
                 paths,
                 first,
                 explicit_signal("codex", "diff_started", "First Codex executor changed files."),
                 observed_at="2026-06-24T00:01:00Z",
             )
-            rebound = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-2",
-                now="2026-06-24T00:00:00Z",
-            )
+            rebound = _bind_first_run(paths, codex_session_ref="codex-session-2", now="2026-06-24T00:00:00Z")
 
             self.assertEqual(rebound["binding_id"], first["binding_id"])
             self.assertNotEqual(rebound["instance_id"], first["instance_id"])

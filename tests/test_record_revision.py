@@ -1192,6 +1192,10 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertEqual(gate["next_action"], "show_status")
 
 
+def _observe_queue(paths, loop_id, queue_id, *, evidence_refs, **options):
+    return observe_loop_queue_item(paths, loop_id, queue_id, evidence_refs=evidence_refs, **options)
+
+
 class LoopCycleRevisionGuardTests(unittest.TestCase):
     def _cycle(self, paths) -> dict[str, object]:
         return create_loop_cycle(
@@ -1221,11 +1225,8 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             before = path.read_bytes()
 
             with self.assertRaises(StaleRecordMutation) as caught:
-                observe_loop_queue_item(
-                    paths,
-                    loop_id,
-                    queue_id,
-                    evidence_refs=["wrapper:queue-observation:1"],
+                _observe_queue(
+                    paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
                     expected_revision=stale_revision,
                 )
 
@@ -1241,18 +1242,12 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, loop_id)
             queue_id = str(ticked["runtime"]["queue"][0]["queue_id"])
 
-            first = observe_loop_queue_item(
-                paths,
-                loop_id,
-                queue_id,
-                evidence_refs=["wrapper:queue-observation:1"],
+            first = _observe_queue(
+                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
                 mutation_id="observe-retry",
             )
-            second = observe_loop_queue_item(
-                paths,
-                loop_id,
-                queue_id,
-                evidence_refs=["wrapper:queue-observation:1"],
+            second = _observe_queue(
+                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
                 mutation_id="observe-retry",
             )
 
@@ -1268,11 +1263,8 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
             queue_id = str(ticked["runtime"]["queue"][0]["queue_id"])
-            observe_loop_queue_item(
-                paths,
-                loop_id,
-                queue_id,
-                evidence_refs=["wrapper:queue-observation:1"],
+            _observe_queue(
+                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
                 mutation_id="observe-retry",
             )
             path = loop_cycle_path(paths, loop_id)
@@ -1281,11 +1273,8 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             # Same id, different evidence: two different observations sharing
             # one id, so replaying would silently drop the second one.
             with self.assertRaises(ConflictingMutationReplay) as caught:
-                observe_loop_queue_item(
-                    paths,
-                    loop_id,
-                    queue_id,
-                    evidence_refs=["wrapper:queue-observation:2"],
+                _observe_queue(
+                    paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:2"],
                     mutation_id="observe-retry",
                 )
 
@@ -1331,11 +1320,8 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             before = path.read_bytes()
 
             with self.assertRaisesRegex(ValueError, "only prepared_not_observed"):
-                observe_loop_queue_item(
-                    paths,
-                    loop_id,
-                    queue_id,
-                    evidence_refs=["wrapper:queue-observation:1"],
+                _observe_queue(
+                    paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
                     mutation_id="observe-evict",
                 )
             with self.assertRaisesRegex(ValueError, "observed loop queue items cannot be blocked"):

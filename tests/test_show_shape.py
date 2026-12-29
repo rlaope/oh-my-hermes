@@ -17,6 +17,12 @@ from omh.surfaces.show_shape import (
 )
 
 
+def _prepared_plan(artifact_id, **options):
+    return PlanShapeInput(
+        source_artifact_id=artifact_id, source_schema="work_plan/v1", evidence_state="prepared_not_observed", **options,
+    )
+
+
 class WorkArtifactShowShapeTests(unittest.TestCase):
     def test_plan_flow_defaults_to_text_safe_ascii_and_preserves_sources(self) -> None:
         result = build_work_artifact_show_shape(
@@ -110,23 +116,13 @@ class WorkArtifactShowShapeTests(unittest.TestCase):
 
     def test_unavailable_paths_are_explicit_and_do_not_invent_missing_evidence(self) -> None:
         no_refs = build_work_artifact_show_shape(
-            PlanShapeInput(
-                source_artifact_id="plan-no-ref",
-                source_schema="work_plan/v1",
-                evidence_state="prepared_not_observed",
-                nodes=(ShapeNode("draft", "Draft", ()),),
-            )
+            _prepared_plan("plan-no-ref", nodes=(ShapeNode("draft", "Draft", ()),))
         ).to_dict()
         unsupported = build_work_artifact_show_shape(
             {"artifact_id": "unknown", "schema_version": "unrecognized/v1"}
         ).to_dict()
         absent_mermaid = build_work_artifact_show_shape(
-            PlanShapeInput(
-                source_artifact_id="plan-mermaid",
-                source_schema="work_plan/v1",
-                evidence_state="prepared_not_observed",
-                nodes=(ShapeNode("draft", "Draft", ("plan-mermaid#draft",)),),
-            ),
+            _prepared_plan("plan-mermaid", nodes=(ShapeNode("draft", "Draft", ("plan-mermaid#draft",)),)),
             format="mermaid",
         ).to_dict()
 
@@ -137,21 +133,16 @@ class WorkArtifactShowShapeTests(unittest.TestCase):
 
     def test_mermaid_requires_observed_capability_and_output_is_bounded_and_private(self) -> None:
         private = build_work_artifact_show_shape(
-            PlanShapeInput(
-                source_artifact_id="plan-private",
-                source_schema="work_plan/v1",
-                evidence_state="prepared_not_observed",
-                nodes=(ShapeNode("draft", "Draft", ("plan-private#draft",)),),
+            _prepared_plan(
+                "plan-private", nodes=(ShapeNode("draft", "Draft", ("plan-private#draft",)),),
                 bullets=tuple(f"detail {index}" for index in range(12)),
             ),
             format="mermaid",
             capabilities=ShowShapeCapabilities(mermaid_observed=True),
         ).to_dict()
         unsafe = build_work_artifact_show_shape(
-            PlanShapeInput(
-                source_artifact_id="plan-secret",
-                source_schema="work_plan/v1",
-                evidence_state="prepared_not_observed",
+            _prepared_plan(
+                "plan-secret",
                 nodes=(ShapeNode("draft", "token=not-for-display", ("plan-secret#draft",)),),
             )
         ).to_dict()

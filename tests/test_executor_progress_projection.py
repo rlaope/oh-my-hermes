@@ -22,6 +22,10 @@ from omh.plugin_bundle.omh.runtime_reader import read_omh_status
 from omh.runtime_artifacts import create_run, show_run, write_delegation
 
 
+def _bind_codex_session(paths, run_id, **options):
+    return write_run_binding(paths, run_id, "codex", codex_session_ref="codex-session-1", **options)
+
+
 class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_the_observed_category_allowlist_mirrors_the_closed_vocabulary(self) -> None:
         """A category this surface does not list is dropped, not reported.
@@ -35,11 +39,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
 
     def test_codex_summary_projects_testing_progress_without_raw_jsonl(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            binding = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            binding = _bind_codex_session(paths, "run-1", now="2026-06-24T00:00:00Z")
             summary = summarize_codex_jsonl_text(
                 "\n".join(
                     [
@@ -65,12 +65,8 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
 
     def test_stale_projection_is_separate_from_active_projection(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            binding = write_run_binding(
-                paths, "run-1", "codex",
-                codex_session_ref="codex-session-1",
-                freshness_seconds=60,
-                expiry_seconds=3600,
-                now="2026-06-24T00:00:00Z",
+            binding = _bind_codex_session(
+                paths, "run-1", freshness_seconds=60, expiry_seconds=3600, now="2026-06-24T00:00:00Z",
             )
             signal = explicit_signal("codex", "repo_exploration", "Codex is inspecting the repository.")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:00:10Z")
@@ -110,11 +106,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_binding_without_progress_event_does_not_project_as_active_executor(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            write_run_binding(
-                paths, run["run_id"], "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            _bind_codex_session(paths, run["run_id"], now="2026-06-24T00:00:00Z")
 
             cli_projection = project_active_executor_status(paths, now="2026-06-24T00:01:00Z")
             plugin_status = read_omh_status(paths.omh_home)
@@ -146,11 +138,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_binding_without_a_delivery_source_projects_no_source_key(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_run_binding(
-                paths, run["run_id"], "codex",
-                codex_session_ref="codex-session-1",
-                now="2026-06-24T00:00:00Z",
-            )
+            binding = _bind_codex_session(paths, run["run_id"], now="2026-06-24T00:00:00Z")
             signal = build_safe_progress_signal(executor_profile="codex", process_status="dispatched")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:00:30Z")
 

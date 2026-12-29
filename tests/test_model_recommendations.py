@@ -487,11 +487,20 @@ class RecommendationCatalogTests(unittest.TestCase):
                     load_recommendation_overrides(payload)
 
 
+def _gemini_pro_recommendation(reasoning):
+    return {
+        "model_alias": "gemini-3.1-pro", "model_family": "gemini",
+        "preferred_provider_families": ["google"], "reasoning": reasoning,
+    }
+
+
+def _maestro_high_recommendation(**options):
+    return resolve_model_recommendation(owner="maestro", category="unspecified-high", **options)
+
+
 class RecommendationResolverTests(unittest.TestCase):
     def test_recommended_head_and_missing_head_resolution_are_deterministic(self) -> None:
-        all_active = resolve_model_recommendation(
-            owner="maestro", category="unspecified-high", active_models=reversed(_ALL_ACTIVE)
-        )
+        all_active = _maestro_high_recommendation(active_models=reversed(_ALL_ACTIVE))
         self.assertEqual(all_active["status"], "resolved")
         # The shipped head (GPT-6.2 Sol) is not in this active set, so the
         # chain falls through to its next two entries in order.
@@ -501,9 +510,7 @@ class RecommendationResolverTests(unittest.TestCase):
             ["claude-opus-5-6", "kimi-k3.1-pro"],
         )
 
-        only_next = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
+        only_next = _maestro_high_recommendation(
             active_models=[_active("kimi-k3.1-pro", provider="apitopia", family="kimi")],
         )
         self.assertEqual(only_next["selected"]["model_alias"], "kimi-k3.1-pro")
@@ -511,23 +518,13 @@ class RecommendationResolverTests(unittest.TestCase):
         self.assertEqual(only_next["inactive_candidates"], ["gpt-6.2-sol", "gemini-4-hydrogen", "claude-opus-5-6"])
 
     def test_explicit_unavailable_freezes_as_choice_required_without_substitution(self) -> None:
-        route = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
-            explicit_model="grok-build-0.1",
-            active_models=_ALL_ACTIVE[:-2],
-        )
+        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE[:-2])
         assert_fields(self, route, status="choice_required", requested_model="grok-build-0.1")
         assert_each_field(self.assertIsNone, route, "selected", "projection")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6", "kimi-k3.1-pro"])
 
     def test_explicit_active_model_wins_over_editorial_chain(self) -> None:
-        route = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
-            explicit_model="grok-build-0.1",
-            active_models=_ALL_ACTIVE,
-        )
+        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE)
         self.assertEqual(route["status"], "resolved")
         self.assertEqual(route["selected"]["model_alias"], "grok-build-0.1")
         self.assertEqual(route["source"], "explicit_model")
@@ -648,12 +645,7 @@ class LastResortFallbackTests(unittest.TestCase):
 
         legacy = load_recommendation_overrides({
             "schema_version": "model_recommendation_overrides/v1",
-            "categories": {"quick": [{
-                "model_alias": "gemini-3.1-pro",
-                "model_family": "gemini",
-                "preferred_provider_families": ["google"],
-                "reasoning": "Legacy category override.",
-            }]},
+            "categories": {"quick": [_gemini_pro_recommendation("Legacy category override.")]},
         })
         self.assertEqual(legacy["schema_version"], "model_recommendation_overrides/v1")
         self.assertNotIn("last_resort", legacy)
@@ -694,12 +686,9 @@ class LastResortFallbackTests(unittest.TestCase):
             legacy_catalog,
             load_recommendation_overrides({
                 "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
-                "categories": {"quick": [{
-                    "model_alias": "gemini-3.1-pro",
-                    "model_family": "gemini",
-                    "preferred_provider_families": ["google"],
-                    "reasoning": "Version 2 override using only a legacy-compatible section.",
-                }]},
+                "categories": {"quick": [_gemini_pro_recommendation(
+                    "Version 2 override using only a legacy-compatible section.",
+                )]},
             }),
         )
         self.assertEqual(v2_category_only["schema_version"], "model_recommendation_catalog/v1")
@@ -798,12 +787,7 @@ class LastResortFallbackTests(unittest.TestCase):
     def test_last_resort_chain_is_user_overridable_through_the_same_closed_surface(self) -> None:
         override = load_recommendation_overrides({
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
-            "last_resort": {"any": [{
-                "model_alias": "gemini-3.1-pro",
-                "model_family": "gemini",
-                "preferred_provider_families": ["google"],
-                "reasoning": "Operator-selected final attempt.",
-            }]},
+            "last_resort": {"any": [_gemini_pro_recommendation("Operator-selected final attempt.")]},
         })
         route = resolve_model_recommendation(
             owner="hermes",

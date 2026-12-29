@@ -419,6 +419,13 @@ class SchemaTests(unittest.TestCase):
                 self.assertLessEqual(set(tiers), set(EVIDENCE_TIERS))
 
 
+def _ci_effect(result, **options):
+    return build_external_effect_receipt(
+        effect_id=external_effect_id("ci", "run-809"), action="ci_run", acting_surface="runtime_ci_record",
+        observed_result=result, run_id="run-809", **options,
+    )
+
+
 class StoreAdapterTests(unittest.TestCase):
     """The recorded shapes the four evidence tiers actually come from."""
 
@@ -456,23 +463,8 @@ class StoreAdapterTests(unittest.TestCase):
         self.assertEqual(evidence_from_mcp_host_session({**base, "event": "host_load"})["tier"], "host_observed")
 
     def test_a_succeeded_receipt_reads_as_used_and_a_failed_one_as_a_failure(self) -> None:
-        succeeded = build_external_effect_receipt(
-            effect_id=external_effect_id("ci", "run-809"),
-            action="ci_run",
-            acting_surface="runtime_ci_record",
-            observed_result="succeeded",
-            run_id="run-809",
-            external_ref="check-1",
-            observed_at=FRESH,
-        )
-        failed = build_external_effect_receipt(
-            effect_id=external_effect_id("ci", "run-809"),
-            action="ci_run",
-            acting_surface="runtime_ci_record",
-            observed_result="failed",
-            run_id="run-809",
-            observed_at=FRESH,
-        )
+        succeeded = _ci_effect("succeeded", external_ref="check-1", observed_at=FRESH)
+        failed = _ci_effect("failed", observed_at=FRESH)
 
         self.assertEqual(evidence_from_external_effect_receipt(succeeded)["result"], "observed")
         self.assertEqual(evidence_from_external_effect_receipt(succeeded)["outcome_id"], "ci:run-809")
@@ -481,14 +473,7 @@ class StoreAdapterTests(unittest.TestCase):
     def test_an_unclassifiable_receipt_is_not_evidence_either_way(self) -> None:
         for observed_result in ("attempted", "unknown"):
             with self.subTest(observed_result=observed_result):
-                receipt = build_external_effect_receipt(
-                    effect_id=external_effect_id("ci", "run-809"),
-                    action="ci_run",
-                    acting_surface="runtime_ci_record",
-                    observed_result=observed_result,
-                    run_id="run-809",
-                    observed_at=FRESH,
-                )
+                receipt = _ci_effect(observed_result, observed_at=FRESH)
                 self.assertIsNone(evidence_from_external_effect_receipt(receipt))
 
     def test_a_record_the_adapter_cannot_read_is_dropped_rather_than_raised(self) -> None:

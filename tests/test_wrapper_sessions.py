@@ -136,6 +136,12 @@ def _discord_session(paths, message: str, metadata):
     return create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=metadata)
 
 
+def _open_observed_session(paths, session_id, external_ref, evidence_refs, **options):
+    return open_executor_session(
+        paths, session_id, observed=True, external_session_ref=external_ref, evidence_refs=evidence_refs, **options,
+    )
+
+
 class WrapperSessionTests(unittest.TestCase):
     def test_session_delegate_mode_uses_setup_default_codex_executor_when_available(self) -> None:
         with temporary_memory_paths() as paths:
@@ -1483,13 +1489,7 @@ class WrapperSessionTests(unittest.TestCase):
             session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
 
-            open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-summary"])
             status = build_wrapper_session_status(paths, session_id)
             actions = {action["id"]: action for action in status["executor_session_status"]["actions"]}
@@ -1547,13 +1547,7 @@ class WrapperSessionTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             message = "risky refactor"
             session_id, _ = prepare_session(paths, message, "codex")
-            open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             progress_dir = paths.runtime_wrapper_sessions_dir / session_id / "executor_progress"
             write_json_fixture(progress_dir / "binding.json", {"schema_version": "broken", "binding_id": "not-valid"})
 
@@ -1573,13 +1567,7 @@ class WrapperSessionTests(unittest.TestCase):
             progress_dir.mkdir(parents=True)
             (progress_dir / "binding.json").write_text("{not json", encoding="utf-8")
 
-            opened = open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            opened = _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             completed = record_executor_session_result(paths, session_id, result="completed", evidence_refs=["codex-summary"])
             events = [
                 json.loads(line)
@@ -1675,13 +1663,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(claude_launch["command_templates"][1]["argv_template"], ["claude", "--add-dir", "{workspace_path}", "{executor_prompt}"])
             self.assertEqual(claude_launch["command_templates"][1]["shell_command_template"], "claude --add-dir {workspace_path_shell_quoted} {executor_prompt_shell_quoted}")
 
-            opened = open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="claude-session-1",
-                evidence_refs=["wrapper-open"],
-            )
+            opened = _open_observed_session(paths, session_id, "claude-session-1", ["wrapper-open"])
             completed = record_executor_session_result(
                 paths,
                 session_id,

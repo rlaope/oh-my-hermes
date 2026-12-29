@@ -14,6 +14,18 @@ from omh.routing.route_plan import build_workflow_route_plan
 from omh.runtime.records import validate_coding_delegation_record
 
 
+def _observed_criterion(source_kind, *, goal_digest, specialist_id, plan_digest, observed_at):
+    return {
+        "criterion_id": "AC001", "status": "observed", "source_kind": source_kind,
+        "goal_binding_digest": goal_digest, "selected_skill": "ultrawork", "specialist_id": specialist_id,
+        "plan_digest": plan_digest, "observed_at": observed_at,
+    }
+
+
+def _implementation_contract(criteria):
+    return build_specialist_work_quality_contract("ultrawork", phase="implementation", acceptance_criteria=criteria)
+
+
 class SpecialistWorkTests(unittest.TestCase):
     def test_catalog_keeps_specialists_distinct_from_skills_roles_and_executors(self) -> None:
         catalog = validate_specialist_catalog()
@@ -26,10 +38,8 @@ class SpecialistWorkTests(unittest.TestCase):
         self.assertTrue(all(profile.runtime_claim == "prepared_profile_not_runtime_agent" for profile in specialist_definitions()))
 
     def test_prepared_contract_never_counts_as_observed_goal_achievement(self) -> None:
-        contract = build_specialist_work_quality_contract(
-            "ultrawork",
-            phase="implementation",
-            acceptance_criteria=("The requested capability is implemented.", "Verification evidence is recorded."),
+        contract = _implementation_contract(
+            ("The requested capability is implemented.", "Verification evidence is recorded."),
         )
 
         self.assertEqual(contract["status"], "prepared_not_observed")
@@ -65,45 +75,23 @@ class SpecialistWorkTests(unittest.TestCase):
             self.assertIn(forbidden, boundary)
 
     def test_foreign_stale_or_self_attested_evidence_cannot_raise_observed_progress(self) -> None:
-        contract = build_specialist_work_quality_contract(
-            "ultrawork",
-            phase="implementation",
-            acceptance_criteria=("The requested capability is implemented.",),
-        )
+        contract = _implementation_contract(("The requested capability is implemented.",))
         goal = contract["goal"]
         binding = contract["evidence_binding"]
         stale = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
         evidence = [
-            {
-                "criterion_id": "AC001",
-                "status": "observed",
-                "source_kind": "self_report",
-                "goal_binding_digest": goal["binding_digest"],
-                "selected_skill": "ultrawork",
-                "specialist_id": binding["specialist_id"],
-                "plan_digest": binding["plan_digest"],
-                "observed_at": stale,
-            },
-            {
-                "criterion_id": "AC001",
-                "status": "observed",
-                "source_kind": "command",
-                "goal_binding_digest": "foreign",
-                "selected_skill": "ultrawork",
-                "specialist_id": binding["specialist_id"],
-                "plan_digest": binding["plan_digest"],
-                "observed_at": datetime.now(timezone.utc).isoformat(),
-            },
-            {
-                "criterion_id": "AC001",
-                "status": "observed",
-                "source_kind": "command",
-                "goal_binding_digest": goal["binding_digest"],
-                "selected_skill": "ultrawork",
-                "specialist_id": "foreign-specialist",
-                "plan_digest": binding["plan_digest"],
-                "observed_at": datetime.now(timezone.utc).isoformat(),
-            },
+            _observed_criterion(
+                "self_report", goal_digest=goal["binding_digest"], specialist_id=binding["specialist_id"],
+                plan_digest=binding["plan_digest"], observed_at=stale,
+            ),
+            _observed_criterion(
+                "command", goal_digest="foreign", specialist_id=binding["specialist_id"],
+                plan_digest=binding["plan_digest"], observed_at=datetime.now(timezone.utc).isoformat(),
+            ),
+            _observed_criterion(
+                "command", goal_digest=goal["binding_digest"], specialist_id="foreign-specialist",
+                plan_digest=binding["plan_digest"], observed_at=datetime.now(timezone.utc).isoformat(),
+            ),
         ]
 
         result = evaluate_observed_goal_achievement(contract, evidence)
@@ -115,24 +103,15 @@ class SpecialistWorkTests(unittest.TestCase):
         self.assertIn("foreign_specialist_profile", result["claim_integrity"]["violations"])
 
     def test_future_dated_evidence_cannot_bypass_freshness(self) -> None:
-        contract = build_specialist_work_quality_contract(
-            "ultrawork",
-            phase="implementation",
-            acceptance_criteria=("The requested capability is implemented.",),
-        )
+        contract = _implementation_contract(("The requested capability is implemented.",))
         goal = contract["goal"]
         binding = contract["evidence_binding"]
         evidence = [
-            {
-                "criterion_id": "AC001",
-                "status": "observed",
-                "source_kind": "command",
-                "goal_binding_digest": goal["binding_digest"],
-                "selected_skill": "ultrawork",
-                "specialist_id": binding["specialist_id"],
-                "plan_digest": binding["plan_digest"],
-                "observed_at": (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(),
-            }
+            _observed_criterion(
+                "command", goal_digest=goal["binding_digest"], specialist_id=binding["specialist_id"],
+                plan_digest=binding["plan_digest"],
+                observed_at=(datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(),
+            )
         ]
 
         result = evaluate_observed_goal_achievement(contract, evidence)
@@ -141,24 +120,14 @@ class SpecialistWorkTests(unittest.TestCase):
         self.assertIn("future_evidence", result["claim_integrity"]["violations"])
 
     def test_matching_fresh_observed_evidence_is_the_only_path_to_goal_progress(self) -> None:
-        contract = build_specialist_work_quality_contract(
-            "ultrawork",
-            phase="implementation",
-            acceptance_criteria=("The requested capability is implemented.",),
-        )
+        contract = _implementation_contract(("The requested capability is implemented.",))
         goal = contract["goal"]
         binding = contract["evidence_binding"]
         evidence = [
-            {
-                "criterion_id": "AC001",
-                "status": "observed",
-                "source_kind": "command",
-                "goal_binding_digest": goal["binding_digest"],
-                "selected_skill": "ultrawork",
-                "specialist_id": binding["specialist_id"],
-                "plan_digest": binding["plan_digest"],
-                "observed_at": datetime.now(timezone.utc).isoformat(),
-            }
+            _observed_criterion(
+                "command", goal_digest=goal["binding_digest"], specialist_id=binding["specialist_id"],
+                plan_digest=binding["plan_digest"], observed_at=datetime.now(timezone.utc).isoformat(),
+            )
         ]
 
         result = evaluate_observed_goal_achievement(contract, evidence)

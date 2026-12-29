@@ -125,6 +125,13 @@ class _PlanStageHomeTest(unittest.TestCase):
         )
 
 
+def _before_file_write(case, path, content):
+    return pre_tool_call(
+        tool_name="write_file", tool_input={"path": path, "content": content}, session_id=SESSION,
+        omh_home=str(case.home), hermes_home=str(case.hermes),
+    )
+
+
 class PlanStageEscalationTest(_PlanStageHomeTest):
     def test_edit_during_an_unaccepted_plan_run_escalates(self):
         _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
@@ -160,13 +167,7 @@ class PlanStageEscalationTest(_PlanStageHomeTest):
         it answer first would leave every test above this one passing.
         """
         _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
-        directive = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"path": "src/thing.py", "content": "x = 1\n"},
-            session_id=SESSION,
-            omh_home=str(self.home),
-            hermes_home=str(self.hermes),
-        )
+        directive = _before_file_write(self, "src/thing.py", "x = 1\n")
         self.assertEqual(directive["action"], "approve")
         self.assertEqual(directive["rule_key"], PLAN_STAGE_RULE_KEY)
 
@@ -578,39 +579,21 @@ class PlanStageUnattendedTest(_PlanStageHomeTest):
                 session_attendance.reset_session_attendance()
                 session_attendance.note_session_platform(SESSION, platform)
                 self.assertIsNone(
-                    pre_tool_call(
-                        tool_name="write_file",
-                        tool_input={"path": "a.py", "content": ""},
-                        session_id=SESSION,
-                        omh_home=str(self.home),
-                        hermes_home=str(self.hermes),
-                    )
+                    _before_file_write(self, "a.py", "")
                 )
 
     def test_a_delegated_child_is_not_escalated(self):
         _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
         nudge_budget.note_delegated_session(SESSION)
         self.assertIsNone(
-            pre_tool_call(
-                tool_name="write_file",
-                tool_input={"path": "a.py", "content": ""},
-                session_id=SESSION,
-                omh_home=str(self.home),
-                hermes_home=str(self.hermes),
-            )
+            _before_file_write(self, "a.py", "")
         )
 
     def test_an_attended_gateway_still_escalates(self):
         """The denylist's other side: an unlisted platform reads as attended."""
         _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
         session_attendance.note_session_platform(SESSION, "discord")
-        directive = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"path": "a.py", "content": ""},
-            session_id=SESSION,
-            omh_home=str(self.home),
-            hermes_home=str(self.hermes),
-        )
+        directive = _before_file_write(self, "a.py", "")
         self.assertEqual(directive["action"], "approve")
 
 

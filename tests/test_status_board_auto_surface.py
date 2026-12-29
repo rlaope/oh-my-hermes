@@ -286,6 +286,12 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             self.assertEqual(last_running_work_board_fingerprint(paths.omh_home), fingerprint)
 
 
+def _later_turn(paths, message):
+    return pre_llm_call(
+        omh_home=str(paths.omh_home), hermes_home=str(paths.hermes_home), user_message=message, is_first_turn=False,
+    )
+
+
 class PreLlmCallAutoSurfaceTests(unittest.TestCase):
     """Whether `pre_llm_call` surfaces the board on its own, without a keyword match."""
 
@@ -295,35 +301,20 @@ class PreLlmCallAutoSurfaceTests(unittest.TestCase):
 
     def test_no_markers_produce_no_block(self) -> None:
         with temporary_project(_paths) as paths:
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about a lighthouse keeper",
-                is_first_turn=False,
-            )
+            result = _later_turn(paths, "tell me a short joke about a lighthouse keeper")
             self.assertIsNone(result)
 
     def test_one_running_unit_stays_below_the_threshold(self) -> None:
         with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about a single sleepy cat",
-                is_first_turn=False,
-            )
+            result = _later_turn(paths, "tell me a short joke about a single sleepy cat")
             self.assertIsNone(result)
 
     def test_two_running_units_surface_a_block_with_both_rows(self) -> None:
         with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about two racing snails",
-                is_first_turn=False,
-            )
+            result = _later_turn(paths, "tell me a short joke about two racing snails")
             self.assertIsNotNone(result)
             context = str(result["context"])
             self.assertIn("Running coding work: 2 running of 2 observed", context)

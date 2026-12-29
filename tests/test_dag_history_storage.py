@@ -94,6 +94,12 @@ def _bind_ledger_child(
     lpath.write_text(json.dumps(ledger), encoding="utf-8")
 
 
+def _history_for_home(home, session_id, *, owner_session_id, run_id, **options):
+    return build_dag_history_graph(
+        home.omh, home.hermes, session_id, owner_session_id=owner_session_id, run_id=run_id, **options,
+    )
+
+
 class DagHistoryStorageTests(unittest.TestCase):
     def test_fresh_empty_conversation_returns_empty_ok(self) -> None:
         with homes() as home:
@@ -116,15 +122,9 @@ class DagHistoryStorageTests(unittest.TestCase):
             self.assertEqual([r["run"] for r in listed["runs"]], ["run-new", "run-old"])
             self.assertEqual([r["owner_session_id"] for r in listed["runs"]], [SEG_2, SEG_1])
 
-            graph = build_dag_history_graph(
-                home.omh,
-                home.hermes,
-                SEG_2,
-                owner_session_id=SEG_1,
-                run_id="run-old",
-                expected_omh_home=listed["omh_home"],
-                expected_root=listed["canonical_root"],
-                now=later,
+            graph = _history_for_home(
+                home, SEG_2, owner_session_id=SEG_1, run_id="run-old",
+                expected_omh_home=listed["omh_home"], expected_root=listed["canonical_root"], now=later,
             )
         self.assertEqual(graph["status"], "active")
         self.assertEqual(graph["owner_session_id"], SEG_1)
@@ -180,12 +180,8 @@ class DagHistoryStorageTests(unittest.TestCase):
                 [(SEG_2, "shared-run", True), (SEG_1, "shared-run", False)],
             )
 
-            old_graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_2, owner_session_id=SEG_1, run_id="shared-run", now=NOW + 40.0
-            )
-            new_graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_2, owner_session_id=SEG_2, run_id="shared-run", now=NOW + 40.0
-            )
+            old_graph = _history_for_home(home, SEG_2, owner_session_id=SEG_1, run_id="shared-run", now=NOW + 40.0)
+            new_graph = _history_for_home(home, SEG_2, owner_session_id=SEG_2, run_id="shared-run", now=NOW + 40.0)
         old_nodes = [n for n in old_graph["nodes"] if n.get("dag_node") == "step-1"]
         new_nodes = [n for n in new_graph["nodes"] if n.get("dag_node") == "step-1"]
         self.assertEqual(len(old_nodes), 1)
@@ -221,9 +217,7 @@ class DagHistoryStorageTests(unittest.TestCase):
                 home.omh, SEG_2, "child-wrong-att", "run-cross", "step-1", attempt=1, started_at=NOW + 14.0, stopped_at=None
             )
 
-            graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_2, owner_session_id=SEG_1, run_id="run-cross", now=NOW + 20.0
-            )
+            graph = _history_for_home(home, SEG_2, owner_session_id=SEG_1, run_id="run-cross", now=NOW + 20.0)
         step = next(n for n in graph["nodes"] if n.get("dag_node") == "step-1")
         # Neither bogus child bound, so it's not running under child-no-att or child-wrong-att
         self.assertNotIn("child-no-att", str(step.get("session_tail") or ""))
@@ -236,9 +230,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             _write_dag_record(home.omh, OTHER_CHAT, "other-run", name="Other Chat", updated_at=NOW)
 
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
-            graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=OTHER_CHAT, run_id="other-run", now=NOW + 10.0
-            )
+            graph = _history_for_home(home, SEG_1, owner_session_id=OTHER_CHAT, run_id="other-run", now=NOW + 10.0)
         assert_fields(self, listed, status="ok", runs=[])
         self.assertEqual(graph["status"], "inactive")
         self.assertTrue(graph.get("missing"))
@@ -251,15 +243,11 @@ class DagHistoryStorageTests(unittest.TestCase):
             _write_dag_record(home.omh, SEG_1, "run-other", updated_at=NOW + 10.0)
             p.unlink()
 
-            missing = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="run-del", now=NOW + 20.0
+            missing = _history_for_home(home, SEG_1, owner_session_id=SEG_1, run_id="run-del", now=NOW + 20.0)
+            non_exact = _history_for_home(
+                home, SEG_1, owner_session_id=SEG_1, run_id="run-other", exact=False, now=NOW + 20.0,
             )
-            non_exact = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="run-other", exact=False, now=NOW + 20.0
-            )
-            invalid_id = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="../bad", now=NOW + 20.0
-            )
+            invalid_id = _history_for_home(home, SEG_1, owner_session_id=SEG_1, run_id="../bad", now=NOW + 20.0)
         self.assertTrue(missing.get("missing"))
         self.assertEqual(missing.get("unavailable_reason"), "not_found")
         self.assertTrue(non_exact.get("missing"))
@@ -278,9 +266,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             )
 
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
-            graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="wrong-sess", now=NOW + 10.0
-            )
+            graph = _history_for_home(home, SEG_1, owner_session_id=SEG_1, run_id="wrong-sess", now=NOW + 10.0)
         assert_fields(self, listed, status="unavailable", runs=[])
         self.assertTrue(graph.get("unavailable"))
         self.assertEqual(graph.get("unavailable_reason"), "unreadable_record")
@@ -308,9 +294,7 @@ class DagHistoryStorageTests(unittest.TestCase):
                 ],
             )
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW)
-            graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="run-pruned", now=NOW
-            )
+            graph = _history_for_home(home, SEG_1, owner_session_id=SEG_1, run_id="run-pruned", now=NOW)
         self.assertEqual(listed["status"], "ok")
         entry = listed["runs"][0]
         self.assertTrue(entry["ledger_pruned"])
@@ -350,9 +334,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             os.symlink(real_db, db)
 
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
-            graph = build_dag_history_graph(
-                home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="run-1", now=NOW + 10.0
-            )
+            graph = _history_for_home(home, SEG_1, owner_session_id=SEG_1, run_id="run-1", now=NOW + 10.0)
         assert_fields(self, listed, status="unavailable", error="unreadable:symlink")
         self.assertTrue(graph.get("unavailable"))
         self.assertEqual(graph.get("unavailable_reason"), "unreadable:symlink")

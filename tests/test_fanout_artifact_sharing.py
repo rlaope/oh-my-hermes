@@ -233,6 +233,12 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
                 self.assertFalse((worktree / name).exists())
 
 
+def _dispatch_shared_artifacts(paths, contract, goal, repo, sha, *, runner):
+    return dispatch_fanout(
+        paths, contract, goal_text=goal, repo_root=repo, base_sha=sha, runner=runner, readiness=_ready,
+    )
+
+
 class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
     """Wiring into `dispatch_fanout`: the unit result and journal both note it."""
 
@@ -251,15 +257,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
     def test_completed_unit_result_carries_shared_artifacts(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=goal,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_shared_artifacts(paths, contract, goal, repo, sha, runner=_agent_runner())
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertIn("shared_artifacts", core)
@@ -272,15 +270,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
     def test_journal_worker_dispatch_event_notes_shared_artifacts(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text=goal,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            _dispatch_shared_artifacts(paths, contract, goal, repo, sha, runner=_agent_runner())
 
             events, errors = read_observation_events_result(paths)
             self.assertEqual(errors, [])
@@ -296,15 +286,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
             with mock.patch.dict(os.environ, {OPT_OUT_ENV_VAR: "0"}):
-                summary = dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=goal,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=_agent_runner(),
-                    readiness=_ready,
-                )
+                summary = _dispatch_shared_artifacts(paths, contract, goal, repo, sha, runner=_agent_runner())
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             assert_field_checks(self, core, "shared_artifacts", opted_out=TRUTHY, linked=[])
@@ -321,14 +303,8 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
         # misreport `recovery_available` for a unit that did nothing.
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=goal,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(fail_units={"core"}),
-                readiness=_ready,
+            summary = _dispatch_shared_artifacts(
+                paths, contract, goal, repo, sha, runner=_agent_runner(fail_units={"core"}),
             )
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]

@@ -24,6 +24,13 @@ from omh.executor_progress import (
 from omh.paths import resolve_paths
 
 
+def _running_codex_signal(summary):
+    return build_safe_progress_signal(
+        executor_profile="codex", process_status="running",
+        codex_progress_summary=summary, evidence_refs=["codex-live-jsonl"],
+    )
+
+
 class CodexProgressTests(unittest.TestCase):
     def test_background_process_and_usage_noise_do_not_become_user_facing_progress(self) -> None:
         raw = "\n".join(
@@ -324,12 +331,7 @@ class CodexProgressTests(unittest.TestCase):
                 evidence_refs=["codex-live-jsonl"],
                 source="codex-live.jsonl",
             )
-            inspect_signal = build_safe_progress_signal(
-                executor_profile="codex",
-                process_status="running",
-                codex_progress_summary=inspect_summary,
-                evidence_refs=["codex-live-jsonl"],
-            )
+            inspect_signal = _running_codex_signal(inspect_summary)
 
             first = observe_executor_progress(paths, binding, inspect_signal, observed_at="2026-06-25T00:00:10Z")
             repeated = observe_executor_progress(paths, first["binding"], inspect_signal, observed_at="2026-06-25T00:00:20Z")
@@ -353,12 +355,7 @@ class CodexProgressTests(unittest.TestCase):
             diff = observe_executor_progress(
                 paths,
                 repeated["binding"],
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    process_status="running",
-                    codex_progress_summary=diff_summary,
-                    evidence_refs=["codex-live-jsonl"],
-                ),
+                _running_codex_signal(diff_summary),
                 observed_at="2026-06-25T00:00:30Z",
             )
 
@@ -379,12 +376,7 @@ class CodexProgressTests(unittest.TestCase):
             tests = observe_executor_progress(
                 paths,
                 diff["binding"],
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    process_status="running",
-                    codex_progress_summary=test_summary,
-                    evidence_refs=["codex-live-jsonl"],
-                ),
+                _running_codex_signal(test_summary),
                 observed_at="2026-06-25T00:00:40Z",
             )
 
