@@ -312,10 +312,10 @@ window.OMH_I18N = {
       zh: "设置 OMH"
     },
     "home.desk.signing": {
-      en: "Mac builds use ad hoc signing. The Windows installer is unsigned.",
-      ko: "Mac 앱은 임시 서명(ad hoc)을 사용합니다. Windows 설치 파일은 서명되지 않았습니다.",
-      ja: "Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。",
-      zh: "Mac 版使用临时签名，Windows 安装程序未签名。"
+      en: "Mac builds through 0.1.24 use ad hoc signing. The Windows installer is unsigned.",
+      ko: "Mac 앱은 0.1.24 버전까지 임시 서명(ad hoc)을 사용합니다. Windows 설치 파일은 서명되지 않았습니다.",
+      ja: "Mac 版は 0.1.24 までアドホック署名を使用しています。Windows 版のインストーラーは未署名です。",
+      zh: "Mac 版 0.1.24 及更早版本使用临时签名。Windows 安装程序未签名。"
     },
     "home.desk.checksums": {
       en: "SHA-256 checksums",
