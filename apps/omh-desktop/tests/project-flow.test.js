@@ -45,7 +45,10 @@ test("a project choice is required for every new chat, including after selecting
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
           "session.resume": {session_id: "new-" + params.session_id, stored_id: params.session_id,
-            history: [{role:"assistant",content:"Resumed from Hermes"}]},
+            history: [
+              {role:"tool",name:"edit_file",args:{path:"README.md"},content:{success:true,diff:"-Old heading\n+New heading"}},
+              {role:"assistant",content:"Resumed from Hermes"},
+            ]},
           "commands.catalog": {commands: [{name:"/docs", description:"Find docs", skill:true}]},
           "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
             .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
@@ -326,6 +329,18 @@ test("a project choice is required for every new chat, including after selecting
   await click("backToChat")
   assert.match(app.innerHTML,/Resumed from Hermes/)
   assert.equal(draftText(),"keep through the restart")
+  handlers.compositionstart({target:draft})
+  type("한글 입력")
+  await click("review")
+  assert.doesNotMatch(app.innerHTML, /role="dialog"/)
+  handlers.compositionend()
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes".*README\.md.*New heading/s)
+  await click("close")
+  assert.equal(draftText(), "한글 입력")
+  await click("review")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes"/)
+  handlers.keydown({ key: "Escape" })
+  assert.doesNotMatch(app.innerHTML, /role="dialog"/)
   assert.equal(paramsFor("prompt.submit").length,4)
   assert.equal(paramsFor("slash").length,1)
   assert.equal(paramsFor("session.create").length,4)

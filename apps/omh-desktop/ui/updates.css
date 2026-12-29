@@ -32,6 +32,9 @@
 .releaseNotes li { display: flex; gap: 12px; font-size: 14px; }
 .releaseNotes li > .i { flex: none; color: var(--dim); margin-top: 2px; }
 .releaseNotes li p { line-height: 1.5; margin: 4px 0 0; color: var(--dim); }
+.releaseNotes details { margin-bottom: 14px; }
+.releaseNotes summary { font-size: 12px; color: var(--dim); cursor: pointer; }
+.releaseNotes summary:hover { color: var(--ink); }
 .releaseNotes > .row { border-top: 1px solid var(--line); padding-top: 14px; }
 .updateState { color: var(--dim); font-size: 12px; gap: 6px; }
 .updateState:empty { display: none; }

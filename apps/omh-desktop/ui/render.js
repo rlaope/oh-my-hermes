@@ -7,10 +7,13 @@ import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
+import { placeAgentMarks } from "./agentMarks.js"
 import { replyActions } from "./replyActions.js"
 import { conversationFold } from "./conversationFold.js"
 import { computerStage } from "./computerStage.js"
 import { screenToolTitle } from "./computerActivity.js"
+import { fileReview, reviewRow } from "./fileReview.js"
+import { todoTime } from "./activityClock.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -183,7 +186,6 @@ export function historyWorkflow(text) {
 }
 
 const inspectorTools = {
-  review: /patch|write|edit|replace|create_file/,
   terminal: /terminal|shell|exec|process/,
   browser: /browser|web_|navigate|browse/,
 }
@@ -193,11 +195,12 @@ function inInspector(row, type) {
   // Older Hermes sessions can store the actual operation inside tool_call.
   const name = row.name === "tool_call" || row.name === "functions.tool_call" ? toolSummary(row).name : row.name
   // browser_exec is browser automation, even though its name contains "exec".
-  if (type !== "review" && (screenToolTitle(name) || inspectorTools.browser.test(name))) return type === "browser"
+  if (screenToolTitle(name) || inspectorTools.browser.test(name)) return type === "browser"
   return inspectorTools[type].test(name)
 }
 
 export function toolInspector(c, type) {
+  if (type === "review") return fileReview(c)
   const steps = []
   c.messages.forEach((row, index) => {
     if (inInspector(row, type)) {
@@ -254,19 +257,9 @@ export function transcript(c, catalog = builtins) {
       "</div></div>"
     )
   })
+  placeAgentMarks(c, rows, fold.start)
   if (fold.html) rows.splice(fold.cut - fold.start, 0, fold.html)
-  const edits = c.messages.filter(r => r.finished && inInspector(r, "review"))
-  if (edits.length && !c.running)
-    rows.push(
-      '<div class="row reviewrow">' +
-        icon("review") +
-        '<span class="space">' +
-        edits.length +
-        (edits.length === 1 ? " file operation" : " file operations") +
-        "</span>" +
-        btn("review", "Review", "soft") +
-        "</div>",
-    )
+  if (!c.running) rows.push(reviewRow(c))
   rows.push(computerStage(c), activityLine(c))
   return rows.join("")
 }
@@ -453,11 +446,34 @@ function layerList(nodes) {
   return '<div class="layerList scroll">' + groups.join("") + '</div>'
 }
 
+function todoSummary(items, count) {
+  const total = items.length
+  if (!total) return "Cancelled"
+  const done = count === total
+  const blocked = items.filter(t => t.status === "blocked").length
+  // Measure the whole interval once. Concurrent tasks can overlap.
+  const elapsed = done && items.every(t => todoTime(t.started_at, t.completed_at))
+    ? todoTime(Math.min(...items.map(t => t.started_at)), Math.max(...items.map(t => t.completed_at)))
+    : ""
+  const label = done ? "All done" + (elapsed ? " · " + elapsed : "") :
+    (total - count) + " left" + (blocked ? " · " + blocked + " blocked" : "")
+  return '<span class="todoSummary">' + label + '<progress aria-label="Completed tasks" max="' +
+    total + '" value="' + count + '"' + (done ? ' class="done"' : "") + '></progress></span>'
+}
+
+function todoMeta(t, c) {
+  const label = { completed: "Done", in_progress: "In progress", blocked: "Blocked", cancelled: "Cancelled" }[t.status] || "Pending"
+  const live = t.status === "in_progress" && c.running && !c.gap && !c.readOnly
+  const elapsed = t.status === "completed" || live ? todoTime(t.started_at, t.completed_at, live) : ""
+  return '<span class="todoMeta" title="' + esc(t.reason || label) + '">' +
+    (elapsed ? (live ? icon("clock") : "") + elapsed : label) + "</span>"
+}
+
 export function taskView(c) {
   const { todos = [], dag } = c.tasks
   if (c.collapsed || !(todos.length || dag)) return ""
-  const total = todos.filter((t) => t.status !== "cancelled").length
-  const count = todos.filter((t) => t.status === "completed").length
+  const items = todos.filter(t => t.status !== "cancelled")
+  const count = items.filter(t => t.status === "completed").length
   const isTodo = !!todos.length && (c.tab === "todos" || !dag)
   const nodeCount = dag?.nodes?.length || 0
   const isLayers = nodeCount > 0 && c.tab === "layers"
@@ -468,7 +484,7 @@ export function taskView(c) {
     (todos.length
       ? tab(
           "todos",
-          icon("todo") + 'Todo <span class="tcount">' + count + " / " + total + "</span>",
+          icon("todo") + "Todo" + (items.length ? ' <span class="tcount">' + count + " / " + items.length + "</span>" : ""),
           isTodo,
         )
       : "") +
@@ -476,7 +492,7 @@ export function taskView(c) {
     (nodeCount ? tab("layers", icon("stack") + "Layers", isLayers) : "") +
     '<span class="space"></span><span class="dim counts">' +
     (isTodo
-      ? todos.filter((t) => t.status === "in_progress").length + " in progress"
+      ? todoSummary(items, count)
       : (dag.status ? esc(dag.status) + " · " : "") + nodeCount + (nodeCount === 1 ? " node" : " nodes")) +
     "</span>" +
     (!isTodo && dag?.continue_handle && dag.continue_handle !== c.continuedDag && !dagBusy(c)
@@ -491,7 +507,7 @@ export function taskView(c) {
         .map(
           (t) =>
             '<div role="listitem" class="todorow ' +
-            (["completed", "in_progress", "cancelled"].includes(t.status) ? t.status : "") +
+            (["completed", "in_progress", "cancelled", "blocked"].includes(t.status) ? t.status : "") +
             (t.parent ? " nested" : "") +
             '" title="' +
             esc(t.reason || t.status) +
@@ -499,7 +515,7 @@ export function taskView(c) {
             glyph(t.status) +
             '</span><span class="todotext">' +
             esc(t.content) +
-            "</span></div>",
+            "</span>" + todoMeta(t, c) + "</div>",
         )
         .join("") +
       "</div>"
