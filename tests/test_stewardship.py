@@ -337,6 +337,29 @@ class StewardshipTests(goals.GoalCase):
         self.look(60)
         self.assertEqual(len(self.filed("omh-steward:omh:")), 1)
 
+    def test_quiet_hours_hold_everything_but_a_live_parent(self) -> None:
+        config = self.home / "config.yaml"
+        at = datetime.fromtimestamp(self.clock.now)
+        window = f"{at.hour:02d}:00-{(at.hour + 2) % 24:02d}:00"
+        config.write_text(f'{config.read_text(encoding="utf-8")}        stewardship_quiet: "{window}"\n', encoding="utf-8")
+        self.assertTrue(stewardship.quiet(self.home, self.clock.now))
+        self.session("stuck", "desktop", idle=3600)
+        self.sql("INSERT INTO state_meta VALUES (?, ?)", "goal:stuck", json.dumps({"goal": "ship it", "status": "active"}))
+        self.session(PARENT, "local")
+        self.session("sub-1", "subagent", age=3000, idle=1200, parent=PARENT)
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:subagent:")), 1)
+        self.assertEqual(len(self.filed("")), 1)
+
+    def test_one_failure_logged_in_two_wordings_files_one_card(self) -> None:
+        (self.home / "logs").mkdir(exist_ok=True)
+        stamp = datetime.fromtimestamp(self.clock.now).strftime("%Y-%m-%d %H:%M:%S,000")
+        (self.home / "logs" / "errors.log").write_text(
+            f"{stamp} WARNING plugins.context_engine: Context engine 'omh' has no instance\n"
+            f"{stamp} WARNING run_agent: Context engine 'omh' not found\n" * 3, encoding="utf-8")
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:omh:")), 1)
+
     def test_a_parked_card_of_a_paused_job_is_not_released(self) -> None:
         with kbc.connect_closing() as conn:
             task = kb.create_task(conn, title="parked", body="", idempotency_key="omh-steward:cron:gone:run1",

@@ -5172,7 +5172,10 @@ chats, but not Hermes' own terminal chat (`hermes`).
   per evidence, at most 3 new ones per look. The report wakes the parent session
   or your Bot Chat, whose `Ack:` and `Decision:` are kept on the task. A report
   nobody answered goes once to the main Bot Chat. Chats on messaging platforms
-  have no goal check. Nothing is stopped, restarted or repaired; the worker's
+  have no goal check. With `stewardship_quiet: "21:30-09:00"` (local time) no
+  report or cron diagnosis is filed or sent on inside that window, except a
+  stuck subagent's to the live session running it; a diagnosis already under way
+  still wakes its owner. Nothing is stopped, restarted or repaired; the worker's
   known ways to send or run a job are refused, a script it writes itself is not
   looked into.
 - An objective with a number, such as "get the start time below a second", is an

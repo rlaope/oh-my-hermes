@@ -34,8 +34,8 @@ def _owner(home: Path, job: dict[str, Any]) -> stewardship.Owner | None:
 
 def tend(home: Path, now: float) -> list[str]:
     """One line for every card filed or dismissed."""
-    if card_contract.setting(home, "cron_repair") not in {"on", "true", "yes", "1"}:
-        return []
+    if card_contract.setting(home, "cron_repair") not in {"on", "true", "yes", "1"} or stewardship.quiet(home, now):
+        return []  # quiet hours too: an owner's reply to a report may ring the person's phone
     from cron import executions, jobs
     from hermes_cli import kanban_db, kanban_db_connect
 
