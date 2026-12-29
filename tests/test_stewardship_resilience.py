@@ -29,9 +29,9 @@ class ResilienceTests(base.StewardshipCase):
         self.session(sid, "desktop", idle=3600)
         self.sql("INSERT INTO state_meta VALUES (?, ?)", f"goal:{sid}", json.dumps({"goal": goal, "status": "active"}))
 
-    def log(self, message: str, *ago: float) -> None:
+    def log(self, message: str, *ago: float, source: str = "agent.context") -> None:
         (self.home / "logs").mkdir(exist_ok=True)
-        lines = [f"{datetime.fromtimestamp(self.clock.now - at):%Y-%m-%d %H:%M:%S},000 WARNING agent.context: {message}\n" for at in ago]
+        lines = [f"{datetime.fromtimestamp(self.clock.now - at):%Y-%m-%d %H:%M:%S},000 WARNING [local-1] {source}: {message}\n" for at in ago]
         (self.home / "logs" / "errors.log").write_text("".join(lines), encoding="utf-8")
 
     def everything_is_wrong(self) -> None:
@@ -150,7 +150,8 @@ class ResilienceTests(base.StewardshipCase):
         self.assertEqual(len(self.filed("omh-steward:cron:")), 1)
 
     def test_a_refusal_omh_makes_on_purpose_is_no_failure(self) -> None:
-        self.log("omh_todo returned error: This chat hands project work to the board", 120, 60, 1)
+        refused = 'Tool omh_todo returned error (0.01s): {"error": "This chat hands project work over, so omh_todo does not run here."}'
+        self.log(refused, 120, 60, 1, source="agent.tool_executor")
         self.look()
         self.assertEqual(self.filed("omh-steward:omh:"), [])
 
