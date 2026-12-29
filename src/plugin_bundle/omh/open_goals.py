@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
+from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths, stewardship
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
@@ -178,8 +178,12 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
     name, home = str(kwargs.get("tool_name") or ""), runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True)
     if not (until := this_run(home)):
         task = os.environ.get("HERMES_KANBAN_TASK", "")
-        if task and _sends(name, args) and str((_card(home) or {}).get("idempotency_key") or "").startswith(f"{cron_repair.BY}:"):
-            return main_session._refuse(f"A repair of a cron job sends nothing and runs no job, so {name} does not do that here.")
+        card = (_card(home) or {}) if task else {}
+        # A locked board must not open the guard: the cards' folder names a diagnosis without reading it.
+        if task and (stewardship.is_diagnosis_key(card.get("idempotency_key"))
+                     or Path(os.environ.get("HERMES_KANBAN_WORKSPACE") or "").name == stewardship.BY):
+            if why := stewardship.diagnosis_tool_block(home, task, card, name, args):
+                return main_session._refuse(why)
         return None
     card = _card(home) or {}
     if card.get("status") == "archived":
@@ -330,6 +334,7 @@ def look(home: Path) -> str:
                     line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
     lines += main_session._safe(cron_repair.tend, home, now, failed=["- cron repair: OMH could not look at the cron jobs"]) or []
+    lines += main_session._safe(stewardship.tend, home, now, failed=["- stewardship: OMH could not look"]) or []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
 
 

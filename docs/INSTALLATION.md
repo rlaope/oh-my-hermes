@@ -5160,14 +5160,21 @@ chats, but not Hermes' own terminal chat (`hermes`).
   message you are refused; a script it writes itself is not looked into.
 - With `cron_repair: on` beside `main_session: free`, the same schedule also
   watches your scheduled jobs. A job that fails twice in a row becomes one task
-  that a worker repairs, with a check that passes only after a run that worked.
-  The repair is quiet. If it stops and needs you, the alert goes where the job
-  delivers, or to your home chats when the job delivers nowhere.
-  That run closes the task; another failure wakes it, at most 6 times in 24
-  hours. The worker is told to run and send nothing, and its known ways
-  to do so are refused; a script it writes itself is not looked into. Paused and removed
-  jobs are left alone, and an archived task stays dismissed until the job has
-  worked again. The setting is off unless you turn it on.
+  in which a worker finds the cause and changes nothing. The report wakes the Bot
+  Chat the job delivers to, else your main Bot Chat, and that bot decides. One
+  run of failures is reported once; a run that works dismisses an open task.
+  Paused and removed jobs are left alone. The setting is off unless you turn it on.
+- With `stewardship: on` beside `main_session: free`, the same schedule also
+  reads Hermes' records, without a model, for a subagent that runs over 30
+  minutes and is silent, failing or repeating itself; a local, TUI or desktop
+  conversation idle for 30 minutes with an unfinished `/goal`; and an OMH warning
+  or error logged 3 times in 48 hours. Each problem becomes one diagnosis task
+  per evidence, at most 3 new ones per look. The report wakes the parent session
+  or your Bot Chat, whose `Ack:` and `Decision:` are kept on the task. A report
+  nobody answered goes once to the main Bot Chat. Chats on messaging platforms
+  have no goal check. Nothing is stopped, restarted or repaired; the worker's
+  known ways to send or run a job are refused, a script it writes itself is not
+  looked into.
 - An objective with a number, such as "get the start time below a second", is an
   Outcome. The chat proposes a command of your project that prints the number, a
   target and a budget in tokens for all runs together; OMH measures and shows
