@@ -351,3 +351,13 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
+
+    def test_loading_and_empty_screens_say_what_works(self) -> None:
+        hub = PlacesHub()
+        press(hub, "2")
+        screen = draw(hub)
+        self.assertIn("Reading…", screen)
+        self.assertNotIn("Enter open", screen)
+        self.assertNotIn("j/k", screen)
+        hub.take(snapshot("signals"))
+        self.assertIn("Nothing needs you.", draw(hub))
