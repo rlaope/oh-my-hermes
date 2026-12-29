@@ -61,6 +61,7 @@ tab and opens it. `0` comes back. With nothing to show, the tab opens as usual.
 | `?` | every key for this place |
 | `c` | copy the path or id of the selected row |
 | `e` | unfold or fold the earlier runs of an Inbox job |
+| `t` | read the chat an artifact or DAG signal came from; shown only where the row names it |
 | `d u m n p s` | act on the selected row |
 | `z` | snooze a signal for 24 hours, repeats included; `u` wakes it. Stored locally |
 | `y` | confirm; any other key says "Cancelled", and a navigation key still moves |

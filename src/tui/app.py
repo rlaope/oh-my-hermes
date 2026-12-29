@@ -13222,6 +13222,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         hub = PlacesHub(selected, on_place=select, on_refresh=lambda name: reader.refresh(name), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
+                        on_source_transcript=lambda row, sid: self._places_source_transcript(row, sid, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm,
                         on_copy=lambda text: self._copy_selection(text).text,
                         visited=read_visits(visits_path(prefs_path)) if prefs_path is not None else None)
@@ -13357,6 +13358,34 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 soon(lambda: show(messages, error=problem))
 
             Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
+
+    def _places_source_transcript(
+        self, row_id: str, session_id: str, reader: PlacesReader, hub: PlacesHub,
+        soon: Callable[[Callable[[], None]], None],
+    ) -> None:
+        from .bot_board import read_messages
+
+        snap = reader.take()
+        if snap is None or snap.fence != reader.current_fence() or not snap.inspection.ok:
+            return
+        home = snap.inspection.resolved_root
+
+        def read_local() -> None:
+            if home is None:
+                messages, session, problem = (), None, "its store is not on this machine"
+            else:
+                messages, session, problem = read_messages(home, session_id)
+            if session is None and not problem:
+                problem = "that chat is no longer stored"
+
+            def show() -> None:
+                if (hub is self.pager and reader.current_fence() == snap.fence
+                        and hub.take_source_transcript(row_id, messages, error=problem)):
+                    self.dirty = True
+
+            soon(show)
+
+        Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
 
     def _places_action_prompt(self, key: str, target: ActionTarget, snap: PlacesSnapshot) -> str | None:
         from .places_initiatives import InitiativeCard

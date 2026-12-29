@@ -50,6 +50,7 @@ _REFUSED = {
     "n": "A new chat opens from an Inbox run, once Chat is idle.",
     "p": "A ticket needs an active, verified signal and a usable current board, one at a time.",
     "s": "This row has nothing to stage.",
+    "t": "This row does not say which chat it came from.",
     "u": "Only a signal can be muted or unmuted.",
     "z": "Only an active signal can be snoozed.",
 }
@@ -290,6 +291,7 @@ class PlacesHub(Pager):
         on_confirm: Callable[[str, ActionTarget], None] | None = None,
                  on_copy: Callable[[str], str] | None = None,
         visited: Mapping[PlaceName, float] | None = None,
+        on_source_transcript: Callable[[str, str], None] | None = None,
     ) -> None:
         super().__init__("Places", ())
         self.place = place
@@ -297,6 +299,7 @@ class PlacesHub(Pager):
         self.on_refresh = on_refresh
         self.on_bot_view = on_bot_view
         self.on_inbox_detail = on_inbox_detail
+        self.on_source_transcript = on_source_transcript
         self.prepare_action = prepare_action
         self.on_confirm = on_confirm
         self.on_copy = on_copy
@@ -433,6 +436,14 @@ class PlacesHub(Pager):
     def _replace(self, items: tuple[_Item, ...]) -> None:
         pane = self._pane
         pane.loading = False
+        if self.place != "inbox":  # a source transcript already read survives a refresh of its row
+            read = {row.id: row for row in pane.items if row.messages or row.detail_error}
+            items = tuple(
+                replace(row, messages=old.messages, detail_error=old.detail_error)
+                if not (row.messages or row.detail_error) and (old := read.get(row.id)) is not None
+                and getattr(old.target, "session_id", "") == getattr(row.target, "session_id", "") else row
+                for row in items
+            )
         pane.replace(items)
         if self._landing is not None and self._landing[0] == self.place and items:
             _, target_id = self._landing
@@ -561,6 +572,29 @@ class PlacesHub(Pager):
         ))
         return True
 
+    def _source_session(self) -> str:
+        """The chat the selected artifact or signal says it came from; empty when it does not say."""
+        row = None if self._pane.loading else self._pane.selected
+        if (self.on_source_transcript is None or row is None
+                or not isinstance(row.target, (ArtifactEntry, InitiativeCard))):
+            return ""
+        session = row.target.session_id
+        return session if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}", session) else ""
+
+    def take_source_transcript(
+        self, row_id: str, messages: Sequence[MessageRow], *, error: str = ""
+    ) -> bool:
+        """Accept the read-only transcript asked for with `t`, while its row is still the selected one."""
+        if (self.place == "inbox" or self._pane.loading or not self._scope_ok
+                or self._pane.selected is None or self._pane.selected.id != row_id):
+            return False
+        clean_error = sanitize_inline(error, max_chars=240)
+        self._replace(tuple(
+            replace(row, messages=tuple(messages), detail_error=clean_error) if row.id == row_id else row
+            for row in self._pane.items
+        ))
+        return True
+
     def _show_bots(self, view: BoardView) -> None:
         self.disarm()
         self.clear_selection()
@@ -669,6 +703,17 @@ class PlacesHub(Pager):
                 self._open_jobs ^= {key}
                 pane.index = head
                 self._replace(self._inbox_rows())
+        elif char == "t" and self.place in ("signals", "artifacts"):
+            row, session = pane.selected, self._source_session()
+            if row is None or not session:
+                self.say(_REFUSED["t"])
+            else:
+                self.disarm()
+                self.clear_selection()
+                pane.detail = True
+                if row.messages:
+                    pane.detail_top = 10**6
+                self.on_source_transcript(row.id, session)
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -884,7 +929,8 @@ class PlacesHub(Pager):
     def _action_keys(self) -> tuple[str, ...]:
         """The keys that act on the selected row."""
         found = self._copyable() if self.on_copy is not None else None
-        return (*self._row_actions(), *((f"c copy {found[0]}",) if found else ()))
+        return (*self._row_actions(), *(("t transcript",) if self._source_session() else ()),
+                *((f"c copy {found[0]}",) if found else ()))
 
     def _row_actions(self) -> tuple[str, ...]:
         target = self._pane.selected.target if self._pane.selected is not None and not self._pane.loading else None

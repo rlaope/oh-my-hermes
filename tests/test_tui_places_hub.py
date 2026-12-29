@@ -48,6 +48,25 @@ def draw(hub: PlacesHub, cols: int = 80, rows: int = 24, theme=DEFAULT_THEME) ->
 
 
 class PlacesHubTests(unittest.TestCase):
+    def test_t_reads_the_source_chat_only_where_the_row_names_it(self) -> None:
+        asked: list[tuple[str, str]] = []
+        rows = (ArtifactEntry("a", "tool_output", "terminal output", "state.db", None, session_id="s-1"),
+                ArtifactEntry("b", "conduit_page", "Page", "conduit", None))
+        hub = PlacesHub("artifacts", on_source_transcript=lambda row, sid: asked.append((row, sid)))
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
+        self.assertIn("t transcript", draw(hub))
+        press(hub, "t")
+        self.assertEqual(asked, [("a", "s-1")])
+        self.assertTrue(hub.take_source_transcript("a", (MessageRow("assistant", "the source answer", 0.0),)))
+        self.assertIn("the source answer", draw(hub))
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
+        self.assertIn("the source answer", draw(hub))
+        press(hub, "h")
+        press(hub, "j")
+        self.assertNotIn("t transcript", draw(hub))
+        press(hub, "t")
+        self.assertEqual(len(asked), 1)
+
     def test_c_copies_one_clean_line_from_the_selected_row(self) -> None:
         copied: list[str] = []
         path = ArtifactEntry("a", "tool_output", "Report", "tool", None, reference_path="/tmp/re\nport.md")

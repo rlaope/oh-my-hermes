@@ -21,6 +21,7 @@ from omh.tui.app import DRAFT_KEPT_NOTICE, DRAFT_WITH_IMAGES_KEPT_NOTICE, Attach
 from omh.tui.gateway import Event, Response, ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
+from test_tui_bot_board import write_store
 from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path, read_visits, visits_path
 
 
@@ -144,6 +145,25 @@ class PlacesAppTests(unittest.TestCase):
         answer_call(self.app, self.client, "inbox.list", {"items": [], "unread_count": 0})
         self.until(lambda: "signals" in self.app._places_cache)  # cached once both reads are ranked
         self.assertEqual(self.app.pager.place, "board")  # nothing urgent: the last Place, not Inbox
+
+    def test_t_on_a_tool_output_shows_the_chat_it_came_from(self):
+        write_store(self.home, [("s-src", "cli", "Release notes", 1_800_000_000.0, 1_800_000_000.0, 2)], [
+            ("s-src", "tool", "build failed in step 3", "terminal", None, 1_800_000_000.0, 1),
+            ("s-src", "assistant", "I reverted the flag and it passes", None, None, 1_800_000_001.0, 1),
+        ])
+        app, client = make_app(cols=80, environ={"HERMES_HOME": str(self.home), "OMH_HOME": str(self.home)})
+        self.app, self.client = app, client
+        self.addCleanup(app._stop_places)
+        send(app, "/artifacts")
+
+        def screen():
+            app._render()
+            return "\n".join(app.terminal.screen.lines())
+
+        self.until(lambda: "t transcript" in screen())
+        self.key("t")
+        self.until(lambda: "I reverted the flag and it passes" in screen())
+        self.assertFalse(sent(client, "session.resume"))
 
     def test_tool_rows_in_a_run_transcript_show_their_name_and_preview(self):
         send(self.app, "/inbox")
