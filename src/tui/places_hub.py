@@ -8,7 +8,10 @@ from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
 
-from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, SessionRow, _gateway_parts, _served_by, inert_lines
+from .bot_board import (
+    MESSAGE_CHARS_READ, MESSAGE_ROWS_READ, BoardSnapshot, BoardView, MessageRow, Profile, SessionRow, _gateway_parts,
+    _served_by, inert_lines,
+)
 from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
@@ -86,6 +89,8 @@ class _Pane:
                and current.messages[:len(old.messages)] == old.messages)
               or (old.text and len(current.text) > len(old.text) and current.text.startswith(old.text))):
             self.new_below = True
+        if current is not None and current.messages and (old is None or old.id != current.id or not old.messages):
+            self.detail_top = 10**6  # a transcript opens on its newest message; drawing clamps this
 
 
 def _age(at: float) -> str:
@@ -447,6 +452,8 @@ class PlacesHub(Pager):
                     self._show_bots(row.next_view)
                 else:
                     pane.detail = True
+                    if row.messages:
+                        pane.detail_top = 10**6
                     if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
                         self.on_inbox_detail(row.target)
         elif char == "r":
@@ -574,9 +581,12 @@ class PlacesHub(Pager):
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
         body.extend(inert_lines(row.text, cols, theme.text) if row.text else [])
+        if len(row.messages) >= MESSAGE_ROWS_READ:
+            body.append((Span(f"Only the last {MESSAGE_ROWS_READ} messages are shown.", theme.muted),))
         for message in row.messages:
             role = sanitize_inline(message.role)
-            body += [(), (Span(role, theme.label),), *inert_lines(message.text, cols, theme.text)]
+            cut = "…" if len(message.text) >= MESSAGE_CHARS_READ else ""
+            body += [(), (Span(role, theme.label),), *inert_lines(message.text + cut, cols, theme.text)]
         if row.detail_error:
             body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
         if not row.text and not row.messages and not row.detail_error and row.next_view is None:
