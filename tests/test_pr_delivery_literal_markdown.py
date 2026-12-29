@@ -28,9 +28,13 @@ BODY = "## Feature Report\n\n### What Changed\n\n- [x] Run `example`\n"
 COMMAND = BASE + "'" + BODY + "'"
 
 
-class LiteralMarkdownTests(fixture._Home):
+class LiteralMarkdownTests(unittest.TestCase):
     def setUp(self):
-        super().setUp()
+        # Keep the TestCase base visible to static discovery even when the
+        # fixture is imported through the file-based unittest path above.
+        self.profile = fixture._Home()
+        self.addCleanup(self.profile.doCleanups)
+        self.profile.setUp()
         session_attendance.note_session_platform(SESSION, "webhook")
         self.enterContext(mock.patch.object(gate, "_LITERAL_PENDING", {}, create=True))
         self.enterContext(mock.patch.object(gate, "_gh_authenticated_login", return_value="worker"))
@@ -42,13 +46,13 @@ class LiteralMarkdownTests(fixture._Home):
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires Bash")
     def test_literal_arrives_once_and_is_recorded(self):
-        self.grant_on()
+        self.profile.grant_on()
         args = {"command": COMMAND}
-        self.assertIsNone(self.pre("terminal", args))
+        self.assertIsNone(self.profile.pre("terminal", args))
         self.assertEqual(args, {"command": COMMAND})
         stub = 'gh() { printf "%s\\0" "$@"; }; '
         out = subprocess.check_output([shutil.which("bash"), "--noprofile", "--norc", "-c", stub + args["command"]],
-                                      env={"PATH": str(self.home)}, cwd=self.home)
+                                      env={"PATH": str(self.profile.home)}, cwd=self.profile.home)
         self.assertEqual(out.decode().split("\0"), ["pr", "create", "--draft", "--head", "bot/topic", "--base",
                                                     "main", "--title", "fix: topic", "--body", BODY, ""])
         # The completed call still counts if the host loses shell metadata after dispatch.
@@ -56,29 +60,29 @@ class LiteralMarkdownTests(fixture._Home):
         planned.side_effect = RuntimeError("no longer available")
         post_tool_call(tool_name="terminal", args=args, result=json.dumps({"output": URL, "exit_code": 0}),
                        session_id=SESSION, tool_call_id="call-1", turn_id="turn-1",
-                       omh_home=str(self.home), hermes_home=str(self.hermes))
-        self.assertEqual(pr_delivery.opened_prs(self.home, self.hermes), OPENED)
+                       omh_home=str(self.profile.home), hermes_home=str(self.profile.hermes))
+        self.assertEqual(pr_delivery.opened_prs(self.profile.home, self.profile.hermes), OPENED)
         planned.side_effect = None
-        self.assertIn("already opened", self.terminal(COMMAND)["message"])
+        self.assertIn("already opened", self.profile.terminal(COMMAND)["message"])
 
     def refused(self, command, **kwargs):
         send = mock.Mock()
-        decision = self.pre("terminal", {"command": command, **kwargs})
+        decision = self.profile.pre("terminal", {"command": command, **kwargs})
         if not decision or decision.get("action") != "block":
             send(command)
         send.assert_not_called()
-        self.assertEqual(pr_delivery.opened_prs(self.home, self.hermes), frozenset())
+        self.assertEqual(pr_delivery.opened_prs(self.profile.home, self.profile.hermes), frozenset())
         return decision["message"]
 
     @unittest.skipUnless(os.name == "posix", "requires local POSIX host")
     def test_independent_markdown_and_policy_controls(self):
         self.assertIn("grant is off", self.refused(COMMAND))
-        self.grant_on()
+        self.profile.grant_on()
         for i, body in enumerate(("## Heading", "`example`", "first\n\nsecond", "- [x] `example`", BODY)):
             with self.subTest(body=body):
                 session = f"{SESSION}-{i}"
                 session_attendance.note_session_platform(session, "webhook")
-                self.assertIsNone(self.terminal(BASE + "'" + body + "'", session=session))
+                self.assertIsNone(self.profile.terminal(BASE + "'" + body + "'", session=session))
         for text in ("merge evidence", "Automerge", "squash", "rebase", "/merge", "bors r+"):
             with self.subTest(text=text):
                 self.assertIn("merge trigger", self.refused(COMMAND[:-1] + text + "'"))
@@ -89,7 +93,7 @@ class LiteralMarkdownTests(fixture._Home):
             self.assertIn("delegated", self.refused(COMMAND))
 
     def test_ambiguous_or_non_body_input_never_dispatched(self):
-        self.grant_on()
+        self.profile.grant_on()
         for command in (
             BASE + '"' + BODY + '"', BASE + BODY, BASE + "'## heading", BASE + "$(example)",
             BASE + "'## $(example)'", BASE + "'## <(example)'", BASE + "'## text'`example`",
@@ -110,13 +114,13 @@ class LiteralMarkdownTests(fixture._Home):
                 self.refused(command)
         for kwargs in ({"pty": True}, {"background": True}, {"shell": "unknown"}):
             self.refused(COMMAND, **kwargs)
-        self.assertEqual(self.pre("process_manage", {"action": "submit", "data": COMMAND})["action"], "block")
+        self.assertEqual(self.profile.pre("process_manage", {"action": "submit", "data": COMMAND})["action"], "block")
         call = {"name": "terminal", "arguments": {"command": COMMAND}}
-        self.assertEqual(self.pre("tool_call", {"calls": [call]})["action"], "block")
+        self.assertEqual(self.profile.pre("tool_call", {"calls": [call]})["action"], "block")
 
     @unittest.skipUnless(os.name == "posix", "requires local POSIX host")
     def test_template_and_fork_policy(self):
-        result = self.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
+        result = self.profile.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
         self.assertEqual(result.code, 0)
         fork = BASE.replace("--head bot/topic", "--repo upstream/repo --head worker:bot/topic")
         template = (Path(__file__).resolve().parents[1] / ".github/pull_request_template.md").read_text(encoding="utf-8")
@@ -126,42 +130,42 @@ class LiteralMarkdownTests(fixture._Home):
         self.refused(command.replace("worker:", "other:"))
         self.refused(command.replace("worker:", ""))
         self.refused(command.replace("bot/topic", "main"))
-        self.assertIsNone(self.terminal(command))
+        self.assertIsNone(self.profile.terminal(command))
 
     @unittest.skipUnless(os.name == "posix", "requires local POSIX host")
     def test_post_requires_matching_single_use_approval(self):
-        self.grant_on()
+        self.profile.grant_on()
 
         def observe(command, code=0):
             return gate.observe_opened_pr(tool_name="terminal", tool_input={"command": command},
                                           result=json.dumps({"output": URL, "exit_code": code}), session_id=SESSION,
-                                          omh_home=str(self.home), hermes_home=str(self.hermes))
+                                          omh_home=str(self.profile.home), hermes_home=str(self.profile.hermes))
 
         self.assertFalse(observe(COMMAND))
-        self.assertIsNone(self.terminal(COMMAND))
+        self.assertIsNone(self.profile.terminal(COMMAND))
         self.refused(COMMAND)
         self.refused(COMMAND.replace("topic", "other"))
         self.refused(BASE + "'plain'")
         self.assertFalse(observe(COMMAND.replace("topic", "other")))
         self.assertFalse(observe(COMMAND, 1))
         self.assertFalse(observe(COMMAND))
-        self.assertEqual(pr_delivery.opened_prs(self.home, self.hermes), frozenset())
-        self.assertIsNone(self.terminal(COMMAND))
+        self.assertEqual(pr_delivery.opened_prs(self.profile.home, self.profile.hermes), frozenset())
+        self.assertIsNone(self.profile.terminal(COMMAND))
         self.assertTrue(observe(COMMAND))
-        self.assertIn("already opened", self.terminal(COMMAND)["message"])
+        self.assertIn("already opened", self.profile.terminal(COMMAND)["message"])
 
     @unittest.skipUnless(os.name == "posix", "requires local POSIX host")
     def test_unrecorded_success_does_not_release_cap(self):
-        self.grant_on()
-        self.assertIsNone(self.terminal(COMMAND))
+        self.profile.grant_on()
+        self.assertIsNone(self.profile.terminal(COMMAND))
         self.assertFalse(gate.observe_opened_pr(tool_name="terminal", tool_input={"command": COMMAND},
                                                result=json.dumps({"output": "", "exit_code": 0}), session_id=SESSION,
-                                               omh_home=str(self.home), hermes_home=str(self.hermes)))
+                                               omh_home=str(self.profile.home), hermes_home=str(self.profile.hermes)))
         self.refused(COMMAND)
         self.refused(BASE + "'plain'")
 
     def test_unknown_shell_is_not_a_literal_proof(self):
-        self.grant_on()
+        self.profile.grant_on()
         self.backend["terminal_backends.local"]._find_bash.return_value = "/bin/fish"
         self.refused(COMMAND)
         self.backend["terminal_backends.local"]._find_bash.return_value = "/bin/bash"
