@@ -2398,26 +2398,28 @@ def _classify_route(
             reason_code=trivial_decision.reason_code,
         )
         return decision
-    for route_early in (
-        _omh_help_fast_path_decision,
-        # Above the bounded-direct-task path on purpose: "change a setting"/"설정 하나만"
-        # would deflect a capability toggle into a direct answer instead of the policy that applies it.
-        _capability_toggle_fast_path_decision,
-    ):
-        early = route_early(message, **fast_path, query=query)
-        if early is not None:
-            return early.to_dict()
+    explicit_prefix = _has_explicit_invocation_prefix(routing_message)
+    if not explicit_prefix and not explicit_skill:
+        for route_early in (
+            _omh_help_fast_path_decision,
+            # Above the bounded-direct-task path on purpose: "change a setting"/"설정 하나만"
+            # would deflect a capability toggle into a direct answer instead of the policy that applies it.
+            _capability_toggle_fast_path_decision,
+        ):
+            early = route_early(message, **fast_path)
+            if early is not None:
+                return early.to_dict()
     fast_maintenance_task_decision = _maintenance_task_fast_path_decision(message, **fast_path)
     if fast_maintenance_task_decision is not None:
         return fast_maintenance_task_decision.to_dict()
-    if not _is_specific_capability_question_shape(routing_message):
+    if not explicit_prefix and not _is_specific_capability_question_shape(routing_message):
         for early_operator_skill in ("skill-scout", "skill-health"):
             fast_operator_decision = _operator_surface_fast_path_decision(
-                message, **fast_path, query=query, allow_explicit_skill=True, only_skill=early_operator_skill
+                message, **fast_path, query=query, only_skill=early_operator_skill
             )
             if fast_operator_decision is not None:
                 return fast_operator_decision.to_dict()
-    bounded_direct_decision = _bounded_direct_task_fast_path_decision(message, **fast_path, query=query)
+    bounded_direct_decision = _bounded_direct_task_fast_path_decision(message, **fast_path, invoked=explicit_skill)
     if bounded_direct_decision is not None:
         return bounded_direct_decision.to_dict()
     # Retired ULW engine cues (#954 stage 5): exact legacy invocations resolve
@@ -2435,7 +2437,9 @@ def _classify_route(
         fast_ulw_alias_decision = _ulw_alias_fast_path_decision(message, **fast_path)
         if fast_ulw_alias_decision is not None:
             return fast_ulw_alias_decision.to_dict()
-    fast_explicit_skill_decision = _explicit_skill_fast_path_decision(message, **fast_path, query=query)
+    fast_explicit_skill_decision = _explicit_skill_fast_path_decision(
+        message, **fast_path, selected_skill=explicit_skill, explicit_prefix=explicit_prefix
+    )
     if fast_explicit_skill_decision is not None:
         return fast_explicit_skill_decision.to_dict()
     specialist_domain_signal = specialist_domain_route_signal(routing_message)
@@ -2457,34 +2461,27 @@ def _classify_route(
     fast_catalog_decision = _catalog_fast_path_decision(message, **fast_path)
     if fast_catalog_decision.decision is not None:
         return fast_catalog_decision.decision.to_dict()
-    for route_after_catalog in (
-        _file_lookup_fast_path_decision,
-        _agent_ops_status_fast_path_decision,
-        # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
-        # score 14, and this path must never take a route that is already decided.
-        _coding_status_board_fast_path_decision,
-    ):
-        early = route_after_catalog(message, **fast_path)
-        if early is not None:
-            return early.to_dict()
-    fast_operator_surface_decision = _operator_surface_fast_path_decision(message, **fast_path, query=query)
-    if (
-        fast_operator_surface_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                (
-                    specialist_operator_override is None
-                    and fast_operator_surface_decision.selected_skill == "content-operator"
-                )
-                or (
-                    specialist_operator_override is not None
-                    and fast_operator_surface_decision.selected_skill != specialist_operator_override.skill
-                )
-            )
-        )
-    ):
-        return fast_operator_surface_decision.to_dict()
+    # These routes have always checked the text without a prepared query.
+    # Keep that check distinct from the earlier query-aware invocation.
+    allow_implicit = not explicit_prefix and not explicit_skill_invocation(routing_message)
+    if allow_implicit:
+        for route_after_catalog in (
+            _file_lookup_fast_path_decision,
+            _agent_ops_status_fast_path_decision,
+            # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
+            # score 14, and this path must never take a route that is already decided.
+            _coding_status_board_fast_path_decision,
+        ):
+            early = route_after_catalog(message, **fast_path)
+            if early is not None:
+                return early.to_dict()
+        operator = _operator_surface_fast_path_decision(message, **fast_path, query=query)
+        if operator is not None and (
+            specialist_domain_signal is None
+            or (specialist_operator_override is None and operator.selected_skill != "content-operator")
+            or (specialist_operator_override is not None and operator.selected_skill == specialist_operator_override.skill)
+        ):
+            return operator.to_dict()
     for route_product in (_feedback_triage_fast_path_decision, _product_shaping_fast_path_decision):
         product = route_product(message, **fast_path)
         if product is not None and (
@@ -2509,15 +2506,12 @@ def _classify_route(
             source=source,
             min_confidence=min_confidence,
         ).to_dict()
-    fast_guarded_operator_decision = _guarded_operator_fast_path_decision(message, **fast_path, query=query)
-    if (
-        fast_guarded_operator_decision is not None
-        and not (
-            specialist_operator_override is not None
-            and fast_guarded_operator_decision.selected_skill != specialist_operator_override.skill
-        )
-    ):
-        return fast_guarded_operator_decision.to_dict()
+    if allow_implicit:
+        guarded = _guarded_operator_fast_path_decision(message, **fast_path, query=query)
+        if guarded is not None and (
+            specialist_operator_override is None or guarded.selected_skill == specialist_operator_override.skill
+        ):
+            return guarded.to_dict()
     fast_direct_answer_decision = _direct_answer_fast_path_decision(message, **fast_path)
     if fast_direct_answer_decision is not None:
         return fast_direct_answer_decision.to_dict()
@@ -2551,8 +2545,6 @@ def _classify_route(
 
     definitions = routable_definitions()
     full_recommendations = recommend_skills(query, limit=len(definitions))
-    explicit_prefix = _has_explicit_invocation_prefix(routing_message)
-    explicit_skill = explicit_skill_invocation(routing_message, definitions, query)
     if explicit_skill and not explicit_prefix and is_missed_route_feedback(routing_message):
         explicit_skill = None
     task_card = classify_task(message)
@@ -2819,7 +2811,7 @@ def _classify_route(
     # `plan 승인, 배포하자`. The router already distrusts this form on its own
     # account -- `_bare_first_word_reads_as_a_verb` exists because a bare first
     # word is the weakest evidence of intent in the explicit family.
-    if action == "dispatch" and not _has_explicit_invocation_prefix(routing_message):
+    if action == "dispatch" and not explicit_prefix:
         approval_reason = _engine_entry_approval_reason(routing_message, candidate_skill)
         if approval_reason:
             selected_skill = _ROUTER_SKILL
@@ -2973,14 +2965,9 @@ def _omh_help_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message, query=query):
-        return None
     if is_omh_quickstart_question(routing_message):
         return _router_help_decision(
             message,
@@ -3247,17 +3234,16 @@ def _explicit_skill_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
+    selected_skill: str | None,
+    explicit_prefix: bool,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    definitions = routable_definitions()
-    selected_skill = explicit_skill_invocation(routing_message, definitions, query)
     if not selected_skill or selected_skill == _ROUTER_SKILL:
         return None
     if selected_skill == "meta-router" and _meta_router_remainder_is_catalog_question(routing_message):
         return None
-    if not _has_explicit_invocation_prefix(routing_message) and is_missed_route_feedback(routing_message):
+    if not explicit_prefix and is_missed_route_feedback(routing_message):
         return None
     # Same shape, same reason, for an approval that happens to open with the
     # skill's own name (#1638). `plan is fine, ship it` reaches leading-position
@@ -3265,15 +3251,10 @@ def _explicit_skill_fast_path_decision(
     # below, leaving the class half-fixed one article away from the reported
     # sentence. Declining the fast path hands the message to ordinary scoring,
     # where that gate decides; a sigilled `$plan` never gets here.
-    if not _has_explicit_invocation_prefix(routing_message) and _engine_entry_approval_reason(
-        routing_message, selected_skill
-    ):
+    if not explicit_prefix and _engine_entry_approval_reason(routing_message, selected_skill):
         return None
     task_card = classify_task(routing_message)
-    if _task_card_overrides_explicit_invocation(
-        task_card,
-        explicit_prefix=_has_explicit_invocation_prefix(routing_message),
-    ):
+    if _task_card_overrides_explicit_invocation(task_card, explicit_prefix=explicit_prefix):
         return None
 
     definition = _skill_definition_by_name(selected_skill)
@@ -3574,10 +3555,6 @@ def _file_lookup_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message):
-        return None
     if _operator_surface_fast_path_match(routing_message) is not None:
         return None
     if not is_file_or_text_lookup_question(routing_message):
@@ -3667,10 +3644,6 @@ def _agent_ops_status_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message):
-        return None
     matched_phrase = _agent_ops_status_fast_path_match(routing_message)
     if not matched_phrase:
         return None
@@ -4959,13 +4932,8 @@ def _operator_surface_fast_path_decision(
     query: RoutingQuery,
     source: str,
     min_confidence: str,
-    allow_explicit_skill: bool = False,
     only_skill: str | None = None,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if not allow_explicit_skill and explicit_skill_invocation(routing_message):
-        return None
     if _is_narration_not_request(routing_message):
         return None
     match = _ai_usability_research_fast_path_match(routing_message) if only_skill is None else None
@@ -5783,9 +5751,7 @@ def _guarded_operator_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message) or is_skill_catalog_question(routing_message):
+    if is_skill_catalog_question(routing_message):
         return None
     if _is_fast_plain_direct_answer_question(routing_message):
         return None
@@ -6117,7 +6083,6 @@ def _capability_toggle_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
@@ -6125,10 +6090,8 @@ def _capability_toggle_fast_path_decision(
 
     Strict conjunction -- a named family AND an on/off verb AND no blocker --
     so it stays out of the coding lane. An explicitly invoked workflow always
-    wins, matching the guard `_operator_surface_fast_path_decision` uses.
+    wins, just as it does for the operator routes.
     """
-    if _has_explicit_invocation_prefix(routing_message) or explicit_skill_invocation(routing_message, query=query):
-        return None
     if contains_cue_phrase(routing_message, _CAPABILITY_TOGGLE_BLOCKERS):
         return None
     family_id = _capability_toggle_family(routing_message)
@@ -6299,8 +6262,6 @@ def _coding_status_board_fast_path_decision(
     min_confidence: str,
 ) -> ChatRouteDecision | None:
     """Claim the "what is running" phrasings that reach no owner today."""
-    if _has_explicit_invocation_prefix(routing_message) or explicit_skill_invocation(routing_message):
-        return None
     if contains_cue_phrase(routing_message, _CODING_STATUS_BOARD_BLOCKERS):
         return None
     if not contains_cue_phrase(routing_message, _CODING_STATUS_BOARD_CUES):
@@ -6692,11 +6653,11 @@ def _bounded_direct_task_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
+    invoked: str | None,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    scoped = _bounded_direct_blocker_scope(routing_message, query)
+    scoped = _bounded_direct_blocker_scope(routing_message, invoked)
     if not contains_cue_phrase(scoped, _BOUNDED_DIRECT_TASK_TERMS):
         return None
     if contains_cue_phrase(scoped, _BOUNDED_DIRECT_TASK_BLOCKERS):
@@ -6709,16 +6670,14 @@ def _bounded_direct_task_fast_path_decision(
     return _direct_answer_decision(message, source=source, min_confidence=min_confidence)
 
 
-def _bounded_direct_blocker_scope(routing_message: str, query: RoutingQuery) -> str:
+def _bounded_direct_blocker_scope(routing_message: str, invoked: str | None) -> str:
     """Blocker matching must ignore an explicitly invoked workflow name.
 
     Workflow names such as `idea-to-deploy` contain blocker tokens
     (`deploy`); the guard should judge the requested task, not the name."""
-    invoked = explicit_skill_invocation(routing_message, routable_definitions(), query)
     if not invoked:
         return routing_message
-    scoped = normalized_phrase(routing_message).replace(normalized_phrase(invoked), " ")
-    return scoped
+    return normalized_phrase(routing_message).replace(normalized_phrase(invoked), " ")
 
 
 @message_cache(maxsize=1)
