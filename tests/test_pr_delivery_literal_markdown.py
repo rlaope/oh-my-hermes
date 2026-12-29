@@ -12,6 +12,8 @@ from unittest import mock
 # File-based unittest loads tests as a package without the discovery root on
 # sys.path. Expose sibling harnesses only while importing the existing fixture.
 with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+    from _module_patch import patch_module_stubs
+
     if __package__:
         from . import test_pr_delivery_grant as fixture
     else:
@@ -32,10 +34,11 @@ class LiteralMarkdownTests(fixture._Home):
         session_attendance.note_session_platform(SESSION, "webhook")
         self.enterContext(mock.patch.object(gate, "_LITERAL_PENDING", {}, create=True))
         self.enterContext(mock.patch.object(gate, "_gh_authenticated_login", return_value="worker"))
-        self.backend = self.enterContext(mock.patch.dict("sys.modules", {
+        self.backend = {
             "tools.terminal_tool": mock.Mock(_planned_backends=mock.Mock(return_value=frozenset({"local"}))),
             "terminal_backends.local": mock.Mock(_find_bash=mock.Mock(return_value="/bin/bash")),
-        }))
+        }
+        self.enterContext(patch_module_stubs(self.backend))
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires Bash")
     def test_literal_arrives_once_and_is_recorded(self):
