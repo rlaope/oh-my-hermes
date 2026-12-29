@@ -13,8 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish all verified desktop installers from main to omh-desktop-latest
+        description: Sign, notarize and publish all installers from main to omh-desktop-latest
         required: true
+        type: boolean
+        default: false
+
+      notarize_only:
+        description: Sign and notarize on main without publishing (leave publish off)
+        required: false
         type: boolean
         default: false
 
@@ -95,6 +101,7 @@ jobs:
         run: |
           pnpm test
           python -m unittest discover -s tests -p test_update_check.py
+          python -m unittest discover -s tests -p test_notarize.py
       - name: Build native packages
         working-directory: apps/omh-desktop
         run: pnpm tauri build --target "$BUILD_TARGET" --bundles "${{ matrix.bundles }}"
@@ -236,9 +243,44 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
+  # Separate runner. No Apple credentials in dependency installs, PR builds,
+  # previews, caches, Windows/Linux jobs or the job with release write access.
+  notarize:
+    if: github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.notarize_only) && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
     needs: verify
+    environment: omh-desktop-apple
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: omh-desktop-verified
+          path: release-artifacts
+      - name: Sign, submit to Apple and validate both stapled Mac ZIPs
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: python3 apps/omh-desktop/scripts/notarize.py --commit "$GITHUB_SHA" --output release-artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omh-desktop-notarized
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.notarize_only && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
+    needs: notarize
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -249,16 +291,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: omh-desktop-verified
+          name: omh-desktop-notarized
           path: release-artifacts
       - name: Recheck the exact build before publishing
-        run: python3 apps/omh-desktop/scripts/release.py manifest --commit "$GITHUB_SHA" --output release-artifacts
+        run: python3 apps/omh-desktop/scripts/release.py manifest --require-notarized --commit "$GITHUB_SHA" --output release-artifacts
       - name: Publish the installers and verify the downloaded bytes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           tag=omh-desktop-latest
+          notes="OMH Desktop for macOS (Apple Silicon and Intel), Windows x64 and Linux x64. Both Mac apps are signed with Developer ID and notarized by Apple. Windows installers are unsigned. On Linux, make the AppImage executable or install the Debian package."
           manifest=release-artifacts/desktop-latest.json
           mkdir previous readback
           assets=()
@@ -274,7 +317,7 @@ jobs:
             gh release upload "$tag" "$manifest" --clobber
           elif grep -qiE 'release not found|HTTP 404' previous/error.log; then
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Oh-My-Hermes Desktop" --notes "OMH Desktop for macOS (Apple Silicon and Intel), Windows x64 and Linux x64. macOS builds are ad-hoc signed. Windows installers are unsigned. On Linux, make the AppImage executable or install the Debian package." \
+              --title "Oh-My-Hermes Desktop" --notes "$notes" \
               "${assets[@]}" "$manifest"
           else
             cat previous/error.log >&2
@@ -285,3 +328,4 @@ jobs:
             cmp "$file" "readback/${file##*/}"
           done
           (cd readback && sha256sum --check --strict ./*.sha256)
+          gh release edit "$tag" --notes "$notes"
