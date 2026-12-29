@@ -140,6 +140,8 @@ class Binding:
         with self._record() as row:
             state = row['state']
             board = row.get('board')
+        if state == 'staged':
+            return {'state': 'checking'}
         if state in ('waiting', 'queued', 'reviewing') and time.time() - int(self.ticket[:10]) > _LIFETIME:
             return {'state': 'checking'}
         if state != 'checking' or not board:
@@ -186,6 +188,8 @@ class Request:
         if len(positions) != 1:
             return {}
         i = positions[0]
+        if any(isinstance(r, dict) and r.get('role') == 'user' for r in rows[i + 1:]):
+            return {}
         policy = [r for r in rows[:i] if isinstance(r, dict) and r.get('role') in ('system', 'developer')]
         row = rows[i]
         content = row['content']
@@ -247,7 +251,7 @@ def stage(params, *, session_id=None, **kwargs):
                     del _pending[ticket]
             if len(_pending) >= 128 or b.ticket in _pending or not b.consume(payload):
                 return {'state': 'checking'}
-            b.transition('checking', 'queued')
+            b.transition('checking', 'staged')
             _pending[b.ticket] = Request(b, request.words, request.context, project)
         return {'state': 'staged'}
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error, ImportError):
@@ -264,7 +268,10 @@ def take(message, home, bot, session):
         if (home, bot, session) != (b.home, b.bot, b.main):
             return None
         del _pending[ticket]
-    if time.time() - int(ticket[:10]) > _LIFETIME or request.project != request.current():
-        b.transition('queued', 'project')
+    # A started turn can arrive before the submit RPC returns to the bridge.
+    if not (b.transition('staged', 'reviewing') or b.transition('queued', 'reviewing')):
         return None
-    return request if b.transition('queued', 'reviewing') else None
+    if time.time() - int(ticket[:10]) > _LIFETIME or request.project != request.current():
+        b.transition('reviewing', 'project')
+        return None
+    return request

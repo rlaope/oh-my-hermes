@@ -251,8 +251,11 @@ def _nobody(home: Path) -> str:
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
     """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
     opened = _safe(_open, kwargs, failed=_UNKNOWN)
-    if (opened is None or opened == _UNKNOWN) and str(kwargs.get("user_message") or "").startswith(thread_handover.PREFIX):
-        return _refuse("Thread handover unavailable. Check the original thread before sending another request.")
+    if opened is None or opened == _UNKNOWN:
+        message = kwargs.get("user_message")
+        text = message if isinstance(message, str) else _safe(_flatten, message, failed=("", True))[0]
+        if text.startswith(thread_handover.PREFIX):
+            return _refuse("Thread handover unavailable. Check the original thread before sending another request.")
     return _safe(_hold, kwargs) if opened == _UNKNOWN else opened
 
 
@@ -709,7 +712,8 @@ def relay_create(kwargs: Mapping[str, Any]) -> bool:
 def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     """The refusal of a tool that sends or changes something in a turn no person started, whatever else fails."""
     turn = _turns.get(str(kwargs.get("turn_id")))
-    if turn and turn.relay and (not turn.narrowed or kwargs.get("tool_name") not in _READS | {_CREATE}):
+    if turn and turn.relay and (not turn.narrowed or kwargs.get("session_id") != turn.relay.binding.main
+                                or kwargs.get("tool_name") not in _READS | {_CREATE}):
         return _refuse("This handover can only inspect files and file one task.")
     if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
         return None
@@ -902,15 +906,19 @@ def _direct_words(turn: _Turn, task: str, *, require_target: bool = False) -> st
     if (not turn.persons or not words or words.endswith(("?", "？")) or any(mark in words for mark in _JOINED)
             or words.startswith((">", "[System note:", "[Quoted message]", "[kanban]", "```", "[Replying to"))):
         return ""
-    ids = set(re.findall(r"(?<![a-zA-Z0-9_])t_[0-9a-f]{8}(?![a-zA-Z0-9_])", words))
-    named = ids or {tid for tid, (title, _) in turn.questions.items() if title and re.search(
+    ids = re.findall(r"(?<!\w)t_\w+", words, re.IGNORECASE)
+    named = {tid for tid, (title, _) in turn.questions.items() if title and re.search(
         rf"(?<!\w){re.escape(title)}(?!\w)", words, re.IGNORECASE)}
-    if named:
-        # A mention alone cannot distinguish a clarification from a changed answer.
-        label = task if ids else turn.questions[task][0]
-        separator = r"\s*[:：]\s*" if require_target or not ids else r"(?:\s*[:：]\s*|\s+)"
-        if named != {task} or not re.match(rf"{re.escape(label)}{separator}\w", words, re.IGNORECASE):
+    if named or ids:
+        # Every destination must identify the same question. Never fall back from a stale ID to a lone wait.
+        if (ids and ids != [task]) or named - {task}:
             return ""
+        label = task if ids else turn.questions[task][0]
+        match = re.match(rf"{re.escape(label)}\s*[:：]\s*(\w.*)", words, re.IGNORECASE | re.DOTALL)
+        if not match or match[1].casefold() == turn.questions[task][0].casefold():
+            return ""
+    elif re.match(r"[\w -]+[:：]", words):
+        return ""  # a destination outside this turn's questions
     elif require_target or len(turn.questions) > 1:
         choices = {tid for tid, (_, question) in turn.questions.items() if _choice(words, question)}
         if choices != {task}:
@@ -923,7 +931,10 @@ def _bound_words(turn: _Turn, task: str) -> str:
         return ""
     # Only a bare destination can refer back. Never append history to a new answer.
     titles = {tid for tid, (title, _) in turn.questions.items() if title and title.casefold() == turn.answer.casefold()}
-    if turn.answer != task and titles != {task}:
+    if turn.answer in turn.questions or re.fullmatch(r"t_\w+", turn.answer, re.IGNORECASE):
+        if turn.answer != task or titles - {task}:
+            return ""
+    elif titles != {task}:
         return _direct_words(turn, task)
     before = turn.before
     if (not before or before.conversation != turn.conversation or task not in before.waiting
@@ -947,8 +958,17 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them to send the card ID and answer together in a new message.")
     from hermes_cli import kanban_db, kanban_db_connect
 
+    proposal = _proposal(rows[-1])
+    if proposal:
+        # The tool choice is not the person's consent to an Outcome's target and budget.
+        title = re.escape(turn.questions[task][0])
+        target = rf"(?:(?:{re.escape(task)}|{title})\s*[:：]\s*)?"
+        assent = r"(?:yes|i agree|i approve|네|예|동의합니다|はい|同意|是)"
+        unchanged = r"(?:,? (?:as (?:stated|proposed)|within the (?:stated|proposed) (?:limits?|budget|terms)))?"
+        if not re.fullmatch(target + assent + unchanged + r"[.!。！]?", words, re.IGNORECASE):
+            return _refuse("Only a clear yes to these terms starts an Outcome. Ask for the card ID followed by ': yes'.")
     turn.waiting.pop(task)
-    if proposal := _proposal(rows[-1]):
+    if proposal:
         with kanban_db_connect.connect_closing(board=board) as conn:
             if why := outcome_card.agree(conn, task, turn.home, proposal):
                 turn.waiting[task] = (board, event)

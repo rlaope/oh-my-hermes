@@ -302,6 +302,14 @@ class YesTests(OutcomeCase):
         self.assertTrue(self.comments(tid)[0].startswith("yes"), "the person's own words stay on the card")
         self.assertIn(STORY.format("5", "0"), self.begins(tid)["context"])
 
+    def test_a_worker_tool_call_is_not_a_yes_to_an_outcome(self) -> None:
+        tid, _ = self.files()
+        for words in ("no", "not yet", "Yes, but lower the budget", f"{tid}: no"):
+            with self.subTest(words=words):
+                self.assertEqual(self.says(tid, words)["action"], "block")
+                self.assertEqual(self.status(tid), "blocked")
+        self.assertEqual(self.says(tid, f"{tid}: yes")["action"], "modify")
+
     def test_nobody_starts_it_past_the_chat(self) -> None:
         tid, _ = self.files()
         with kbc.connect_closing() as conn:

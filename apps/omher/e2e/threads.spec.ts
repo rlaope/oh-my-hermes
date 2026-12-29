@@ -107,6 +107,22 @@ test("a direct thread handover is not a chat send or a draft replay", async ({ p
   expect(await sent()).toHaveLength(1);
 });
 
+test("a remote thread cannot send /handover as an ordinary message", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await setup(page);
+  await page.evaluate(async () => {
+    const source = "/src/app/remote.ts";
+    (await import(source)).noteServerMode({ mode: "remote" });
+  });
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handover Verify only");
+  await box.press("Enter");
+  await expect(box).toHaveValue("/handover Verify only");
+  expect(await calls("thread.handover")).toHaveLength(0);
+  expect(await calls("chat.send")).toHaveLength(0);
+});
+
 test("a bound thread receipt opens the confirmed card", async ({ page }) => {
   const { threads: [id] } = await mock("mock.threads", { bot: "default", threads: [{ title: "Plan", cwd: "/work/demo" }] });
   await mock("mock.projects", { bot: "default", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });

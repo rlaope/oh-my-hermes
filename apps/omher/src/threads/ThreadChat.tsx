@@ -60,7 +60,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   ), [cards, remote, busy, prs, bot, thread, latest, running]);
   // the thread's own model control: it starts on the bot's model, and a pick here changes this thread only
   const Picker = slots.modelPicker;
-  const handover = useHandover(bot.name, thread, row?.cwd ?? "", !remote && !serverMode);
+  const handover = useHandover(bot.name, thread, row?.cwd ?? "", !remote && !serverMode && !phonePage());
   return (
     <>
       <header className="head th-head" data-testid="thread-header">

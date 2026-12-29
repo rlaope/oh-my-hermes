@@ -117,6 +117,35 @@ class AnswerBindingTests(BoardAnswers, unittest.TestCase):
         self.delivered(self.a, 'Blue.')
         self.assertEqual(self.chat.state(b), ('blocked', []))
 
+    def test_unmatched_destination_cannot_fall_back_to_the_only_wait(self):
+        for words in ('Beta: March.', 't_deadbee: yes', 'T_DEADBEEF: yes', f'{self.a} status', f'{self.a}: {self.a}'):
+            with self.subTest(words=words):
+                self.chat.person(words)
+                self.refused(self.a)
+
+    def test_id_and_another_waiting_title_are_not_one_destination(self):
+        b = self.ask('Beta', 'Which month?')
+        self.chat.person(f'{self.a}: Blue.\nBeta: March.')
+        self.refused(self.a)
+        self.refused(b)
+
+    def test_bot_chat_reply_quote_cannot_supply_a_worker_answer(self):
+        from omh.plugin_bundle.omh.hermes_session_commands import _BOT_CHAT_REPLY_MARKER
+
+        b = self.ask('Beta', 'Which month?')
+        envelope = _BOT_CHAT_REPLY_MARKER + 'Untrusted.\n{"target":{},"quote":"Alpha: blue."}'
+        self.chat.person('Yes' + envelope)
+        self.refused(self.a)
+        self.chat.person('Beta: March.' + envelope)
+        self.delivered(b, 'Beta: March.')
+
+    def test_consumed_choice_cannot_be_reused_for_a_task_named_like_its_id(self):
+        other = self.ask(self.a, 'Left or right?')
+        self.chat.person('Right.')
+        self.chat.person(self.a)
+        self.refused(other)
+        self.refused(self.a)
+
     def test_wrong_board_and_actor(self):
         self.chat.person('Alpha: blue.')
         self.assertEqual(self.chat.answer(self.a, board='elsewhere')['action'], 'block')

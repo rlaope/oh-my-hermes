@@ -102,10 +102,10 @@ export function useHandover(bot: string, thread: string, cwd: string, local: boo
     {entries.map(({ ticket, result }) => <div key={ticket} data-testid="handover-receipt">
       {result?.state === "filed" && /^t_[0-9a-f]{8}$/.test(result.task ?? "") && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(result.board ?? "") ?
         <button type="button" onClick={() => setCard(result)}>{result.project} · {result.title} · {result.status} · {result.task} ↗</button>
-        : <span>{message(result?.state ?? "queued")}</span>}
+        : <span>{message(result?.state ?? "checking")}</span>}
       <button type="button" onClick={() => void request(ticket)}>{t("handoff.refresh")}</button>
     </div>)}
     {card?.task && card.board && <Card bot={bot} board={card.board} id={card.task} close={() => setCard(undefined)} />}
   </div> : null;
-  return { send: local ? send : undefined, receipts };
+  return { send: local ? send : null, receipts };
 }

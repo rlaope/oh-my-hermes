@@ -132,7 +132,7 @@ export function Composer({
   offline: boolean;
   onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
-  onHandover?: (text: string) => boolean;
+  onHandover?: ((text: string) => boolean) | null;
   onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
   onQueue?: (text: string) => void;
@@ -684,7 +684,8 @@ export function Composer({
       }
       return;
     }
-    if (onHandover && /^\/handover(?:\s|$)/.test(text)) {
+    if (onHandover !== undefined && /^\s*\/handover(?:\s|$)/.test(text)) {
+      if (!onHandover) return setErr(t("handoff.session"));
       if (!/^\/handover\s+\S/.test(text) || direct.current !== text || forceQueue || reply || chips.length || designElements.length || recall.current) {
         return setErr(t("handoff.direct"));
       }

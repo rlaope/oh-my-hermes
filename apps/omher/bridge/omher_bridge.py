@@ -26962,7 +26962,7 @@ class Bridge:
         if not conn or not conn.connected or not self._is_thread(conn, source):
             return {"state": "session"}
         chat = conn.folders.get(source)
-        if not chat or chat.stored_id != source or not chat.cwd or source in conn.archiving_threads:
+        if not chat or chat.stored_id != source or chat.last_reset_target or not chat.cwd or source in conn.archiving_threads:
             return {"state": "session"}
         client, cwd, home = conn.client, chat.cwd, Path(conn.bot["path"])
         ticket, project = p.get("ticket"), p.get("project")
@@ -26981,7 +26981,7 @@ class Bridge:
                 return {"state": "context"}
             rows = await asyncio.to_thread(read_thread_rows, home, source)
             refs = handover_references(rows)
-            if refs is None or mask_secrets(text) != text:
+            if not refs or mask_secrets(text) != text:
                 return {"state": "context"}
         if source not in await asyncio.to_thread(thread_record_ids, self.omher_home, bot):
             return {"state": "session"}
@@ -26992,7 +26992,10 @@ class Bridge:
         def attached():
             return (ws in self.clients and self.conns.get(bot) is conn and conn.client is client
                     and main and main == conn.main_id == conn.main_stored and not conn.last_reset_target
-                    and conn.folders.get(source) is chat and chat.cwd == cwd and home == Path(conn.bot["path"]))
+                    and conn.connected and conn.folders.get(source) is chat and chat.cwd == cwd
+                    and self._is_thread(conn, source) and source not in conn.archiving_threads
+                    and chat.stored_id == source and not chat.last_reset_target and home == Path(conn.bot["path"])
+                    and not (sending and (conn.persistent or conn.lost_turns)))
 
         _, projects, mapping = await self._fetch_bot_projects(conn)
         targets = [row for row in projects if row["id"] == project and not row["is_auto"]]
@@ -27002,8 +27005,6 @@ class Bridge:
             return {"state": "session"}
         params = dict(session_id=main, source=source, project=project, ticket=ticket)
         if sending:
-            if conn.persistent or conn.lost_turns:
-                return {"state": "session"}
             payload = json.dumps({"words": match[1], "references": refs, "folders": targets[0]["folders"]}, ensure_ascii=False)
             if len(payload) > 32000:
                 return {"state": "context"}
@@ -27023,7 +27024,11 @@ class Bridge:
             return {"state": "checking"}
         state = reply.get("state")
         if state == "staged" and "payload" in params:
-            await self._submit(conn, main, relay.PREFIX + ticket, ticket, queued=True)
+            receipt = await self._submit(conn, main, relay.PREFIX + ticket, ticket, queued=True)
+            if not isinstance(receipt, dict) or receipt.get("status") not in ("queued", "started", "streaming"):
+                return {"state": "checking"}
+            # An immediate start can already have advanced the receipt past admission.
+            await asyncio.to_thread(binding.transition, "staged", "queued")
             return {"state": "queued"}
         if state == "filed":
             board, task = reply["board"], reply["task"]

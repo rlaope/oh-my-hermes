@@ -186,6 +186,54 @@ class DesktopTests(unittest.TestCase):
             self.send(frame)
         self.assertEqual(len(self.sent), 2)
 
+    def test_replayed_structured_ticket_is_blocked(self):
+        frame = self.frame()
+        self.assertEqual(self.send(frame)['state'], 'queued')
+        marker = self.sent[0]['text']
+        self.assertIn('context', self.host.open(marker))
+        result = self.host.open([{'type': 'text', 'text': marker}])
+        self.assertEqual((result or {}).get('action'), 'block')
+
+    def test_ticket_does_not_accept_another_user_input_or_foreign_tool_session(self):
+        self.assertEqual(self.send(self.frame())['state'], 'queued')
+        self.host.open(self.sent[0]['text'])
+        self.assertIsNotNone(self.host.names())
+        self.assertIsNotNone(relay.main_session.held(dict(turn_id='turn-1', session_id='other', tool_name='kanban_create')))
+        self.assertIsNone(self.host.names({'role': 'user', 'content': 'Another task'}))
+        self.assertEqual(self.host.before('kanban_create', {})['action'], 'block')
+
+    def test_do_not_submit_when_source_changes_during_staging(self):
+        original = self.rpc
+
+        async def stage(method, **params):
+            result = await original(method, **params)
+            if method == 'plugin.omh.stage_thread_handover':
+                self.conn.folders['alpha'].stored_id = 'different'
+            return result
+
+        with patch.object(self, 'rpc', side_effect=stage):
+            self.assertNotEqual(self.send(self.frame())['state'], 'queued')
+        self.assertFalse(self.sent)
+
+    def test_a_thread_reset_does_not_relay_the_old_source(self):
+        self.conn.folders['alpha'].last_reset_target = 'new'
+        self.assertEqual(self.send(self.frame())['state'], 'session')
+        self.assertFalse(self.sent)
+
+    def test_a_missing_snapshot_is_not_a_plan(self):
+        self.db.execute('DELETE FROM messages')
+        self.db.commit()
+        self.assertEqual(self.send(self.frame())['state'], 'context')
+        self.assertFalse(self.sent)
+
+    def test_unknown_admission_is_not_a_queued_receipt(self):
+        with patch.object(self.bridge, '_submit', return_value={'status': 'unknown'}):
+            frame = self.frame()
+            self.assertEqual(self.send(frame)['state'], 'checking')
+            del frame['text']
+            self.assertEqual(self.send(frame)['state'], 'checking')
+        self.assertFalse(self.sent)
+
     def test_compaction_is_not_permission_to_guess(self):
         self.db.execute("INSERT INTO messages(session_id,role,content,timestamp) VALUES('alpha','user','[CONTEXT COMPACTION — REFERENCE ONLY]',2)")
         self.db.commit()
