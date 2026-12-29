@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -41,16 +42,17 @@ def recorded_bundle(paths: OmhPaths, *, commit: str = COMMIT, tree: str = TREE, 
     }
 
 
-def init_git_repo(root: Path) -> None:
+def init_git_repo(root: Path, *, git_options: tuple[str, ...] = ()) -> None:
+    git = ["git", *git_options]
     for command in (
-        ["git", "init"],
-        ["git", "config", "user.email", "omh-tests@example.test"],
-        ["git", "config", "user.name", "OMH Tests"],
+        [*git, "init"],
+        [*git, "config", "user.email", "omh-tests@example.test"],
+        [*git, "config", "user.name", "OMH Tests"],
     ):
         subprocess.run(command, cwd=root, check=True, capture_output=True)
     (root / "README.md").write_text("fixture\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=root, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "fixture"], cwd=root, check=True, capture_output=True)
+    subprocess.run([*git, "add", "README.md"], cwd=root, check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-m", "fixture"], cwd=root, check=True, capture_output=True)
 
 
 def snapshot_tree(root: Path) -> dict[str, bytes]:
@@ -256,12 +258,22 @@ def _verify_bundle(path):
 
 
 class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
+    @classmethod
+    def _copy_initial_repository(cls, root: Path) -> None:
+        seed = cls.__dict__.get("_repository_seed")
+        if seed is None:
+            seed = Path(cls.enterClassContext(TemporaryDirectory()))
+            init_git_repo(seed, git_options=("-c", "maintenance.auto=false", "-c", "gc.auto=0"))
+            cls._repository_seed = seed
+            cls.addClassCleanup(delattr, cls, "_repository_seed")
+        shutil.copytree(seed, root, dirs_exist_ok=True, symlinks=True)
+
     def test_cli_default_home_resolves_missing_relative_omh_verify_path(self) -> None:
         with temporary_root() as root:
             home = root / "home"
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             previous_cwd = Path.cwd()
             try:
                 environment = dict(os.environ)
@@ -305,7 +317,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
         with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             base = cli_homes(root / "configured-omh-home", root / ".hermes")
 
             status, _, stderr = run_cli(
@@ -331,7 +343,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
         with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             omh_home = root / ".omh"
             base = cli_homes(omh_home, root / ".hermes")
             previous_cwd = Path.cwd()
@@ -377,7 +389,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
         with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + _bundle_args("--write", str(repo), "--json"), output_json=False)
@@ -410,7 +422,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
         with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, _ = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
@@ -453,7 +465,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
         with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
-            init_git_repo(repo)
+            self._copy_initial_repository(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + _bundle_args("--write", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 0, stderr)
