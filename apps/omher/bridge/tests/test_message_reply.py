@@ -48,8 +48,11 @@ class MessageReply(fx.BridgeCase):
             restored = fx.ob.chat_messages(rows, main=True)[-1]
             self.assertEqual((restored["text"], restored["message_reply"]), ("yes", ref))
             pending = {"pending": [{"status": "queued", "text": call["text"], "admission_id": "pending"}]}
-            [waiting] = fx.ob.pending_turns(pending)[2]
+            [waiting] = fx.ob.pending_turns(pending, main=True)[2]
             self.assertEqual((waiting["text"], waiting["message_reply"]), ("yes", ref))
+            # Non-main chats (threads/folders) must not strip the reply envelope in pending_turns.
+            [thread_waiting] = fx.ob.pending_turns(pending, main=False)[2]
+            self.assertNotIn("message_reply", thread_waiting)
 
     async def test_same_words_wrong_bot_removed_hidden_mixed_and_duplicate(self):
         async with fx.Env(profiles=("kami", "other")) as env:
@@ -76,3 +79,38 @@ class MessageReply(fx.BridgeCase):
                     self.assertEqual(json.loads(call["text"].splitlines()[-1])["target"]["id"], "3")
                 else:
                     self.assertEqual(c.find("prompt.submit"), [])
+
+    async def test_reply_works_after_reset_during_unflushed_turn_and_with_bounded_quote(self):
+        async with fx.Env() as env:
+            ws = await self.open(env)
+            await ws.req("chat.open", bot="kami")
+            conn = env.bridge.conns["kami"]
+            client = env.clients["kami"]
+            # Simulate a committed /new reset updating last_reset_target while main_stored stays previous id.
+            await env.bridge._apply_session_reset(
+                conn, fx.MAIN_RUNTIME, None,
+                {"target_session_id": "stored-after-reset", "previous_target_session_id": conn.main_stored},
+            )
+            long_answer = "A" * (fx.ob._REPLY_QUOTE_MAX + 500)
+            client.history[fx.MAIN_RUNTIME] = [
+                {"role": "user", "row_id": 10, "text": "go"},
+                {"role": "assistant", "row_id": 11, "text": long_answer},
+            ]
+            conn.last_answer_id = "11"
+            conn.in_turn = True  # New turn running before its user row has flushed to state.db
+            stamp = fx.ob._reply_stamp(conn, "11", long_answer)["reply_stamp"]
+            ref = {"id": "11", "stamp": stamp, "request": str(uuid.uuid4())}
+            res = await ws.req("chat.send", bot="kami", text="confirm", message_reply=ref)
+            self.assertTrue(res["ok"], res)
+            [call] = client.find("prompt.submit")
+            payload = json.loads(call["text"].splitlines()[-1])
+            self.assertEqual(payload["target"], ref)
+            self.assertLessEqual(len(payload["quote"]), fx.ob._REPLY_QUOTE_MAX)
+            self.assertTrue(payload["quote"].endswith("…"))
+            # Retry with re-attached temp file path stays idempotent when user text and filename match.
+            ref2 = {"id": "11", "stamp": stamp, "request": str(uuid.uuid4())}
+            r1 = await ws.req("chat.send", bot="kami", text="@file:/tmp/a/notes.txt\nplease check", message_reply=ref2)
+            r2 = await ws.req("chat.send", bot="kami", text="@file:/tmp/b/notes.txt\nplease check", message_reply=ref2)
+            self.assertTrue(r1["ok"] and r2["ok"], (r1, r2))
+            self.assertEqual(r1["result"]["input_id"], r2["result"]["input_id"])
+            self.assertEqual(len(client.find("prompt.submit")), 2)

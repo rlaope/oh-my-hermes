@@ -259,6 +259,7 @@ export interface Fanout {
 export type MessageItem = {
   replyStamp?: string;
   target?: MessageReply;
+  filesLost?: boolean;
   kind: "user" | "assistant";
   id: string;
   ts: number;
@@ -1950,6 +1951,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const staleRoute = sameSession && (chat.modelDecidedAt ?? -Infinity) >= since;
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
+    target: sameSession ? chat.target : undefined,
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
     // a read that was out at the restore may give the rows shown then their saved ids
     restored: counts || !chat.restored ? undefined : { ...chat.restored, shown: new Set([...chat.restored.shown, ...ofTurns(serverAll)]) },
@@ -2109,6 +2111,7 @@ export type Action =
       text: string;
       now: number;
       target?: MessageReply;
+      filesLost?: boolean;
       reply?: { source: string; label: string };
       files?: SentFile[];
       sent?: string;
@@ -2681,6 +2684,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ]),
           turn: null,
           lastTurn: null,
+          target: undefined,
           unobservedEnd: undefined,
           early: null,
           pendingTurn: null,
@@ -3297,6 +3301,7 @@ function reduceAction(state: AppState, a: Action): AppState {
             ts: a.now / 1000,
             text: a.text,
             ...(a.target ? { target: a.target } : {}),
+            ...(a.filesLost ? { filesLost: true } : {}),
             ...(a.reply ? { reply: a.reply } : {}),
             ...(a.files?.length ? { files: a.files } : {}),
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
@@ -4042,7 +4047,12 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
         const item: SavedHeldItem = { text, wire, tsMs: e.tsMs, ...(files.length ? { files } : {}) };
         if ("target" in e) {
           const ref = e.target as MessageReply;
-          if (!ref || e.reply_to || typeof ref.id !== "string" || typeof ref.stamp !== "string" || typeof ref.request !== "string") continue;
+          if (
+            !ref || typeof ref !== "object" || Array.isArray(ref) || e.reply_to
+            || typeof ref.id !== "string" || !ref.id || ref.id.length > 32
+            || typeof ref.stamp !== "string" || ref.stamp.length !== 64
+            || typeof ref.request !== "string" || !ref.request || ref.request.length > 64
+          ) continue;
           item.target = { id: ref.id, stamp: ref.stamp, request: ref.request };
         }
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
@@ -5082,6 +5092,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             text: item.text.trim(),
             now: Math.max(item.tsMs, now()),
             files: item.files.map((f) => ({ ...f, url: null })),
+            filesLost: true,
             target: item.target,
             ...(item.reply ? { reply: item.reply } : {}),
             silent: true,
@@ -5225,7 +5236,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else idleLater(bot, id);
       } catch (e) {
         const failure = sendFailed(bot, id, e);
-        if (p.target && !failure.unsure) failure.error += ` ${tr("mr.invalid")}`;
+        const hint = tr("mr.invalid");
+        if (
+          p.target && !failure.unsure
+          && !failure.error.includes(hint)
+          && !failure.error.includes("Select the original answer again or remove the reply.")
+        ) {
+          failure.error += ` ${hint}`;
+        }
         dispatch(failure);
       }
     } finally {
@@ -6772,7 +6790,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const failed = p.target && state.chats[bot]?.items.some(i => i.id === id && i.kind === "user" && i.error && !i.unsure);
       if (!heldRow(bot, id) && !failed) return;
       const typed = getDraft(bot);
-      if (state.chats[bot]?.target || state.replyTo[bot] || (p.target && typed)) return;
+      if (p.target && (state.chats[bot]?.target || state.replyTo[bot] || typed)) return;
       if (p.target) dispatch({ type: "target.set", bot, target: { ...p.target, request: crypto.randomUUID() } });
       held.delete(id);
       dispatch({ type: "queue.drop", bot, id });

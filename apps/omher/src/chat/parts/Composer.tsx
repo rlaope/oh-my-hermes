@@ -121,6 +121,7 @@ export function Composer({
   transferKey,
   terminalDraft,
   onVoiceSend,
+  messageReply,
 }: {
   bot: Bot;
   running: boolean;
@@ -190,6 +191,8 @@ export function Composer({
   terminalDraft?: string;
   /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
   onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
+  /** Allow Bot Chat single-answer message reply targeting (BOUNDARY rule 130). */
+  messageReply?: boolean;
 }) {
   const phone = usePhone();
   const narrow = useNarrow();
@@ -223,12 +226,16 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
-  const target = onClearReply ? store.chats[bot.name]?.target : undefined;
+  const target = (messageReply ?? Boolean(onClearReply)) ? store.chats[bot.name]?.target : undefined;
   const clearTarget = () => {
     store.targetReply(bot.name);
     ref.current?.focus();
   };
-  useLayoutEffect(() => { if (target) ref.current?.focus(); }, [target]);
+  const prevTargetReq = useRef(target?.request);
+  useLayoutEffect(() => {
+    if (target && target.request !== prevTargetReq.current) ref.current?.focus();
+    prevTargetReq.current = target?.request;
+  }, [target]);
   const tooLong = text.length > MAX_LEN;
   const blocked = tooLong ? t("cmp.draftTooLong") : good.length > 0 && !onSendFiles ? t("cmp.filesUnavailable") : null;
   const textOnly = !sending && !chips.length && !designElements.length && !tooLong;
@@ -656,8 +663,9 @@ export function Composer({
     if (target) {
       if (!text.trim() || text.trimStart().startsWith("/") || tokens.length || reply || designElements.length) return setErr(t("mr.invalid"));
       try {
+        triggerSpark();
         store.sendReply(bot.name, target, text.trim(), good);
-        setChips(() => []);
+        setChips((cur) => cur.filter((c) => Boolean(c.reason)));
         setErr(null);
         edit("");
       } catch {
@@ -789,10 +797,11 @@ export function Composer({
           if (mic.busy) mic.cancel();
           else if (call.active) call.end();
           else call.closeCard();
-        } else if (e.key === "Escape" && !e.defaultPrevented && (target || e.repeat || imeComposing(e))) {
+        } else if (target && e.key === "Escape" && !e.defaultPrevented) {
+          if (imeComposing(e)) return;
           e.preventDefault();
           e.stopPropagation();
-          if (target && !e.repeat && !imeComposing(e)) clearTarget();
+          if (!e.repeat) clearTarget();
         }
       }}
     >
@@ -974,7 +983,7 @@ export function Composer({
               }}
               onKeyDown={(e) => {
                 const composing = imeComposing(e);
-                if (e.repeat && e.key === "Enter") { e.preventDefault(); return; }
+                if (e.repeat && e.key === "Enter" && !e.shiftKey && !composing && !phone) { e.preventDefault(); return; }
                 if (offline) {
                   // nothing to send to yet: Enter does nothing, not even a line break
                   if (mayType && e.key === "Enter" && !e.shiftKey && !composing && !phone) e.preventDefault();

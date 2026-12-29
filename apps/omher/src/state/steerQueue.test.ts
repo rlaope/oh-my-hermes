@@ -1283,4 +1283,32 @@ describe("Bot Chat message reply", () => {
     expect(store.getState().ui.draft?.text).toBe("answer");
     expect(heldIds(chat())).toEqual([]);
   });
+
+  it("clears reply target on chat.reset and does not double mr.invalid on client validation failure", async () => {
+    const { f, a, chat } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    expect(chat().target).toEqual(target);
+    f.emit({ event: "chat.reset", bot: "kami", target_session_id: "new-stored" });
+    expect(chat().target).toBeUndefined();
+
+    // Queue a reply targeting a non-existent answer so sendHeld throws tr("mr.invalid") once.
+    const missing = { id: "999", stamp: "b".repeat(64), request: crypto.randomUUID() };
+    a.targetReply("kami", missing);
+    a.sendReply("kami", missing, "still there?", []);
+    await tick();
+    const failed = chat().items.find((i) => i.kind === "user" && i.target?.request === missing.request);
+    expect(failed?.kind === "user" ? failed.error : "").toBe("Select the answer again or remove the reply.");
+  });
+
+  it("still allows editing a plain queued message when a reply target is set", async () => {
+    const { f, a, chat, store } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    await a.send("plain queued");
+    const [plainId] = heldIds(chat());
+    a.targetReply("kami", target);
+    a.queueEdit(plainId, "kami");
+    expect(heldIds(chat())).toEqual([]);
+    expect(store.getState().ui.draft?.text).toBe("plain queued");
+  });
 });

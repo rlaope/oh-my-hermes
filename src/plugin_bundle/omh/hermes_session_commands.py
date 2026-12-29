@@ -124,6 +124,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import json
 import re
 import unicodedata
 
@@ -475,12 +476,32 @@ def _opens_with_frame(text: str, frames: tuple[HostFrame, ...] = _FOLDED_FRAMES)
     return False
 
 
+_BOT_CHAT_REPLY_MARKER = (
+    "\n\n[omher] Reply to one earlier Bot Chat answer. "
+    "Only the words above are new user input. "
+)
+
+
+def _strip_bot_chat_reply_envelope(text: str) -> str:
+    """Drop a trailing rule-130 reply envelope whose tail is a JSON quote object."""
+    body, marker, tail = text.rpartition(_BOT_CHAT_REPLY_MARKER)
+    if not marker:
+        return text
+    _note, nl, raw_json = tail.partition("\n")
+    if not nl or not raw_json.lstrip().startswith("{"):
+        return text
+    try:
+        data = json.loads(raw_json)
+    except (ValueError, RecursionError):
+        return text
+    if isinstance(data, dict) and isinstance(data.get("target"), dict) and isinstance(data.get("quote"), str):
+        return body
+    return text
+
+
 def _after_gateway_material(text: str) -> str:
     """`text` after the backfill and host blocks a gateway prepends; a block that
     never closes, or that cannot be split, is left in place."""
-    # Bot Chat rule 130: the reply envelope is model context, not routing input.
-    # Strip before looking for host markers a quoted message could itself contain.
-    text = text.partition("\n\n[omher] Reply to one earlier Bot Chat answer. Only the words above are new user input. ")[0]
     if BACKFILL_SEPARATOR in text:
         text = text.rsplit(BACKFILL_SEPARATOR, 1)[1]
     text = _GATEWAY_ORIGIN_BLOCK.sub("", text.lstrip()).lstrip()
@@ -494,7 +515,9 @@ def _after_gateway_material(text: str) -> str:
         if end == -1:
             break
         text = text[end + len(block_end):].lstrip()
-    return text
+    # Bot Chat rule 130: strip the trailing untrusted reply envelope after
+    # backfill/host unwrapping so backfill history never truncates the new turn.
+    return _strip_bot_chat_reply_envelope(text)
 
 
 @lru_cache(maxsize=1)

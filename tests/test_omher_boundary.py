@@ -2550,13 +2550,16 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
 
     def test_bot_chat_reply_is_main_history_context_only(self) -> None:
         self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
-        fn = _bridge_ast()[2]["_message_reply"]
+        fns = _bridge_ast()[2]
+        fn = fns["_message_reply"]
         body = ast.unparse(fn)
         self.assertIn("self._bot_chat_history(conn)", body)
         self.assertIn("_reply_stamp(conn", body)
         self.assertIn("self._submit_input(conn, main, text, request, True", body)
         for op in ("session.steer", "approval.respond", "clarify.answer", "kanban.", "send_message"):
             self.assertNotIn(op, body)
+        phone_body = ast.unparse(fns["_phone_frame"])
+        self.assertIn("message_reply", phone_body)
 
     def test_exactly_one_prompt_submit_call_site(self) -> None:
         self.assertEqual(self.source.count("prompt.submit"), 1, "prompt.submit named more than once")
