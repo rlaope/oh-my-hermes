@@ -4,6 +4,7 @@ import { modelLabel } from "./modelLabel.js"
 
 const brands = new Map([
   ["nous", "Nous Portal"], ["openai-codex", "OpenAI Codex"], ["openai", "OpenAI"],
+  ["claude-subscription-directsdk-experimental", "Claude subscription"], ["og", "OG"],
   ["anthropic", "Claude"], ["claude-code", "Claude Code"], ["openrouter", "OpenRouter"],
   ["google", "Google"], ["gemini", "Gemini"], ["deepseek", "DeepSeek"],
   ["github-copilot", "GitHub Copilot"], ["xai", "xAI"], ["unknown", "Unattributed"],
@@ -15,8 +16,11 @@ const number = new Intl.NumberFormat("en-US")
 const money = n => n > 0 && n < .01 ? "<$0.01" : usd.format(n)
 const instant = n => Number.isFinite(n) && n > 0 && n <= 8640000000000 ? date.format(n * 1000) : ""
 const cost = row => [row?.actual_usd, row?.estimated_usd].filter(Number.isFinite)
-const label = (a, multi) => [brand(a.provider), multi ? a.label || "Account " + a.index : a.label,
-  a.plan || (a.kind === "subscription" ? "Subscription" : a.kind === "api" ? "API" : "")].filter(Boolean).join(" · ")
+const label = (a, multi) => {
+  const name = brand(a.provider)
+  const kind = a.kind === "subscription" && !name.endsWith("subscription") ? "Subscription" : a.kind === "api" ? "API" : ""
+  return [name, multi ? a.label || "Account " + a.index : a.label, a.plan || (!multi && kind)].filter(Boolean).join(" · ")
+}
 const row = (title, value) => '<div class="usagePair"><span>' + esc(title) + '</span><b>' + esc(value) + '</b></div>'
 const hint = text => '<div class="usageHint">' + esc(text) + '</div>'
 const activeProvider = s => s.c.nextModel?.provider || s.c.info?.provider || s.defaults?.provider
@@ -62,7 +66,7 @@ function allowance(a, now) {
   const last = a.state === "stale" && !expired
   const notice = changed ? "Last reading expired. Refresh to check again." : last ? "Last known · " + instant(a.as_of) :
     ({ limited: "Limit reached", paused: "Plan paused", pending: "Waiting for usage data",
-      unavailable: "Account unavailable" })[a.state]
+      no_reading: "Limit data unavailable", unavailable: "Account unavailable" })[a.state]
   const reset = !elapsed(a.resets_at) && instant(a.resets_at), renew = !elapsed(a.renews_at) && instant(a.renews_at)
   const full = windows.some(w => w.scope === "account" && w.used_percent >= 100)
   const large = !full && windows.some(w => w.scope === "top_tier" && w.used_percent >= 100)
@@ -87,8 +91,10 @@ function choice(s, records) {
   const chosen = s.billing?.choice
   const selected = records.find(a => a === chosen || (a.slot && a.slot === chosen?.slot && a.provider === chosen.provider))
   const preferred = records.filter(a => a.provider === activeProvider(s))
-  const pick = rows => rows.find(a => a.active) || rows.find(a => a.state === "ready") || rows[0]
-  return selected || pick(preferred) || pick(records)
+  const measured = a => a.windows?.length || Object.values(a.credits || {}).some(Number.isFinite)
+  const pick = rows => rows.find(a => a.active && (measured(a) || a.state === "limited")) ||
+    rows.find(a => a.state === "ready" && measured(a)) || rows.find(measured)
+  return selected || pick(preferred) || pick(records) || preferred[0] || records.find(a => a.active) || records[0]
 }
 
 export function usagePopup(s, now = Date.now() / 1000) {
@@ -154,7 +160,7 @@ export function providerUsagePage(s, now = Date.now() / 1000) {
     if (!groups.has(a.provider)) groups.set(a.provider, [])
     groups.get(a.provider).push(a)
   }
-  const selected = b?.choice?.provider || activeProvider(s)
+  const selected = choice(s, list)?.provider || activeProvider(s)
   const ordered = [...groups.entries()].sort(([x],[y]) => Number(y === selected) - Number(x === selected))
   const costs = s.usageView === "costs"
   const header = '<div class="generalPane scroll usagePage"><div class="row"><h2>Usage</h2><span class="space"></span>' +
@@ -171,7 +177,7 @@ export function providerUsagePage(s, now = Date.now() / 1000) {
       (rows.length > 1 ? '<small>' + rows.length + ' accounts</small>' : "") + '</div><div class="usageAccounts">' +
       rows.map(a => '<div class="usageAccount"><div class="row">' +
         '<b class="clip">' + esc(a.label || (rows.length > 1 ? "Account " + a.index :
-          a.kind === "api" ? "API" : a.kind === "subscription" ? "Subscription" : "Account")) + '</b>' +
+          a.kind === "api" ? "API" : a.kind === "subscription" && !brand(provider).endsWith("subscription") ? "Subscription" : "Account")) + '</b>' +
         (a.plan ? '<span class="clip">' + esc(a.plan) + '</span>' : "") +
         (a.active ? '<small class="usageActive">Current</small>' : "") +
         '</div>' + allowance(a, now) + '</div>').join("") + '</div></section>').join("") +

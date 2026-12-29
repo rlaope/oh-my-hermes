@@ -4,7 +4,7 @@ import { expireUsage, loadUsage, providerUsagePage, usagePopup } from "../ui/pro
 
 const windowFor = (used_percent, scope = "account") => ({used_percent, scope, label:"Weekly", resets_at:600})
 const accounts = [
-  {provider:"openai-codex", index:1, slot:"one", state:"limited", windows:[windowFor(100)]},
+  {provider:"openai-codex", index:1, slot:"one", kind:"subscription", state:"limited", windows:[windowFor(100)]},
   {provider:"openai-codex", index:2, slot:"two", state:"ready", plan:"Pro", windows:[windowFor(58)]},
   {provider:"nous", index:1, state:"ready", credits:{topup_remaining_usd:0,total_spendable_usd:11.23}},
   {provider:"anthropic", index:1, state:"ready", kind:"subscription", windows:[windowFor(30)]},
@@ -19,6 +19,7 @@ test("the gauge opens an account picker and remaining bars, with a single detail
   const [head,body] = popup.split('<div class="usageReadout">')
   assert.match(head,/role="dialog".*id="usageAccount"/)
   assert.match(head,/value="1" selected>OpenAI Codex · Account 2 · Pro/)
+  assert.match(head,/value="0">OpenAI Codex · Account 1</)
   assert.match(head,/data-action="providerUsage".*aria-label="Usage details"/)
   assert.doesNotMatch(body,/data-action="providerUsage"|usagePage|View all usage/)
   assert.match(body,/42% left.*<progress .*value="42".*Resets/)
@@ -136,4 +137,18 @@ test("while visible a stale reading expires locally once, independently of other
   assert.doesNotMatch(usagePopup(s,52),/<progress/)
   assert.match(providerUsagePage(s,52),/70% left/)
   assert.doesNotMatch(providerUsagePage(s,601),/<progress/)
+})
+
+test("prefer an available meter over a failed read without changing the active Claude route", () => {
+  const s = state()
+  const provider = "claude-subscription-directsdk-experimental"
+  s.c.info.provider = provider
+  const current = {provider,active:true,kind:"subscription",state:"no_reading",windows:[]}
+  s.billing.usage.accounts = [current,...accounts]
+  assert.match(usagePopup(s,50),/42% left/)
+  assert.doesNotMatch(usagePopup(s,50),/directsdk|experimental|subscription · Subscription/)
+  s.billing.choice = current
+  assert.match(usagePopup(s,50),/Claude subscription.*Limit data unavailable/)
+  assert.doesNotMatch(usagePopup(s,50),/Account unavailable/)
+  assert.equal(s.c.info.provider,provider)
 })

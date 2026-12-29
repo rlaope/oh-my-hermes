@@ -157,7 +157,11 @@ def _account(provider, usage, index, pooled, active, bars, now, result):
     reset = _time(usage.get("resets_at") if pooled else limit.get("resets_at"))
     if reset is not None and reset <= now:
         limited, reset = False, None
-    if raw_state == "unavailable" or usage.get("unavailable") is True or provider.get("authenticated") is False:
+    # A provider-level refresh failure describes the reading. Only an
+    # unavailable pool entry or failed authentication disables the account.
+    if usage.get("unavailable") is True and not gauges:
+        windows = []
+    if raw_state == "unavailable" or provider.get("authenticated") is False:
         state, windows, reset = "unavailable", [], None
     elif plan.get("paused_reason"):
         state = "paused"
@@ -183,12 +187,15 @@ def _account(provider, usage, index, pooled, active, bars, now, result):
                     state, as_of, expires_at = "stale", start, end
             if not windows and provider.get("usage_pending") is True:
                 state = "pending"
+            elif not windows and usage.get("unavailable") is True:
+                state = "no_reading"
     name = _text(plan.get("plan")) or _text(bars.get("plan_name"))
     if not _PLAN.fullmatch(name):
         name = None
     kind = "unknown"
     if (name or plan.get("kind") == "usage_window" or bars.get("plan_bar")
-            or (slug in ("openai-codex", "anthropic") and windows)):
+            or slug in ("openai-codex", "claude-subscription-directsdk-experimental")
+            or (slug == "anthropic" and windows)):
         kind = "subscription"
     elif provider.get("auth_type") == "api_key" or (slug == "openrouter" and windows):
         kind = "api"

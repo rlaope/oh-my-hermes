@@ -64,6 +64,16 @@ class TestProviderUsage(unittest.TestCase):
         for value in ("private", "secret", "example", "second", "third"):
             self.assertNotIn(value, json.dumps(result))
 
+    def test_unavailable_provider_read_is_not_a_dead_login(self):
+        usage_error = {"unavailable": True, "windows": [window(100)]}
+        peer = Peer({"slug": "claude-subscription-directsdk-experimental", "is_current": True,
+                     "authenticated": True, "usage": usage_error},
+                    {"slug": "other", "usage": usage_error, "limit": {"scope": "account", "resets_at": FUTURE}})
+        current, limited = usage.provider_usage(peer)["accounts"]
+        self.assertEqual((current["state"], current["windows"], current["kind"]),
+                         ("no_reading", [], "subscription"))
+        self.assertEqual((limited["state"], limited["resets_at"]), ("limited", RESET))
+
     def test_model_limit_is_distinct_from_a_full_login(self):
         peer = Peer({"slug": "anthropic", "usage": {"windows": [
             window(0, "Current session"), window(100, "Opus week", scope="model")]}},
