@@ -122,6 +122,16 @@ class PlacesHubTests(unittest.TestCase):
         self.assertNotIn("new below", tail)
         self.assertIn("new message", tail)
 
+    def test_first_transcript_load_is_not_new_below_even_after_esc(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        hub.handle_key(Key(ENTER), 24)
+        messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
+        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
+        self.assertNotIn("new below", draw(hub))
+        hub.handle_key(Key(ESCAPE), 24)
+        self.assertNotIn("new below", draw(hub))
+
     def test_confirmation_only_fires_on_fresh_y_and_disarms_on_boundaries(self) -> None:
         outcomes = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
