@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -35,7 +36,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
 READS = rpc.SESSION_READS | {
     "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
-    "model.context", "session.window",
+    "model.context", "session.window", "providers.usage", "providers.spend",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -47,6 +48,7 @@ class Connection:
 
     def __init__(self, client, env, details, emit):
         self.client, self.env, self.details, self.emit = client, env, details, emit
+        self._usage_key = secrets.token_bytes(32)
         self.media = Media(env["HERMES_HOME"])
         self.hints = PromptHints(env.get("OMH_HOME"), emit)
         self.sessions = {}
@@ -120,6 +122,23 @@ class Connection:
         return {**cached, **rpc.failed_inflight(result), "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
+        if method == "providers.spend":
+            from provider_spend import provider_spend
+
+            if p:
+                raise ValueError("Spend is scoped to the connected profile.")
+            return provider_spend(Path(self.env["HERMES_HOME"]))
+        if method == "providers.usage":
+            from provider_usage import provider_usage
+
+            if set(p) - {"session_id", "refresh"}:
+                raise ValueError("Usage is scoped to the connected profile.")
+            sid = self._live(p) if "session_id" in p else ""
+
+            def usage_call(name, params):
+                return self.client.call(name, params, timeout=10)
+
+            return provider_usage(usage_call, sid, refresh=p.get("refresh") is True, slot_key=self._usage_key)
         if method == "session.defaults":
             # Expose only the two control values, never a whole provider config.
             defaults = {}

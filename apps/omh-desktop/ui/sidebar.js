@@ -1,3 +1,4 @@
+import { sidebarGrip } from "./sidebarResize.js"
 import { conversationShelf, menuIcon } from "./conversationMenu.js"
 import { hasDraft } from "./tabs.js"
 import { updateNotice } from "./updates.js"
@@ -242,17 +243,18 @@ function profileFooter(s) {
   const avatar = '<span class="avatar" aria-hidden="true">' + esc(initials(name)) +
     '<i class="status ' + status + '"></i></span>'
   const version = s.env?.version ? "OMH " + esc(s.env.version) : ""
-  const inSettings = ["general", "memory", "appearance", "agentWork", "versions"].includes(s.page)
+  const inSettings = ["general", "memory", "appearance", "agentWork", "versions", "providerUsage"].includes(s.page)
   return '<div class="profile row">' +
     btn("profiles", avatar + '<span class="clip">' + esc(name) + "</span>" + mini(), "profileSwitch", label) +
     (version ? '<small class="runtimeVersion clip" title="' + version + '">' + version + '</small>' : "") +
+    (!s.offline ? ic("accountUsage", "usage", "Usage and limits", "usageLauncher") : "") +
     updateNotice(s) + ic("settings", "gear", "Settings and memory", inSettings ? "sel" : "") + "</div>"
 }
 
 function draw(s) {
   const pending = s.offline ? 0 : attentionItems(s).length
   return (
-    '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
+    '<nav id="conversationSidebar"><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
     ic("search", "search", "Search conversations and actions") +
     "</div>" +
@@ -288,7 +290,7 @@ function draw(s) {
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
         : "") +
-    "</div>" + profileFooter(s) + "</nav>"
+    "</div>" + profileFooter(s) + sidebarGrip + "</nav>"
   )
 }
 
@@ -317,6 +319,7 @@ export function sidebar(s) {
     s.env?.hermes_version,
     s.desktopVersion,
     s.updateAvailable,
+    s.updateCheckError,
     s.updating,
     s.restartReady,
     s.restarting,

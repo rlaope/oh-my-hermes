@@ -163,16 +163,19 @@ function installedVersions(s) {
   return { hermes: s.env?.hermes_version, omh: s.env?.version, desktop: s.desktopVersion }
 }
 export function availableUpdates(s) {
+  if (s.updateCheckError || s.updateAvailable?.disabled) return []
   const current = installedVersions(s)
-  return Object.keys(names).filter(target => isNewer(s.updateAvailable?.[target], current[target]))
+  return Object.keys(names).filter(target => !s.updateAvailable?.unavailable?.includes(target) &&
+    isNewer(s.updateAvailable?.[target], current[target]))
     .map(target => ({ target, name: names[target], version: s.updateAvailable[target] }))
 }
+
 export function updateNotice(s) {
   const updates = availableUpdates(s)
-  if (!updates.length && !s.restartReady) return ""
-  const label = s.restartReady ? "Restart Desktop to finish updating" :
-    "Update available · " + updates.map(item => item.name + " " + item.version).join(" · ")
-  return btn("showUpdatePrompt", icon(s.restartReady ? "refresh" : "arrow"), "sidebarUpdate", label,
+  if (!updates.length || s.restartReady || s.offline) return ""
+  const label = "Update available · " + updates.map(item => item.name + " " + item.version).join(" · ")
+  const glyph = icon("download") + '<i class="updateDot" aria-hidden="true"></i>'
+  return btn("showUpdatePrompt", glyph, "icon sidebarUpdate", label,
     !!(s.updating || s.restarting || s.restoring))
 }
 
@@ -230,7 +233,10 @@ export async function checkUpdates(s, { invoke, render, now = Date.now }, refres
     if (result.disabled === true) s.updateAvailable.disabled = true
     s.updateAvailable.unavailable = Array.isArray(result.unavailable) ? result.unavailable.filter(key => Object.hasOwn(names, key)) : []
   } catch {
-    if (epoch === s.epoch && profile === s.profile) s.updateCheckError = "Could not check for updates. Try again when online."
+    if (epoch === s.epoch && profile === s.profile) {
+      s.updateAvailable = null
+      s.updateCheckError = "Could not check for updates. Try again when online."
+    }
   } finally {
     if (s.updateCheckRequest === request) s.updateChecking = false
     if (epoch === s.epoch && profile === s.profile) s.updateChecked = now()

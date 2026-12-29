@@ -1,3 +1,5 @@
+import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
+import { setupSidebarResize } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
@@ -52,6 +54,7 @@ import { addressBar, linkMenu, visitLink } from "./links.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
+const syncSidebarResize = setupSidebarResize(app, localStorage, fit)
 let announceRelease = releaseNotice(localStorage)
 const s = {
   env: null,
@@ -145,13 +148,15 @@ function close() {
   if (s.modal?.naming && s.modal.first && !s.displayName) {
     try { saveName(s.profileKey, "", localStorage) } catch (error) { notify(error.message) }
   }
+  const returnToUsage = s.modal?.accountPanel
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
   const focus = { grouping: "grouping", models: "models", projects: "add" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
+  if (returnToUsage) $('[data-action="accountUsage"]')?.focus({ preventScroll:true })
+  else if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
   else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
   else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
@@ -174,6 +179,7 @@ function dialog() {
       updateProgress(s) + "</section></div>"
   const m = s.modal
   if (!m) return ""
+  if (m.accountPanel) return usagePopup(s)
   return (
     '<div class="shade"><section role="dialog" aria-modal="true" aria-label="' +
     esc(m.title) +
@@ -221,6 +227,7 @@ function render() {
   const el = document.activeElement,
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const usageFocus = s.modal?.accountPanel && el?.closest?.(".usagePopup") && (el.id || el.dataset.action)
   const shareFocus = s.modal?.sharing && el?.closest?.(".shareDialog") && el.dataset.action
   const notesFocus = s.modal?.releaseNotes && el?.closest?.(".dialog")
   const closedDefault = painted === s.c && s.modal && [...document.querySelectorAll(
@@ -278,6 +285,7 @@ function render() {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
     paintedNav = navigation
   }
+  syncSidebarResize()
   rowMenu.sync()
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
   const nextWall = $(".stage > .wall-layer")
@@ -338,6 +346,8 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
+  if (usageFocus && s.modal?.accountPanel)
+    $(usageFocus === "usageAccount" ? "#usageAccount" : '.usagePopup [data-action="' + usageFocus + '"]')?.focus({preventScroll:true})
   if (shareFocus && s.modal?.sharing)
     $('.shareDialog [data-action="' + shareFocus + '"]')?.focus({ preventScroll: true })
   if (notesFocus) $(el.matches("summary") ? ".releaseNotes summary" :
@@ -528,6 +538,7 @@ async function connect(offline = false) {
     s.offline = !!current.offline
     s.defaults = { model: current.model, provider: current.provider }
     const profile = s.env.profiles.find((p) => p.name === s.profile)
+    s.billing = null
     s.profileKey = profile?.home || s.profile
     s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
@@ -604,6 +615,7 @@ async function resetProfile(profile, keep = []) {
     await leave()
   }
   s.epoch++
+  s.billing = null
   modelCache.clear()
   clearTimeout(retryTimer)
   clearTimeout(launchTimer)
@@ -777,6 +789,7 @@ async function ensure(c) {
 let retryTimer, reconnecting, retries = 0, lastProbe = Date.now(), probing = false
 function suspend() {
   s.epoch++
+  s.billing = null
   s.restoring = true
   s.menu = ""
   s.modal = null
@@ -839,6 +852,7 @@ function recover(restart = false) {
       retries = 0
       lastProbe = Date.now()
       syncSessions(s.sessions)
+      if (s.page === "providerUsage") void loadUsage(s, {rpc, render})
       if (s.page === "shop") action(() => shopAction("shop", s, render, notify))
       if (!s.offline) {
         loadCatalog()
@@ -1530,7 +1544,7 @@ async function act(element) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -1543,6 +1557,8 @@ async function act(element) {
     $('[data-action="editName"]')?.focus()
     return
   }
+  if (key === "refreshUsage" && (m?.accountPanel || s.page === "providerUsage"))
+    return loadUsage(s, {rpc, render}, true)
   if (key === "restartGateway") return toggleRestartGateway(s, render)
   if (key === "confirm" && m?.confirm) {
     close()
@@ -1699,6 +1715,18 @@ async function act(element) {
     case "toggleRecovery":
       toggleRecovery(s, localStorage)
       return render()
+    case "usageView":
+      if (s.page !== "providerUsage") return
+      s.usageView = idx
+      render()
+      $('.usageViews [aria-pressed="true"]')?.focus({preventScroll:true})
+      return
+    case "accountUsage": {
+      if (s.offline) return
+      const request = loadUsage(s, {rpc, render})
+      modal("Usage and limits", "", {accountPanel:true})
+      return request
+    }
     case "showUpdatePrompt": {
       const epoch = s.epoch
       if (!s.offline) await refresh()
@@ -1726,6 +1754,7 @@ async function act(element) {
     case "restartShared":
       if (!s.offline) await refresh()
       return restartPrompt(key === "restartShared")
+    case "providerUsage":
     case "versions":
     case "settings":
     case "general":
@@ -1733,9 +1762,14 @@ async function act(element) {
     case "agentWork":
     case "memory":
       if (!s.page) await leave()
+      if (key === "providerUsage") s.usageView = "accounts"
       s.page = key === "versions" || key === "appearance" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
+      if (s.page === "providerUsage") {
+        $('[data-action="providerUsage"]')?.scrollIntoView?.({block:"nearest",inline:"nearest"})
+        return loadUsage(s, {rpc, render})
+      }
       if (s.page === "versions") void checkForUpdates()
       if (s.page === "general" && !s.offline && s.connection?.suggestion_mode) {
         const connection = s.connection
@@ -2094,6 +2128,10 @@ app.addEventListener("click", (e) => {
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
 })
 app.addEventListener("change", (e) => {
+  if (e.target.id === "usageAccount" && s.modal?.accountPanel) {
+    s.billing.choice = s.billing.usage.accounts[Number(e.target.value)]
+    return render()
+  }
   if (e.target.id === "contextWindow") return action(() => windows.choose(Number(e.target.value)))
   if (s.page !== "appearance") return
   const input = e.target
@@ -2355,6 +2393,7 @@ window.setInterval?.(() => {
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
+  if (!document.hidden) expireUsage(s, render)
   if (!document.hidden && (s.updating || (s.page === "versions" && s.restoring)) && s.updateStarted) render()
 }, 1000)
 window.setInterval?.(() => {

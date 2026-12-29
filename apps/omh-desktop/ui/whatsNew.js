@@ -3,7 +3,7 @@ import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.22"
+export const desktopRelease = "0.1.23"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -33,6 +33,16 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["side", "Resize the sidebar",
+      "Drag the right edge to fit longer titles or make room for chat. Desktop remembers the width after a restart."],
+    ["usage", "Check limits and costs",
+      "Open the gauge beside your name for account limits and credits. Open Details at the top to compare providers and see costs by model."],
+    ["keyboard", "Adjust the width from the keyboard",
+      "Focus the divider and use the Left and Right arrow keys. Press Home or double-click the divider to restore the default width."],
+    ["download", "Spot available updates",
+      "The download icon appears beside Settings when an update is available. Select it to compare versions."],
+  ]
+  const conversations = [
     ["chat", "Focus on one conversation",
       "Start typing without choosing a project. Use + to add a folder. Switch conversations or return to drafts in the sidebar."],
     ["pencil", "Make your profile yours",
@@ -73,7 +83,8 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
-    earlier("0.1.21", edits) + earlier("0.1.20", prior) + '<div class="row">' + btn("close", "Got it", "primary end") +
+    earlier("0.1.22", conversations) + earlier("0.1.21", edits) + earlier("0.1.20", prior) +
+    '<div class="row">' + btn("close", "Got it", "primary end") +
     '</div></div>', { releaseNotes: true })
   try {
     if (last == null || isNewer(desktopRelease, last)) storage.setItem(seenKey, desktopRelease)
