@@ -22,7 +22,7 @@ SITE = PROJECT_ROOT / "site"
 ORIGIN = "https://omher.app"
 SITE_NAME = "Oh-My-Hermes"
 # Preview services keep a picture by its address, so a new picture needs a new ?v=.
-SHARE_IMAGE = f"{ORIGIN}/assets/og/omh-share.png?v=2"
+SHARE_IMAGE = f"{ORIGIN}/assets/og/omh-share.png?v=3"
 SHARE_ALT = {
     "en": "Oh-My-Hermes: apps and skills for Hermes Agent.",
     "ko": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",

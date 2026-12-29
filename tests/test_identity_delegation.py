@@ -123,7 +123,7 @@ IDENTITIES = _profiles({
     "script-coding": _profile(
         "Implement small scripts directly.",
         ("deepseek-flash", "low"),
-        ("glm-5.3-flash", "low"),
+        ("claude-sonnet-5-6", "low"),
     ),
     "review": _profile("Find concrete defects first.", ("gpt-6.1-sol", "xhigh")),
 })
@@ -202,7 +202,7 @@ class BundleChainReaderTest(unittest.TestCase):
         result = read_identity_chains(self.homes.omh)
         self.assertEqual(
             result["identities"]["script-coding"],
-            (("deepseek-flash", "low"), ("glm-5.3-flash", "low")),
+            (("deepseek-flash", "low"), ("claude-sonnet-5-6", "low")),
         )
         assert_field_checks(self, result, "fingerprint", source="identities.json", digest=TRUTHY)
 
@@ -769,7 +769,7 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
         next_result = self._call(
             action="fallback", identity="script-coding", option="fast-flash"
         )
-        # The identity chain's next entry (glm-5.3-flash) has no matching
+        # The identity chain's next entry (claude-sonnet-5-6) has no matching
         # option, so the backend reports exhaustion of the carried options.
         self.assertIn(next_result["status"], {"option_selected", "options_exhausted"})
         # An explicit effort on a fallback is not matched against the lane head,

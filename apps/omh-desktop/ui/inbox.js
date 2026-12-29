@@ -42,7 +42,7 @@ export function createInbox(profile, storage) {
     if (!stable(id)) return
     const prior = marks.get(id) || { updated: 0, readAt: 0 }
     settling.set(id, Date.now() + 5000)
-    marks.set(id, { ...prior, unread: !visible, readAt: visible ? Date.now() / 1000 : prior.readAt })
+    marks.set(id, { ...prior, manual: false, unread: !visible, readAt: visible ? Date.now() / 1000 : prior.readAt })
     save()
   }
 
@@ -51,10 +51,16 @@ export function createInbox(profile, storage) {
     get revision() {
       return revision
     },
+    markUnread(id) {
+      if (!stable(id)) return
+      const prior = marks.get(id) || { updated: 0, readAt: 0 }
+      marks.set(id, { ...prior, manual: true, unread: true })
+      save()
+    },
     read(id) {
       if (!stable(id)) return
       const prior = marks.get(id) || { updated: 0, readAt: 0 }
-      marks.set(id, { ...prior, unread: false, readAt: Date.now() / 1000 })
+      marks.set(id, { ...prior, manual: false, unread: false, readAt: Date.now() / 1000 })
       save()
     },
     unread: (id) => marks.get(id)?.unread === true,
@@ -75,12 +81,14 @@ export function createInbox(profile, storage) {
             time > Math.max(prior.updated, prior.readAt) &&
             (grew || (!count && !prior.count))
         if (grew || settling.get(id) < Date.now()) settling.delete(id)
-        const unread = id !== visibleId && !!(prior?.unread || newer)
+        // A list refresh must not undo an explicit mark on the focused row.
+        const manual = prior?.manual === true
+        const unread = manual || (id !== visibleId && !!(prior?.unread || newer))
         // Keep a high-water mark across partial rows and delayed list replies.
         const latest = Math.max(time, prior?.updated || 0)
         const total = Math.max(count, prior?.count || 0)
         if (prior?.updated === latest && prior.count === total && prior.unread === unread) continue
-        marks.set(id, { updated: latest, count: total, readAt: prior?.readAt || 0, unread })
+        marks.set(id, { updated: latest, count: total, readAt: prior?.readAt || 0, unread, manual })
         changed = true
       }
       if (changed) save()

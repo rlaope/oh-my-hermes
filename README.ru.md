@@ -113,7 +113,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="От нового чата в OMH Desktop до проверки графа из восьми узлов с четырьмя моделями" width="100%"></a>
 
-[Скачать для macOS, Windows или Linux →](https://omher.app/#desktop) · [Руководство по приложению](apps/omh-desktop/DESKTOP.md) · [Смотреть демо (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Скачать для macOS, Windows или Linux →](https://omher.app/#desktop) · [Руководство по приложению](apps/omh-desktop/DESKTOP.md) · [Смотреть демо (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

@@ -880,7 +880,7 @@ OMH_DELEGATE_ROUTE_SCHEMA = {
             "category": _string_choice(
                 sorted(HERMES_MIXTURE_CATEGORY_CHAINS),
                 "Mixture category to route to; resolves to the chain head "
-                "(e.g. ultrabrain -> claude-fable-5-2 xhigh). Required for set unless "
+                "(e.g. ultrabrain -> gpt-6.3-astra xhigh). Required for set unless "
                 "an explicit model is given."
             ),
             "model": _parameter(

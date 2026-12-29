@@ -1333,7 +1333,7 @@ class IdentityRoutingTests(unittest.TestCase):
                 "prompt": "Implement small scripts directly.",
                 "model_chain": (
                     {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                    {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+                    {"model_id": "claude-sonnet-5-6", "reasoning_effort": "low"},
                 ),
             },
             "review": {
@@ -1360,7 +1360,7 @@ class IdentityRoutingTests(unittest.TestCase):
         self.assertEqual(route["catalog_fingerprint"]["digest"], "deadbeef12345678")
         self.assertEqual(
             [entry["model_id"] for entry in route["chain"]],
-            ["deepseek-flash", "glm-5.3-flash"],
+            ["deepseek-flash", "claude-sonnet-5-6"],
         )
         self.assertEqual(route["chain"][0]["selected"], True)
         self.assertEqual(route["chain"][1]["selected"], False)
@@ -1376,7 +1376,7 @@ class IdentityRoutingTests(unittest.TestCase):
         self.assertEqual(route["status"], "routed")
         self.assertEqual(
             [(entry["model_id"], entry["reasoning_effort"]) for entry in route["chain"]],
-            [("deepseek-flash", "low"), ("glm-5.3-flash", "low")],
+            [("deepseek-flash", "low"), ("claude-sonnet-5-6", "low")],
         )
         # The fallback candidates are the identity chain's later entries —
         # prepared next-candidate advice, never retried by OMH.
@@ -1472,7 +1472,7 @@ class IdentityRoutingTests(unittest.TestCase):
             "hermes",
             requested_identity="script-coding",
             identity_config=self._IDENTITY_CONFIG,
-            active_models=("deepseek-flash", "glm-5.3-flash"),
+            active_models=("deepseek-flash", "claude-sonnet-5-6"),
         )
         assert_fields(self, route, status="routed", provenance="identity_chain_head")
         assert_fields(self, route, selected_model="deepseek-flash", catalog_kind="user_identity_config")

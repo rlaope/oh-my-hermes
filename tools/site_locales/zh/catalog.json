@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
+  "source_commit": "c481f0ec668572d9ccf712a646ea85a9f1cd4c19",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes 简体中文资料",
-    "definition": "Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。",
+    "definition": "Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。OMH Desktop 可以查看本机对话和并行任务。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。",
     "notice": "OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。",
     "pages_heading": "简体中文页面",
     "english_heading": "英文参考资料",
@@ -34,7 +34,7 @@
     "ulw.interview.title": "深度访谈",
     "ulw.research.title": "调研",
     "ulw.research.body": "参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。",
-    "footer.definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+    "footer.definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
     "dag.graph.done": "七个工作分支全部被接受",
     "nav.star.label": "在 GitHub 上为 oh-my-hermes 加星标",
     "nav.star.stars": "{n} 个星标",
@@ -54,17 +54,17 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
+        "site/index.html": "21c0d5dcc5e43d95f45e00e9cb08aa3e39dc2b8509ef7c2f66d2a2010d3fd198",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511"
       },
       "metadata": {
-        "title": "Oh-My-Hermes：Hermes Agent 的 omher、OMH Desktop 与 OMH",
+        "title": "Oh-My-Hermes：Hermes Agent 的 OMH Desktop、omher 与 OMH",
         "description": "下载适用于 macOS、Windows 和 Linux 的 OMH Desktop，继续本机的 Hermes 对话并跟踪并行任务。用 omher 管理机器人，或用 Oh-My-Hermes（OMH）插件为 Hermes Agent 添加模型链和技能。",
         "breadcrumb_name": "首页",
         "image_alt": "Oh-My-Hermes：Hermes Agent 的应用与技能",
         "jsonld_strings": {
-          "/0/@graph/0/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
-          "/0/@graph/1/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+          "/0/@graph/0/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
+          "/0/@graph/1/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
           "/0/@graph/1/slogan": "一个目标，多个智能体携手完成。",
           "/0/@graph/2/description": "omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。"
         }
@@ -84,8 +84,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/index.html": "b81b3efa771790f2f2ec0783ed8f00db1839010ab781a5424ae24642fcf0cc7d",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
@@ -225,7 +225,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "b4c9e1f8d3aef35053d6782dae25ddf875e92b696331996fdee1b239bdc193a7"
+        "site/desktop/index.html": "a7a3813f89343a59bb05bf97acd6f715589a697de528bf2468e6e61fb7f74449"
       },
       "metadata": {
         "title": "omher：面向 Hermes Agent 机器人的开源桌面应用",
@@ -255,7 +255,7 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "20e44175eb06329525ec6ac9ba5107633d5231315f5282b61af60dc61ff5769a"
+        "site/features/index.html": "05844a20081af4420d81c05d852627b6f916467d50557ca33a2d1b917c5f1d3b"
       },
       "metadata": {
         "title": "OMH 功能概览：工作流、长期项目记忆、模型与前端",
@@ -270,7 +270,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
         "title": "Oh-My-Hermes 常见问题｜安装、更新与恢复工作",
@@ -428,7 +428,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "570a2103688e03dd1ab522f80780f883fa676d0285aa710c938b17336bc05267"
+        "site/docs/memory/index.html": "308930d9c08c557ec2003f36b53406eb0794c3b5d924470e691a2896ca714766"
       },
       "metadata": {
         "title": "OMH 长期项目记忆：作用域、召回与 Hermes 的职责边界",
@@ -452,7 +452,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "80454cb51a74f5e3f96cc23cc0418b345196cf7146589a3d6218f44ebf88ddab"
+        "site/docs/skill-router/index.html": "e50921d948d9e9ab3dc84c26c297284b731a09a7b06f7a0030f4561244a5ede4"
       },
       "metadata": {
         "title": "OMH 技能路由器：工作流选择、澄清与回退",
@@ -476,7 +476,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "70d6962b7ef19c6e8703d64b267eab113996978edddb45da3b2277e3c4c7630f"
+        "site/docs/plugin/index.html": "b1c51d87e4ad1b9556d407861472bf7b383805bb15ece26847f1960adbd023cc"
       },
       "metadata": {
         "title": "OMH 插件：安装、启用与 Hermes 兼容性检查",
@@ -500,7 +500,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "c97b5ebc7fda1bd063eeba91bcf361d7b69e9b1ae60808a3fefdb75d56877edd"
+        "site/docs/tui/index.html": "2e6e061472e773c16e00ebe389d3d565b9cde575d5ebf1fcb9e27771bdef1a71"
       },
       "metadata": {
         "title": "OMH 终端界面：会话、任务图控制、中断与恢复",
@@ -524,7 +524,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "be545638022a1afe4078eecfdd3f695ef28744efb0a74151e536076f246575cd"
+        "site/docs/dag-ulw/index.html": "7926c08d72f482670d154674f85076eb78ea2797a9870dcc75c30dcbf10ab400"
       },
       "metadata": {
         "title": "使用 DAG 进行图工程：依赖、并行子任务与验证",
@@ -552,7 +552,7 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "766d1202e707c95502ca84e52c999ab31f9f4975fc7fc9628cb9cc7aec38dd56"
+        "site/blog/index.html": "3166046ed29ab0e7a611b2fa86cd2b67eb0e65a06c1c6f5d2cabe4d432e1881a"
       },
       "metadata": {
         "title": "技术博客 | Oh-My-Hermes",
@@ -567,7 +567,7 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "3dca82e536d45ec42fc69faedb01623c1bfdbd1f73df38e5ff7ef5d59a84f0ec"
+        "site/blog/first-memory-save/index.html": "cffbc02c2188d5381b66afcaabf403714501af431bcf4c30690a5dd0270676bf"
       },
       "metadata": {
         "title": "为什么保存一行字要打开一万个文件？ | Oh-My-Hermes",

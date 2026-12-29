@@ -146,11 +146,74 @@ test("the compact profile control distinguishes connection state, named profiles
   s.connected = true
   s.env = { version: "7.0.0" }
   assert.match(sidebar(s), /data-action="profiles".*Hermes · Connected.*status online.*OMH 7.0.0.*data-action="settings"/s)
-  assert.doesNotMatch(sidebar(s), /default|avatar/)
+  assert.doesNotMatch(sidebar(s), /default/)
+  assert.match(sidebar(s), /class="avatar"[^>]*>H</)
   s.env.version = "7.0.1"
   assert.match(sidebar(s), /OMH 7.0.1/)
   s.profile = "studio <work>"
   s.offline = true
   assert.match(sidebar(s), /studio &lt;work&gt; · Offline.*status offline/)
   assert.doesNotMatch(sidebar(s), /<work>|status online/)
+})
+
+test("profile display names update cached initials without changing the selected Hermes profile", () => {
+  const s = state()
+  s.connected = true
+  s.profile = "studio"
+  s.displayName = "김하늘"
+  const korean = sidebar(s)
+  assert.match(korean, /aria-label="Choose Hermes profile · 김하늘 · studio · Connected"/)
+  assert.match(korean, /class="avatar"[^>]*>김하</)
+  assert.match(korean, />김하늘</)
+  s.displayName = "Ada Byron Lovelace"
+  const latin = sidebar(s)
+  assert.match(latin, /class="avatar"[^>]*>AL</)
+  assert.match(latin, />Ada Byron Lovelace</)
+  assert.doesNotMatch(latin, /김하/)
+  assert.equal(s.profile, "studio")
+  s.restoring = true
+  assert.match(sidebar(s), /studio · Reconnecting.*status reconnecting/)
+  s.displayName = 'Dana <img src=x> "Demo"'
+  const escaped = sidebar(s)
+  assert.match(escaped, /Dana &lt;img src=x&gt; &quot;Demo&quot;/)
+  assert.doesNotMatch(escaped, /<img/)
+})
+
+test("unnamed profiles never use account metadata and keep settings reachable without a version", () => {
+  const s = state()
+  s.profile = "default"
+  s.env = { username: "account-name", home: "/home/private-account", email: "private@example.com" }
+  s.displayName = "   "
+  const html = sidebar(s)
+  assert.match(html, /data-action="profiles".*Hermes · Offline/)
+  assert.match(html, /data-action="settings".*aria-label="Settings and memory"/)
+  assert.doesNotMatch(html, /account-name|private-account|private@example|runtimeVersion|default/)
+  s.env.version = '7.0" title="untrusted'
+  assert.match(sidebar(s), /OMH 7.0&quot; title=&quot;untrusted/)
+  assert.doesNotMatch(sidebar(s), /title="untrusted/)
+})
+
+test("only a confirmed update takes up space between usage and settings", () => {
+  const s = state()
+  s.env = { version:"7.0.0" }
+  const noUpdate = () => {
+    const footer = sidebar(s).split('class="profile row">')[1]
+    assert.doesNotMatch(footer, /showUpdatePrompt|sidebarUpdate|updateDot/)
+    assert.match(footer, /data-action="accountUsage".*?<\/button><button type="button" data-action="settings"/)
+  }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0", unavailable:["omh"] }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0", disabled:true }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0" }
+  assert.match(sidebar(s), /data-action="showUpdatePrompt"/)
+  s.restartReady = true
+  noUpdate()
+  s.restartReady = false
+  s.updateCheckError = "Unavailable"
+  noUpdate()
+  s.updateCheckError = ""
+  s.env.version = "7.1.0"
+  noUpdate()
 })

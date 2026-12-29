@@ -797,7 +797,7 @@ def _honest_stop(
     if not isinstance(response_text, str) or not response_text.strip():
         _declines["end_of_turn_no_response"] += 1
         return None
-    if _silence_token(response_text):
+    if silence_token(response_text):
         # Hermes drops a bare silence token on a notification turn; a sentence
         # appended to it would turn the silence into a bubble.
         _declines["end_of_turn_silence"] += 1
@@ -1269,7 +1269,7 @@ def _approval_pending(result: object) -> bool:
     return parsed.get("status") == "pending_approval" or parsed.get("approval_pending") is True
 
 
-def _silence_token(text: str) -> bool:
+def silence_token(text: str) -> bool:
     """Hermes' own exact silence-marker test; the bare tokens on a host without it."""
     try:
         from gateway.response_filters import is_intentional_silence_response

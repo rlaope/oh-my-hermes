@@ -219,6 +219,20 @@
 .th-row:focus-within .th-harness {
   visibility: hidden;
 }
+.sp-thread .th-x,
+.sp-card-row .th-x,
+.sp-wait-head .th-x {
+  position: static;
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.sp-thread, .sp-card-row, .sp-wait-head):not(:hover, :focus-within) .th-x {
+    opacity: 0;
+  }
+}
 .th-x:hover {
   color: var(--ink);
   background: var(--line-strong);
@@ -367,7 +381,14 @@
   color: var(--body);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
 }
+.th-confirm strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .th-confirm p {
+  overflow-wrap: anywhere;
   margin: 0 0 8px;
   line-height: 1.4;
 }

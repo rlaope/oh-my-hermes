@@ -1875,6 +1875,55 @@ _GEMINI_4_ARGON: Final[dict[str, object]] = {
     ),
 }
 
+# Helium uses Gemini 4 thinking levels plus a genuine minimal rung. Its
+# API-key route shares neither the Ultra plan's catalog nor its terms.
+_HELIUM_HERMES_SOURCE: Final[str] = (
+    "https://github.com/NousResearch/hermes-agent/blob/d22452b026fb52a82755eed0e3084674f88faf89"
+)
+_GEMINI_HELIUM: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "gemini-helium",
+    "reasoning_mode": "thinking",
+    "service_tier": "standard",
+    "family": "gemini",
+    "generation": "gemini-4",
+    "released": "",
+    "rollout": "Hermes lists the stable id on the Gemini API key surface. Account availability varies.",
+    "served_ids": {"first_party": "gemini-helium"},
+    "knowledge_cutoff": "",
+    "context_window_tokens": 1_048_576,
+    "max_input_tokens": 1_048_576,
+    "max_output_tokens": 65_536,
+    "limits_note": (
+        "Hermes lists a 1M context window. Its Gemini 4 API key guide gives a per-request cap "
+        "of 65,536 tokens streaming or 32,768 non-streaming, including thinking."
+    ),
+    "reasoning_efforts": ("minimal", "low", "medium", "high", "xhigh"),
+    "effort_floor": "minimal",
+    "effort_default": "high",
+    "effort_ladder_source": "Hermes Agent's Gemini API key guide and thinkingLevel mapping",
+    "unsupported_efforts": {"off": "Hermes hides thoughts at minimal when reasoning is disabled"},
+    "effort_mapping": {"max": "xhigh", "ultra": "xhigh", "note": "Hermes API key mapping"},
+    "tool_calling": {"api": "Gemini", "note": "Hermes requires Gemini 4 tool call IDs"},
+    "unsupported_parameters": (),
+    "runtime_mechanisms": {},
+    "surface_notes": {
+        "hermes": "The unversioned model ID uses Gemini 4 rules for thinking, tool call IDs and sampling.",
+    },
+    "documented_traits": ("Helium accepts minimal below low and xhigh above high.",),
+    "pricing_usd_per_mtok": {"input": 1.5, "cached_input": 0.075, "output": 7.5},
+    "data_handling": _DATA_HANDLING_NOT_READ,
+    "sources": (
+        f"{_HELIUM_HERMES_SOURCE}/apps/docs/content/en/guides/google-gemini.md",
+        f"{_HELIUM_HERMES_SOURCE}/agent/gemini_model_family.py",
+        f"{_HELIUM_HERMES_SOURCE}/agent/model_metadata.py",
+        f"{_HELIUM_HERMES_SOURCE}/agent/reasoning_effort.py",
+        f"{_HELIUM_HERMES_SOURCE}/agent/usage_pricing.py",
+    ),
+    "sources_read": "2026-12-29",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
 # The Google AI Ultra plan (Hermes Agent v1.0.0's official Google
 # model-provider plugin 1.0.2, provider `google-ai-ultra`, "Sign in with Google
 # (AI Ultra)") serves exactly these ids against one pooled monthly allowance:
@@ -2619,6 +2668,7 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "kimi-k3.1-pro": _KIMI_K3_1_PRO,
     "kimi-k3.1-pro-highspeed": _KIMI_K3_1_PRO_HIGHSPEED,
     "gemini-4-argon": _GEMINI_4_ARGON,
+    "gemini-helium": _GEMINI_HELIUM,
     "gemini-4-hydrogen": _GEMINI_4_HYDROGEN,
     "gemini-4-neon": _GEMINI_4_NEON,
     "gemini-4-carbon": _GEMINI_4_CARBON,

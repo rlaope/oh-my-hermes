@@ -2368,7 +2368,7 @@ class ClosingUsageTests(unittest.TestCase):
     @staticmethod
     def _counted(home, session: str, uncached: int, read: int, write: int, output: int, *,
                  actual: float | None = None, estimated: float | None = None) -> None:
-        home.session(session, "glm-5.3-flash", parent=PARENT, started=time.time())
+        home.session(session, "deepseek-flash", parent=PARENT, started=time.time())
         home.tokens(session, output)
         home.execute("UPDATE sessions SET input_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?, "
                      "actual_cost_usd = ?, estimated_cost_usd = ? WHERE id = ?",
@@ -2420,7 +2420,7 @@ class ClosingUsageTests(unittest.TestCase):
             self._run(home)
             self._counted(home, "child-api", 300, 0, 0, 20)
             self._finish(home, "api")
-            home.session("child-verify", "glm-5.3-flash", parent=PARENT, started=time.time())  # no count at all
+            home.session("child-verify", "deepseek-flash", parent=PARENT, started=time.time())  # no count at all
             unpriced = self._finish(home, "verify")
         self.assertEqual(unpriced["usage_line"], "DAG feat · 1 child · 320 tokens · cache 0.0% · cost not recorded · 1 with no record")
         self.assertNotIn("cost_usd", unpriced["usage"])
@@ -2751,7 +2751,7 @@ class RestartTests(unittest.TestCase):
         with homes() as home:
             self.out(home, moment, probes=hermes_process(1000))
             home.session(PARENT, "claude-opus-5-5")
-            home.session("child-api", "glm-5.3-flash", parent=PARENT)
+            home.session("child-api", "deepseek-flash", parent=PARENT)
             home.rotate("child-api", "child-api-b", at=moment + 10)
             stop(home, "child-api-b", now=moment + 30)  # it came back before the restart
             with patch.object(dag_tool.time, "time", return_value=moment + 60), patch_modules(hermes_process(5000)):

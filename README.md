@@ -99,7 +99,7 @@ Choose a model for the conversation, then open the DAG to see what each agent is
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="From a new OMH Desktop chat to a verified eight-node DAG across four models" width="100%"></a>
 
-[Download for macOS, Windows or Linux →](https://omher.app/#desktop) · [Desktop guide](apps/omh-desktop/DESKTOP.md) · [Watch the demo (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Download for macOS, Windows or Linux →](https://omher.app/#desktop) · [Desktop guide](apps/omh-desktop/DESKTOP.md) · [Watch the demo (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 
