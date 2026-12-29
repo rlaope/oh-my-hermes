@@ -17,7 +17,7 @@ from unittest import mock
 
 from _assertions import TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
-from omh.plugin_bundle.omh.cost_receipt import build_cost_receipt
+from omh.plugin_bundle.omh.cost_receipt import _add_usage, _empty_bucket, build_cost_receipt, hermes_usage_record
 from omh.plugin_bundle.omh.tools.run_summary_tool import omh_run_summary_handler
 
 MAIN = "20260926_100000_main01"
@@ -435,6 +435,101 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(receipt["sources"]["kanban_workers"]["count"], 0)
         self.assertEqual(receipt["kanban"], {"boards_read": [], "boards_unreadable": []})
         self.assertIn("- Kanban workers: no kanban board present", receipt["text"])
+
+    def test_missing_or_invalid_amounts_stay_unpriced(self) -> None:
+        invalid_pairs = (
+            (None, None),
+            (-0.01, -0.02),
+            (float("nan"), float("inf")),
+            (float("-inf"), None),
+            (True, False),
+            ("0.5", "0.25"),
+        )
+        for cost_status in ("actual", "estimated", "included"):
+            for cost_source in ("", "provider"):
+                for actual_cost, estimated_cost in invalid_pairs:
+                    with self.subTest(
+                        cost_status=cost_status,
+                        cost_source=cost_source,
+                        actual_cost=actual_cost,
+                        estimated_cost=estimated_cost,
+                    ):
+                        record = hermes_usage_record(
+                            model="sample",
+                            tokens=2,
+                            actual_cost=actual_cost,
+                            estimated_cost=estimated_cost,
+                            cost_status=cost_status,
+                            cost_source=cost_source,
+                        )
+                        self.assertNotIn("cost_usd", record)
+                        self.assertNotIn("basis", record)
+                        bucket = _empty_bucket()
+                        _add_usage(bucket, record)
+                        self.assertEqual(bucket["unpriced_tokens"], 2)
+                        self.assertEqual(bucket["priced_tokens"], 0)
+                        self.assertIsNone(bucket["cost_usd"])
+                        self.assertEqual(bucket["unpriced_models"], {"sample"})
+
+    def test_explicit_zero_and_positive_amounts_stay_priced(self) -> None:
+        cases = (
+            (0.0, None, 0.0),
+            (None, 0.0, 0.0),
+            (0, 0, 0.0),
+            (0.25, None, 0.25),
+            (None, 0.40, 0.40),
+            (0.25, 0.40, 0.25),
+        )
+        for cost_status, zero_with_estimate in (("actual", 0.0), ("estimated", 0.40), ("included", 0.0)):
+            for actual_cost, estimated_cost, expected in (*cases, (0.0, 0.40, zero_with_estimate)):
+                with self.subTest(cost_status=cost_status, actual_cost=actual_cost, estimated_cost=estimated_cost):
+                    record = hermes_usage_record(
+                        model="sample",
+                        tokens=10,
+                        actual_cost=actual_cost,
+                        estimated_cost=estimated_cost,
+                        cost_status=cost_status,
+                        cost_source="provider",
+                    )
+                    self.assertEqual(record["cost_usd"], expected)
+                    self.assertEqual(record["basis"], f"Hermes {cost_status}")
+                    bucket = _empty_bucket()
+                    _add_usage(bucket, record)
+                    self.assertEqual(bucket["priced_tokens"], 10)
+                    self.assertEqual(bucket["unpriced_tokens"], 0)
+                    self.assertEqual(bucket["cost_usd"], expected)
+
+    def test_mixed_receipt_counts_null_cost_fanout_usage_as_unpriced(self) -> None:
+        before = self._receipt()
+        _write_summary(
+            self.omh_home,
+            "fanout-bbbbbbbbbbbb",
+            {
+                "origin_session_id": CONTINUED,
+                "units": [
+                    {
+                        "unit_id": "hermes-null",
+                        "owner": "hermes",
+                        "model": "sample",
+                        "exit_code": 0,
+                        "usage": {
+                            "model": "sample",
+                            "total_tokens": 11,
+                            "estimated_cost_usd": None,
+                            "cost_status": "estimated",
+                            "cost_source": "provider",
+                        },
+                        "origin_session_id": CONTINUED,
+                    }
+                ],
+            },
+            mtime=SESSION_START + 7200,
+        )
+        after = self._receipt()
+        self.assertEqual(after["observed_cost_usd"], before["observed_cost_usd"])
+        self.assertEqual(after["unpriced_tokens"], before["unpriced_tokens"] + 11)
+        self.assertEqual(after["priced_tokens"], before["priced_tokens"])
+        self.assertIn("sample", after["sources"]["fanout_units"]["unpriced_models"])
 
 
 class KanbanWorkerCostTest(unittest.TestCase):

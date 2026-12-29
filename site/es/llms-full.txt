@@ -6,7 +6,7 @@ Esta página reúne las preguntas frecuentes en español. Los enlaces a las guí
 
 ---
 
-# Preguntas frecuentes sobre Oh My Hermes y omher
+# Preguntas frecuentes sobre Oh-My-Hermes y omher
 
 URL: https://omher.app/es/faq/
 

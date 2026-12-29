@@ -111,7 +111,7 @@ def cmd_codegraph_uml(args: argparse.Namespace) -> int:
 def _add_codegraph_commands(sub) -> None:
     codegraph_sub = add_group(sub, "codegraph", help="Build static local codegraph artifacts for prepared coding context.")
 
-    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Build a static local Python AST codegraph.")
+    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Build a local Python AST and static TypeScript/TSX codegraph.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     add_flag(build, "--write", "Write .omh/codegraph/codegraph.json.")
     add_flag(

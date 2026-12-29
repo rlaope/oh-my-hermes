@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
 from _delegation_state import PARENT, homes, stop
-from test_dag_criteria import ALL_MET, CRITERIA, NODES, handoff, record_of
+from test_dag_criteria import ALL_MET, CRITERIA, NODES, handoff, record_bytes, record_of
 from test_dag_tool import call, child_started, node, slots_table
 
-from omh.plugin_bundle.omh import desktop_runs, kanban_dag_evidence as receipts
+from omh.plugin_bundle.omh import dag_run, desktop_runs, kanban_dag_evidence as receipts
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_subagent_stop
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 from omh.plugin_bundle.omh.tools import dag_tool, evidence_tool
@@ -112,7 +112,10 @@ class LocalChecks(unittest.TestCase):
         }, now=time.time())
 
     def test_evidence_tool_history_cannot_satisfy_unsupported_check(self):
-        self.open_check(check="npm test")
+        # An older definition or a changed allowlist must not bypass settlement.
+        with patch.object(evidence_tool, "_allowlist", return_value=("npm test",)):
+            self.open_check(check="npm test")
+        self.assertTrue(self.define("npm test")["reused"])
         child_started(self.home, "feat", "check")
         self.assertTrue(self.probe("child-check")["passed"])
         self.stop_verifier()
@@ -384,12 +387,66 @@ class Unavailable(unittest.TestCase):
         result = call(action="settle", run="feat", node="check", outcome="failed", reason="no receipt")
         assert_fields(self, result, "criteria", unobserved=["api"], met=1)
 
-    def test_define_and_extend_warn(self):
-        result = self.define("npm test")
-        assert_contains_at(self, result, ("say",), "api", "cannot observe")
+    def test_schema_explains_how_to_prove_or_waive_a_criterion(self):
+        criteria = dag_tool.OMH_DAG_SCHEMA["parameters"]["properties"]["criteria"]
+        fields = criteria["items"]["properties"]
+        self.assertEqual(fields["check"]["type"], "string")
+        self.assertEqual(fields["waived"]["type"], "string")
+        self.assertIn("omh_gather_evidence", fields["check"]["description"])
+
+    def test_impossible_checks_refused_before_dispatch_and_same_run_retried(self):
+        checks = [dict(CRITERIA[0], check="grep -n 'omh setup' README.md"),
+                  dict(CRITERIA[1], check="grep -n 'omh doctor' docs/INSTALLATION.md")]
+        with patch.object(evidence_tool, "run_verification_command") as runner, \
+                patch.object(dag_tool, "send_dag_changed") as notify:
+            result = call(action="define", run="feat", nodes=NODES, criteria=checks, fast=True)
+            runner.assert_not_called()
+            notify.assert_not_called()
+        self.assertEqual((result["status"], result["reason"]), ("refused", "unsupported_criterion_check"))
+        self.assertFalse(result.get("calls"))
+        self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "feat").exists())
+        for word in ("api", "docs", "omh_gather_evidence", "allowlisted", "waived", "VERIFY"):
+            self.assertIn(word, result["say"])
+        self.assertNotIn("README.md", result["say"])
+        # A corrected check can use the original id. Only a real passing receipt counts.
+        self.open_check(fast=True)
+        self.refused("missing")
+        self.assertTrue(self.probe()["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_declaration_can_name_a_future_test_but_probe_still_needs_its_source(self):
+        command = "python -m unittest test_future"
+        result = call(action="define", run="feat", fast=True,
+                      nodes=[node("build", scope=("test_future.py",)), NODES[1]],
+                      criteria=[dict(CRITERIA[0], check=command), CRITERIA[1]])
+        self.assertEqual(result["status"], "ok", result)
+        self.assertFalse(self.probe(command=command)["passed"])
+        (self.root / "test_future.py").write_text(PASS, encoding="utf-8")
+        handoff(self.home, "feat", "build")
+        call(action="settle", run="feat", node="build", outcome="accepted")
+        handoff(self.home, "feat", "check", ALL_MET)
+        self.refused("missing")
+        self.assertTrue(self.probe(command=command)["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_unittest_preflight_rejects_impossible_test_selections(self):
+        for selector in ("test_gate.Gate.setUp", "tests/helpers.py", "test_new.Gate.setUp", "os.test_new"):
+            with self.subTest(selector=selector):
+                result = call(action="define", run="feat", nodes=NODES,
+                              criteria=[dict(CRITERIA[0], check=f"python -m unittest {selector}")])
+                self.assertEqual(result.get("reason"), "unsupported_criterion_check", result)
+        self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "feat").exists())
+
+    def test_impossible_extend_preserves_record_and_round(self):
         call(action="define", run="plain", nodes=[node("build", scope=("src/",))])
         handoff(self.home, "plain", "build")
         call(action="settle", run="plain", node="build", outcome="accepted")
+        before = record_bytes(self.home, "plain")
         extended = call(action="extend", run="plain", nodes=[node("more", depends_on=("build",), role="verify")],
                         criteria=[{"id": "unsafe", "text": "Suite passes", "check": "python -m unittest -s ../"}])
-        assert_contains_at(self, extended, ("say",), "unsafe", "cannot observe")
+        self.assertIn("unsafe", extended["say"])
+        self.assertEqual(extended["reason"], "unsupported_criterion_check")
+        self.assertEqual(record_bytes(self.home, "plain"), before)
+        retried = call(action="extend", run="plain", nodes=[node("more", depends_on=("build",), role="verify")],
+                       criteria=[{"id": "unsafe", "text": "Suite passes", "check": CHECK}])
+        self.assertEqual(retried["status"], "ok", retried)

@@ -574,8 +574,7 @@ def _contains_cue_phrase(message: str, cue: str) -> bool:
     if first is not None:
         # Only spaces become flexible separators. If the first literal is
         # absent, skip an expensive bounded regex scan of the whole relay.
-        pattern = _bounded_cue_phrase_pattern(phrase)
-        return first in text and pattern.search(text) is not None
+        return first in text and _bounded_cue_phrase_pattern(phrase).search(text) is not None
     return phrase in text or _compact(phrase) in _compact(text)
 
 

@@ -49,6 +49,7 @@ is read.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import math
 import os
 import sqlite3
@@ -68,6 +69,7 @@ from .kanban_board_reader import (
     hermes_root,
     kanban_db_path,
 )
+from .local_runtime import is_local_provider_id
 from .run_records import DISPATCH_SUMMARY_FILE, FANOUT_DISPATCH_SCHEMA_VERSION as _FANOUT_DISPATCH_SCHEMA_VERSION
 from .runtime_reader import _read_hud_json
 from .sqlite_readonly import connect_readonly
@@ -106,7 +108,8 @@ _SOURCE_LABELS = {
 _SOURCE_NOUNS = {"fanout_units": "unit", "kanban_workers": "worker run"}
 
 
-def build_cost_receipt(*, hermes_home: str | Path, omh_home: str | Path, session_id: str) -> dict[str, Any]:
+def build_cost_receipt(*, hermes_home: str | Path, omh_home: str | Path, session_id: str,
+                       work_budget: object = None) -> dict[str, Any]:
     """The receipt for the conversation ``session_id`` belongs to."""
     receipt: dict[str, Any] = {
         "schema_version": COST_RECEIPT_SCHEMA_VERSION,
@@ -182,8 +185,65 @@ def build_cost_receipt(*, hermes_home: str | Path, omh_home: str | Path, session
             "truncated_sources": truncated_sources,
         }
     )
+    if work_budget is not None:
+        receipt["work_budget"] = _projection(receipt, work_budget, sessions["rows"], conversation, kanban)
+    for bucket in buckets.values():
+        bucket.pop("local_span", None)
+        bucket.pop("local_tokens", None)
     receipt["text"] = format_cost_receipt(receipt)
     return receipt
+
+
+def _projection(receipt: Mapping[str, Any], request: object, sessions: list[dict[str, Any]],
+                conversation: set[str], kanban: Mapping[str, Any]) -> dict[str, Any]:
+    """Compare caller-supplied amounts with the receipt, without authorizing a run or reserving dollars."""
+    result: dict[str, Any] = {"schema_version": "omh_work_budget/v1", "advisory_only": True}
+    allowed = {"limit_usd", "next_run_usd", "verify_reserve_usd"}
+    if (not isinstance(request, Mapping) or set(request) - allowed or "limit_usd" not in request
+            or any(_amount(value) is None for value in request.values())):
+        result.update(status="invalid_budget", text="Supply a finite, nonnegative USD limit and amounts.")
+        return result
+    cost = receipt["observed_cost_usd"]
+    reserve = request.get("verify_reserve_usd", 0)
+    proposed = request.get("next_run_usd")
+    limit = request["limit_usd"]
+    running = kanban["running"]
+    unclosed = sum(row["id"] not in conversation and not row["closed"] for row in sessions)
+    unclosed += kanban["unclosed_delegates"]
+    reasons = [key for key, present in (
+        ("no_recorded_cost", cost is None), ("unpriced_tokens", receipt["unpriced_tokens"]),
+        ("missing_usage", receipt["missing"] or any(not row["usage"] for row in sessions)),
+        ("kanban_running", running), ("delegate_end_unobserved", unclosed),
+        ("board_unreadable", kanban["boards_unreadable"]), ("truncated", receipt["truncated"]),
+        ("next_run_unknown", proposed is None),
+    ) if present]
+    available = Decimal(str(limit)) - Decimal(str(reserve))
+    if cost is not None:
+        available -= Decimal(str(cost))
+    over = available < 0 or (proposed is not None and Decimal(str(proposed)) > available)
+    status = "over_budget" if over else "unknown" if reasons else "within_recorded_budget"
+    # A local provider is explicit. Its usage span may include idle time and is never device time.
+    local = [bucket for bucket in receipt["sources"].values() if "local_tokens" in bucket]
+    local_tokens = sum(bucket["local_tokens"] for bucket in local) if local else None
+    span = None
+    if local and all(bucket.get("local_span") for bucket in local):
+        span = max(bucket["local_span"][1] for bucket in local) - min(bucket["local_span"][0] for bucket in local)
+    result.update(status=status, reasons=reasons, limit_usd=limit, verify_reserve_usd=reserve, next_run_usd=proposed,
+                  remaining_after_reserve_usd=float(available) if cost is not None and not reasons else None,
+                  running_kanban=running, delegates_without_end=unclosed, local_tokens=local_tokens,
+                  local_usage_span_s=span, local_device_seconds=None)
+    next_amount = _money(proposed) if proposed is not None else "unknown"
+    result["text"] = (f"Budget advisory only ({status}). Limit {_money(limit)}, verification reserve {_money(reserve)}, "
+                      f"next run {next_amount}. Running Kanban workers {running}, delegates without an end {unclosed}. "
+                      "No charge is reserved or guaranteed.")
+    if not reasons:
+        result["text"] += f" Remaining after verification reserve {_money(available)}."
+    if reasons:
+        result["text"] += " Uncertainty: " + ", ".join(reasons) + "."
+    if local:
+        measured = f"{span:g}s" if span is not None else "unknown"
+        result["text"] += f" Local usage {local_tokens:,} tokens, recorded span {measured}, device time unknown."
+    return result
 
 
 def format_cost_receipt(receipt: Mapping[str, Any]) -> str:
@@ -223,6 +283,8 @@ def format_cost_receipt(receipt: Mapping[str, Any]) -> str:
             lines.append(f"- and {len(missing) - _MAX_MISSING_LISTED} more")
     if receipt.get("truncated"):
         lines.append("This receipt hit its read bound; the totals cover only what was read.")
+    if receipt.get("work_budget"):
+        lines.append(receipt["work_budget"]["text"])
     lines.append("Not covered: " + "; ".join(receipt.get("not_covered") or NOT_COVERED) + ".")
     return "\n".join(lines)
 
@@ -312,6 +374,11 @@ def _totals(buckets: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 def _add_usage(bucket: dict[str, Any], usage: Mapping[str, Any]) -> None:
     """Fold one usage record into a bucket: priced when a record priced it."""
     tokens = int(usage.get("tokens") or 0)
+    if usage.get("local_provider"):
+        window = usage.get("local_span")
+        prior = bucket.get("local_span", window)
+        bucket["local_span"] = ([min(prior[0], window[0]), max(prior[1], window[1])] if prior and window else None)
+        bucket["local_tokens"] = bucket.get("local_tokens", 0) + tokens
     amount = usage.get("cost_usd")
     if amount is not None:
         bucket["cost_usd"] = (bucket["cost_usd"] or 0.0) + float(amount)
@@ -338,7 +405,9 @@ def hermes_usage_record(
     returns ``amount_usd=None``), and a row with neither status nor source said
     nothing about cost; both leave the tokens unpriced. Any other status --
     ``estimated``, ``actual``, ``included`` and whatever billing word a host
-    adds later -- vouches for the amount beside it, zero included.
+    adds later -- vouches for the amount beside it, explicit numeric zero
+    included. When both amount columns are missing or invalid (``None`` after
+    ``_amount``), the tokens stay unpriced rather than falling back to ``0.0``.
     """
     status = _text(cost_status)
     source = _text(cost_source)
@@ -347,7 +416,14 @@ def hermes_usage_record(
         return record
     actual = _amount(actual_cost)
     estimated = _amount(estimated_cost)
-    record["cost_usd"] = actual if actual else (estimated or 0.0)
+    # The unused actual column defaults to zero on an estimated row. Once
+    # Hermes marks a cost actual or included, even zero beats an old estimate.
+    amount = actual
+    if actual is None or (actual == 0 and estimated is not None and status not in ("actual", "included")):
+        amount = estimated
+    if amount is None:
+        return record
+    record["cost_usd"] = amount
     record["basis"] = f"Hermes {status or source}"
     return record
 
@@ -366,7 +442,7 @@ def _read_sessions(state_db: Path, conversation: set[str]) -> dict[str, Any] | N
         wanted = [
             name
             for name in (
-                "id", "model", "started_at", "input_tokens", "output_tokens",
+                "id", "model", "started_at", "ended_at", "input_tokens", "output_tokens",
                 "actual_cost_usd", "estimated_cost_usd", "cost_status", "cost_source", "api_call_count",
             )
             if name in columns
@@ -380,7 +456,8 @@ def _read_sessions(state_db: Path, conversation: set[str]) -> dict[str, Any] | N
             usage = usage_by_session.get(session_id)
             if usage is None:
                 usage = _session_row_usage(row)
-            rows.append({"id": session_id, "started_at": _amount(row.get("started_at")), "usage": usage})
+            rows.append({"id": session_id, "started_at": _amount(row.get("started_at")), "usage": usage,
+                         "closed": _amount(row.get("ended_at")) is not None})
         return {"rows": rows, "truncated": truncated}
     except sqlite3.Error:
         return None
@@ -421,19 +498,23 @@ def _usage_rows(connection: sqlite3.Connection, ids: set[str]) -> dict[str, list
     source = "cost_source" if "cost_source" in columns else "NULL"
     placeholders = ",".join("?" for _ in ids)
     usage: dict[str, list[dict[str, Any]]] = {}
-    for session_id, model, input_tokens, output_tokens, estimated, actual, cost_status, cost_source in connection.execute(
+    extras = ", ".join(key if key in columns else "NULL" for key in ("billing_provider", "first_seen", "last_seen"))
+    for row in connection.execute(
         f"SELECT session_id, model, input_tokens, output_tokens, estimated_cost_usd, actual_cost_usd, "
-        f"{status}, {source} FROM session_model_usage WHERE session_id IN ({placeholders}) "
+        f"{status}, {source}, {extras} FROM session_model_usage WHERE session_id IN ({placeholders}) "
         "ORDER BY session_id, model",
         sorted(ids),
     ):
-        tokens = _count(input_tokens) + _count(output_tokens)
-        usage.setdefault(str(session_id), []).append(
-            hermes_usage_record(
-                model=model, tokens=tokens, actual_cost=actual, estimated_cost=estimated,
-                cost_status=cost_status, cost_source=cost_source,
-            )
+        session_id, model, input_tokens, output_tokens, estimated, actual, state, basis, provider, start, end = row
+        item = hermes_usage_record(
+            model=model, tokens=_count(input_tokens) + _count(output_tokens), actual_cost=actual,
+            estimated_cost=estimated, cost_status=state, cost_source=basis,
         )
+        if provider and is_local_provider_id(provider):
+            item["local_provider"] = True
+            if _amount(start) is not None and _amount(end) is not None and start <= end:
+                item["local_span"] = [start, end]
+        usage.setdefault(str(session_id), []).append(item)
     return usage
 
 
@@ -609,7 +690,8 @@ def _add_kanban(
     already summed, so a session the delegate walk reached, or one two runs
     both stamped, is added once.
     """
-    result: dict[str, Any] = {"boards_read": [], "boards_unreadable": [], "truncated": False, "dispatches": []}
+    result: dict[str, Any] = {"boards_read": [], "boards_unreadable": [], "truncated": False,
+                              "dispatches": [], "running": 0, "unclosed_delegates": 0}
     root = hermes_root(hermes_home)
     for slug, board_db in _board_paths(hermes_home):
         runs = _kanban_runs(board_db, lineage_ids)
@@ -621,6 +703,8 @@ def _add_kanban(
             runs = runs[:_MAX_KANBAN_RUNS]
             result["truncated"] = True
         for run in runs:
+            if run["status"] == "running" and run["ended_at"] is None:
+                result["running"] += 1
             worker_session = _worker_session_id(run["metadata"])
             if not (run["spawned"] or worker_session):
                 continue
@@ -661,7 +745,8 @@ def _add_kanban(
                 "cost_bases": own["cost_bases"],
                 "unpriced_models": own["unpriced_models"],
                 "shared_usage": bool(worker_session) and not reason and sessions_added == 0,
-                "complete": len(missing) == missing_before,
+                "complete": len(missing) == missing_before and not (
+                    run["status"] == "running" and run["ended_at"] is None),
             })
     return result
 
@@ -695,6 +780,8 @@ def _add_worker_session(
         if key in counted:
             continue
         counted.add(key)
+        if row["id"] not in worker_conversation and not row["closed"]:
+            result["unclosed_delegates"] += 1
         if not row["usage"]:
             missing.append({"source": "kanban_workers", "id": row["id"], "reason": "no usage recorded"})
             continue
@@ -714,7 +801,7 @@ def _count(value: Any) -> int:
 def _amount(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    if value < 0 or value > 1e300 or not math.isfinite(value):
         return None
     return float(value)
 

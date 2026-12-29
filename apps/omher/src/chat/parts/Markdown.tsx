@@ -1,5 +1,5 @@
 import { isValidElement, memo, useMemo, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MentionLink, useMentions } from "./Mention";
 import { remarkMentions } from "./remarkMentions";
@@ -10,6 +10,7 @@ import { TermLinkChip } from "./TermLinkChip";
 import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
+import { GenuiCard, remarkGenui } from "./GenuiCard";
 
 // One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
 // between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
@@ -52,10 +53,18 @@ function simpleParagraph(text: string) {
 }
 
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
-export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
+export const Markdown = memo(function Markdown({ text, allowImages = true, genuiBot }: { text: string; allowImages?: boolean; genuiBot?: string }) {
   const resolve = useMentions()?.resolve;
-  const plugins = useMemo(() => (resolve ? [gfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
-  const simple = simpleParagraph(text);
+  const genui = Boolean(genuiBot && text.includes("::genui{"));
+  const plugins = useMemo(() => {
+    const base = resolve ? [...plain, [remarkMentions, { resolve }] as const] : plain;
+    return genui ? [...base, remarkGenui] : base;
+  }, [resolve, genui]);
+  const paragraph = useMemo<Components["p"]>(() => genui && genuiBot ? ({ node, ...p }) => {
+    const key = node?.properties["data-genui-key"];
+    return typeof key === "string" ? <GenuiCard key={`${genuiBot}:${key}`} bot={genuiBot} componentKey={key} /> : <p {...p} />;
+  } : undefined, [genui, genuiBot]);
+  const simple = genui ? null : simpleParagraph(text);
   if (simple) return simple;
   return (
     <ReactMarkdown
@@ -63,6 +72,7 @@ export const Markdown = memo(function Markdown({ text, allowImages = true }: { t
       disallowedElements={allowImages ? undefined : ["img"]}
       urlTransform={keepTermLinks}
       components={{
+        ...(paragraph ? { p: paragraph } : {}),
         // a bare URL becomes a chip (service mark + short label); a link with its own text keeps it, after the mark
         // an omher terminal link: the omher chip (the session's mark, title and state), its own text kept as the label
         a: ({ node: _n, href, children, ...p }) =>

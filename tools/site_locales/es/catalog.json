@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "es",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
   "common": {
     "home_label": "Inicio",
     "docs_label": "Documentación",
@@ -28,20 +28,21 @@
     "FAQ": "Preguntas frecuentes",
     "Open OMH on GitHub": "Abrir OMH en GitHub",
     "GitHub repository": "Repositorio de GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes es un proyecto independiente y no oficial que amplía Hermes Agent y se distribuye bajo la licencia MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes es un proyecto independiente y no oficial que amplía Hermes Agent y se distribuye bajo la licencia MIT.",
+    "Download": "Descargar"
   },
   "i18n_overrides": {},
   "pages": {
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "Preguntas frecuentes sobre Oh My Hermes y omher",
-        "description": "Descubre cómo empezar con Oh My Hermes, instalar el complemento y retomar tareas en omher. Consulta los costes de los modelos y aprende a proteger tus datos al pedir ayuda.",
+        "title": "Preguntas frecuentes sobre Oh-My-Hermes y omher",
+        "description": "Descubre cómo empezar con Oh-My-Hermes, instalar el complemento y retomar tareas en omher. Consulta los costes de los modelos y aprende a proteger tus datos al pedir ayuda.",
         "breadcrumb_name": "Preguntas frecuentes",
-        "image_alt": "Oh My Hermes y omher, la aplicación de escritorio para tus bots de Hermes",
+        "image_alt": "Oh-My-Hermes: aplicaciones y habilidades para Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

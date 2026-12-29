@@ -152,6 +152,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_approval_bypass/v1",
     "omh_awareness/v1",
     "omh_awareness_delivery/v1",
+    "omh_behavior_evidence/v1",
     "omh_buzz_probe/v1",
     "omh_cache_break/v1",
     "omh_capability_family_off/v1",
@@ -163,6 +164,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_catalog_question_hint/v1",
     "omh_catch_log/v1",
     "omh_code_mode_guidance/v1",
+    "omh_codegraph_impact/v1",
     "omh_context_brief/v1",
     "omh_context_response_contract/v1",
     "omh_cost_receipt/v1",
@@ -257,6 +259,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_pr_delivery_opened_pr/v1",
     "omh_progress_event/v1",
     "omh_progress_report/v1",
+    "omh_project_routes/v1",
     "omh_remote_wait/v1",
     "omh_role_catalog/v1",
     "omh_role_context/v1",
@@ -276,6 +279,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_toolcall_rules/v1",
     "omh_truncated_read/v1",
     "omh_tui_theme/v1",
+    "omh_work_budget/v1",
     "omh_work_resume/v1",
 )
 
@@ -345,6 +349,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH syntax check]",
     "[OMH truncated read]",
     "[OMH unarmed wait]",
+    "[OMH Visuals]",
 )
 
 # Heads built at runtime around a value (`[OMH Role: reviewer]`): the fixed

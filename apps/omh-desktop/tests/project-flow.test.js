@@ -12,6 +12,8 @@ test("a project choice is required for every new chat, including after selecting
   const app = { addEventListener, innerHTML: "" }
   const popup = {}
   const calls = []
+  const released = []
+  let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
   const model = { model: "selected", provider: "local" }
@@ -21,9 +23,20 @@ test("a project choice is required for every new chat, including after selecting
     event: { listen: addEventListener },
     core: {
       async invoke(name, args) {
+        if (name === "desktop_reconnect") {
+          restarts++
+          return new Promise(resolve => { finishRestart = resolve })
+        }
+        if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
+        if (name === "desktop_close_window") return ++windowCloses
         if (name === "select_paths") {
-          assert.equal(args.folder, true)
+          if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
           return picks.shift()
+        }
+        if (name === "release_selection") return released.push(...args.paths)
+        if (name === "paste_png") {
+          assert.ok(args instanceof Uint8Array)
+          return "/tmp/Pasted-1.png"
         }
         const { id, method, params } = args.request
         calls.push(args.request)
@@ -31,8 +44,19 @@ test("a project choice is required for every new chat, including after selecting
           environment: { profile: profile.name, profiles: [profile], hermes: true, cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
+          "session.resume": {session_id: "new-" + params.session_id, stored_id: params.session_id,
+            history: [
+              {role:"tool",name:"edit_file",args:{path:"README.md"},content:{success:true,diff:"-Old heading\n+New heading"}},
+              {role:"assistant",content:"Resumed from Hermes"},
+            ]},
+          "commands.catalog": {commands: [{name:"/docs", description:"Find docs", skill:true}]},
+          "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
+            .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
           "model.options": { models: [model] },
           "model.switch": { info: model },
+          "session.defaults": { reasoning_effort: "medium" },
+          "model.reasoning": { info: { reasoning_effort: params.effort } },
+          "session.yolo": { info: { yolo: params.enabled } },
         }
         if (method === "session.create") {
           const session_id = "s" + (sessions.length + 1)
@@ -43,7 +67,7 @@ test("a project choice is required for every new chat, including after selecting
       },
     },
   }
-  const store = new Map()
+  const store = new Map([["omh.desktop.lastRelease", "0.1.19"]])
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: { getItem: (key) => store.get(key), setItem: (key, value) => store.set(key, value) },
@@ -54,6 +78,8 @@ test("a project choice is required for every new chat, including after selecting
     addEventListener,
     documentElement: { addEventListener },
     hasFocus: () => true,
+    createElement: () => ({setAttribute() {}, remove() {}}),
+    body: { append() {} },
     querySelectorAll: () => [],
     querySelector: (key) => ({ "#app": app, "#popup": popup })[key],
   }
@@ -77,22 +103,64 @@ test("a project choice is required for every new chat, including after selecting
   await import("../ui/desktop.js")
   await settle()
   assert.deepEqual(paramsFor("connect"), [{ profile: "default" }])
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="What’s new"/)
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
+  await command("closeTab")
+  assert.equal(windowCloses, 1)
   assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
   await click("grouping")
   await click("refresh")
   assert.equal(paramsFor("session.list").length, 2)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
+  assert.ok(app.innerHTML.indexOf('data-action="project"') < app.innerHTML.indexOf('id="draft"'))
+  assert.match(app.innerHTML, /data-action="mic"/)
+  assert.match(app.innerHTML, /Reasoning effort · Medium/)
+  assert.doesNotMatch(app.innerHTML, /data-action="effort"/)
   await click("models")
+  assert.match(app.innerHTML, /Model &amp; reasoning/)
+  assert.match(app.innerHTML, /id="modelQuery".*data-action="refreshModels".*class="modelRows scroll"/s)
+  assert.match(app.innerHTML, /data-action="model:0"[^>]+aria-pressed="false"/)
+  await click("models")
+  await click("models")
+  assert.equal(paramsFor("model.options").length, 1)
   await click("model:0")
+  assert.match(app.innerHTML, /data-action="model:0"[^>]+aria-pressed="true"/)
+  assert.match(app.innerHTML, /class="effortLegend row".*selected.*Use model.*aria-label="Reasoning effort"/s)
+  assert.deepEqual(paramsFor("model.switch"), [])
+  await click("effortChoice:3")
+  assert.match(app.innerHTML, /selected · Reasoning effort · High/)
   type("keep this draft")
+  await command("closeTab")
+  assert.match(app.innerHTML, /Close the window\?/)
+  assert.equal(windowCloses, 1)
+  await click("close")
   await enter()
   assert.deepEqual(paramsFor("session.create"), [])
   assert.deepEqual(paramsFor("prompt.submit"), [])
   assert.deepEqual(paramsFor("model.switch"), [])
   await click("noProject")
   assert.match(app.innerHTML, /keep this draft/)
+  await click("yolo")
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /Disable YOLO/)
+  await click("yolo")
+  await click("confirm")
+  assert.match(app.innerHTML, /Disable YOLO/)
+  assert.deepEqual(paramsFor("session.yolo"), [])
   assert.deepEqual(paramsFor("session.create"), [])
   await enter()
+  assert.equal(paramsFor("model.reasoning")[0].effort, "high")
+  assert.deepEqual(paramsFor("session.yolo"), [{ enabled: true, confirmed: true, session_id: "s1" }])
+  assert.ok(calls.findIndex((r) => r.method === "session.yolo") < calls.findIndex((r) => r.method === "prompt.submit"))
+  await click("yolo")
+  assert.equal(paramsFor("session.yolo")[1].enabled, false)
+  await click("settings")
+  assert.match(app.innerHTML, /data-action="memory"/)
+  await click("general")
+  assert.match(app.innerHTML, /Typing particles/)
+  await click("backToChat")
+  assert.match(app.innerHTML, /keep this draft/)
   assert.deepEqual(paramsFor("session.create"), [{ project: "none" }])
   assert.equal(paramsFor("model.switch")[0].model, model.model)
   assert.deepEqual(paramsFor("prompt.submit"), [
@@ -134,4 +202,146 @@ test("a project choice is required for every new chat, including after selecting
   assert.deepEqual(paramsFor("tasks.command"), [])
   assert.equal(paramsFor("session.create").length, 3)
   assert.equal(paramsFor("connect").length, 1)
+  await click("noProject")
+  type("")
+  await click("add")
+  await click("attach")
+  assert.match(app.innerHTML, /data-selection="true".*chart.png/)
+  assert.match(app.innerHTML, /data-action="remove:0"/)
+  assert.match(app.innerHTML, /brief.pdf/)
+  handlers["tauri://drag-drop"]({ payload: { paths: ["/work/chart.png", "/work/readme.md"] } })
+  await click("remove:0")
+  assert.deepEqual(released, ["/work/chart.png"])
+  handlers.paste({ target: draft, preventDefault() {}, clipboardData: {
+    files: [new Blob(["clipboard bytes"], { type: "image/png" })],
+  } })
+  await settle()
+  assert.match(app.innerHTML, /Pasted-1.png/)
+  assert.match(app.innerHTML, /Please review the attached files/)
+  await enter()
+  assert.deepEqual(paramsFor("prompt.submit").at(-1), {
+    session_id: "s4", text: "Please review the attached files.",
+    attachments: ["/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"],
+  })
+  assert.deepEqual(released, ["/work/chart.png", "/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"])
+
+  assert.match(app.innerHTML, /data-gallery="sent-.*data-photo="media-0" data-name="Pasted-1.png"/s)
+  assert.doesNotMatch(app.innerHTML, /data-selection="true"|upload_123|\/tmp\/Pasted/)
+  assert.match(app.innerHTML, /brief.pdf.*readme.md/s)
+
+  // Exercise menu events and the keyboard fallback against the same renderer.
+  async function command(payload) {
+    handlers["desktop-shortcut"]({ payload })
+    await settle()
+  }
+  const draftText = () => app.innerHTML.match(/id="draft"[^>]*>([^<]*)<\/textarea>/)?.[1]
+  await command("newTab")
+  assert.match(app.innerHTML, /aria-label="Conversation tabs"/)
+  assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
+  type("first draft")
+  let prevented = false
+  handlers.keydown({ key: "ㅅ", code: "KeyT", metaKey: true, preventDefault() { prevented = true } })
+  await settle()
+  assert.ok(prevented)
+  assert.equal(draftText(), "")
+  type("second draft")
+  await command("previousTab")
+  assert.equal(draftText(), "first draft")
+  await command("closeTab")
+  assert.equal(draftText(), "second draft")
+  await command("reopenTab")
+  assert.equal(draftText(), "first draft")
+  handlers.compositionstart()
+  await command("newTab")
+  handlers.compositionend()
+  await command("shortcuts")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Keyboard shortcuts"/)
+  await command("newTab")
+  handlers.keydown({ key: "Escape" })
+  assert.equal(draftText(), "first draft")
+  await command("new")
+  assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
+  await command("previousTab")
+  assert.equal(draftText(), "first draft")
+  await command("commands")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Find a command"/)
+  assert.doesNotMatch(app.innerHTML.split('role="dialog"').at(-1), /data-action="session:/)
+  await command("closeTab")
+  assert.equal(draftText(), "first draft")
+  assert.equal(paramsFor("session.create").length, 4)
+  assert.deepEqual(paramsFor("session.resume"), [])
+  assert.equal(paramsFor("prompt.submit").length, 4)
+  assert.equal(windowCloses, 1)
+
+  // A background request opens the original tab. A cancelled request cannot
+  // trigger a reply or redirect to a newer card in that tab.
+  const incoming = (event, params) => handlers["omh-message"]({ payload: { event, params } })
+  const request = { session_id: "s1", request_id: "req:1", kind: "approval", prompt: "Inspect release files?" }
+  incoming("decision", request)
+  await command("attention")
+  assert.match(app.innerHTML, /aria-label="Inbox"/)
+  assert.match(app.innerHTML, /Inspect release files/)
+  incoming("request.cancel", request)
+  assert.match(app.innerHTML, /All caught up/)
+  incoming("decision", { ...request, request_id: "req:2", kind: "clarify", prompt: "Which build?" })
+  await click("openRequest:" + encodeURIComponent(JSON.stringify(["s1", "req:2"])))
+  assert.match(app.innerHTML, /Which build/)
+  assert.doesNotMatch(app.innerHTML, /aria-label="Inbox".*class="dialog/s)
+  assert.deepEqual(paramsFor("decision"), [])
+  assert.deepEqual(paramsFor("session.resume"), [])
+  incoming("request.cancel", { ...request, request_id:"req:2" })
+  type("")
+  const priorCalls = paramsFor("prompt.submit").length
+  incoming("message.start", { session_id: "s1", turn_id: "hint-turn" })
+  incoming("message.complete", { session_id: "s1", turn_id: "hint-turn", text: "Ready.",
+    next_prompt: "Review the output", prompt_hints: true })
+  assert.equal(draftText(), "")
+  handlers.keydown({ key: "Tab", target: draft, preventDefault() {} })
+  assert.equal(draftText(), "Review the output")
+  assert.equal(paramsFor("prompt.submit").length, priorCalls)
+  type("$do")
+  assert.match(popup.innerHTML,/\$docs/)
+  await enter()
+  assert.match(app.innerHTML, /\$docs /)
+  type("$docs compare files")
+  await enter()
+  assert.deepEqual(paramsFor("slash"), [{ session_id: "s1", text: "/docs compare files" }])
+  type("keep through the restart")
+  await click("settings")
+  await click("versions")
+  await click("whatsNew")
+  assert.match(app.innerHTML, /class="releaseNotes"/)
+  await click("close")
+  await click("update:omh")
+  await click("confirm")
+  assert.equal(restarts,1)
+  // A second disconnect while the native adapter is being swapped must not
+  // consume the only retry. Hold it longer than the first retry delay.
+  handlers["omh-disconnected"]()
+  await new Promise(resolve => setTimeout(resolve, 710))
+  finishRestart()
+  await new Promise(resolve => setTimeout(resolve, 790))
+  assert.equal(paramsFor("connect").length,2)
+  assert.equal(restarts,1)
+  assert.ok(paramsFor("session.resume").some(p => p.session_id === "s1"))
+  assert.doesNotMatch(app.innerHTML, /Reconnecting/)
+  assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
+  await click("backToChat")
+  assert.match(app.innerHTML,/Resumed from Hermes/)
+  assert.equal(draftText(),"keep through the restart")
+  handlers.compositionstart({target:draft})
+  type("한글 입력")
+  await click("review")
+  assert.doesNotMatch(app.innerHTML, /role="dialog"/)
+  handlers.compositionend()
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes".*README\.md.*New heading/s)
+  await click("close")
+  assert.equal(draftText(), "한글 입력")
+  await click("review")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes"/)
+  handlers.keydown({ key: "Escape" })
+  assert.doesNotMatch(app.innerHTML, /role="dialog"/)
+  assert.equal(paramsFor("prompt.submit").length,4)
+  assert.equal(paramsFor("slash").length,1)
+  assert.equal(paramsFor("session.create").length,4)
 })

@@ -9,6 +9,7 @@ from _assertions import assert_contains, assert_excludes, assert_fields
 import ast
 from collections.abc import Mapping
 from functools import lru_cache
+import json
 import re
 from types import MappingProxyType
 import unittest
@@ -489,6 +490,12 @@ RULES = (
     " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
     "A Shell row whose Claude Code, Codex or Antigravity had no id yet, and any other Shell row that was running, comes"
     " back paused, as before.",
+    # a terminal whose drive is not mounted keeps its folder, and starts by itself only for a moment (2026-12-27)
+    "A terminal whose folder is missing because its drive is not mounted starts nothing and keeps its folder: a TERMINALS"
+    " row is paused, a bottom-panel tab waits for Enter. For 60 seconds after that the page asks once a second whether the"
+    " drive is there (`drive_missing`: only the folder goes out, only yes or no comes back, and no file is opened) and then"
+    " starts that terminal as Resume or Enter does; later only the person starts it. It takes the keyboard from no field"
+    " the person types in.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
     " nearest first (at most 64).",
     "so a `CLAUDE_CONFIG_DIR` the person exports in their shell rc is not seen and such a row comes back paused.",
@@ -585,7 +592,7 @@ RULES = (
     " attached the same way, without the person opening it,",
     "the bridge reads that chat's own history (`session.history`) after the turn and nothing else.",
     "omher talks only to the person's own Hermes gateway on this machine, over loopback,",
-    "omher makes no LLM call itself, calls no provider's API and holds no API key. Every model call is Hermes'.",
+    "omher makes no LLM call itself, calls no provider's API and keeps no API key: one typed in Settings › Connections goes to Hermes and nowhere else (rules 126 and 127). Every model call is Hermes'.",
     "Its one HTTP request is rule 54's, to the person's own Hermes gateway on this machine over loopback;",
     "and for voice through one HTTP request to that same gateway (rule 54).",
     "When the gateway requests a method the bridge does not support, the bridge replies once on the same connection"
@@ -697,7 +704,7 @@ RULES = (
     " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
-    " default machines list --json` and `hermes -p default machines add|allow|deny`), and the read-only `omh` of rules"
+    " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the read-only `omh` of rules"
     " 43, 44 and 77, the only"
     " program the bridge runs is `git`, for reads"
     " (`worktree list`,"
@@ -1230,7 +1237,8 @@ RULES = (
     " never opens.",
     "A state omher cannot read is shown as unknown, never as connected.",
     "omher never runs another `hermes mcp` verb (`add`, `configure`, `test`, `reauth`, `catalog`), never passes Hermes a"
-    " value an install asks for, never reads, writes or shows a key or a token, never edits `config.yaml`, `.env` or"
+    " value an install asks for, never reads, writes or shows a key or a token (a key typed in Settings › Connections"
+    " goes to Hermes under rule 127), never edits `config.yaml`, `.env` or"
     " `mcp-tokens/` itself, and never reloads or restarts anything after a change:",
     "to connect Linear the page opens the Apps page for that bot (rule 41); it lists nothing from Linear itself.",
     "\"Hand to <bot>\" (a TERMINALS row's menu and a split card cell's, a Worktrees row's menu) adds no read: its git"
@@ -1659,6 +1667,18 @@ def _assert_documented(case: unittest.TestCase, sentences: tuple[str, ...]) -> N
         case.assertIn(_flat(sentence), text)
 
 
+@lru_cache(maxsize=1)
+def _mcp_writers(src: str) -> dict[str, set[str]]:
+    """The bridge's functions that name one of Hermes' MCP write calls, outside their docstrings."""
+    out: dict[str, set[str]] = {"mcp.servers.add": set(), "mcp.servers.set_api_key": set()}
+    for fn in ast.walk(ast.parse(src)):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Constant) and n.value in out:
+                    out[n.value].add(fn.name)
+    return out
+
+
 class SubagentEvents(unittest.TestCase):
     def test_the_bridge_calls_no_subagent_or_delegation_control_method(self) -> None:
         # Rules 86 & 91 allow only subagent.{list,tail,steer,interrupt,roster} and delegation.{status,pause};
@@ -1958,8 +1978,61 @@ class DocPins(unittest.TestCase):
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
         # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
-        self.assertTrue(6 <= len(rules) <= 123, len(rules))
-        self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
+        # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
+        # 126: model keys, one read of the settings and two fixed Hermes calls for this computer's own secure page.
+        # 127: an app is added by its address and gets a key, one read and two fixed Hermes calls for the same page.
+        # 128: picker speed reads the session offer and sets one listed tier only for that chat.
+        # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
+        numbers = [int(n) for n in rules]
+        # 129: local desktop bot chat renders top-level GenUI task_card records read-only via genui.component.
+        # 130: one version-checked answer in this main chat, never an external destination.
+        self.assertEqual(numbers, [n for n in range(1, 131) if n != 125 or 125 in numbers])
+        self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
+        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
+
+    def test_speed_uses_only_session_rpcs(self) -> None:
+        self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
+        fn = _bridge_ast()[2]["op_speed"]
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "_call"]
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            args = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+            self.assertEqual(args.pop("session_id"), "sid")
+            self.assertEqual(args, {
+                "session.info": {}, "config.get": {"key": "'service_tier'"},
+                "config.set": {"key": "'fast'", "value": "pick"},
+            }[ast.literal_eval(call.args[1])])
+        # Rule 128: phone clients and read-only real-home bridges never reach chat.speed.
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("chat.speed", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text = BRIDGE.read_text(encoding="utf-8")
+        guarded = bridge_text.split("GUARDED_READ_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', guarded)
+        phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', phone_ops)
+
+    def test_genui_is_local_read_only_and_bounded(self) -> None:
+        self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("genui.component", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text, _tree, fns = _bridge_ast()
+        for block in ("GUARDED_READ_OPS = frozenset(", "PHONE_OPS = frozenset(", "PEER_FORWARD = frozenset("):
+            section = bridge_text.split(block, 1)[1].split(")", 1)[0]
+            self.assertNotIn('"genui.component"', section)
+        peer_refused = bridge_text.split("PEER_REFUSED = {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('"genui.component"', peer_refused)
+        op_src = ast.unparse(fns["op_genui_component"])
+        self.assertIn("self._profile_bot(p)", op_src)
+        self.assertIn("read_genui_task_card", op_src)
+        self.assertNotIn("_call(", op_src)
+        reader_src = ast.unparse(fns["read_genui_task_card"])
+        self.assertIn("read_page_file(home, 'plugin-data', 'genui', 'components'", reader_src)
+        remote_ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"genui.component": { send: "never"', remote_ops)
+        card_src = (UI_SRC / "chat" / "parts" / "GenuiCard.tsx").read_text(encoding="utf-8")
+        for forbidden in ("dangerouslySetInnerHTML", "<iframe", "eval(", "new Function"):
+            self.assertNotIn(forbidden, card_src)
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
@@ -2273,6 +2346,15 @@ class TheOneInstaller(unittest.TestCase):
         self.assertIn(f"`{UNIX_RUN}`", doc)
         self.assertIn(f"`{WINDOWS_RUN}`", doc)
 
+    def test_the_programs_tests_make_are_in_test_builds_only(self) -> None:
+        # test_program.rs starts `sh` and `cp` to make a test's stand-ins; the app never holds or calls it
+        lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("#[cfg(all(test, unix))]\nmod test_program;\n", lib)
+        self.assertEqual(lib.count("test_program"), 1)
+        for path in sorted(SHELL_SRC.glob("*.rs")):
+            if path.name != "lib.rs":
+                self.assertNotIn("test_program", path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0].split("\nmod tests {", 1)[0], path.name)
+
     def test_only_three_places_in_the_shell_start_a_process(self) -> None:
         spawns = {}
         for path in sorted(SHELL_SRC.glob("*.rs")):
@@ -2562,6 +2644,19 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def setUp(self) -> None:
         self.source, self.tree, self.fns = _bridge_ast()
 
+    def test_bot_chat_reply_is_main_history_context_only(self) -> None:
+        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
+        fns = _bridge_ast()[2]
+        fn = fns["_message_reply"]
+        body = ast.unparse(fn)
+        self.assertIn("self._bot_chat_history(conn)", body)
+        self.assertIn("_reply_stamp(conn", body)
+        self.assertIn("self._submit_input(conn, main, text, request, True", body)
+        for op in ("session.steer", "approval.respond", "clarify.answer", "kanban.", "send_message"):
+            self.assertNotIn(op, body)
+        phone_body = ast.unparse(fns["_phone_frame"])
+        self.assertIn("message_reply", phone_body)
+
     def test_exactly_one_prompt_submit_call_site(self) -> None:
         self.assertEqual(self.source.count("prompt.submit"), 1, "prompt.submit named more than once")
         sites = [
@@ -2646,6 +2741,8 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertNotIn("session.create", attach)
         self.assertNotIn("_main(", attach.replace("_ensure_main(", ""))
         tag = ast.unparse(self.fns["_watch_tag"])
+        self.assertIn("self._bot_chat_history(conn)", tag)
+        tag += ast.unparse(self.fns["_bot_chat_history"])
         methods = set(re.findall(r"self\._call\(conn, '([a-z_.]+)'", tag))
         self.assertEqual(methods, {"session.history"})
 
@@ -4847,7 +4944,15 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
         # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
         self.assertLess(launched.index("take_lock_at_start(&h)"), launched.index("launch_in(&home"))
-        self.assertIn("        take_lock(home)\n", self.mark.split("fn take_lock_at_start(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        # a start gets the lock only through its tries, and each try only through take_lock on this home
+        start = self.mark.split("fn take_lock_at_start(home: &Path) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(start.strip(), "take_lock_in_five(home, || std::thread::sleep(std::time::Duration::from_millis(10)))")
+        tries = self.mark.split("fn take_lock_in_five(home: &Path, mut pause: impl FnMut()) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("        take_lock(home)\n    })", tries)
+        self.assertEqual(re.findall(r"[\w.:]+\(", tries), [".find_map(", "pause(", "take_lock("])
+        code = "\n".join(line for line in self.mark.splitlines() if not line.lstrip().startswith("//"))
+        for only, calls in (("take_lock_at_start(", 2), ("take_lock_in_five(", 2)):  # its own line and one caller
+            self.assertEqual(code.count(only), calls, only)
         # who only asks (rule 120) takes no exclusive lock and makes no file
         held = self.mark.split("pub fn held(home: &Path)", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("libc::LOCK_SH | libc::LOCK_NB", held)
@@ -4972,6 +5077,7 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
                             ("codex_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("claude_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("session_shell_in_front", "shell: State<'_, Shell>, id: u32"),
+                            ("drive_missing", "folder: String"),
                             ("session_reveal", "cwd: String"), ("session_open_terminal", "cwd: String"),
                             ("asks_badge", "window: tauri::Window, count: u32")):
             sig = re.search(rf"async fn {cmd}\((.*?)\) -> ", self.lib, re.S)
@@ -5221,7 +5327,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
         # rule 71: a bot's backup models are set on the computer it runs on, rule 123: and its waiting time; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there; rule 121: a login, code, key or password is entered on that computer
+        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there; rule 126: its model keys too; rule 127: and its apps' keys
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
@@ -5230,7 +5336,9 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
                           "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set", "secure.respond"])
+                          "bots.routes_set", "secure.respond", "secure.hold", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
+                          "managers.set", "managers.unlock", "managers.lock", "keys.models", "keys.model_set", "keys.model_remove",
+                          "apps.keys", "apps.add", "apps.key_set", "genui.component"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -6714,11 +6822,11 @@ class AppsThroughTheBotsOwnHermes(_BridgeTest):
     def test_one_run_with_no_shell_nothing_on_stdin_and_a_timeout(self) -> None:
         self.assertEqual(self._body("run_hermes_mcp"), "return _run_hermes_argv(mcp_argv(hermes, bot, verb, name), home, timeout)")
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
-        # and rule 76's profile delete share: it takes only an argv one of the six checked builders made
+        # and rule 76's profile delete share: it takes only an argv one of the checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
-                          "run_hermes_routes_get", "run_hermes_routes_set"])  # run_hermes_machines: rule 105
+                          "run_hermes_routes_get", "run_hermes_routes_set", "run_keys_probe"])  # run_hermes_machines: rule 105; run_keys_probe: 126; run_apps_probe: 127
         body = self._body("_run_hermes_argv")
         self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env, **kw)", body)
         assert_contains(self, body,
@@ -6773,10 +6881,11 @@ class AppsThroughTheBotsOwnHermes(_BridgeTest):
         self.assertIn("out.append({'name': name, 'description': _clip(desc, 200), 'auth': kind, 'asks': asks, 'terminal': terminal})",
                       catalog)
         self.assertIn("if child.is_symlink() or manifest.is_symlink()", catalog)
-        # Hermes' gateway MCP write/credential calls are never used: no server writes or API key setting from omher
+        # Hermes' gateway MCP write/credential calls are used by rule 127's two ops alone, one each
         # (read-only status/test and explicit reload are governed separately by rule 90)
-        for rpc in ("mcp.servers.set_api_key", "mcp.servers.add", "mcp.servers.remove", '"mcp.catalog"', "reload_mcp("):
+        for rpc in ("mcp.servers.remove", '"mcp.catalog"', "reload_mcp("):
             self.assertNotIn(rpc, self.src, rpc)
+        self.assertEqual(_mcp_writers(self.src), {"mcp.servers.add": {"op_apps_add", "_app_change", "change"}, "mcp.servers.set_api_key": {"op_apps_key_set"}})
         run = self._body("_apps_run")
         for word in ("restart", "reload", "_call(", "_conn("):
             self.assertNotIn(word, run, word)
@@ -7862,7 +7971,7 @@ class DeleteBotThroughHermesOwnDelete(_BridgeTest):
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
                          " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
-                         " default machines list --json` and `hermes -p default machines add|allow|deny`), and the"
+                         " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the"
                          " read-only `omh` of rules 43, 44 and 77")  # 105: Hermes named machines
         argv = ast.unparse(self.fns["profile_delete_argv"])
         self.assertIn("[hermes, '-p', 'default', 'profile', 'delete', '-y', name]", argv)
@@ -7999,7 +8108,10 @@ class RouteAssignThroughHermesOwnConfig(_BridgeTest):
         runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
                    "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
-        self.assertEqual(sorted(_bridge_callers("_run_hermes_argv")),
+        self.assertIn("rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each)", rule10)
+        self.assertEqual(ast.unparse(self.fns["keys_probe_argv"].body[-1]),
+                         "return [sys.executable, '-c', KEYS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent)]")
+        self.assertEqual(sorted(set(_bridge_callers("_run_hermes_argv")) - {"run_keys_probe", "run_apps_probe"}),
                          sorted(runners))
         for rule in set(runners.values()):
             self.assertRegex(rule10, rf"\b{rule} \(`hermes")
@@ -9652,7 +9764,7 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn('"chat.reset"', src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
         self.assertIn('"chat.reset"', src.split("PEER_SESSION_OPS = frozenset({", 1)[1].split("})", 1)[0])
         self.assertIn("SLASH_CONFIRM_REPLIES = frozenset({", src)
-        self.assertNotIn("mcp.servers.set_api_key", src)
+        self.assertEqual(_mcp_writers(src)["mcp.servers.set_api_key"], {"op_apps_key_set"})  # rule 127 alone
 
         audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]
         assert_contains(self, audit_src, "_ensure_omh_importable()", "_yaml_safe_load(", "is_symlink()")
@@ -9733,10 +9845,10 @@ class HermesV1CloudRoomsMcpBoundary(unittest.TestCase):
         self.assertIn("2 <= len(clean_members) <= 6", rm_src)
         self.assertIn('"groups.members.update"', rm_src)
 
-        # Rule 90: live MCP management never exposes mcp.servers.set_api_key.
+        # Rule 90: live MCP management never uses mcp.servers.set_api_key; rule 127's op alone does.
         mcp_src = src[src.index("async def op_mcp_status("):src.index("async def _apps_run(")]
         assert_contains(self, mcp_src, '"mcp.servers.status"', '"mcp.servers.test"', '"reload.mcp"')
-        self.assertNotIn("mcp.servers.set_api_key", src)
+        self.assertEqual(_mcp_writers(src)["mcp.servers.set_api_key"], {"op_apps_key_set"})
         self.assertNotIn("set_api_key", mcp_src)
 
 
@@ -10336,7 +10448,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     NEVER_OP_GROUPS = (
         "term.", "term_queue.", "accounts.", "panel.", "files.", "apps.", "mcp.", "computer.", "device.", "machines.",
         "cloud.", "peers.", "fallback.", "folder.", "rollback.", "subagents.", "kanban.", "vault.",
-        "connections.",
+        "connections.", "logins.", "managers.",
     )
 
     @classmethod
@@ -10386,8 +10498,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertFalse(op.startswith(self.NEVER_OP_GROUPS), f"{op} is the computer's")
         for group in allow["server"] + allow["commands"] + allow["ops"]:
             self.assertGreater(len(group["why"]), 20)
-        # the login cards' ops wait for the phone's login sheets; until then their one place is empty
-        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g], [("login_and_code", [])])
+        # a site login and a code have one place, and `secure.hold` (the push watcher's) is in no list
+        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g],
+                         [("login_and_code", ["secure.ready", "secure.respond"])])
+        self.assertEqual([op for op in named if op.startswith("secure.")], ["secure.ready", "secure.respond"])
 
         server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
         self.assertIn("!phoneMayAsk(parsed.op)", server_src)
@@ -10416,7 +10530,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                          {"undo": r"[1-9]\d?", "deny": "all", "goal": "status|show|pause|clear"})
         # a phone's folder chats and the login cards' events stop at the one place every op and event passes
         self.assertIn("p.get('phone') is True and chat.kind != 'thread'", ast.unparse(self.fns["_target"]))
-        self.assertIn("if event.startswith('secure.') else self.clients", ast.unparse(self.fns["emit"]))
+        self.assertIn("if event.startswith('secure.'):", ast.unparse(self.fns["emit"]))
+        self.assertIn("for ws, f in self._secure_frames(event, bot, fields)", ast.unparse(self.fns["emit"]))
+        frames = ast.unparse(self.fns["_secure_frames"])
+        self.assertIn("kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and (not self._is_push_ws(ws))", frames)
+        self.assertIn("for k in ('session', 'left_s') if k in fields", frames)  # all of the prompt a phone hears otherwise
 
     def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
         remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
@@ -10495,7 +10613,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     def test_rule_122_connections_only_read(self) -> None:
         """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
-        for pin in ("122. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+        for pin in ("122. The list of Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
                     "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
                     "A phone gets neither the page nor the op"):
             self.assertIn(pin, doc)
@@ -10514,6 +10632,139 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
         self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
+
+    def test_rule_124_site_logins(self) -> None:
+        """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, and one that reads the chat history, for a
+        page on this computer."""
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        for pin in ("124. Settings › Connections › site logins adds, changes and removes the logins",
+                    "none forwards a method or a parameter the page names", "none starts a bot",
+                    "It is history and not proof", "never from the text of a result",
+                    "never the key, a note or another field", "refuses a changed address or username without the password typed again",
+                    "the person is asked each time the view is opened", "omher installs nothing",
+                    "it lasts until Lock or until the bot stops",
+                    "a password typed for one site never reaches a login that is for another by then"):
+            self.assertIn(pin, doc)
+        bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        ops = {"logins.list", "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"}
+        fns = {n.name: n for n in ast.walk(ast.parse(bridge)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and (n.name in {"op_" + o.replace(".", "_") for o in ops}
+                    or n.name in ("_login_conn", "_login_rpc", "_login_once", "_logins_read", "_login_known", "_login_fields", "_manager"))}
+        self.assertEqual(len(fns), 14)
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        self.assertEqual({n.args[1].value for n in calls if n.func.attr == "_login_rpc"},
+                         {"vault.list", "vault.sources", "vault.add", "vault.update", "vault.remove", "vault.source.set",
+                          "vault.unlock", "vault.lock"})
+        for op in ops:
+            fn = fns["op_" + op.replace(".", "_")]
+            secret = ast.unparse(fn).count("secret=True")
+            self.assertEqual(secret, int(op in ("logins.add", "logins.update", "managers.unlock")), op)
+            self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fn))
+        fn = next(n for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        used = ast.unparse(fn)
+        self.assertLess(used.index("_is_phone_ws"), used.index("read_login_use"))
+        names = {getattr(n, "attr", getattr(n, "id", "")) for n in ast.walk(fn)}  # what it uses, not what its words say
+        self.assertFalse(names & {"_conn", "_login_conn", "_login_rpc", "_call", "rpc", "log", "_attached"})
+        self.assertIn("read_login_use", names)
+        reader = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "read_login_use")
+        self.assertIn("sqlite3.connect(ro_uri(db), uri=True", reader)
+        gate = ast.unparse(fns["_login_conn"])
+        self.assertLess(gate.index("_is_phone_ws"), gate.index("_attached"))
+        self.assertIn("self.secure_pages.get(ws) is not False", gate)
+        phone = next(n for n in ast.walk(ast.parse(bridge)) if isinstance(n, ast.Assign)
+                     and getattr(n.targets[0], "id", "") == "PHONE_OPS")
+        self.assertFalse((ops | {"logins.used"}) & set(ast.literal_eval(phone.value.args[0])))
+
+    def test_rule_126_model_keys(self) -> None:
+        """Model keys: a read that never carries a key, and two ops with one fixed RPC each, for a page on this computer."""
+        doc = DOC.read_text(encoding="utf-8")
+        for pin in ("126. Settings › Connections › model keys saves, replaces and removes the key",
+                    "none forwards a method or a parameter the page names, and none starts a bot",
+                    "never a key, a path or a sign-in inside an address", "one such change at a time, together with rule 41's runs", "it is never sent again by itself, also not when no answer came",
+                    "A saved key is never shown, not even in part", "omher tries no key with a provider, but Hermes itself asks",
+                    "as a warning when it is not the provider's own or cannot be told",
+                    "the bridge reads the settings again and refuses when they differ",
+                    "no key is saved, and the page names the place and Hermes' own command",
+                      "The page never promises a full list of where a key can go: before every save it says", "A key is said to be replaced only when no other one for the provider stays",
+                    "never that nothing changed", "one with a terminal can read the key, which the page says too"):
+            self.assertIn(pin, doc)
+        tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
+        fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name in ("op_keys_models", "op_keys_model_set", "op_keys_model_remove", "_keys_read", "_key_change")}
+        self.assertEqual(len(fns), 5)
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        self.assertEqual({n.args[2].value for n in calls if n.func.attr == "_key_change"}, {"model.save_key", "model.disconnect"})
+        for op, secret in (("op_keys_model_set", 1), ("op_keys_model_remove", 0)):
+            self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fns[op]))
+            self.assertEqual(ast.unparse(fns[op]).count("secret=True"), secret, op)
+        self.assertIn("_is_phone_ws", ast.unparse(fns["op_keys_models"]))
+        change = ast.unparse(fns["_key_change"])
+        self.assertLess(change.index("p.get('seen')"), change.index("_login_rpc"))
+        self.assertLess(change.index("row['unclear']"), change.index("_login_rpc"))
+        self.assertEqual(change.count("_login_rpc"), 1)
+        self.assertEqual(change.count("self._change_once(conn, change)"), 1)
+        ops = {"keys.models", "keys.model_set", "keys.model_remove"}
+        sets = {getattr(n.targets[0], "id", ""): n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)}
+        self.assertFalse(ops & set(ast.literal_eval(sets["PHONE_OPS"].args[0])))
+        self.assertIn("keys.model_set", ast.unparse(sets["PEER_REFUSED"]))
+        self.assertNotIn('"keys.', (self.omher / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        # the page keeps the key in its input alone: no state, storage or draft of it
+        view = (self.omher / "src" / "connections" / "keys" / "KeysView.tsx").read_text(encoding="utf-8")
+        self.assertEqual(view.count("field.current?.value"), 1)
+        for never in ("localStorage", "sessionStorage", "setKey(", "console."):
+            self.assertNotIn(never, view)
+
+    def test_rule_127_app_keys(self) -> None:
+        """App keys: a read that never carries a key or a path, and two ops with one fixed call each."""
+        doc = DOC.read_text(encoding="utf-8")
+        for pin in ("127. Settings › Connections › app keys adds an app (an MCP server) to a bot's own Hermes by its address",
+                    "never a key, and never the path of an address, which can hold one",
+                    "never a preset, a header, a program or an environment", "never the name of a variable",
+                    "An address with `$`, `{` or `}` is refused before anything is sent",
+                    "Hermes' answers, which repeat the address filled in, are dropped", "never a link-local or unspecified one in any number form",
+                    "A host name is looked up once, right before the change", "what it stands for can change afterwards",
+                    "opens the form again with the name and address, never the key", "its old key stays in the bot's `.env`",
+                    "the bridge reads the file again and refuses when it differs", "only when the bot's `.env` was written",
+                    "none forwards a method or a parameter the page names, and none starts a bot. A phone gets none of them, and a bot of another computer is refused. Adding"):
+            self.assertIn(pin, doc)
+        tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
+        names = ("op_apps_keys", "op_apps_add", "op_apps_key_set", "_apps_read", "_app_change", "_app_key")
+        fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names}
+        self.assertEqual(set(fns), set(names))
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        # what goes to Hermes: these fields and no other, whatever the page sent
+        sent = {n.args[2].value: {k.arg for k in n.keywords} for n in calls if n.func.attr == "_app_change"}
+        self.assertEqual(sent, {"mcp.servers.add": {"name", "config", None}, "mcp.servers.set_api_key": {"name", "value"}})
+        add = ast.unparse(fns["op_apps_add"])
+        self.assertIn("config={'url': site['url']}, **{} if key is None else {'bearer_token': key}", add)
+        for op in ("op_apps_add", "op_apps_key_set"):
+            self.assertIn("self._login_conn(p, ws, secret=True)", ast.unparse(fns[op]))
+            self.assertNotIn("env_var", ast.unparse(fns[op]))
+        self.assertIn("_is_phone_ws", ast.unparse(fns["op_apps_keys"]))
+        change = ast.unparse(fns["_app_change"])
+        self.assertEqual(change.count("_login_rpc"), 1)
+        self.assertLess(change.index("await check()"), change.index("_login_rpc"))
+        self.assertIn("return {}", change)  # never Hermes' answer
+        address = next(ast.unparse(n) for n in ast.walk(tree) if getattr(n, "name", "") == "app_address")
+        self.assertLess(address.index("set(text) & set('${}"), address.index("login_site(text)"))
+        ops = {"apps.keys", "apps.add", "apps.key_set"}
+        sets = {getattr(n.targets[0], "id", ""): n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)}
+        self.assertEqual(set(ast.literal_eval(sets["APP_KEY_OPS"].args[0])), ops)  # they alone of apps.* are given the page
+        self.assertFalse(ops & set(ast.literal_eval(sets["PHONE_OPS"].args[0])))
+        allowed = (self.omher / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for op in ops:
+            self.assertNotIn(f'"{op}"', allowed)
+        # the page keeps the key in its input alone: no state, storage or draft of it
+        keys = self.omher / "src" / "connections" / "keys"
+        view = (keys / "AppKeysView.tsx").read_text(encoding="utf-8")
+        self.assertEqual(view.count("field.current?.value"), 1)
+        self.assertIn('const NONE = { name: "", address: "" };', view)
+        for text in (view, (keys / "useKeyList.ts").read_text(encoding="utf-8")):
+            for never in ("localStorage", "sessionStorage", "setKey(", "console."):
+                self.assertNotIn(never, text)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat_document(DOC.read_text(encoding="utf-8"))
@@ -10682,7 +10933,13 @@ class SecurePromptsAreRule121(_BridgeTest):
             "otherwise it declines at once with `-32601`",
             "A phone (rule 113) may answer only `vault.save_login` and `vault.code`",
             "With only a phone connected those three are declined at once",
-            "until then a phone gets no card, both ops are refused for it",
+            "only a phone page that said `secure.ready` gets their cards",
+            "waits for a phone only when a push service took the notice of it",
+            "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
+            "refuses `secure.ready` and `secure.respond` on any way that is not in `SECURE_WAYS`",
+            "Today that is only `local`, a browser on this computer, so no phone can type a login or a code yet",
+            "Closing the sheet answers nothing",
+            "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
@@ -10694,9 +10951,15 @@ class SecurePromptsAreRule121(_BridgeTest):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'local'})")
+        # the web server only says which way it is; no second list there
+        for name in ("server.mjs", "push.mjs"):
+            self.assertNotIn("takesLogins", (UI_SRC.parent / "remote" / name).read_text(encoding="utf-8"))
+        self.assertIn("self._phone_way(ws) in SECURE_WAYS", ast.unparse(self.fns["_secure_push"]))
+        self.assertIn("self._is_push_ws(ws) and self._phone_way(ws) not in SECURE_WAYS", ast.unparse(self.fns["_secure_frames"]))
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
-        self.assertIn("secure.respond", ast.literal_eval(self._const("PEER_REFUSED")))
+        self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))
         self.assertNotIn("secure.", ast.unparse(self._const("PEER_FORWARD")))
 
     def test_one_function_holds_the_value_and_only_writes_it_into_the_response(self) -> None:

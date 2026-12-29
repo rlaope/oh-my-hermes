@@ -43,7 +43,8 @@ test("what needs you comes first, no service twice, and each has its own view", 
   expect(new Set(keys).size).toBe(keys.length);
   await page.locator('[data-service="apps:linear"]').click();
   await expect(page.getByTestId("cn-detail")).toContainText("The service refused the saved sign-in.");
-  await page.getByTestId("cn-go").click();
+  await expect(page.getByTestId("cn-go")).toHaveText(["Open Apps", "Apps and keys of Kami"]);
+  await page.getByTestId("cn-go").first().click();
   await expect(page.getByTestId("connections-page")).toHaveCount(0);
 });
 

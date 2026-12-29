@@ -39,17 +39,17 @@ from ..completion_store import completion_action
 from . import _parameter, _string_choice
 
 _COMPLETION_FIELDS = {
-    "checkpoint_id": {"type": "string", "description": "ID returned by checkpoint; recall without it lists this profile/project's dossiers."},
-    "accepted": {"type": "boolean", "description": "checkpoint only: the person accepted exactly the current todo scope. Not a host approval or permission grant."},
+    "checkpoint_id": {"type": "string", "description": "Omit on recall for the profile/project index."},
+    "accepted": {"type": "boolean", "description": "Person accepted exact todo scope. Grants no permission."},
     "rejected": {"type": "array", "items": {"type": "string"}, "maxItems": 20,
-                 "description": "checkpoint: short summaries of rejected ideas, kept outside accepted scope; no transcript."},
+                 "description": "Rejected ideas outside scope. No transcript."},
     "revision": {"type": "string", "maxLength": 128,
-                 "description": "Required for checkpoint, record and keyed recall: exact revision/worktree fingerprint claimed or checked. Caller-declared, not host-attested."},
+                 "description": "Declared revision/worktree hash required for checkpoint, record and keyed recall."},
     "environment": {"type": "string", "maxLength": 128,
-                    "description": "Required with revision: environment/toolchain fingerprint; a change makes old results stale. Never environment values or secrets."},
+                    "description": "Toolchain hash required with revision. Changes expire results. No values or secrets."},
     "result": {
         "type": "object", "additionalProperties": False,
-        "description": "record: one verification verdict, review finding set or QA result for one frozen item. No logs, prompts, transcripts or raw command output; provenance is claimed, never attested by storage.",
+        "description": "One frozen item's claimed result. No logs, prompts, transcripts, raw output or attestation.",
         "properties": {
             "kind": {"type": "string", "enum": ["verification", "review", "qa"]},
             "item": {"type": "integer", "minimum": 1},

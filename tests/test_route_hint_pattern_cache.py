@@ -100,32 +100,48 @@ def _same_match(got: re.Match[str] | None, want: re.Match[str] | None) -> bool:
 class NamePatternCompiledOnceTest(unittest.TestCase):
     def setUp(self) -> None:
         awareness._awareness_route_hint_cached.cache_clear()
+        awareness._report_on_a_name_pattern.cache_clear()
+        awareness._direct_workflow_alias_pattern.cache_clear()
+        awareness._invocation_alias_pattern.cache_clear()
+
+    def test_unrelated_openings_compile_no_name_or_alias_patterns(self) -> None:
+        for message in (LONG_RELAYED, "fix the flaky test in tests/test_cli.py and open a PR",
+                        "run tests and then use omh code-review on the patch"):
+            awareness.awareness_route_hint(message)
+        for pattern in (awareness._report_on_a_name_pattern, awareness._direct_workflow_alias_pattern,
+                        awareness._invocation_alias_pattern):
+            self.assertEqual(pattern.cache_info().misses, 0, pattern.__name__)
 
     def test_a_second_turn_builds_no_name_pattern_again(self) -> None:
-        awareness.awareness_route_hint(LONG_RELAYED)
+        message = "code-review results are odd"
+        awareness.awareness_route_hint(message)
         first = awareness._report_on_a_name_pattern.cache_info()
-        self.assertGreater(first.misses, 0)
+        self.assertEqual(first.misses, 1)
         awareness._awareness_route_hint_cached.cache_clear()
-        awareness.awareness_route_hint(LONG_RELAYED)
+        awareness.awareness_route_hint(message)
         second = awareness._report_on_a_name_pattern.cache_info()
         self.assertEqual(second.misses, first.misses)
         self.assertGreater(second.hits, first.hits)
 
     def test_a_second_turn_builds_no_alias_pattern_again(self) -> None:
         awareness.awareness_route_hint("use omh ulw-loop to refactor this module")
+        awareness.awareness_route_hint("run design-quality-gate now")
         first = (
             awareness._direct_workflow_alias_pattern.cache_info(),
             awareness._invocation_alias_pattern.cache_info(),
         )
-        self.assertGreater(first[0].misses + first[1].misses, 0)
+        self.assertEqual((first[0].misses, first[1].misses), (1, 1))
         awareness._awareness_route_hint_cached.cache_clear()
         awareness.awareness_route_hint("use omh ulw-loop to refactor this module")
+        awareness.awareness_route_hint("run design-quality-gate now")
         second = (
             awareness._direct_workflow_alias_pattern.cache_info(),
             awareness._invocation_alias_pattern.cache_info(),
         )
         self.assertEqual(second[0].misses, first[0].misses)
         self.assertEqual(second[1].misses, first[1].misses)
+        self.assertGreater(second[0].hits, first[0].hits)
+        self.assertGreater(second[1].hits, first[1].hits)
 
     def test_the_cached_name_pattern_reads_what_the_per_call_one_read(self) -> None:
         for name in awareness._workflow_names_a_message_may_open_with():
@@ -170,13 +186,19 @@ class NamePatternCompiledOnceTest(unittest.TestCase):
 
 
 class CuePatternCompiledOnceTest(unittest.TestCase):
+    def test_missing_literal_skips_pattern_construction(self) -> None:
+        domain_signals._bounded_cue_phrase_pattern.cache_clear()
+        self.assertFalse(domain_signals._contains_cue_phrase(LONG_RELAYED, "market sizing"))
+        self.assertEqual(domain_signals._bounded_cue_phrase_pattern.cache_info().misses, 0)
+
     def test_a_second_message_builds_no_cue_pattern_again(self) -> None:
         domain_signals._bounded_cue_phrase_pattern.cache_clear()
-        domain_signals.specialist_domain_route_signals(LONG_RELAYED)
+        message = "market sizing forecast"
+        domain_signals.specialist_domain_route_signals(message)
         first = domain_signals._bounded_cue_phrase_pattern.cache_info()
         self.assertGreater(first.misses, 0)
         domain_signals._clause_tokens.cache_clear()
-        domain_signals.specialist_domain_route_signals(LONG_RELAYED)
+        domain_signals.specialist_domain_route_signals(message)
         second = domain_signals._bounded_cue_phrase_pattern.cache_info()
         self.assertEqual(second.misses, first.misses)
         self.assertGreater(second.hits, first.hits)
@@ -207,6 +229,20 @@ class CuePatternCompiledOnceTest(unittest.TestCase):
 
 
 class OpeningReadsUnchangedTest(unittest.TestCase):
+    def test_verb_spacing_aliases_and_boundaries_keep_their_meaning(self) -> None:
+        for opening, workflow in (
+            ("use \tomh\ncode-review this", "code-review"),
+            ("run  code review this", "code-review"),
+            ("use\tcode-review this", "code-review"),
+            ("run\tomh-design-orchestration now", "frontend"),
+            ("use omh \u00a0design-quality-gate now", "visual-qa"),
+            ("use omh\tcode-review-bogus now", ""),
+            ("please code review this", ""),
+            ("code-review 이게 뭔가요", ""),
+        ):
+            with self.subTest(opening=opening):
+                self.assertEqual(awareness._direct_workflow_prefix(opening), workflow)
+
     def test_the_opening_reads_answer_what_they_answered_before(self) -> None:
         for opening in OPENINGS:
             with self.subTest(opening=opening[:30]):

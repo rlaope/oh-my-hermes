@@ -1,5 +1,6 @@
 import { enabledUnlessOff, readPreference, saveIfAvailable, saveSwitch } from "../lib/localPrefs";
 import type { ChatPreview } from "../preview/chatPreview";
+import type { GenuiTaskCard } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -25,13 +26,16 @@ import { asksSecret } from "../chat/cards/asksSecret";
 import { plainChoice } from "../chat/cards/choices";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
+import { heldBack } from "./leave";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
 import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   BridgeError,
+  Op,
   OpParams,
+  OpResult,
   PlatformsRead,
   Away,
   LinkPlaces,
@@ -99,6 +103,7 @@ import type {
   DiffFile,
   PlanItem,
   Msg,
+  MessageReply,
   WorkLog,
   LostTurn,
   BotIncoming,
@@ -112,6 +117,7 @@ import type {
   PrThreadsResult,
   PrViewResult,
   SecureAskFields,
+  SecureKind,
   SystemTelemetry,
   TermQueueItem,
 } from "../lib/protocol";
@@ -252,6 +258,9 @@ export interface Fanout {
 
 /** Timeline items. `ts` is seconds since epoch so chat rows and away lines sort together. */
 export type MessageItem = {
+  replyStamp?: string;
+  target?: MessageReply;
+  filesLost?: boolean;
   kind: "user" | "assistant";
   id: string;
   ts: number;
@@ -421,10 +430,22 @@ export type SecureItem = {
   ask: SecureAskFields;
   /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know. */
   until?: number;
+  /** Only a phone hears of it this way: that a bot waits and for which kind. It is answered on the computer. */
+  waiting?: true;
   sending?: boolean;
   outcome?: "taken" | "declined" | "unconfirmed";
   expired?: AskExpiry;
 };
+export type SecureWay = "cloudflare" | "unknown" | "insecure";
+export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}` | `keys.${string}` | "apps.keys" | "apps.add" | "apps.key_set">;
+/** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
+const VAULT_WAIT_MS = 180_000;
+/** Why a vault call failed: a code, and never the words of the error. */
+export class VaultFail extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
 export type AskKind = "approval" | "clarify" | "secure";
 /** One question's pick: chosen labels plus an optional typed "Other" (chat/cards/answers.ts reads it back). */
 export interface ClarifyPick {
@@ -755,6 +776,7 @@ type ModelRestore = OpMap["chat.set_model"]["result"]["restore"];
 type ModelRoute = ModelCurrent & { restore?: ModelRestore; reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
 
 export interface Chat {
+  target?: MessageReply;
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
   /** The user/assistant subset of `items`, as plain messages. */
@@ -798,6 +820,9 @@ export interface Chat {
   pendingTurn?: string | null;
   /** The bridge dropped: the chat is re-read (chat.open) before anything held goes out. */
   stale?: boolean;
+  /** A restored checkpoint took messages out of the history: when (ms), and the ids of the rows shown then that may
+   *  go with them (`ofTurns`). Until a read that started after it said which. */
+  restored?: { at: number; shown: Set<string> };
   /** The held row being steered right now: nothing goes out until Hermes answers. */
   steering?: string | null;
   /** Rows steered into the running turn that it has not read yet (no tool step ended and no message came since):
@@ -874,7 +899,7 @@ export interface Ui {
    *  (still mounted). Closing the panel restores it. */
   panelMax: boolean;
   /** Text put into a bot's composer for the person to edit and send (never sent by omher). */
-  draft: { bot: string; text: string; n: number } | null;
+  draft: { bot: string; text: string; files?: OutFile[]; n: number } | null;
   theme: Theme;
   look: Look;
   /** "home" = mobile summary overview; "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
@@ -940,6 +965,8 @@ export interface AppState {
   bots: Bot[];
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
+  /** Why this phone page may send no login or code (rule 121), in the bridge's words; null when it may, or when that is not known (an older bridge, a lost link). */
+  secureWay: SecureWay | null;
   selectedBot: string | null;
   /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
   computerGone: string | null;
@@ -1280,6 +1307,7 @@ export function initialState(): AppState {
     lastError: null,
     bots: [],
     botsRead: false,
+    secureWay: null,
     selectedBot: null,
     computerGone: null,
     uninvited: false,
@@ -1656,10 +1684,10 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
   const admissions = new Map<string, MessageItem>();
   for (const row of available) if (row.admissionKey) admissions.set(row.admissionKey, row);
   const claim = (i: MessageItem, s: MessageItem | undefined) => {
-    if (!s || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
+    if (!s || i.target?.request !== s.target?.request || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
     if (available.delete(s)) matched.set(i, s);
   };
-  for (const i of sent) claim(i, byId.get(i.id));
+  for (const i of sent) claim(i, i.target ? server.find(m => m.target?.request === i.target?.request) : byId.get(i.id));
   for (const i of sent) {
     if (matched.has(i)) continue;
     if (i.admissionKey) claim(i, admissions.get(i.admissionKey));
@@ -1671,6 +1699,7 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
     const typed = i.files?.length ? typedOf(wire) : undefined;
     let closest: MessageItem | undefined;
     for (const row of available) {
+      if (row.target || i.target) continue;
       if ((i.admissionKey && row.admissionKey) || row.ts < i.ts - 120) continue;
       if (row.text !== wire && !(row.files?.length && row.text === typed)) continue;
       if (!closest || Math.abs(row.ts - i.ts) < Math.abs(closest.ts - i.ts)) closest = row;
@@ -1787,6 +1816,13 @@ function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]):
   return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
 }
 
+/** The ids of the rows that are part of some turn. Not a message that is held, was refused or waits in Hermes' queue,
+ *  not an ask still open, and not what omher or a routine said beside the turns. */
+const ofTurns = (items: ChatItem[]) => items.flatMap((i) =>
+  (i.kind === "user" && (i.held || i.error || i.waiting)) || i.kind === "routine" || i.kind === "briefNotice" ||
+  (i.kind === "system" && !i.notice) || ((i.kind === "approval" || i.kind === "clarify" || i.kind === "secure") && askOpen(items, i))
+    ? [] : [i.id]);
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1797,6 +1833,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ts: m.ts,
     text: m.text,
     ...(m.work_log ? { workLog: savedWork(m) } : {}),
+    ...(m.reply_stamp ? { replyStamp: m.reply_stamp } : {}),
+    ...(m.message_reply ? { target: m.message_reply } : {}),
     ...(m.reply_to ? { reply: replyOf(m.reply_to) } : {}),
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
@@ -1843,7 +1881,25 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
   const removedTurns = new Set(removed.size ? chat.items.flatMap((i) =>
     i.kind === "activity" && i.turn.outcome === "done" && i.turn.answerId && removed.has(i.turn.answerId) ? [i.id] : []) : []);
+  // the first read after a restored checkpoint: of the rows noted at the restore, a message of the person below the
+  // history's last row (or the task a thread began with) was taken out, with all after it. What stands before that
+  // message (a card under the answer that stays) stays. By row, not time: the clocks may differ.
+  const takenOut = new Set<string>();
+  const counts = !!chat.restored && since >= chat.restored.at;
+  if (counts) {
+    const after: string[] = [];
+    for (let at = chat.items.length - 1; at >= 0; at--) {
+      const i = chat.items[at];
+      if (!chat.restored?.shown.has(i.id)) continue;
+      if ((i.kind === "user" ? sends.get(i) : byId.get(i.id) ?? teammates.get(i.id)) || streamed.has(i.id)) break;
+      after.push(i.id);
+      if (i.kind === "user" || i.kind === "splitTask") for (const id of after.splice(0)) takenOut.add(id);
+    }
+    // a question saved with a later time than its turn's start stands below that turn's steps
+    for (const i of chat.items) if (i.kind === "activity" && i.turn.answerId && takenOut.has(i.turn.answerId)) takenOut.add(i.id);
+  }
   const keep = chat.items.filter((i) => {
+    if (takenOut.has(i.id)) return false;
     if (i.kind === "activity" && removedTurns.has(i.id)) return false;
     if (i.kind === "approval" && i.turnId && i.resolved && removedTurns.has(i.turnId)) return false;
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
@@ -1892,8 +1948,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const staleRoute = sameSession && (chat.modelDecidedAt ?? -Infinity) >= since;
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
+    target: sameSession ? chat.target : undefined,
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
-    ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
+    // a read that was out at the restore may give the rows shown then their saved ids
+    restored: counts || !chat.restored ? undefined : { ...chat.restored, shown: new Set([...chat.restored.shown, ...ofTurns(serverAll)]) },
+    ...(chat.lastTurn && (removedTurns.has(chat.lastTurn.id) || takenOut.has(chat.lastTurn.id)) ? { lastTurn: null, lastDone: undefined } : {}),
     modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
     modelDecision: sameSession ? chat.modelDecision : undefined,
     model: staleRoute ? chat.model : res.model,
@@ -2028,11 +2087,14 @@ export type Action =
   /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
   | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
+  | { type: "chat.retried"; bot: string }
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
+  | { type: "secure.way"; way: SecureWay | null }
   | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
   | { type: "ui.kanbanBoard"; show: boolean }
+  | { type: "chat.restored"; bot: string; now: number; before: ChatItem[] }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
@@ -2045,6 +2107,8 @@ export type Action =
       id: string;
       text: string;
       now: number;
+      target?: MessageReply;
+      filesLost?: boolean;
       reply?: { source: string; label: string };
       files?: SentFile[];
       sent?: string;
@@ -2058,6 +2122,7 @@ export type Action =
       /** Sent into Hermes' queue behind the running turn: that turn's answer stays above it, as for a held one. */
       queued?: boolean;
     }
+  | { type: "target.set"; bot: string; target?: MessageReply }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | { type: "suggestion.drop"; bot: string }
   | QueueAction
@@ -2112,12 +2177,13 @@ export type Action =
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
   | { type: "ui.panelMax"; open: boolean; tab?: PanelTabId }
-  | { type: "ui.draft"; bot: string; text: string }
+  | { type: "ui.draft"; bot: string; text: string; files?: OutFile[] }
   | { type: "ui.theme"; theme: Theme }
   | { type: "ui.look"; look: Partial<Look> }
   | { type: "ui.settings"; page?: string }
   | { type: "ui.closeSettings" }
-  | { type: "system.note"; bot: string; text: string; now: number }
+  /** `unread`: the row gets a mark, unless that chat is on screen. */
+  | { type: "system.note"; bot: string; text: string; now: number; unread?: boolean }
   | { type: "ui.pin"; bot: string; on: boolean }
   | { type: "ui.threadMode"; bot: string; on: boolean }
   | { type: "ui.roster"; roster: string[] }
@@ -2214,6 +2280,11 @@ export function chatTarget(key: string, known: Iterable<string> = []): { bot: st
 }
 /** The bot names a chat key can start with: the listed bots and the bots whose threads are listed. */
 export const botNames = (s: AppState): string[] => [...s.bots.map((b) => b.name), ...Object.keys(s.threads)];
+/** The name a person knows the bot of a chat by. A thread's or a folder chat's key is never shown. */
+export function botShown(s: AppState, key: string): string {
+  const { bot } = chatTarget(key, botNames(s));
+  return s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+}
 
 /** The bots whose "will brief you here" line was already shown (`localStorage["omher.briefNoticed"]`). */
 export function briefNoticed(): string[] {
@@ -2607,6 +2678,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ]),
           turn: null,
           lastTurn: null,
+          target: undefined,
           unobservedEnd: undefined,
           early: null,
           pendingTurn: null,
@@ -2647,7 +2719,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const cleared = patchTurn({ ...withoutPreview, steeredUnread: undefined, steerAck: null }, (t) => ({
           ...t, streaming: "", cut: undefined, lastProgress: undefined, answerId: ev.id,
         }));
-        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
+        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(ev.reply_stamp ? { replyStamp: ev.reply_stamp } : {}), ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
         const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
         added = !exists;
         const slot = answerSlot(cleared);
@@ -2725,13 +2797,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the note now lives in its own row: it is not the answer still being written
         return c.turn?.askNote ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
+    case "secure.waiting":
     case "secure.request": {
-      const { event: _e, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
+      const { event, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
       return touchChat(state, bot, (c) => {
         const old = c.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === request_id);
         const item: SecureItem = {
           kind: "secure", id: `secure-${request_id}`, ts: old?.ts ?? now / 1000, request_id, ask,
           ...(left_s === undefined ? {} : { until: now + left_s * 1000 }),
+          ...(event === "secure.waiting" ? { waiting: true as const } : {}),
         };
         // the bridge raises it again only while Hermes still waits (a reload, a reconnect): a closed card reopens
         const items = old ? c.items.map((i) => (i === old ? item : i)) : [...c.items, item];
@@ -2952,7 +3026,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "secure.waiting", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
 /** The chat on screen has seen its last end and unread count: no done mark or unread badge on its row. */
@@ -3046,10 +3120,15 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
       return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
+    case "chat.retried":
+      // read again after a failure: the old reason is not true any more; a chat never read says "Loading…" again
+      return touchChat(state, a.bot, (c) => ({ ...c, loaded: !!c.sessionId, openError: null }));
     case "hello":
       return { ...state, hello: a.hello };
     case "error":
       return { ...state, lastError: a.message };
+    case "secure.way":
+      return state.secureWay === a.way ? state : { ...state, secureWay: a.way };
     case "bots":
       return { ...state, bots: a.bots, botsRead: true };
     case "ui.kanbanBoard":
@@ -3064,20 +3143,22 @@ function reduceAction(state: AppState, a: Action): AppState {
         computerGone: a.keepView ? state.computerGone : null,
         uninvited: false,
         unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
-        ui: { ...state.ui, view, thread: null, kanbanBoard },
+        // a view kept for the same bot keeps the thread open in it (one opened while the app was still starting)
+        ui: { ...state.ui, view, thread: a.keepView && a.bot === state.selectedBot ? state.ui.thread : null, kanbanBoard },
       };
     }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread": {
       const kanbanBoard = !!a.uninvited && state.ui.kanbanBoard; // a board the person has open stays over it
+      const view = a.uninvited ? state.ui.view : "chat"; // and so does Settings or any other page
       return {
         ...state,
         selectedBot: a.bot,
-        uninvited: !!a.uninvited,
+        uninvited: !!a.uninvited && view === "chat",
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
-        unread: kanbanBoard ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard },
+        unread: kanbanBoard || view !== "chat" ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
+        ui: { ...state.ui, view, thread: a.thread, kanbanBoard },
       };
     }
     case "threads": {
@@ -3172,6 +3253,14 @@ function reduceAction(state: AppState, a: Action): AppState {
       return a.count > 0 && a.bot !== openChatKey(state)
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
+    case "chat.restored":
+      return touchChat(state, a.bot, (c) => {
+        // what the person sent (or sent again) while the restore ran came after it, with all below that was not there
+        const had = new Set(ofTurns(a.before));
+        const ids = ofTurns(c.items);
+        const sent = ids.findIndex((id) => id.startsWith("local-") && !had.has(id));
+        return { ...c, restored: { at: a.now, shown: new Set(ids.filter((id, at) => sent < 0 || at < sent || had.has(id))) } };
+      });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
     case "persistent.submit":
@@ -3205,6 +3294,8 @@ function reduceAction(state: AppState, a: Action): AppState {
             id: a.id,
             ts: a.now / 1000,
             text: a.text,
+            ...(a.target ? { target: a.target } : {}),
+            ...(a.filesLost ? { filesLost: true } : {}),
             ...(a.reply ? { reply: a.reply } : {}),
             ...(a.files?.length ? { files: a.files } : {}),
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
@@ -3219,7 +3310,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
+    case "target.set":
+      return touchChat({ ...state, replyTo: { ...state.replyTo, [a.bot]: null } }, a.bot, c => ({ ...c, target: a.target }));
     case "reply.set":
+      if (a.chip) state = touchChat(state, a.bot, c => ({ ...c, target: undefined }));
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "suggestion.drop":
       return state.chats[a.bot]?.suggestion === undefined ? state : touchChat(state, a.bot, (c) => ({ ...c, suggestion: undefined }));
@@ -3553,7 +3647,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         },
       };
     case "ui.draft":
-      return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
+      return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, ...(a.files?.length ? { files: a.files } : {}), n: (state.ui.draft?.n ?? 0) + 1 } } };
     case "ui.theme":
       return { ...state, ui: { ...state.ui, theme: a.theme } };
     case "ui.look":
@@ -3574,10 +3668,12 @@ function reduceAction(state: AppState, a: Action): AppState {
           back: "chat",
         },
       });
-    case "system.note":
-      return touchChat(state, a.bot, (c) =>
+    case "system.note": {
+      const next = touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),
       );
+      return a.unread ? bumpUnread(next, a.bot) : next;
+    }
     case "ui.restore": {
       const { session, runsFull, ...rest } = a.ui;
       // the snapshot's `runsFull` carries the maximised panel
@@ -3803,7 +3899,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
       return { ...joined, queue: without, steering: null, steeredUnread: [...(c.steeredUnread ?? []), a.id] };
     }
     case "queue.drop": {
-      if (!queue.includes(a.id)) return c;
+      if (!queue.includes(a.id) && !c.items.some(i => i.id === a.id && i.kind === "user" && i.error && i.target && !i.unsure)) return c;
       const base = withItems(c, c.items.filter((i) => i.id !== a.id));
       const patched = c.turn?.before === a.id ? patchTurn(base, (t) => ({ ...t, before: without[0] })) : base;
       return { ...patched, queue: without, ...(c.steering === a.id ? { steering: null } : {}) };
@@ -3835,7 +3931,7 @@ export function heldDrafts(
     // by stripSavedHeldFromDrafts and have not yet moved into state.chats[key].queue.
     // File-bearing items stay in drafts directly and must not be prepended again.
     const pendingTexts = (pending[key] ?? [])
-      .filter((item) => !item.files?.length)
+      .filter((item) => !item.target && !item.files?.length)
       .map((item) => item.text.trim())
       .filter(Boolean);
     const c = state.chats[key];
@@ -3848,7 +3944,7 @@ export function heldDrafts(
               ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id),
             ]),
           ];
-          return waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+          return waiting.filter(id => !byId.get(id)?.target).map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
         })()
       : [];
     const texts = [...pendingTexts, ...liveTexts];
@@ -3897,6 +3993,7 @@ export interface SavedHeldItem {
   wire: string;
   tsMs: number;
   afterId?: string;
+  target?: MessageReply;
   reply_to?: string;
   reply?: { source: string; label: string };
   skills?: string[];
@@ -3942,6 +4039,16 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
         // a picture sent on its own has no text: its file names are what it holds
         if (!files.length && (!text.trim() || !wire.trim())) continue;
         const item: SavedHeldItem = { text, wire, tsMs: e.tsMs, ...(files.length ? { files } : {}) };
+        if ("target" in e) {
+          const ref = e.target as MessageReply;
+          if (
+            !ref || typeof ref !== "object" || Array.isArray(ref) || e.reply_to
+            || typeof ref.id !== "string" || !ref.id || ref.id.length > 32
+            || typeof ref.stamp !== "string" || ref.stamp.length !== 64
+            || typeof ref.request !== "string" || !ref.request || ref.request.length > 64
+          ) continue;
+          item.target = { id: ref.id, stamp: ref.stamp, request: ref.request };
+        }
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
         if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;
         if (e.reply && typeof e.reply === "object" && !Array.isArray(e.reply)) {
@@ -3998,7 +4105,7 @@ export function stripSavedHeldFromDrafts(
     for (const item of items) {
       // one held with files comes back as a row that was not sent (its files cannot cross a reload): its words stay
       // in the box, to go again with the files attached once more
-      if (item.files?.length) continue;
+      if (item.target || item.files?.length) continue;
       const needle = item.text.trim();
       if (!needle) continue;
       let idx = cur.indexOf(needle, cursor);
@@ -4157,7 +4264,7 @@ export function lateMessage(it: ClarifyItem): string {
 /** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
  *  label (the session's folder and agent, "web-app · Claude Code"). */
 export function askFrom(state: AppState, key: string): string {
-  return chatRoute(key)?.label ?? state.bots.find((b) => b.name === key)?.display_name ?? key;
+  return chatRoute(key)?.label ?? botShown(state, key);
 }
 
 /** An approval's title in the person's language. Hermes words it in English (its pattern's description, or the
@@ -4179,7 +4286,12 @@ export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string
 export const keptJobs = (it: ApprovalItem): ApprovalJob[] => (it.jobs ?? []).filter((j) => !it.off?.includes(j.index));
 
 /** What a secure card asks for, in omher's own words. */
-export function secureTitle(a: SecureAskFields): string {
+const ANY_TITLE: Record<Exclude<SecureKind, "sudo">, Key> = {
+  "vault.save_login": "secure.loginAny", "vault.code": "secure.codeAny", "vault.unlock_prompt": "secure.unlockAny", secret: "secure.secretAny",
+};
+/** `waiting`: only the kind is known, so the title names no site, manager or key. */
+export function secureTitle(a: SecureAskFields, waiting?: boolean): string {
+  if (waiting && a.kind !== "sudo") return tr(ANY_TITLE[a.kind]);
   switch (a.kind) {
     case "vault.save_login": return tr("secure.login", { site: a.host ?? "" });
     case "vault.code": return tr("secure.code", { site: a.host ?? "" });
@@ -4191,7 +4303,7 @@ export function secureTitle(a: SecureAskFields): string {
 
 /** One plain line for an ask: the requested tool, command or first question. */
 export function askText(it: Ask["item"]): string {
-  if (it.kind === "secure") return secureTitle(it.ask);
+  if (it.kind === "secure") return secureTitle(it.ask, it.waiting);
   if (it.kind === "approval") {
     if (it.jobs) return tr("ask.scheduleJobs", { n: it.jobs.length, names: jobNames(it.jobs) });
     const tool = approvalTool(it);
@@ -4259,6 +4371,8 @@ export interface Actions {
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
+  targetReply(bot: string, target?: MessageReply): void;
+  sendReply(bot: string, target: MessageReply, text: string, files: OutFile[]): void;
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
   dropSuggestion(key: string): void;
@@ -4285,6 +4399,8 @@ export interface Actions {
   /** Rule 121: hands what the person typed to the bridge once. It resolves to null when Hermes has it (or the card is
    *  closed), else to why the person has to type it again. Never in the store, an action, an error or a queue. */
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
+  /** One read or change of a bot's saved logins (rule 124), sent at most once and kept nowhere here. Throws a `VaultFail`. */
+  vault<K extends VaultOp>(op: K, params: OpParams<K>): Promise<OpResult<K>>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
   /** The person left the text field of question `key`: what stands there now counts as an answer. */
@@ -4394,6 +4510,7 @@ export interface Actions {
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
   loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
+  speed(params: OpMap["chat.speed"]["params"]): Promise<OpMap["chat.speed"]["result"]>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: ModelChange, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
@@ -4492,6 +4609,7 @@ export interface Actions {
   readMedia(bot: string, path: string, info?: boolean): Promise<MediaFile>;
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
   runsList(bot: string): Promise<{ runs: AgentRunSummary[] }>;
+  genuiComponent(bot: string, key: string): Promise<{ card: GenuiTaskCard | null }>;
   runsGet(bot: string, run: string): Promise<RunDetail>;
   runsSessionList(link: string): Promise<{ runs: AgentRunSummary[] }>;
   runsSessionGet(link: string, run: string): Promise<RunDetail>;
@@ -4519,7 +4637,8 @@ export interface Actions {
   /** Settings › Accounts (the page keeps its own copy). */
   accounts(): Promise<{ groups: AccountGroup[] }>;
   addAccount(cli: AccountCli, label: string): Promise<{ id: string; dir: string }>;
-  setActiveAccount(cli: AccountCli, id: string): Promise<void>;
+  /** `auto`: the auto-switch asks, not the person. */
+  setActiveAccount(cli: AccountCli, id: string, auto?: boolean): Promise<void>;
   removeAccount(cli: AccountCli, id: string): Promise<void>;
   labelAccount(cli: AccountCli, id: string, label: string): Promise<void>;
   /** A cancelled sign-in: the new, still empty folder goes. */
@@ -4789,7 +4908,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
+  const held = new Map<string, { bot: string; text: string; wire: string; target?: MessageReply; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
   // A sent row's file -> its bytes, for as long as the row is here: "Send there" attaches it again in the thread
   const sentBytes = new WeakMap<SentFile, OutFile>();
@@ -4842,6 +4961,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const next = reduce(state, a);
     if (next === state) return;
     const was = state;
+    // a form with typed text on the Settings page asks first; the action comes again after a yes
+    if (was.ui.view === "settings" && (next.ui.view !== "settings" || next.ui.settingsPage !== was.ui.settingsPage) && heldBack(() => dispatch(a))) return;
     if (a.type === "select" || a.type === "ui.thread" || a.type === "ui.session" || a.type === "ui.rooms" || was.ui.view !== next.ui.view) navigation++;
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
@@ -4914,6 +5035,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           wire: p.wire,
           tsMs: Math.round(row.ts * 1000),
           ...(afterId ? { afterId } : {}),
+          ...(p.target ? { target: p.target } : {}),
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(row.reply ? { reply: row.reply } : {}),
           ...(row.skills?.length ? { skills: row.skills } : {}),
@@ -4944,7 +5066,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const item of saved) {
         const anchor = item.afterId ? existing.findIndex((i) => i.id === item.afterId) : -1;
         const scope = anchor >= 0 ? existing.slice(anchor + 1) : existing;
-        const dup = !!item.text.trim() && scope.some(
+        const dup = item.target ? existing.some(i => i.kind === "user" && i.target?.request === item.target?.request) : !!item.text.trim() && scope.some(
           (i) =>
             i.kind === "user" &&
             !i.held &&
@@ -4964,13 +5086,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             text: item.text.trim(),
             now: Math.max(item.tsMs, now()),
             files: item.files.map((f) => ({ ...f, url: null })),
+            filesLost: true,
+            target: item.target,
             ...(item.reply ? { reply: item.reply } : {}),
             silent: true,
           });
+          if (item.target) held.set(id, { bot: key, text: item.text, wire: item.wire, target: item.target });
           dispatch({ type: "send.failed", bot: key, id, error: tr("sq.filesLost") });
           continue;
         }
-        held.set(id, { bot: key, text: item.text, wire: item.wire, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
+        held.set(id, { bot: key, text: item.text, wire: item.wire, target: item.target, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
         dispatch({
           type: "local.user",
           bot: key,
@@ -4978,6 +5103,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           text: item.text,
           now: Math.max(item.tsMs, now()),
           sent: item.wire,
+          target: item.target,
           ...(item.reply ? { reply: item.reply } : {}),
           ...(item.skills?.length ? { skills: item.skills } : {}),
           held: true,
@@ -5072,6 +5198,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!p) return;
       const to = chatTarget(bot, botNames(state));
       try {
+        if (p.target && !state.chats[bot]?.items.some(i => i.kind === "assistant" && i.id === p.target?.id && i.replyStamp === p.target.stamp)) {
+          throw new Error(tr("mr.invalid"));
+        }
         let wire = p.wire;
         let attachment_ids: string[] = [];
         if (p.files?.length) {
@@ -5090,6 +5219,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const r = await sendChat({
           ...to,
           text: wire,
+          ...(p.target ? { message_reply: p.target } : {}),
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(attachment_ids.length ? { attachment_ids } : {}),
           ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
@@ -5099,7 +5229,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (r?.reset || r?.rewound) held.delete(id);
         else idleLater(bot, id);
       } catch (e) {
-        dispatch(sendFailed(bot, id, e));
+        const failure = sendFailed(bot, id, e);
+        const hint = tr("mr.invalid");
+        if (
+          p.target && !failure.unsure
+          && !failure.error.includes(hint)
+          && !failure.error.includes("Select the original answer again or remove the reply.")
+        ) {
+          failure.error += ` ${hint}`;
+        }
+        dispatch(failure);
       }
     } finally {
       flushing.delete(bot);
@@ -5187,6 +5326,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     for (const [id, p] of held) {
       if (p.bot !== bot) continue;
       const row = c?.items.find((i) => i.kind === "user" && i.id === id);
+      if (p.target && row?.kind === "user" && !row.readAt) continue;
       if (!row || (row.kind === "user" && !row.held && !row.steerUnknown && !row.steerPending && !row.error)) held.delete(id);
     }
   };
@@ -5217,7 +5357,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     void bridge.request("chat.command", session ? { bot, session, text: text.trim() } : { bot, text: text.trim() }).catch(fail);
     return true;
   };
-  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, forceQueue = false) => {
+  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; target?: MessageReply; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, forceQueue = false) => {
     if (!mustHold(state, key)) return false;
     held.set(id, { bot: key, ...p });
     const c = state.chats[key];
@@ -5264,6 +5404,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     newestRead.set(key, n);
     const target = key.startsWith("fold:") ? chatTarget(key, botNames(state)) : null;
     const isHer = !!target?.session && state.herSession[target.bot] === target.session;
+    const failed = !!state.chats[key]?.openError; // loadChat clears it as this read starts
     const work = target
       ? isHer
         ? actions.openHer(target.bot).then(() => {})
@@ -5277,8 +5418,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // given up: its late reply (or error) must not land in the chat any more, even before the next read starts
         if (newestRead.get(key) === n) {
           newestRead.delete(key);
-          // a chat never read would say "Loading…" for good: it says why, and a click reads it again
-          if (!key.startsWith("fold:") && !state.chats[key]?.loaded) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+          // a chat never read would say "Loading…" for good, and one whose error went as this read started would look
+          // read: it says why, and a click reads it again
+          if (!key.startsWith("fold:") && (failed || !state.chats[key]?.loaded)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
         }
         reject({ code: "timeout", message: READ_LOST });
       }, CHAT_READ_MS);
@@ -5444,6 +5586,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadChat = async (bot: string, current: () => boolean = () => true) => {
     let res: ChatOpenResult;
     const since = now();
+    if (state.chats[bot]?.openError) dispatch({ type: "chat.retried", bot });
     const previous = state.chats[bot];
     try {
       res = await bridge.request("chat.open", { bot });
@@ -5678,6 +5821,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  /** The bot `selectMissingBot` picked last, and `navigation` right after: while both hold, nobody picked one since.
+   *  `home`: it also closed such a pick's chat to Home, so the person did not open that Home either. */
+  let autoPick: { bot: string; nav: number; home: boolean } | null = null;
+
   /** No bot is selected yet (the first bots.list failed or was empty), or the open one is gone: the first listed bot takes
    *  its place. An open chat of a gone bot closes to Home, never to that bot's chat, which would take the words being
    *  typed; any other view, and an open board, stays. `removed` is the computer it was on, when that was removed. */
@@ -5692,12 +5839,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
     if (!next) return null; // an empty list is a read that failed for a moment, not a bot that is gone
-    if (cur && state.ui.view === "chat" && !state.ui.kanbanBoard) dispatch({ type: "ui.home", computerGone: removed });
+    const own = !!cur && autoPick?.bot === cur && autoPick.nav === navigation;
+    const close = !!cur && state.ui.view === "chat" && !state.ui.kanbanBoard;
+    if (close) dispatch({ type: "ui.home", computerGone: removed });
     if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
-    return {
-      bot: next,
-      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
-    };
+    const job = selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard);
+    // after the select, which counts as a navigation itself
+    autoPick = { bot: next, nav: navigation, home: own && (close || !!autoPick?.home) };
+    return { bot: next, job };
   }
 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
@@ -6056,14 +6205,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return row.thread;
     } catch (e) {
       fail(e);
+      // where the press came from: the main chat, or a thread that is still there. Not one that is itself still
+      // starting: its chat goes when the real row takes its place, and the line would go with it
+      const was = from.bot === bot && from.view === "chat" ? from.thread : null;
+      const wasRow = (state.threads[bot] ?? []).find((r) => r.thread === was);
+      const back = was && !wasRow?.pending && (wasRow || state.chats[threadKey(bot, was)]) ? was : null;
+      const lands = back ? threadKey(bot, back) : bot;
       if (pending) {
-        // back where the press came from (the chat the note lands in), then the pending row goes
-        const back = from.bot === bot && from.view === "chat" ? from.thread : null;
-        moveTyped(back ? threadKey(bot, back) : bot);
+        // back there, under whatever page is open by now, with what was typed; then the pending row goes
+        moveTyped(lands);
         if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back, uninvited: true });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
-      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation, lands);
       return null;
     }
   };
@@ -6082,10 +6236,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     threadNote(bot, tr("thread.goneElsewhere"));
   };
 
-  const threadNote = (bot: string, text: string, mayNavigate = true) => {
+  // `mayNavigate` is false once the person went elsewhere: the line then waits in the chat `lands`, which is
+  // marked unread unless it is on screen.
+  const threadNote = (bot: string, text: string, mayNavigate = true, lands = bot) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
-    const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
-    const note = () => dispatch({ type: "system.note", bot: key, text, now: now() });
+    const key = !mayNavigate ? lands : here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
+    const note = () => dispatch({ type: "system.note", bot: key, text, now: now(), unread: !mayNavigate });
     if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
@@ -6172,8 +6328,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         });
         if (status === "open") {
           // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
-          // bridge that does not know it goes on declining those prompts. A phone takes none yet (rule 113).
-          if (globalThis.isSecureContext && !phonePage()) void bridge.request("secure.ready", {}).catch(() => {});
+          // bridge that does not know it goes on declining those prompts. A phone's may refuse: the way it came in can
+          // be read by others.
+          if (globalThis.isSecureContext)
+            void bridge.request("secure.ready", {}).then(
+              () => dispatch({ type: "secure.way", way: null }),
+              (e: { code?: unknown } | null) =>
+                dispatch({ type: "secure.way", way: e?.code === "way_cloudflare" ? "cloudflare" : e?.code === "way_unknown" ? "unknown" : null }),
+            );
+          else dispatch({ type: "secure.way", way: "insecure" });
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
@@ -6235,7 +6398,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           let recovered = false;
           for (const row of state.chats[key]?.items ?? []) {
             if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id)) {
-              held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
+              held.set(row.id, { bot: key, text: row.text, target: row.target, wire: row.sent ?? row.text });
               recovered = true;
             }
           }
@@ -6367,7 +6530,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           for (const [key, writes] of modelWrites) if (writes.bot === ev.bot) modelWrites.delete(key);
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
           delete modelsLoadedAt[ev.bot];
-          if (interrupted || state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
+          // the first read of a Hermes that has just started can time out while it warms up: read once more
+          if (interrupted || state.chats[ev.bot]?.loaded)
+            void readChat(ev.bot)
+              .catch((e) => (e?.code === "timeout" ? readChat(ev.bot) : undefined))
+              .catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
           // its threads that were read — or any listed/selected bot whose initial thread.list failed while offline —
@@ -6424,18 +6591,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
-        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
+        // the person already went somewhere while the bots were not known (Settings, a page, a bot, a session link):
+        // the last bot and its panel come back behind that view, which stays. A bot the store picked by itself (a
+        // bots.update or a reconnect answered before this) is not the person's choice.
+        const own = !!first && autoPick?.bot === first && autoPick.nav === navigation;
+        const picked = !!first && first === state.selectedBot && !own;
+        // Home that closed over such a pick gives way to the last bot or session, not to the chat of another bot
+        const closed = own && !!autoPick?.home && (back?.bot === first || !!back?.session);
+        const moved = (state.ui.view !== (opts.startAtHome ? "home" : "chat") && !closed) || picked;
+        const loading = first ? selectBot(first, moved, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !moved && !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
-          const session = SESSIONS_ENTRY ? back.session : null;
+          const session = SESSIONS_ENTRY && !moved ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+        } else if (back?.session && SESSIONS_ENTRY && !moved) dispatch({ type: "ui.session", id: back.session });
         if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
         // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
         // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
@@ -6514,6 +6689,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return result;
     },
+    targetReply(bot, target) {
+      dispatch({ type: "target.set", bot, target });
+    },
+    sendReply(bot, target, text, files) {
+      if (state.selectedBot !== bot || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
+      const id = `local-${++localSeq}`;
+      held.set(id, { bot, text, wire: text, target, files });
+      dispatch({ type: "local.user", bot, id, text, target, files: shownFiles(files), now: now(), held: true });
+      if (state.chats[bot]?.target === target) dispatch({ type: "target.set", bot });
+      flushQueues();
+    },
     send: (text, opts) => sendMain(state.selectedBot, text, opts, true),
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -6545,7 +6731,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!bot || !p || state.chats[bot]?.steering) return;
       // no turn to steer (it ended), or a message Hermes cannot take as a steer (slash command, files, a Reply there
       // target): it goes out next as a normal message
-      if (!state.chats[bot]?.turn || p.files?.length || p.reply_to || p.wire.trimStart().startsWith("/")) {
+      if (!state.chats[bot]?.turn || p.target || p.files?.length || p.reply_to || p.wire.trimStart().startsWith("/")) {
         dispatch({ type: "queue.front", bot, id });
         return;
       }
@@ -6593,12 +6779,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     queueEdit(id, which) {
       const bot = botArg(which);
-      const p = bot ? heldRow(bot, id) : null;
-      if (!bot || !p || p.reply_to || p.files?.length || state.chats[bot]?.steering === id) return;
+      const p = held.get(id);
+      if (!bot || !p || p.bot !== bot || p.reply_to || (!p.target && p.files?.length) || state.chats[bot]?.steering === id) return;
+      const failed = p.target && state.chats[bot]?.items.some(i => i.id === id && i.kind === "user" && i.error && !i.unsure);
+      if (!heldRow(bot, id) && !failed) return;
       const typed = getDraft(bot);
+      if (p.target && (state.chats[bot]?.target || state.replyTo[bot] || typed)) return;
+      if (p.target) dispatch({ type: "target.set", bot, target: { ...p.target, request: crypto.randomUUID() } });
       held.delete(id);
       dispatch({ type: "queue.drop", bot, id });
-      dispatch({ type: "ui.draft", bot, text: typed ? `${p.text}\n${typed}` : p.text });
+      dispatch({ type: "ui.draft", bot, files: p.files, text: typed ? `${p.text}\n${typed}` : p.text });
       persistHeldQueues();
     },
     async interrupt() {
@@ -6660,7 +6850,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async respondSecure(requestId, answer, bot) {
       const b = botArg(bot);
       const it = b ? state.chats[b]?.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === requestId) : undefined;
-      if (!b || !it || it.sending || !askOpen([], it)) return null;
+      if (!b || !it || it.sending || it.waiting || !askOpen([], it)) return null;
       dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: true });
       try {
         // immediate: a socket that is down refuses now instead of keeping the value until it is back
@@ -6677,6 +6867,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (code === "not_sent" || sent === false) return "notSent";
         if (code === "bad_value" || code === "forbidden") return "refused";
         return code === "not_open" || code === "expired" ? "late" : "lost";
+      }
+    },
+    async vault(op, params) {
+      try {
+        return await bridge.request(op, params, { immediate: true, timeoutMs: VAULT_WAIT_MS });
+      } catch (e) {
+        const { code, sent } = (e ?? {}) as { code?: unknown; sent?: unknown };
+        // written, then no answer: it may have been done
+        throw new VaultFail(sent === false ? "not_sent" : code === "disconnected" ? "unknown" : typeof code === "string" ? code : "unknown");
       }
     },
     async answerLate(requestId, bot) {
@@ -6777,8 +6976,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (chatReads.get(key) === reads) return;
       }
       const row = find();
-      if (!row || (!row.error && !row.steerUnknown) || row.files?.length) return;
-      const p = held.get(id) ?? { bot: key, text: row.text, wire: row.sent ?? row.text };
+      if (!row || (!row.error && !row.steerUnknown) || (row.files?.length && !held.get(id)?.files?.length)) return;
+      const p = held.get(id) ?? { bot: key, text: row.text, target: row.target, wire: row.sent ?? row.text };
       held.set(id, p);
       dispatch({ type: "send.retry", bot: key, id });
     },
@@ -6878,6 +7077,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       setLang(lang);
       dispatch({ type: "ui.lang", lang });
     },
+    speed: (params) => bridge.request("chat.speed", params),
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;
@@ -7083,6 +7283,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return bridge.request("media.read", info ? { bot, path, info } : { bot, path });
     },
     runsList: (bot) => bridge.request("runs.list", { bot }),
+    genuiComponent: (bot, key) => bridge.request("genui.component", { bot, key }),
     kanbanBoard: () => bridge.request("bots.kanban_board", {}),
     runsGet: (bot, run) => bridge.request("runs.get", { bot, run }),
     runsSessionList: (link) => bridge.request("runs.session_list", { link }),
@@ -7104,8 +7305,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     gitStatus: (folder) => bridge.request("term.git_status", { folder }),
     accounts: () => bridge.request("accounts.list", {}),
     addAccount: (cli, label) => bridge.request("accounts.add", { cli, label }),
-    async setActiveAccount(cli, id) {
-      await bridge.request("accounts.set_active", { cli, account: id });
+    async setActiveAccount(cli, id, auto) {
+      await bridge.request("accounts.set_active", { cli, account: id, ...(auto ? { auto: true } : {}) });
     },
     async removeAccount(cli, id) {
       await bridge.request("accounts.remove", { cli, account: id });
@@ -7286,11 +7487,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else dispatch({ type: "chat.lost", bot: folderKey(bot, session), lost: [] });
     },
     async threadInterrupt(bot, thread) {
+      const at = navigation;
       try {
         await bridge.request("chat.interrupt", { bot, session: thread });
       } catch (e) {
         fail(e);
-        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }));
+        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }), at === navigation, threadKey(bot, thread));
       }
     },
     async removeThread(bot, thread) {
@@ -7376,10 +7578,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
     rollbackRestore: async (bot, hash, opts) => {
+      const thread = opts?.session;
+      const key = thread ? threadKey(bot, thread) : bot;
+      const before = state.chats[key]?.items ?? [];
       const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
-      if (res.success && res.history_removed > 0) {
-        if (opts?.session) void actions.openThread(bot, opts.session);
-        else void readChat(bot).catch(() => {});
+      // read it again behind whatever is on screen by now; a read already out may still bring the old history
+      if (res.success && res.history_removed > 0 && state.chats[key]?.loaded) {
+        dispatch({ type: "chat.restored", bot: key, now: now(), before });
+        if (thread) {
+          if (threadOpens.has(key)) threadResyncPending.add(key);
+          else void openOnce(bot, thread);
+        } else if (reading.has(key)) rereadPending.add(key);
+        else void readChat(key).catch(() => {});
       }
       return res;
     },
@@ -7573,8 +7783,7 @@ const noteGate = createNoteGate();
 export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
   if (!notifyEnabled()) return;
   const watching = (bot: string) => watchingChat(state, bot);
-  const name = (bot: string) => chatRoute(bot)?.label ?? state.bots.find((b) => b.name === bot)?.display_name ?? bot;
-  const note = noteFor(ev, { name, watching, errors: notifyErrorsEnabled() });
+  const note = noteFor(ev, { name: (key) => askFrom(state, key), watching, errors: notifyErrorsEnabled() });
   if (!note) return;
   const asks = ev.event === "approval.request" || ev.event === "clarify.request" || ev.event === "secure.request";
   const empty = ev.event === "clarify.request" && !ev.question.trim();

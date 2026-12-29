@@ -370,7 +370,7 @@ def register(ctx: _PluginContext) -> None:
         lsp_rename_handler,
     )
     from .tools.loop_tool import OMH_LOOP_SCHEMA, omh_loop_handler
-    from .tools.memory_tool import OMH_MEMORY_SCHEMA, omh_memory_handler
+    from .tools.memory_tool import OMH_MEMORY_SCHEMA, memory_tool_available, omh_memory_handler
     from .tools.omher_terminal_tool import OMH_OMHER_TERMINAL_SCHEMA, omh_omher_terminal_handler, omher_present
     from .tools.role_tool import OMH_ROLE_SCHEMA, omh_role_handler
     from .tools.run_summary_tool import OMH_RUN_SUMMARY_SCHEMA, omh_run_summary_handler
@@ -429,6 +429,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_MEMORY_SCHEMA,
         omh_memory_handler,
+        check_fn=memory_tool_available,
         description=OMH_MEMORY_SCHEMA["description"],
     )
     # omher terminal links: only where omher keeps its folder, so other installs never carry the schema
@@ -547,6 +548,9 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "kanban_task_blocked", kanban_task_blocked)
     _register_optional_hook(ctx, "on_human_input_request", on_human_input_request)
     _register_optional_hook(ctx, "post_compaction", post_compaction)
+    # First-turn hooks are registered. Their background imports can overlap
+    # native surface registration even for an immediate single-query session.
+    start_import_warmup()
     if not secondary_collector:
         register_omh_rpc_surface(ctx)
         register_omh_native_surfaces(ctx)
@@ -615,10 +619,6 @@ def register(ctx: _PluginContext) -> None:
             on_unload(_omh_unload)
         except (TypeError, ValueError):
             pass
-
-    # Last, after every registration: the first turns' package imports move onto a daemon thread,
-    # so register() itself takes no longer and a failed import there cannot unregister anything.
-    start_import_warmup()
 
 
 if __name__ == "_omh_outcome_bundle":  # the name under which a script of the removed `/persistent outcome` loads this file

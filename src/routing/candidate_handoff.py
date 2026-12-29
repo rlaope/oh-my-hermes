@@ -37,7 +37,7 @@ from .policy import skill_is_negated
 from .query import RoutingQuery
 from .recommend import recommendation_for_definition
 from ..skills.catalog import routable_definitions
-from ..workflows.hermes_planning import is_coding_shaped_task
+from .coding_shape import is_coding_shaped_task
 
 
 CANDIDATE_HANDOFF_SCHEMA_VERSION = "model_selection_candidates/v1"

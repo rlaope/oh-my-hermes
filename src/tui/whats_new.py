@@ -36,6 +36,20 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "7.0.2": (
+        "Handover replaces /persistent outcome for measured goals",
+        "Review the measurement and token budget before approving a goal",
+        "Project memory reuses checks within a lookup",
+        "The code graph follows TypeScript and TSX imports",
+        "DAG checks can compare a failing test with a passing control",
+    ),
+    "7.0.1": (
+        "The code graph follows TypeScript and TSX imports",
+        "DAG checks can compare a failing test with a passing control",
+        "Focused local editing can flag Python patches that break a constraint",
+        "Handover can track a measured goal within a token budget",
+        "Handover replaces /persistent outcome for measured goals",
+    ),
     "7.0.0": (
         "Ctrl+S opens Places: Inbox, Signals, Artifacts, Board and Bots",
         "omh handover on gives project work to a worker; your chat stays free",

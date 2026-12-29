@@ -81,6 +81,102 @@ class TaskTests(unittest.TestCase):
             '{"todos":[{"id":"n","content":"Read","status":"cancelled"}]}'}])
         self.assertEqual(self.view()["todos"], [{"id": "n", "content": "Read", "status": "cancelled"}])
 
+    def test_todo_timing_tracks_live_transitions_only_once_per_attempt(self):
+        pending = {"id": "one", "content": "Build", "status": "pending"}
+        active = {**pending, "status": "in_progress"}
+        done = {**pending, "status": "completed"}
+        self.event("todo.updated", revision=1, todos=[pending])
+        self.assertEqual(self.view()["todos"], [pending])
+        with patch("tasks.time.time", return_value=100.5):
+            self.event("tool.complete", name="todo_list", args={"todos": [active]},
+                       result={"revision": 2, "todos": [active]})
+        published = len(self.events)
+        self.event("todo.updated", revision=2, todos=[active], timestamp=103)
+        self.event("todo.updated", revision=3, todos=[active], timestamp=110)
+        self.assertEqual(self.view()["todos"], [{**active, "started_at": 100.5}])
+        self.assertEqual(len(self.events), published)
+        self.event("todo.updated", revision=4, todos=[done], timestamp=127)
+        self.event("todo.updated", revision=5, todos=[done], timestamp=150)
+        self.assertEqual(self.run_command("/todos")["todos"],
+                         [{**done, "started_at": 100.5, "completed_at": 127}])
+        self.event("todo.updated", revision=6, todos=[active], timestamp=190)
+        self.assertEqual(self.view()["todos"], [{**active, "started_at": 190}])
+        self.event("todo.updated", revision=7, todos=[pending])
+        self.assertEqual(self.view()["todos"], [pending])
+        self.event("todo.updated", revision=8, todos=[active], timestamp=200)
+        replacement = {**active, "content": "Check"}
+        self.event("todo.updated", revision=9, todos=[replacement], timestamp=210)
+        self.assertEqual(self.view()["todos"], [replacement])
+
+    def test_todo_snapshots_gaps_reads_and_unchanged_restored_items_never_start_clocks(self):
+        active = {"id": "one", "content": "Build", "status": "in_progress"}
+        self.tasks.open("live", "stored", [], {"revision": 2, "todos": [active]})
+        self.event("todo.updated", revision=3, todos=[active])
+        self.assertEqual(self.view()["todos"], [active])
+        self.event("todo.updated", revision=4, todos=[])
+        self.event("todo.updated", revision=6, todos=[active])
+        self.assertEqual(self.view()["todos"], [active])
+        self.event("todo.updated", revision=7, todos=[])
+        self.event("tool.complete", name="todo_list", args={}, revision=8, todos=[active])
+        self.event("todo.updated", revision=8, todos=[active])
+        self.assertEqual(self.view()["todos"], [active])
+        self.event("todo.updated", revision=9, todos=[{**active, "status": "completed"}], timestamp=300)
+        self.assertEqual(self.view()["todos"], [{**active, "status": "completed", "completed_at": 300}])
+
+    def test_restore_uses_timestamped_results_matching_the_authoritative_snapshot(self):
+        active = {"id": "one", "content": "Build", "status": "in_progress"}
+        done = {**active, "status": "completed"}
+        snapshot = {"revision": 2, "todos": [done]}
+        history = [
+            {"role": "tool", "tool_name": "todo_list", "timestamp": 100, "content":
+                '{"revision":1,"todos":[{"id":"one","content":"Build","status":"in_progress"}]}'},
+            {"role": "tool", "name": "todo", "timestamp": 150, "result": snapshot},
+            {"role": "tool", "name": "todo", "timestamp": 190, "result": snapshot},
+        ]
+        rows = self.tasks.open("live", "stored", history, snapshot)["todos"]
+        self.assertEqual(rows, [{**done, "started_at": 100, "completed_at": 150}])
+        self.assertEqual(self.tasks.open("live", "stored", [], snapshot)["todos"], rows)
+        newer = {"revision": 5, "todos": [done]}
+        self.assertEqual(self.tasks.open("other", "other", history, newer)["todos"], [done])
+        self.assertEqual(self.tasks.open("missing", "missing", history[1:], snapshot)["todos"], [done])
+
+    def test_native_todo_timestamps_reject_invalid_pairs_pending_and_future_times(self):
+        active = {"id": "one", "content": "Build", "status": "in_progress"}
+        self.tasks.open("live", "stored", [], {"revision": 1, "todos": [
+            {**active, "started_at": 101.2},
+            {**active, "id": "two", "started_at": True},
+            {**active, "id": "three", "started_at": float("nan")},
+            {**active, "id": "four", "status": "pending", "started_at": 50},
+            {**active, "id": "five", "started_at": time.time() * 1000},
+            {**active, "id": "six", "status": "completed", "started_at": 102, "completed_at": 100},
+        ]})
+        first, *other = self.view()["todos"]
+        self.assertEqual(first["started_at"], 101.2)
+        self.assertTrue(all("started_at" not in row for row in other))
+        self.assertEqual(other[-1]["completed_at"], 100)
+
+    def test_omh_evidence_windows_only_count_if_observed_active(self):
+        opened, closed = "2025-01-01T00:00:00Z", "2025-01-01T00:01:00Z"
+        items = [{"state": "active", "text": "Build", "window_start": opened},
+                 {"state": "pending", "text": "Check", "window_start": opened}]
+
+        def write():
+            record = todo_store.build_todo_record("Scope", items, source="user", session_ref="stored")
+            todo_store.write_todo(self.omh, record)
+
+        write()
+        current, waiting = self.view()["todos"]
+        self.assertEqual(current["started_at"], 1735689600)
+        self.assertNotIn("started_at", waiting)
+        for item in items:
+            item.update(state="done", done_at=closed)
+        write()
+        first, second = self.view()["todos"]
+        self.assertEqual(first["completed_at"] - first["started_at"], 60)
+        self.assertNotIn("started_at", second)
+        self.assertEqual(second["completed_at"], 1735689660)
+        self.assertEqual(self.view()["todos"], [first, second])
+
     def test_disposable_real_dag_and_session_specificity(self):
         now = time.time()
         path = dag_run.record_path(self.omh, "stored", "build")
@@ -149,6 +245,43 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(status["review"], "unverified")
         checkpoint = persistent_input.state_path(self.omh, self.home, "stored")
         self.assertNotIn("Complete the reading", checkpoint.read_text())
+
+    def test_timeline_is_private_and_freezes_duration_and_session_spend_on_reopen(self):
+        with patch("timeline.session_cost", side_effect=[{}, {"usd": 0.25, "partial": True, "estimated": True}]) as cost:
+            self.run_command("/persistent start do not retain these words")
+            self.event("message.start")
+            mode = self.tasks.sessions["live"].controller.mode
+            with patch.object(mode, "_clock", return_value=mode._record["started"] + 17):
+                self.event("message.complete", status="complete", text="All done.\nPersistent: complete")
+            for _ in range(5):
+                snapshot = self.view()["persistent"]
+            self.assertEqual(cost.call_count, 2)
+            self.assertEqual([item["state"] for item in snapshot["timeline"]], ["active", "done"])
+            self.assertEqual(snapshot["duration_seconds"], 17)
+            history = persistent_input.state_path(self.omh, self.home, "stored").with_suffix(".desktop-history")
+            self.assertNotIn("these words", history.read_text())
+            self.assertNotIn("All done", history.read_text())
+            self.tasks.close()
+            restored = self.tasks.open("live", "stored", [])["persistent"]
+            self.assertEqual(restored["elapsed_seconds"], 17)
+            self.assertEqual(restored["session_cost"], {"usd": 0.25, "partial": True, "estimated": True})
+            self.assertEqual(restored["timeline"], snapshot["timeline"])
+        self.run_command("/persistent start Another goal")
+        self.assertEqual(len(self.view()["persistent"]["timeline"]), 1)
+
+    def test_unavailable_timeline_does_not_interfere_with_control_or_claim_old_duration(self):
+        self.run_command("/persistent start Review files")
+        self.event("message.start")
+        self.event("message.complete", status="complete", text="Done.\nPersistent: complete")
+        self.tasks.close()
+        history = persistent_input.state_path(self.omh, self.home, "stored").with_suffix(".desktop-history")
+        history.write_text("malformed")
+        restored = self.tasks.open("live", "stored", [])["persistent"]
+        self.assertEqual(restored["status"], "completed")
+        self.assertIsNone(restored["elapsed_seconds"])
+        self.assertFalse(restored["timeline_saved"])
+        self.assertEqual(restored["session_cost"], {})
+        self.assertEqual(history.read_text(), "malformed")
 
     def test_missing_or_wrong_admission_never_replays(self):
         self.replies["prompt.submit"] = {"status": "queued"}

@@ -11,7 +11,7 @@ Pour installer OMH, exécutez `curl -fsSL https://omher.app/install | sh` sous m
 
 ## FAQ en français
 
-- [FAQ d’Oh My Hermes | Installation, mises à jour et assistance](https://omher.app/fr/faq/): Découvrez comment démarrer avec Oh My Hermes, reprendre une tâche dans omher, vérifier le coût des modèles et obtenir de l’aide en cas de problème.
+- [FAQ d’Oh-My-Hermes | Installation, mises à jour et assistance](https://omher.app/fr/faq/): Découvrez comment démarrer avec Oh-My-Hermes, reprendre une tâche dans omher, vérifier le coût des modèles et obtenir de l’aide en cas de problème.
 
 ## Ressources en anglais
 

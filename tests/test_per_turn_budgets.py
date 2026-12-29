@@ -781,6 +781,15 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         # one-shot cap wording; pin its intact schema, not just its size, so
         # removing an existing safeguard cannot finance parked growth.
         schema = per_turn_context.registered_tool_schemas()["omh_dag"]
+        # Pairing adds only control. The existing check and waived fields
+        # keep their own disclosure budget below.
+        schema = copy.deepcopy(schema)
+        size = len(json.dumps(schema, sort_keys=True, ensure_ascii=False))
+        fields = schema["parameters"]["properties"]["criteria"]["items"]["properties"]
+        self.assertEqual(fields.pop("control"), {
+            "type": "string", "description": "Pair check via omh_gather_evidence.behavior.",
+        })
+        self.assertEqual(size - len(json.dumps(schema, sort_keys=True, ensure_ascii=False)), 94)
         legacy = copy.deepcopy(schema)
         # The export `owner` was an approved enum; its pattern form is funded by its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
         # entry (+3), so the approved schema compared below keeps the enum and the change is counted separately.
@@ -904,6 +913,16 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             target["description"] = target["description"].replace("write_scope, role)", "write_scope)", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
+        # Criterion checks have their own +284 budget. Pin the original criteria and every earlier cap unchanged.
+        def without_criterion_checks(target: dict) -> int:
+            before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+            fields = target["parameters"]["properties"]["criteria"]["items"]["properties"]
+            for key in ("check", "waived"):
+                field = fields.pop(key)
+                self.assertEqual(set(field), {"type", "description"})
+                self.assertEqual(field["type"], "string")
+            return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+
         # The goal `criteria` parameter (+226, then +95 and +8 for its description; its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
         # entries) is stripped before all three, with the description clause, and `goal` reads "goal criteria" again.
         def without_criteria(target: dict) -> int:
@@ -1014,6 +1033,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_carry_forward(legacy), 188)
         self.assertEqual(without_review_focus(legacy), 130)
         self.assertEqual(without_escalation(legacy), 224)
+        self.assertEqual(without_criterion_checks(legacy), 284)
         self.assertEqual(without_criteria(legacy), 226 + 95 + 8)
         self.assertEqual(without_identity(legacy), 122)
         self.assertEqual(without_read_only(legacy), 45)
@@ -1046,6 +1066,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_carry_forward(live), 188)
         self.assertEqual(without_review_focus(live), 130)
         self.assertEqual(without_escalation(live), 224)
+        self.assertEqual(without_criterion_checks(live), 284)
         self.assertEqual(without_criteria(live), 226 + 95 + 8)
         self.assertEqual(without_identity(live), 122)
         self.assertEqual(without_read_only(live), 45)
@@ -1059,7 +1080,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218 + 116,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218 + 116 + 284 + 94,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

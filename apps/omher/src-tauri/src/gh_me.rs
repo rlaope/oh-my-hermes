@@ -956,7 +956,6 @@ mod tests {
     /// `active.txt` (gh's active account). Every call is logged with the variables it got.
     #[cfg(unix)]
     fn stub_gh(tag: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("omher-gh-stub-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -975,8 +974,7 @@ case "$1 $2" in
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
-        std::fs::write(d.join("gh"), script).unwrap();
-        std::fs::set_permissions(d.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&d.join("gh"), script);
         d
     }
 

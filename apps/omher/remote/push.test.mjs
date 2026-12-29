@@ -716,6 +716,118 @@ describe("push privacy and durability", () => {
     return svc;
   }
 
+  describe("a bot waits for a login or a code", () => {
+    const ASK = { event: "secure.waiting", bot: "kami", request_id: "srq-1", kind: "vault.save_login", left_s: 170 };
+    // what a phone reads on its lock screen, and what the bridge is told
+    function waiting({ status = 201, lang = "en", details = true, prefs, ...options } = {}) {
+      vi.useFakeTimers();
+      const phone = makeSubscriberKeys(), notes = [], calls = [];
+      const svc = service({ askDelayMs: 0, ...options, transport: async (_url, { body }) => {
+        notes.push(JSON.parse(decryptWebPushPayload(body, phone.privateKey, phone.auth)));
+        return { status: typeof status === "function" ? status() : status };
+      } });
+      const sub = { endpoint: "https://push.example.com/a", keys: phone.keys, lang };
+      expect(svc.subscribe(sub).ok).toBe(true);
+      if (details) expect(svc.setDeviceDetails({ ...sub, ...svc.deviceStatus(sub), details }).ok).toBe(true);
+      if (prefs) svc.setPrefs({ revision: svc.getPrefs().revision, ...prefs });
+      svc.setBridgeCaller(async (op, params) => { calls.push({ op, ...params }); return { held: params.accepted }; });
+      return { svc, notes, calls, shown: () => notes.filter((n) => n.type === "notification"), tick: (ms = 5) => vi.advanceTimersByTimeAsync(ms) };
+    }
+    const held = (accepted, over = {}) => ({ op: "secure.hold", bot: "kami", request_id: "srq-1", kind: "vault.save_login", accepted, ...over });
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["en", "kami is waiting for a login", "kami is waiting for a code"], ["ko", "kami 로그인 대기 중", "kami 인증 코드 대기 중"],
+      ["ja", "kami がログインを待っています", "kami がコードを待っています"], ["zh", "kami 正在等待登录", "kami 正在等待验证码"],
+    ])("says only that, in the phone's language (%s), and holds the bot", async (lang, login, code) => {
+      const w = waiting({ lang });
+      // more than the bridge ever sends: none of it may reach a lock screen
+      w.svc.handleBridgeEvent({ ...ASK, host: "bank.example", origin: "https://bank.example", words: "private words", command: "private command" });
+      w.svc.handleBridgeEvent({ ...ASK, request_id: "srq-2", kind: "vault.code", session: "t1" });
+      await w.tick();
+      expect(w.shown().map((n) => n.title)).toEqual([login, code]);
+      expect(JSON.stringify(w.notes)).not.toMatch(/bank|private|actionToken|"actions"/);
+      expect(w.shown()[1].url).toBe("/?omherBot=kami&omherFolder=t1");
+      expect(w.calls).toEqual([held(true), held(true, { request_id: "srq-2", kind: "vault.code", session: "t1" })]);
+    });
+
+    it("does not even name the bot on a phone that shows no requests on its lock screen", async () => {
+      const w = waiting({ details: false });
+      w.svc.handleBridgeEvent(ASK);
+      await w.tick();
+      expect(w.shown().map((n) => n.title)).toEqual(["omher is waiting for a login"]);
+      expect(w.calls).toEqual([held(true)]);
+    });
+
+    it.each([["a dead address", 410], ["an error", 500], ["no answer", () => { throw new Error("down"); }]])("holds nobody after %s", async (_n, status) => {
+      const w = waiting({ status });
+      w.svc.handleBridgeEvent(ASK);
+      await w.tick();
+      expect(w.calls).toEqual([held(false)]);
+    });
+
+    it.each([["questions are switched off", { kinds: { question: false } }], ["the bot is muted", { mutedTargets: ["bot:kami"] }]])(
+      "tells nobody and holds nobody when %s", async (_n, prefs) => {
+        const w = waiting({ prefs });
+        w.svc.handleBridgeEvent(ASK);
+        await w.tick();
+        expect(w.notes).toEqual([]);
+        expect(w.calls).toEqual([held(false)]);
+      });
+
+    it("says nothing of a manager's password, a key or the sudo password", async () => {
+      const w = waiting();
+      for (const kind of ["vault.unlock_prompt", "secret", "sudo", "toString", undefined]) w.svc.handleBridgeEvent({ ...ASK, kind });
+      await w.tick();
+      expect([w.notes, w.calls]).toEqual([[], []]);
+    });
+
+    it("is one notice however often the bridge raises it, and goes when the request ends", async () => {
+      const w = waiting();
+      w.svc.handleBridgeEvent(ASK);
+      await w.tick();
+      w.svc.handleBridgeEvent({ ...ASK, left_s: 160 });
+      await w.tick();
+      expect(w.shown()).toHaveLength(1);
+      expect(w.calls).toEqual([held(true), held(true)]); // the bridge may have forgotten it
+      w.svc.handleBridgeEvent({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved" });
+      await w.tick();
+      expect(w.notes.at(-1)).toMatchObject({ type: "close-notification", tag: w.shown()[0].tag });
+      w.svc.handleBridgeEvent(ASK); // a late copy of one that ended
+      await w.tick();
+      expect(w.shown()).toHaveLength(1);
+    });
+
+    it("comes when the person leaves the open chat, to look up the code, and not before", async () => {
+      const w = waiting();
+      w.svc.updateFocus({ focused: true, bot: "kami", session: "" });
+      w.svc.handleBridgeEvent(ASK);
+      await w.tick(5000);
+      expect([w.notes, w.calls]).toEqual([[], []]);
+      w.svc.updateFocus({ focused: false, bot: "kami", session: "" });
+      await w.tick(1100);
+      expect(w.shown()).toHaveLength(1);
+      expect(w.calls).toEqual([held(true)]);
+      let here = true; // a page that was killed: its last word was that the chat is open
+      const w2 = waiting({ phoneHere: () => here });
+      w2.svc.updateFocus({ focused: true, bot: "kami", session: "" });
+      w2.svc.handleBridgeEvent(ASK);
+      await w2.tick(3000);
+      expect(w2.calls).toEqual([]);
+      here = false;
+      await w2.tick(1100);
+      expect(w2.calls).toEqual([held(true)]);
+      const gone = { ...ASK, request_id: "srq-3" };
+      w.svc.updateFocus({ focused: true, bot: "kami", session: "" });
+      w.svc.handleBridgeEvent(gone);
+      w.svc.handleBridgeEvent({ event: "prompt.expired", bot: "kami", request_id: "srq-3", reason: "resolved" });
+      w.svc.updateFocus({ focused: false, bot: "kami", session: "" });
+      await w.tick(5000);
+      expect(w.shown()).toHaveLength(1);
+      expect(w.calls).toHaveLength(1);
+    });
+  });
+
   it("rejects a subscriber key that is not on P-256 before accepting or sending to it", async () => {
     const transport = vi.fn();
     const svc = service({ transport });

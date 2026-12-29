@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "fr",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
   "common": {
     "home_label": "Accueil",
     "docs_label": "Documentation",
@@ -19,7 +19,8 @@
     "FAQ": "FAQ",
     "Open OMH on GitHub": "Ouvrir OMH sur GitHub",
     "GitHub repository": "Dépôt GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes est un projet indépendant et non officiel pour Hermes Agent, distribué sous licence MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes est un projet indépendant et non officiel pour Hermes Agent, distribué sous licence MIT.",
+    "Download": "Télécharger"
   },
   "llms": {
     "title": "FAQ d’Oh My Hermes en français",
@@ -35,13 +36,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "FAQ d’Oh My Hermes | Installation, mises à jour et assistance",
-        "description": "Découvrez comment démarrer avec Oh My Hermes, reprendre une tâche dans omher, vérifier le coût des modèles et obtenir de l’aide en cas de problème.",
+        "title": "FAQ d’Oh-My-Hermes | Installation, mises à jour et assistance",
+        "description": "Découvrez comment démarrer avec Oh-My-Hermes, reprendre une tâche dans omher, vérifier le coût des modèles et obtenir de l’aide en cas de problème.",
         "breadcrumb_name": "Questions fréquentes",
-        "image_alt": "Oh My Hermes et omher, l’application de bureau pour vos bots Hermes",
+        "image_alt": "Oh-My-Hermes : applications et compétences pour Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

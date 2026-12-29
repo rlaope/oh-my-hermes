@@ -1,3 +1,5 @@
+import { recoveryLabel } from "./turnRecovery.js"
+
 // Only stable Hermes session IDs and activity metadata belong in this index.
 // Offline transcript handles are random capabilities reissued on every listing.
 const stable = (id) => typeof id === "string" && id && !/^history-[0-9a-f]{32}$/.test(id)
@@ -86,8 +88,18 @@ export function createInbox(profile, storage) {
   }
 }
 
+// A parent turn may return while its workers or a Persistent goal continue.
+// A DAG can also remain open with no one running, awaiting a parent verdict.
+export function liveWorking(live) {
+  if (!live || live.readOnly || live.gap) return false
+  if (live.running || live.tasks?.persistent?.status === "running") return true
+  const dag = live.tasks?.dag
+  return dag?.status === "running" && !!dag.nodes?.some((node) => node.status === "running")
+}
+
 export function sessionGroup(session, live, inbox) {
   if (live?.decisions?.length || session.needs_you || session.status === "waiting") return "Needs you"
-  if (live?.running || session.running || ["working", "starting"].includes(session.status)) return "Working"
+  if (recoveryLabel(live)) return "Needs you"
+  if (liveWorking(live) || session.running || ["working", "starting"].includes(session.status)) return "Working"
   return inbox?.unread(live?.stored || session.id) ? "Unread" : "Idle"
 }

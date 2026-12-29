@@ -1380,8 +1380,9 @@
   /* a ring in the page colour, so the answer's edge reads over the faded quote in both themes */
   box-shadow: 0 0 0 2px var(--bg);
 }
-/* the message a quote pointed at, lit for a moment */
-.row-user.lit .msg.u .b {
+/* the message a quote or reply tag pointed at, lit for a moment */
+.row-user.lit .msg.u .b,
+.row-assistant.lit .msg.a .b {
   animation: msg-lit 1.4s ease-out;
 }
 @keyframes msg-lit {
@@ -1394,7 +1395,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .row-user.lit .msg.u .b {
+  .row-user.lit .msg.u .b,
+  .row-assistant.lit .msg.a .b {
     animation: none;
   }
 }

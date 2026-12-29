@@ -9,8 +9,11 @@ was carried and from which run.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import os
+from pathlib import Path
 import unittest
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -19,10 +22,16 @@ import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
+from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_tool import FEATURE, call, handoff, node, slots_table  # noqa: E402
 
 GOAL = "Ship the export feature"
 BASE = "a5649293b"
+OTHER = "20261020_140200_other"
+
+
+def other_session(**arguments: object) -> dict:
+    return json.loads(dag_tool.omh_dag_handler(arguments, session_id=OTHER))
 
 
 def finish(home, run: str, nodes: list, *, base: str | None = BASE, goal: str = GOAL,
@@ -66,6 +75,136 @@ class CarryForwardTests(unittest.TestCase):
             self.assertEqual(again["carry_forward"]["carried"], [])
             self.assertEqual(offered(again), ["api", "ui"])
             self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat1").exists())
+
+    def test_later_verifier_still_reads_the_original_reports_after_retention(self) -> None:
+        nodes = [*FEATURE[:-1], node("late"), dict(FEATURE[-1], depends_on=["api", "ui", "docs", "late"])]
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 3):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            finish(home, "unrelated", [node("other")], base=None)
+            again = call(action="define", run="feat2", goal=GOAL, nodes=nodes, carry_forward=BASE)
+            self.assertEqual(offered(again), ["late"])
+            self.assertEqual(call(action="define", run="next", nodes=[node("work")])["status"], "ok")
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "unrelated").exists())
+            reuse = call(action="define", run="feat1", nodes=[node("api")])
+            self.assertEqual(reuse.get("reason"), "run_exists", reuse)
+            handoff(home, "feat2", "late")
+            ready = call(action="settle", run="feat2", node="late", outcome="accepted")
+            self.assertEqual(offered(ready), ["verify"])
+            self.assertEqual([item["id"] for item in ready["carried"]], ["api", "ui", "docs"])
+            for item in ready["carried"]:
+                self.assertIn(item["handoff"], ready["calls"][0]["tasks"][0]["context"])
+                self.assertEqual(Path(item["handoff"]).read_text(encoding="utf-8"), f"feat1/{item['id']} done")
+
+    def test_a_finished_reader_in_another_session_can_still_extend_until_cancelled(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            again = other_session(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            report = Path(again["carried"][0]["handoff"])
+            dag_run.handoff_path(home.omh, OTHER, "feat2", "verify").write_text("checked", encoding="utf-8")
+            done = other_session(action="settle", run="feat2", node="verify", outcome="accepted")
+            self.assertEqual(done["state"], "done", done)
+            replacement = dict(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(call(**replacement).get("reason"), "too_many_runs")
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "next").exists())
+            extra = other_session(action="extend", run="feat2", nodes=[node("csv", depends_on=("api",))])
+            self.assertIn(str(report), extra["calls"][0]["tasks"][0]["context"])
+            self.assertEqual(report.read_text(encoding="utf-8"), "feat1/api done")
+            other_session(action="cancel", run="feat2")
+            self.assertEqual(call(**replacement)["status"], "ok")
+            self.assertFalse(report.exists())
+
+    def test_a_carry_and_retirement_in_different_sessions_serialize_in_either_order(self) -> None:
+        reader = partial(other_session, action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+        replacement = partial(call, action="define", run="next", nodes=[node("work")])
+        publish = dag_run.publish_run
+        with mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), ThreadPoolExecutor(1) as pool:
+            for reader_first in (True, False):
+                with self.subTest(reader_first=reader_first), homes() as home:
+                    slots_table(home)
+                    finish(home, "feat1", FEATURE)
+                    first, second = (reader, replacement) if reader_first else (replacement, reader)
+
+                    def compete(path, record, retiring):
+                        # The reader has picked its reports or the writer its victim. Neither is visible yet.
+                        with mock.patch.object(dag_run, "publish_run", publish), mock.patch.object(
+                                dag_run, "LOCK_SECONDS", 0):
+                            blocked = pool.submit(second).result(timeout=10)
+                        self.assertEqual(blocked.get("reason"), "dag_store_unavailable", blocked)
+                        publish(path, record, retiring)
+
+                    with mock.patch.object(dag_run, "publish_run", compete):
+                        result = first()
+                    self.assertEqual(result["status"], "ok", result)
+                    retry = second()
+                    if reader_first:
+                        self.assertEqual(retry.get("reason"), "too_many_runs", retry)
+                        self.assertEqual(offered(result), ["verify"])
+                        self.assertTrue(all(Path(item["handoff"]).is_file() for item in result["carried"]))
+                    else:
+                        self.assertEqual(retry["carry_forward"]["carried"], [])
+                        self.assertEqual(offered(retry), ["api", "ui"])
+
+    def test_an_incomplete_search_does_not_release_a_report(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            again = other_session(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            reader = dag_run.record_path(home.omh, OTHER, "feat2")
+            original = Path.read_text
+
+            def unreadable(path, *args, **kwargs):
+                if path.name == reader.name:
+                    raise PermissionError("reader busy")
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", unreadable):
+                refused = call(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(refused.get("reason"), "dag_store_unreadable")
+            self.assertTrue(all(Path(item["handoff"]).is_file() for item in again["carried"]))
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "next").exists())
+            with mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 2):
+                finish(home, "ordinary", [node("other")], base=None)
+                with mock.patch.object(Path, "read_text", unreadable):
+                    accepted = call(action="define", run="next", nodes=[node("work")])
+                self.assertEqual(accepted["status"], "ok", accepted)
+                self.assertFalse(dag_run.record_path(home.omh, PARENT, "ordinary").exists())
+
+    def test_retiring_a_same_named_reader_releases_only_its_source(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "same", FEATURE)
+            again = other_session(action="define", run="same", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            self.assertEqual(offered(again), ["verify"])
+            dag_run.handoff_path(home.omh, OTHER, "same", "verify").write_text("checked", encoding="utf-8")
+            done = other_session(action="settle", run="same", node="verify", outcome="accepted")
+            self.assertEqual(done["state"], "done", done)
+            replacement = dict(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(call(**replacement).get("reason"), "too_many_runs")
+            self.assertEqual(other_session(**replacement)["status"], "ok")
+            self.assertEqual(call(**replacement)["status"], "ok")
+
+    def test_only_possible_sources_need_a_home_scan_and_matching_reuses_it(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            other_session(action="define", run="outside", nodes=[node("work")])
+            reads = []
+            read = dag_run.read_run
+
+            def counted(path):
+                if path.name == "outside.json":
+                    reads.append(path)
+                return read(path)
+
+            with mock.patch.object(dag_run, "read_run", counted):
+                finish(home, "plain", [node("work")], base=None)
+                finish(home, "another", [node("work")], base=None)
+                self.assertEqual(len(reads), 0)
+                finish(home, "feat1", FEATURE)
+                self.assertEqual(len(reads), 1)
+                call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+                self.assertEqual(len(reads), 2)
 
     def test_exact_match_carries_every_non_verify_node_and_hands_out_only_verify(self) -> None:
         with homes(with_slots=True) as home:

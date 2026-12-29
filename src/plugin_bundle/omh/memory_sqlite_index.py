@@ -4,7 +4,7 @@ JSON files under ``<omh_home>/memory/records/`` and ``reviews/`` remain the
 100% canonical source of truth. ``<omh_home>/memory/index.sqlite`` is strictly
 a derived, self-healing cache:
 
-- Warm turns normally scan directory metadata (``os.scandir`` ``mtime_ns``,
+- Warm turns normally scan directory metadata (``mtime_ns``,
   ``size``, ``ino``, ``ctime_ns``) and read unchanged records/reviews from
   SQLite in a single query, avoiding O(N) per-file opens. A count-only
   refresh can skip materializing unchanged JSON objects in Python.
@@ -27,7 +27,7 @@ directory with its own interpreter).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import hashlib
 import json
@@ -37,9 +37,11 @@ from pathlib import Path
 import sqlite3
 import stat
 import struct
+import sys
 import time
 from typing import Any
 
+from . import _memory_darwin
 from . import memory_store_io as store
 from ._memory_capture_origin import capture_origins
 from ._memory_capture_scan import CaptureSeed, _MAX_FILES, absence_check, restore_filters
@@ -313,6 +315,54 @@ def _checked_bytes(name: str | Path, *, dir_fd: int | None = None) -> bytes | No
         return None
 
 
+def _fingerprint_rows(
+    fd: int, directory_info: os.stat_result, max_files: int | None,
+    require: Callable[[int, str, os.stat_result, bytes | None], bool] | None,
+) -> list[bytes] | None:
+    # Directory size only chooses how to read metadata. Both paths inspect
+    # every file. Callers that need the full stat_result take the usual path.
+    if sys.platform == "darwin" and sys.maxsize > 2**32 and directory_info.st_size >= 8192 and require is None:
+        rows = []
+        try:
+            with closing(_memory_darwin.json_entries(fd)) as entries:
+                for name, device, inode, modified, changed, size in entries:
+                    if max_files is not None and len(rows) >= max_files:
+                        return None
+                    identity = _FILE_ID.pack(device, inode, modified, changed, size) + name
+                    if _coarse_clock(changed):
+                        content = _checked_bytes(os.fsdecode(name[:-1]), dir_fd=fd)
+                        if content is None:
+                            return None
+                        identity += hashlib.sha256(content).digest()
+                    rows.append(identity)
+            return rows
+        except (ImportError, AttributeError, OSError, ValueError, OverflowError, struct.error):
+            # The bulk reader owns a separate cursor. Discard even a long
+            # partial result and restart at the first entry on the original fd.
+            pass
+    rows = []
+    with os.scandir(fd) as files:
+        for entry in files:
+            if not _is_json_filename(entry.name):
+                continue
+            if max_files is not None and len(rows) >= max_files:
+                return None
+            info = entry.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+                return None
+            data = None
+            identity_row = _file_id(info) + os.fsencode(entry.name) + b"\x00"
+            if _coarse_clock(info.st_ctime_ns):
+                data = _checked_bytes(entry.name, dir_fd=fd)
+                if data is None:
+                    return None
+                identity_row += hashlib.sha256(data).digest()
+            if require is not None and not require(fd, entry.name, info, data):
+                return None
+            rows.append(identity_row)
+    return rows
+
+
 def directory_fingerprint(
     directory: Path, *, max_files: int | None = None, file_count: list[int] | None = None,
     require: Callable[[int, str, os.stat_result, bytes | None], bool] | None = None,
@@ -339,27 +389,11 @@ def directory_fingerprint(
         finally:
             os.close(parent)
         try:
-            identity = _file_id(os.fstat(fd))
-            rows = []
-            with os.scandir(fd) as files:
-                for entry in files:
-                    if not _is_json_filename(entry.name):
-                        continue
-                    if max_files is not None and len(rows) >= max_files:
-                        return None
-                    info = entry.stat(follow_symlinks=False)
-                    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
-                        return None
-                    data = None
-                    identity_row = _file_id(info) + os.fsencode(entry.name) + b"\x00"
-                    if _coarse_clock(info.st_ctime_ns):
-                        data = _checked_bytes(entry.name, dir_fd=fd)
-                        if data is None:
-                            return None
-                        identity_row += hashlib.sha256(data).digest()
-                    if require is not None and not require(fd, entry.name, info, data):
-                        return None
-                    rows.append(identity_row)
+            directory_info = os.fstat(fd)
+            identity = _file_id(directory_info)
+            rows = _fingerprint_rows(fd, directory_info, max_files, require)
+            if rows is None:
+                return None
             if not _is_safe_directory(directory.parent) or _file_id(directory.lstat()) != identity:
                 return None
         finally:
@@ -378,13 +412,34 @@ def directory_fingerprint(
 def _scan_json_dir_metadata(
     directory: Path,
 ) -> tuple[list[tuple[str, int, int, int, int]], list[str], bool]:
-    """Scan ``directory`` with ``os.scandir`` for regular ``*.json`` files only.
+    """Scan ``directory`` for regular ``*.json`` files only.
 
     Returns ``(entries, unreadable_names, directory_missing)`` where ``entries``
     are sorted ``(filename, mtime_ns, size, ino, ctime_ns)`` tuples matching
     ``hermes_memory``. Raises ``OSError`` when the directory exists but cannot
     be listed.
     """
+    # Match the fingerprint reader on large Darwin stores. No regular file
+    # is skipped and cache hits still need the usual coarse-clock checks.
+    # A link, bad entry or unsupported volume discards the entire batch so
+    # the portable reader can report individual unreadable files as usual.
+    if sys.platform == "darwin" and sys.maxsize > 2**32:
+        try:
+            info = directory.lstat()
+            if info.st_size >= 8192 and stat.S_ISDIR(info.st_mode):
+                fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    with closing(_memory_darwin.json_entries(fd)) as batch:
+                        bulk = [
+                            (os.fsdecode(name[:-1]), modified, size, inode, changed)
+                            for name, _, inode, modified, changed, size in batch
+                        ]
+                    bulk.sort()
+                    return bulk, [], False
+                finally:
+                    os.close(fd)
+        except (ImportError, AttributeError, OSError, ValueError, OverflowError, struct.error):
+            pass
     entries: list[tuple[str, int, int, int, int]] = []
     unreadable: list[str] = []
     try:

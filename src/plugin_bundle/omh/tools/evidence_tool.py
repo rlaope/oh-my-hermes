@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .. import runtime_paths
+from .. import behavior_evidence, runtime_paths
+from ..todo_store import TodoStoreError
 
 import ast
 import contextlib
@@ -29,7 +30,7 @@ OMH_EVIDENCE_SCHEMA = {
         # call shape: a model looking for a test runner can call the tool from
         # the listing instead of searching and describing it first.
         'Run tests or allowlisted checks: commands=["python3 -m unittest tests.test_x"]. '
-        "Each probe is explicit verification evidence only, not executor dispatch or coding execution."
+        "Explicit probe for verification evidence only."
     ),
     "parameters": {
         "type": "object",
@@ -37,19 +38,20 @@ OMH_EVIDENCE_SCHEMA = {
             "commands": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Commands to run. Each command must match an allowlisted prefix.",
+                "description": "Allowlisted commands.",
             },
             "project_root": {
                 "type": "string",
-                "description": "Root that bounds workdir: the host working directory (default) or inside it.",
+                "description": "Host cwd (default) or subdirectory.",
             },
-            "workdir": _parameter("string", "Working directory for commands. Must stay inside project_root."),
-            "timeout": _parameter("integer", "Per-command timeout in seconds. Default 60, capped at 180."),
+            "workdir": _parameter("string", "Inside project_root."),
+            "timeout": _parameter("integer", "Seconds per command, 60 default, 180 max."),
             "truncate": {
                 "type": "integer",
-                "description": "Maximum output characters per command. Keeps the tail. Default 4000, capped at 20000.",
+                "description": "Tail characters per command, 4000 default, 20000 max.",
             },
             "observation": OBSERVATION_SCHEMA,
+            "behavior": behavior_evidence.PARAMETER,
         },
         "required": ["commands"],
     },
@@ -210,26 +212,56 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
     dispatch = _kanban_dag_guard.worker_binding()
     session_id = host_session_id(kwargs)
+    batch = None
+    behavior = None
+    pending = []
     try:
+        if "behavior" in args:
+            if rejected or not session_id:
+                return _json(_with_observation({"error": "Behavior checks need a host session and allowlisted pairs.",
+                                                "all_pass": False, "results": results}, observation))
+            omh_home, hermes_home = runtime_paths.resolve_homes()
+            durable = _kanban_dag_evidence.reading_session_id(hermes_home, session_id)
+            batch = behavior_evidence.Batch(
+                args["behavior"], [cmd for cmd, _ in parsed], home=omh_home, hermes=hermes_home,
+                owner=_kanban_dag_evidence.root_session(durable, hermes_home), workdir=workdir,
+                environment=_minimal_child_environment(""), tree=_kanban_dag_evidence.workspace_tree_digest(workdir))
+            if batch.phase == "status":
+                parsed = []
         for command_text, tokens in parsed:
             targets = []
             if session_id:
                 omh_home, hermes_home = runtime_paths.resolve_homes()
                 targets = _kanban_dag_evidence.probe_targets(
                     omh_home, hermes_home, session_id, dispatch, tokens, workdir, allowlist)
-            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets else ""
+            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets and not batch else ""
             res = _run_command(command_text, _limit_compileall_symlinks(tokens), workdir=workdir,
                                timeout=timeout)
-            if targets and before:
+            if batch:
+                pending.append(targets)
+            elif targets and before:
                 _kanban_dag_evidence.record_from_evidence_probe(
                     omh_home, targets, res, before, _kanban_dag_evidence.workspace_tree_digest(workdir))
-            # A display limit must never remove evidence before receipt classification.
+            results.append(res)
+        if batch:
+            tree = batch.tree if batch.phase == "status" else _kanban_dag_evidence.workspace_tree_digest(workdir)
+            behavior = batch.finish(results, tree)
+            for targets, res in zip(pending, results):
+                _kanban_dag_evidence.record_from_evidence_probe(
+                    omh_home, targets, res, batch.tree, tree, behavior=behavior)
+        # A display limit must never remove evidence before receipt classification.
+        for res in results:
             output = str(res["output_tail"])
             if res["evidence_type"] == "observed_local_command" and len(output) > truncate:
                 res.update(output_tail=output[-truncate:], truncated=True)
-            results.append(res)
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
+    except (OSError, TodoStoreError, ValueError, RecursionError, SyntaxError) as exc:
+        if "behavior" not in args:
+            raise
+        reason = str(exc) if type(exc) is ValueError and str(exc).startswith("invalid behavior pair") else (
+            "Behavior evidence unavailable. Check the host session, probe pairs, stable workspace and ledger.")
+        return _json(_with_observation({"error": reason, "all_pass": False}, observation))
 
     passed_count = sum(1 for result in results if result.get("passed"))
     payload = {
@@ -247,6 +279,15 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
             "implementation, review, CI, merge, or Hermes runtime-load evidence."
         ),
     }
+    if behavior:
+        items = behavior["items"]
+        # The TUI shows the first three output lines and expands the rest on
+        # demand. Batch orders open conditions first. Never copy raw test output.
+        labels = {"reproduced_to_fixed": "reproduced → fixed · control passed",
+                  "stale": "workspace changed · rerun checks", "missing_before": "missing baseline"}
+        lines = [f"{row['id']} · " + labels.get(row["status"], row["status"].replace("_", " ")) for row in items]
+        payload.update(behavior=behavior, all_pass=behavior["verified"], output="\n".join(lines),
+                       summary=" | ".join(lines))
     return _json(_with_observation(payload, observation))
 
 
@@ -334,8 +375,7 @@ def _unquote(value: str) -> str:
     return value
 
 
-def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
-    """The same admission check for declarations and explicit probes. Executes nothing."""
+def _probe_tokens(command: str) -> tuple[list[str], str | None]:
     if not command:
         return [], "empty command"
     if _SHELL_METACHAR_RE.search(command):
@@ -344,24 +384,38 @@ def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tupl
         tokens = shlex.split(command)
     except ValueError as exc:
         return [], f"parse failed: {exc}"
-    return tokens, _allowlist_rejection(tokens, allowlist, workdir)
+    return tokens, None
 
 
-def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path) -> str | None:
+def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
+    """Validate on the current tree before execution and receipt matching."""
+    tokens, error = _probe_tokens(command)
+    return tokens, error or _allowlist_rejection(tokens, allowlist, workdir)
+
+
+def declaration_rejection(command: str, allowlist: tuple[str, ...], workdir: Path) -> str | None:
+    """Preflight only. A DAG may be about to create its test modules."""
+    tokens, error = _probe_tokens(command)
+    return error or _allowlist_rejection(tokens, allowlist, workdir, planned=True)
+
+
+def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path,
+                         *, planned: bool = False) -> str | None:
     """None when some allowlist entry admits `tokens`, else the reason to refuse."""
     reason = "command not in allowlist"
     for prefix in allowlist:
         prefix_tokens = prefix.split()
         if not prefix_tokens or tokens[: len(prefix_tokens)] != prefix_tokens:
             continue
-        refused = _suffix_rejection(prefix_tokens, tokens[len(prefix_tokens):], workdir)
+        refused = _suffix_rejection(prefix_tokens, tokens[len(prefix_tokens):], workdir, planned=planned)
         if refused is None:
             return None
         reason = refused
     return reason
 
 
-def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path) -> str | None:
+def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path,
+                      *, planned: bool = False) -> str | None:
     """Bound the free suffix after a prefix whose program would run it as code
     or open a path it names outside workdir."""
     if _has_pair(prefix_tokens, "-m", "unittest"):
@@ -375,7 +429,7 @@ def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path
                 continue
             if token not in _UNITTEST_FLAGS:
                 # Any other option fails the selection's name grammar.
-                refused = _unittest_selection_rejection(token, workdir) if selection_allowed else ""
+                refused = _unittest_selection_rejection(token, workdir, planned=planned) if selection_allowed else ""
                 if refused is not None:
                     return f"unittest argument not allowed: {token[:80]}" + (f" ({refused})" if refused else "")
             index += 1
@@ -402,7 +456,7 @@ def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path
     return None
 
 
-def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
+def _unittest_selection_rejection(token: str, workdir: Path, *, planned: bool = False) -> str | None:
     """None when `token` selects tests that default discovery from workdir runs.
 
     Two forms, read the way `python -m unittest` reads them: a relative `.py`
@@ -441,6 +495,10 @@ def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
             found = package
         elif module.is_file():
             found = module
+        elif planned:
+            # A missing package or module can be created by the producer.
+            # Follow every existing link and still require a test*.py selector.
+            found = package if (package.is_dir() or any(p.startswith("test") for p in parts[index + 1:])) else module
         else:
             break
         if not all(Path(os.path.realpath(path)).is_relative_to(workdir)
@@ -449,12 +507,15 @@ def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
         if found is module:
             if not part.startswith("test"):
                 return "names no test*.py module inside workdir"
-            return _unittest_attribute_rejection(module, parts[index + 1:])
+            attributes = parts[index + 1:]
+            if planned and token.lower().endswith(".py") and attributes:
+                return "not a test file path"
+            return _unittest_attribute_rejection(None if planned else module, attributes)
         base = found
     return "names no test*.py module inside workdir"
 
 
-def _unittest_attribute_rejection(module: Path, attributes: list[str]) -> str | None:
+def _unittest_attribute_rejection(module: Path | None, attributes: list[str]) -> str | None:
     """None when `attributes` name what discovery would run in `module`.
 
     unittest calls any callable a dotted name reaches that is not a TestCase,
@@ -465,13 +526,14 @@ def _unittest_attribute_rejection(module: Path, attributes: list[str]) -> str | 
     """
     if not attributes:
         return None
-    try:
-        tree = ast.parse(module.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
-        return "test module cannot be read"
-    classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
-    if attributes[0] not in classes:
-        return "names no class defined in the test module"
+    if module is not None:  # Only preflight may name a class the producer has not written yet.
+        try:
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            return "test module cannot be read"
+        classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        if attributes[0] not in classes:
+            return "names no class defined in the test module"
     if len(attributes) > 2:
         return "names more than a test class and method"
     if len(attributes) == 2 and not attributes[1].startswith("test"):

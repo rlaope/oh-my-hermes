@@ -29,7 +29,7 @@ import secrets
 import stat
 from typing import Any, Final
 
-from . import dag_run, dag_scope_guard, runtime_paths
+from . import behavior_evidence, dag_run, dag_scope_guard, runtime_paths
 from .delegation_ledger import root_session
 from .kanban_board_reader import conversation_session_ids
 from .kanban_readback import receipt_verifies
@@ -296,6 +296,7 @@ def record_observed_receipt(
     status: str,
     source: str,
     exit_code: int | None = None,
+    witness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist an independent trusted runner receipt bound to one criterion and exact tree."""
     clean_check = normalize_check_id(check)
@@ -328,6 +329,8 @@ def record_observed_receipt(
         "exit_code": exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
         "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if witness is not None:
+        receipt["behavior"] = witness
     _write_json_atomic(path, receipt)
     return receipt
 
@@ -402,20 +405,33 @@ def probe_targets(
                     "dispatch_digest": _binding(record, node["id"]), "run": record["run"],
                     "node": node["id"], "attempt_token": dag_run.attempt_token(node),
                     "criterion": item["id"], "check": item["check"],
+                    **({"control": item["control"]} if item.get("control") else {}),
                 })
     return targets
 
 
 def record_from_evidence_probe(
     omh_home: Path, targets: list[dict[str, str]], result: Mapping[str, Any], tree_before: str, tree_after: str,
+    *, behavior: dict[str, Any] | None = None,
 ) -> None:
     """A tree that mutated while the command ran cannot attest a stable revision."""
     if not tree_before or tree_before != tree_after:
         return
     for target in targets:
+        target = dict(target)
+        control = target.pop("control", None)
+        witness = None
+        status = classify_probe_status(result)
+        if control:
+            # An ordinary green probe cannot substitute for a recorded red/green pair.
+            if behavior and behavior["phase"] == "after":
+                witness = next((row for row in behavior["items"] if row["id"] == target["criterion"]
+                                and row["check"] == target["check"] and row["control"] == control), None)
+            if status == "passed" and (not witness or witness["status"] != "reproduced_to_fixed"):
+                status = "skipped"
         record_observed_receipt(
-            omh_home, **target, tree_digest=tree_after, status=classify_probe_status(result),
-            source="omh_gather_evidence", exit_code=result.get("exit_code"),
+            omh_home, **target, tree_digest=tree_after, status=status,
+            source="omh_gather_evidence", exit_code=result.get("exit_code"), witness=witness,
         )
 
 
@@ -538,7 +554,7 @@ def verify_observed_criteria(
         receipt = read_observed_receipt(omh_home, dispatch_digest=dispatch, run=run_id, criterion_id=cid)
         if receipt is None:
             path = receipt_path(omh_home, dispatch, run_id, cid)
-            reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
+            reused = not item.get("control") and record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
                 dispatch=dispatch,
                 board=board,
@@ -581,12 +597,23 @@ def verify_observed_criteria(
         if status != "passed":
             buckets["criteria_evidence_missing"].append(cid)
             continue
+        if item.get("control") and (
+                receipt.get("source") != "omh_gather_evidence"
+                or not behavior_evidence.verified_witness(
+                    item, receipt.get("behavior"), current_tree, workspace=Path(workspace).resolve(),
+                    environment=_evidence_tool._minimal_child_environment(""))):
+            buckets["criteria_evidence_missing"].append(cid)
+            continue
         summary[cid] = {
             "status": "passed",
             "source": str(receipt.get("source") or "omh_gather_evidence"),
             "check": wanted_check,
             "tree_digest": current_tree,
         }
+        if item.get("control"):
+            summary[cid].update(behavior="reproduced_to_fixed", control=item["control"],
+                                before_tree=receipt["behavior"]["before_tree"],
+                                environment=receipt["behavior"]["environment"])
 
     for reason in (
         "criteria_evidence_failed",

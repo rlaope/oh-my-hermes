@@ -104,6 +104,11 @@ describe("contractBreaks", () => {
     expect(contractBreaks(base, now)).toEqual(["required param added: a.b.cwd"]);
   });
 
+  it("no op has a param the request frame uses itself", () => {
+    const ops = JSON.parse(readFileSync(new URL("../../api/protocol.json", import.meta.url), "utf8")).ops as Record<string, { params: object }>;
+    expect(Object.keys(ops).filter((op) => "id" in ops[op].params || "op" in ops[op].params)).toEqual([]);
+  });
+
   it("a removed event fails", () => {
     const now = clone();
     now.events = [];

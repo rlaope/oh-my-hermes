@@ -536,6 +536,84 @@ class DefineTests(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertFalse(path.with_suffix("").exists())
 
+    def test_status_and_ready_report_unreadable_named_run(self) -> None:
+        for damage in ("truncated", "empty", "wrong_schema", "invalid_id", "symlink"):
+            for action in ("status", "ready"):
+                with self.subTest(damage=damage, action=action), homes() as home:
+                    slots_table(home)
+                    self.assertEqual(len(call(action="define", run="feat", nodes=[node("api")])["calls"]), 1)
+                    path = dag_run.record_path(home.omh, PARENT, "feat")
+                    original = path.read_bytes()
+                    if damage == "symlink":
+                        path.unlink()
+                        try:
+                            path.symlink_to("missing")
+                        except OSError:
+                            self.skipTest("this platform cannot make a symlink here")
+                        result = call(action=action, run="feat")
+                        self.assertEqual(path.readlink(), Path("missing"))
+                    else:
+                        damaged = {
+                            "truncated": original[: len(original) // 2],
+                            "empty": b"",
+                            "wrong_schema": json.dumps(dict(json.loads(original), schema_version="omh_dag/v2")).encode(),
+                            "invalid_id": json.dumps(dict(json.loads(original), nodes=[{"id": []}])).encode(),
+                        }[damage]
+                        path.write_bytes(damaged)
+                        result = call(action=action, run="feat")
+                        self.assertEqual(path.read_bytes(), damaged)
+                    self.assertEqual((result["status"], result["reason"]), ("refused", "dag_store_unreadable"))
+                    self.assertNotIn(str(home.omh), json.dumps(result))
+                    self.assertNotIn("define it first", result["say"].lower())
+                    for phrase in ("preserve", "restore"):
+                        self.assertIn(phrase, result["say"].lower())
+
+    def test_status_and_ready_keep_missing_invalid_and_unnamed_behavior(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"{")
+            for action in ("status", "ready"):
+                with self.subTest(case="unnamed", action=action):
+                    result = call(action=action)
+                    self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+                    self.assertEqual(result["say"], dag_tool.NO_RUN_YET_SAY)
+                with self.subTest(case="missing", action=action):
+                    result = call(action=action, run="missing")
+                    self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+                    self.assertIn("define it first", result["say"])
+                for bad_id in ("../feat", "BAD_ID"):
+                    with self.subTest(case="invalid_id", bad_id=bad_id, action=action):
+                        with patch.object(dag_tool, "_definition_record", wraps=dag_tool._definition_record) as probe:
+                            result = call(action=action, run=bad_id)
+                        probe.assert_not_called()
+                        self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+                        self.assertIn("define it first", result["say"])
+
+    def test_status_and_ready_scope_unreadable_check_to_conversation_segments(self) -> None:
+        later = "20261020_150000_later"
+        foreign = "20261020_160000_other"
+        with homes() as home:
+            slots_table(home)
+            foreign_path = dag_run.record_path(home.omh, foreign, "feat")
+            foreign_path.parent.mkdir(parents=True, exist_ok=True)
+            foreign_path.write_bytes(b"{")
+            for action in ("status", "ready"):
+                with self.subTest(scope="foreign", action=action):
+                    result = call(action=action, run="feat")
+                    self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+                    self.assertIn("define it first", result["say"])
+            self.assertEqual(len(call(action="define", run="feat", nodes=[node("api")])["calls"]), 1)
+            parent_path = dag_run.record_path(home.omh, PARENT, "feat")
+            parent_path.write_bytes(b"{")
+            with patch.object(dag_tool._kanban_board_reader, "conversation_session_ids", return_value={PARENT, later}):
+                for action in ("status", "ready"):
+                    with self.subTest(scope="earlier_segment", action=action):
+                        result = json.loads(dag_tool.omh_dag_handler({"action": action, "run": "feat"}, session_id=later))
+                        self.assertEqual((result["status"], result["reason"]), ("refused", "dag_store_unreadable"))
+                        self.assertEqual(parent_path.read_bytes(), b"{")
+
     def test_define_rechecks_under_lock_before_pruning_or_creating_handoffs(self) -> None:
         for valid in (False, True):
             with self.subTest(valid=valid), homes(with_slots=True) as home:

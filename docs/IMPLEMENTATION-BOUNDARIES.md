@@ -12,6 +12,25 @@ moves the code, this page and that test together.
 
 ## Scoped exceptions
 
+- **Desktop installation** (`omh desktop install`, owner-approved 2026-12-28).
+  `src/install/desktop_app.py` downloads the architecture-specific macOS archive
+  and SHA256 sidecar from the fixed `rlaope/oh-my-hermes` release
+  `omh-desktop-latest` only on explicit request. HTTPS redirects stay on GitHub
+  release hosts, proxies are disabled, downloads have size and time limits, and
+  no user data or credentials are sent. `--from` uses a local app or archive
+  without network access. Checksums, bundle identity, contained paths and the
+  macOS code signature are checked before replacing the one app in
+  `~/Applications/Oh-My-Hermes.app`. Fixed `ps` and `codesign` commands have
+  closed stdin and a timeout. Older versions are refused. A failed activation
+  restores the previous bundle. If rollback fails, the transaction directory
+  and previous bundle remain on disk and the error names their recovery path.
+  CLI installation refuses a running app. The bundled installer also serves
+  an explicit Desktop update confirmation which can replace its own running
+  bundle before the person chooses to restart. It never launches an app or
+  changes a profile, OMH runtime or Hermes gateway. `desktop status` reads only
+  local bundle metadata. The checksum protects transfer integrity. Ad hoc
+  signatures are accepted for local builds and do not imply notarization.
+
 The Hermes-native child boundary (`omh coding hermes-child dispatch`, with its
 paired-run and final-review front doors) is not repeated here: its one copy
 stays in `AGENTS.md`, where `tests/test_paired_run_arm_home.py` reads it. The

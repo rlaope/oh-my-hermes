@@ -1,0 +1,188 @@
+/* Settings › Connections › site logins: the rows of the Connections page, with a form under the row it changes. */
+.vl-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 48px;
+  padding: 8px 13px;
+}
+.vl-row > .svc-name {
+  flex: 1 1 180px;
+}
+.vl-row .svc-name span {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.vl .vl-warn {
+  display: block;
+  white-space: pre-line;
+  color: var(--warn-text);
+  font-weight: 400;
+}
+.vl-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vl-form {
+  display: grid;
+  gap: 11px;
+  padding: 13px;
+}
+.vl-form > * + *:not(.acc-confirm) {
+  border-top: 0; /* fields of one form, not rows of a group */
+}
+.vl-row > .vl-form,
+.vl-row > .acc-confirm {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.vl-row > .vl-form {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+}
+.vl-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.vl-field > label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.vl-field input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--raise2);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.vl-field input:focus-visible {
+  outline: 0;
+  border-color: var(--quiet);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.vl-field input:read-only {
+  opacity: 0.6;
+}
+.vl-field > p {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vl-in {
+  position: relative;
+  display: flex;
+}
+.vl-in > input {
+  padding-right: 68px;
+}
+.vl-in > button {
+  position: absolute;
+  inset: 3px 3px 3px auto;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.vl-in > button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.vl-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.vl-add,
+.vl > .vl-form {
+  margin-top: 8px;
+}
+.vl .st-note {
+  margin: 8px 0 0 2px;
+}
+.vl-said {
+  flex: 1 1 100%;
+  white-space: pre-line;
+  margin: 0;
+  color: var(--ok-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.vl-said.bad {
+  color: var(--danger-text);
+}
+.vl .svc-none p {
+  margin: 0 0 9px;
+}
+.vl .vl-kept {
+  display: block;
+  white-space: pre-line;
+  color: var(--ink);
+}
+.vl .st-grp > .svc-none {
+  margin: 0;
+}
+.vl > .svc-none + .st-grp {
+  margin-top: 10px;
+}
+.vl-said:focus {
+  outline: 0;
+}
+.vl .st-grp:not(.vl-form) > .vl-said {
+  padding: 10px 13px;
+}
+.vl-field ~ .vl-warn,
+.vl-all {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vl-field ~ .vl-warn:not(:empty) {
+  margin-top: 6px;
+}
+.vl-all {
+  color: var(--ink);
+}
+.vl .acc-switch[aria-disabled="true"] {
+  opacity: 0.6;
+}
+/* outside Settings, under the top bar: at the bottom it would lie over a chat's Send button. In Settings it is at the
+   bottom, clear of the page's own buttons: every page can be scrolled out from under it, and the undo toasts of
+   closed terminals stand above it (--late-h: LateNotice.tsx) */
+.st-body::after {
+  content: "";
+  display: block;
+  height: var(--late-h, 0px);
+}
+.ss-toasts:not(.vl-lates) {
+  bottom: calc(16px + var(--late-h, 0px));
+}
+.vl-lates:not(.low) {
+  top: 56px;
+  right: 16px;
+  bottom: auto;
+  left: auto;
+}
+.vl-late {
+  max-width: 420px;
+  align-items: flex-start;
+}
+.vl-late b,
+.vl-late .vl-said {
+  display: block;
+}
+.vl .vl-uses {
+  margin-top: 8px;
+}

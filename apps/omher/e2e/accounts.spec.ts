@@ -263,7 +263,7 @@ test("auto-switch: the in-use account hits its limit → the next one, a toast a
   await expect(row(page, "codex", "default").getByTestId("account-pill")).toHaveText(/^Limited until/);
   const toast = page.getByTestId("accounts-codex").getByTestId("accounts-toast");
   await expect(toast).toHaveText(/^Switched Codex to Work for new sessions \(limit on This computer, resets .+\)$/);
-  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "work" }]);
+  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "work", auto: true }]);
   await page.getByTestId("bot-kami").click();
   const line = page.getByTestId("system-line");
   await expect(line).toHaveCount(1);
@@ -302,7 +302,7 @@ test("auto-switch at the threshold: the account in use at 92% moves before its l
   await expect(row(page, "codex", "default").getByTestId("account-pill")).toHaveCount(0);
   const toast = page.getByTestId("accounts-codex").getByTestId("accounts-toast");
   await expect(toast).toHaveText(/^Switched Codex to Work for new sessions \(This computer at 92%, resets .+\)$/);
-  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "work" }]);
+  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "work", auto: true }]);
 });
 
 test("auto-switch at the threshold: no account with room keeps the one in use and says so once", async ({ page }) => {

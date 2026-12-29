@@ -1,0 +1,48 @@
+.settingsTabs { gap: clamp(10px, 2vw, 20px); overflow-x: auto; }
+.settingsTab { flex: none; white-space: nowrap; }
+.generalPane .preferenceAction { min-height: 46px; gap: 12px; text-align: left; }
+.generalPane .preferenceAction + .preferenceAction { margin-top: 5px; }
+.preferenceAction small, .browserPreference small, .workChat small, .agentPane p, .browserHint {
+  display: block;
+  color: var(--dim);
+  font-size: 12.5px;
+  margin: 2px 0 0;
+  line-height: 1.5;
+}
+.preferenceAction > svg, .browserPreference > .row > svg { color: var(--dim); }
+.browserPreference, .workRows {
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.browserPreference { padding: 12px 14px; }
+.browserPreference > .row { gap: 10px; flex-wrap: wrap; }
+.browserPreference small { margin: 10px 0 6px; }
+.browserPreference .openAddress { padding: 4px 0; color: var(--pink); font-size: 13px; }
+.browserPreference .openAddress:hover { text-decoration: underline; background: none; }
+.browserChoices { display: flex; flex-wrap: wrap; gap: 2px; background: var(--bg); border-radius: 7px; padding: 3px; }
+.browserChoices button { font-size: 12.5px; color: var(--dim); padding: 5px 9px; border-radius: 5px; }
+.browserChoices [aria-pressed="true"] { background: var(--raise); color: var(--pink); }
+.agentPane p { margin-bottom: 20px; }
+.workChat { padding: 11px 14px; gap: 12px; text-align: left; overflow: hidden; }
+.workChat .space { min-width: 0; }
+.workChat .clip { display: block; }
+.workChat + .workChat { border-top: 1px solid var(--line); }
+.workChat .i:last-child { color: var(--dim); }
+.addressBar { align-items: stretch; gap: 8px; }
+.addressBar input { flex: 1; min-width: 0; }
+.addressBar .primary { padding: 6px 14px; }
+.dialog .browserHint { margin: 7px 0 24px; }
+.linkMenu pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+.linkMenu .wide { padding: 9px; }
+.user .link { font: inherit; color: var(--cyan); display: inline; padding: 0; }
+.user .link, .prose .link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.link:hover { text-decoration: underline; }
+@media (max-width: 970px) {
+  .settingsTab .i { display: none; }
+  .settingsTabs { gap: 12px; }
+  .browserChoices { width: 100%; }
+  .browserChoices button { flex: auto; }
+}
+.sourcePreference { margin: 5px 0; }
+.sourcePreference small { margin-bottom: 0; }

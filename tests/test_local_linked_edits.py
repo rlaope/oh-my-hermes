@@ -67,12 +67,153 @@ _READER = ("from labels import LABEL as tag\n\ndef parse(text):\n"
 
 
 class LinkedEditTests(unittest.TestCase):
-    def hint(self, messages: list[dict]) -> str:
+    def hint(self, messages: list[dict], *, focused: bool = False) -> str:
         request = {"messages": messages, "tools": deepcopy(list(tools._STOCK.values()))}
         before = deepcopy(request)
-        result = tools.file_step_hint(request, tools.compact_file_tools(request["tools"]), messages)
+        result = tools.file_step_hint(request, tools.compact_file_tools(request["tools"]), messages, focused=focused)
         self.assertEqual(request, before)
         return result
+
+    def test_focused_checks_require_a_current_complete_diff_and_read(self) -> None:
+        data = "def drain(items):\n    return items\n"
+        task = "Correct drain(items) in queue.py. Preserve the input list."
+        first = _read(task, ("queue.py", data))
+        patch = _patch(("queue.py", data, data.replace("return items", "return items.pop()")))
+        self.assertNotEqual(self.hint(first), self.hint(first, focused=True))
+        hint = self.hint(first + patch, focused=True)
+        self.assertNotEqual(hint, tools._CHECK)
+        self.assertTrue(hint.startswith("[OMH] "))
+        self.assertNotIn("queue.py", hint)
+        self.assertEqual(self.hint(first + patch), tools._CHECK)
+        for messages in (first + patch + patch, first + first[1:] + patch,
+                         first + [{"role": "user", "content": "Fix queue.py."}] + patch):
+            self.assertEqual(self.hint(messages, focused=True), tools._CHECK)
+        self.assertEqual(self.hint(_read(task + " Ask me first.", ("queue.py", data)) + patch, focused=True), "")
+
+    def test_focused_repair_checks_are_bound_to_observed_operations(self) -> None:
+        task = "Correct the helper in lib/core.py."
+
+        def advice(body: str, params: str = "values") -> str:
+            code = f"def choose({params}):\n    return {body}\n"
+            return self.hint(_read(task, ("lib/core.py", code)), focused=True)
+
+        for expr in ("min(values)", "zip(values, others)", "limit % period", "data.get(key) != value",
+                     "start <= x <= start + length", "[x.strip() for x in values if x.strip()]"):
+            with self.subTest(expr=expr):
+                self.assertNotEqual(advice(expr), advice("values"))
+                self.assertEqual(advice(repr(expr)), advice("values"))
+        for expr in ("min(values)", "zip(values, others)"):
+            self.assertEqual(advice(expr, "zip, min, values"), advice("values"))
+        for expr in ("min(values, 5)", "max(0, sum(values))", "min(*values)", "(data.get(k), a == b)"):
+            self.assertEqual(advice(expr), advice("values"))
+
+    def test_focused_hints_require_both_a_request_constraint_and_a_matching_operation(self) -> None:
+        for constraint, expr in (("Preserve duplicates.", "set(rows)"), ("Return unique values.", "rows[:cap]"),
+                                 ("Inputs may be negative.", "sum(rows)"),
+                                 ("Count consecutive items.", "[rows[i] for i in range(n)]")):
+            base = "Fix totals in ledger.py."
+            task = f"{base} {constraint}"
+            src = ("ledger.py", f"def count(rows):\n    return {expr}\n")
+            plain = ("ledger.py", "def count(rows):\n    return rows\n")
+            with self.subTest(constraint=constraint):
+                self.assertNotEqual(self.hint(_read(task, src), focused=True),
+                                    self.hint(_read(base, src), focused=True))
+                self.assertEqual(self.hint(_read(task, plain), focused=True),
+                                 self.hint(_read(base, plain), focused=True))
+                self.assertEqual(self.hint(_read(task, src)), self.hint(_read(base, src)))
+
+    def test_extra_operations_keep_their_order_and_allow_observed_risks(self) -> None:
+        code = "def pick(values):\n    return max(values)\n"
+        for op in ("Search for callers first.", "Create a test file.", "Scores add up."):
+            task = f"Repair pick in chooser.py. {op}"
+            messages = _read(task, ("chooser.py", code))
+            hint = self.hint(messages, focused=True)
+            self.assertTrue(hint.startswith(tools._MIXED_EDIT))
+            self.assertNotEqual(hint, tools._MIXED_EDIT)
+            self.assertIsNone(tools.focused_edit_tools(list(tools._STOCK.values()), messages))
+            self.assertEqual(self.hint(_read(task, ("other.py", code)), focused=True), tools._MIXED_EDIT)
+            self.assertEqual(self.hint(_read(task + " Ask me first.", ("chooser.py", code)), focused=True), "")
+
+    def test_focused_check_budget_retains_complete_observed_advice(self) -> None:
+        task = "Fix queue.py."
+        def check(expr: str, focused: bool) -> str:
+            source = f"def inspect_queue(rows):\n    return {expr}\n"
+            return self.hint(_read(task, ("queue.py", source)), focused=focused)
+
+        pair = "(rows.split('.'), rows.count('x') == 1)"
+        more = f"({pair}, rows[1:])"
+        self.assertEqual(check(pair, True), check(more, True))
+        self.assertNotEqual(check(pair, False), check(more, False))
+
+    def test_get_fallback_needs_an_absence_requirement_and_a_truth_test(self) -> None:
+        base = "Fix the lookup in profile.py."
+        task = base + " Use the default only for missing keys or None."
+
+        def check(expr: str, text: str = task, focused: bool = True) -> str:
+            code = f"def lookup(data, key, fallback):\n    return {expr}\n"
+            return self.hint(_read(text, ("profile.py", code)), focused=focused)
+
+        for expr in ("data.get(key) or fallback", "fallback or data.get(key, None) or 1"):
+            with self.subTest(expr=expr):
+                self.assertNotEqual(check(expr), check(expr, base))
+                self.assertEqual(check(expr, base), check(expr, base + " Skip missing files."))
+                self.assertEqual(check(expr, focused=False), check(expr, base, focused=False))
+        for expr in ("fallback or data.get(key)", "data.get(key, fallback)", "data.get() or fallback",
+                     "(data.get(key), key or fallback)", "data.get(key) is None or fallback",
+                     "data.get(key) and fallback", "data.get(*key) or fallback", "'data.get(key) or fallback'"):
+            with self.subTest(expr=expr):
+                self.assertEqual(check(expr), check(expr, base))
+
+    def test_rounding_order_requires_a_shared_arithmetic_expression_or_local(self) -> None:
+        task = "Fix the cost in scale.py."
+
+        def check(body: str, focused: bool = True) -> str:
+            code = "def cost(x, y, n):\n    " + body.replace("\n", "\n    ") + "\n"
+            return self.hint(_read(task, ("scale.py", code)), focused=focused)
+
+        specific = check("return (x // n) * y")
+        self.assertNotEqual(specific, check("return x * y"))
+        for body in ("return (x // n) * y", "return (x * y + 3) // n", "return y * (x // n)",
+                     "unit = x // n\nreturn [k * unit for k in y]", "total = x * y\nreturn total // n"):
+            with self.subTest(body=body):
+                self.assertEqual(specific, check(body))
+                self.assertEqual(check(body, focused=False), check("return x * y", focused=False))
+        for body in ("return (x * y, x // n)", "return x // (n * y)", "return (x / n) * y",
+                     "q = x // n\nq = n\nreturn q * y", "return 'x * y // n'",
+                     "q = x // n\nreturn [q * y for q in x]", "q = x // n\nreturn n * y"):
+            with self.subTest(body=body):
+                self.assertNotEqual(specific, check(body))
+
+    def test_focused_checks_share_the_budget_across_files(self) -> None:
+        task = "Repair numbers.py and profile.py. Preserve zero unless a key is absent."
+        numbers = ("numbers.py", "def inspect(rows):\n    return max(rows), zip(rows, rows)\n")
+        lookup = ("profile.py", "def lookup(d, k):\n    return d.get(k) or 2\n")
+        first_only = (numbers[0], numbers[1].replace("max(rows), ", ""))
+        self.assertNotEqual(self.hint(_read(task, numbers), focused=True),
+                            self.hint(_read(task, first_only), focused=True))
+        for sources, expected in (((numbers, lookup), (first_only, lookup)),
+                                  ((lookup, numbers), (lookup, first_only))):
+            hint = self.hint(_read(task, *sources), focused=True)
+            self.assertEqual(hint, self.hint(_read(task, *expected), focused=True))
+            self.assertNotEqual(hint, self.hint(_read(task, first_only), focused=True))
+            self.assertNotEqual(hint, self.hint(_read(task, lookup), focused=True))
+        broken = _read(task, numbers, lookup)
+        broken[2]["content"] = json.dumps({"truncated": True})
+        self.assertEqual(self.hint(broken, focused=True), "")
+
+    def test_optimization_hint_requires_an_optimization_goal(self) -> None:
+        code = "def convert(seconds):\n    return divmod(sorted(seconds)[0], 60)\n"
+        base = "Correct the format in duration.py."
+        ordinary = self.hint(_read(base, ("duration.py", code)), focused=True)
+        for task, expected in (
+            ("Correct the minimum count in duration.py.", True),
+            ("Correct the format in duration.py.", False),
+            ("Correct the minimum in duration.py. Preserve the current algorithm.", False),
+        ):
+            self.assertEqual(self.hint(_read(task, ("duration.py", code)), focused=True) != ordinary, expected)
+        shadow = code.replace("convert(seconds)", "convert(seconds, divmod)")
+        self.assertEqual(self.hint(_read("Correct the minimum in duration.py.", ("duration.py", shadow)),
+                                   focused=True), ordinary)
 
     def test_import_and_use_are_distinct_even_in_one_file(self) -> None:
         read = _read(_BIND, ("scale.py", _MATH))
@@ -159,6 +300,83 @@ class LinkedEditTests(unittest.TestCase):
         for extra in ("T = Other", "from extra import *", "def f(T): pass"):
             self.assertEqual(hint(app + extra), tools._EDIT)
         self.assertEqual(hint(app.replace("from kit", "from tools")), tools._EDIT)
+
+    def test_collection_repair_matches_one_complete_function_and_preserves_scope(self) -> None:
+        code = "def nonempty(rows, key):\n    return rows\n"
+        for task in ("Fix nonempty(rows, key) in lib/check.py. Do not modify the input list.",
+                     "Please correct `nonempty(rows,key)` in `lib/check.py`. Never change the input mapping!"):
+            read = _read(task, ("lib/check.py", code))
+            hint = self.hint(read)
+            for part in ("every requirement", "coherent block", "outside scope", "patch", "LINE_NUM|",
+                         "caller-owned inputs unchanged"):
+                self.assertIn(part, hint)
+            for part in ("write_file", "nonempty", "rows", "lib/check.py"):
+                self.assertNotIn(part, hint)
+            self.assertEqual(self.hint(read + _patch(("lib/check.py", code, code.replace("rows\n", "[]\n")))),
+                             tools._CHECK)
+            for veto in (" Ask me first.", " No tools.", " Do not open lib/check.py."):
+                self.assertEqual(self.hint(_read(task + veto, ("lib/check.py", code))), "")
+
+    def test_collection_repair_yields_to_implicit_signature_changes(self) -> None:
+        code = "def clean(rows):\n    return rows\n"
+        for change in ("Make rows optional.", "Allow clean() to be called with no value."):
+            task = f"Fix clean(rows) in lib/task.py. {change} Do not modify the input list."
+            hint = self.hint(_read(task, ("lib/task.py", code)))
+            self.assertIn("unless the request requires a change", hint)
+            self.assertIn("caller-owned inputs unchanged", hint)
+
+    def test_collection_repair_falls_back_on_ambiguity(self) -> None:
+        task = "Fix clean(rows) in lib/task.py. Do not modify the input list."
+        code = "def clean(rows):\n    return rows\n"
+        for other in (task.replace("clean", "Clean"), task.replace("rows", "values"), task.replace("Fix", "Update"),
+                      task.replace("task.py", "other.py"), task + " Keep clean unchanged.",
+                      task + " Change its signature.", task + " Update another.py."):
+            self.assertEqual(self.hint(_read(other, ("lib/task.py", code))), tools._PRESERVE_INPUT)
+        for source in (code * 2, "import os\n" + code, "# metadata\n" + code, "@memoize\n" + code,
+                       code.replace("return", "'documentation'\n    return"), code.replace("rows):", "rows, *args):"),
+                       code.replace("return", "def inner(): pass\n    return"),
+                       code.replace("return", "pass\n    " * 24 + "return"),
+                       code.replace("return rows", "return '" + "x" * 1024 + "'"), code + "("):
+            self.assertEqual(self.hint(_read(task, ("lib/task.py", source))), tools._PRESERVE_INPUT)
+        read = _read(task, ("lib/task.py", code))
+        result = json.loads(read[-1]["content"])
+        for fields in ({"next_offset": 3}, {"offset": 2}, {"total_lines": 3}, {"file_size": 2},
+                       {"content": result["content"].replace("2|", "3|")}):
+            read[-1]["content"] = json.dumps({**result, **fields})
+            self.assertEqual(self.hint(read), tools._PRESERVE_INPUT)
+
+    def test_progress_guidance_requires_a_dynamic_update_to_the_loop_guard(self) -> None:
+        def hint(update: str, task: str = "Fix packets.py.") -> str:
+            code = ("def decode(payload, stride):\n    position = 0\n"
+                    "    while position < len(payload):\n        " + update + "\n    return position\n")
+            return self.hint(_read(task, ("packets.py", code)))
+
+        for update in ("position += stride", "position = position + len(payload)",
+                       "position = boundary + max(1, stride)", "position -= stride", "position += 0"):
+            note = hint(update)
+            self.assertIn("strict progress", note)
+            self.assertIn("empty", note)
+            self.assertIn("equality", note)
+            for private in ("packets.py", "decode", "payload", "stride", "position", "boundary"):
+                self.assertNotIn(private, note)
+        for update in ("position += 1", "total += stride", "position = boundary + 2", "show('position += stride')"):
+            self.assertNotIn("strict progress", hint(update))
+        for task in ("Fix another.py.", "Fix packets.py. Do not edit files.", "Edit packets.py."):
+            self.assertNotIn("strict progress", hint("position += stride", task))
+
+    def test_dimension_guidance_requires_two_distinct_range_indices(self) -> None:
+        def hint(expr: str, params: str = "values, height, width") -> str:
+            source = f"def cells({params}):\n    return {expr}\n"
+            return self.hint(_read("Correct cells.py.", ("cells.py", source)))
+
+        expression = "[[values[a][b] for a in range(height)] for b in range(width)]"
+        note = hint(expression)
+        self.assertIn("non-square", note)
+        self.assertNotIn("values", note)
+        for other in ("values[a]", "values[a][a]", "a + b", "values[a][offset]"):
+            self.assertNotIn("non-square", hint(expression.replace("values[a][b]", other)))
+        self.assertNotIn("non-square", hint(expression, "values, height, width, range"))
+        self.assertNotIn("non-square", hint(expression.replace("range(width)", "columns")))
 
     def test_narrow_patch_span_for_repeated_function_bodies(self) -> None:
         task = "In labels.py shorten just the summary."

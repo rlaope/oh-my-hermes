@@ -107,9 +107,6 @@ def skill_summary(name: str) -> str:
 # (page, pattern, replacement template); each pattern must match exactly once,
 # so a redesign that drops a stamped phrase fails loudly instead of going stale.
 STAMPS = (
-    ("index.html", r"(data-tw='\[\[\")\d+( skills\. \")", r"\g<1>{n}\g<2>"),
-    ("index.html", r"(\"\]\]'>)\d+( skills\. <span class=\"dim\">)", r"\g<1>{n}\g<2>"),
-    ("index.html", r"'\d+( skills\. i know them all\.')", r"'{n}\g<1>"),
     ("index.html", r"(<b data-skn=\")\d+(\">)\d+(</b>)", r"\g<1>{n}\g<2>{n}\g<3>"),
     ("docs/index.html", r"(One front door for )\d+( skills\.)", r"\g<1>{n}\g<2>"),
 )
@@ -289,7 +286,7 @@ def url_path(url: str) -> str:
 
 def short_title(page: _Page) -> str:
     title = page.meta.get("og:title") or page.title
-    return re.sub(r"\s*[|·]\s*Oh My Hermes\s*$", "", " ".join(title.split())).strip()
+    return re.sub(r"\s*[|·]\s*Oh-My-Hermes\s*$", "", " ".join(title.split())).strip()
 
 
 # ---------------------------------------------------------------- llms.txt

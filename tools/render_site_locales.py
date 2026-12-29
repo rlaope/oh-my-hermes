@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://omher.app"
 BLOG_PATHS = ("/blog/", "/blog/first-memory-save/")
 PATHS = ("/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/", *BLOG_PATHS)
-ENGLISH_PAGE_COUNT = 39
+ENGLISH_PAGE_COUNT = 41
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 ATTRS = {"alt", "title", "aria-label", "placeholder"}
 SM = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -1045,6 +1045,7 @@ CHROME = {
     'Back to docs': ('문서로 돌아가기', 'ドキュメントに戻る', '返回文档'),
     'Desktop': ('데스크톱', 'デスクトップ', '桌面'), 'Product': ('제품', '製品', '产品'),
     'Resources': ('자료', '資料', '资源'), 'Project': ('프로젝트', 'プロジェクト', '项目'),
+    'Download': ('다운로드', 'ダウンロード', '下载'),
     'Community': ('커뮤니티', 'コミュニティ', '社区'), 'Releases': ('릴리스', 'リリース', '发布'),
     'Issues': ('이슈', '課題', '问题'), 'Contributing': ('기여', '貢献', '贡献'),
     'Changelog': ('변경 이력', '変更履歴', '更新日志'),
@@ -1067,7 +1068,7 @@ CHROME = {
 
 
 FAQ_CHROME = {
-    'Skip to content', 'Primary', 'Primary navigation', 'Product', 'Docs', 'Start Guide', 'FAQ',
+    'Skip to content', 'Primary', 'Primary navigation', 'Product', 'Docs', 'Start Guide', 'FAQ', 'Download',
     'Open OMH on GitHub', 'GitHub repository',
     'Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.',
 }
@@ -1103,7 +1104,7 @@ def translate_chrome(source, locale, common, dictionary, chrome=None, *, path=No
             continue
         if text in mapping:
             changes.append((node.inner, node.end_inner, escape(mapping[text])))
-        elif re.search(r'[A-Za-z]{3}', text) and text not in {'Oh My Hermes', 'GitHub', 'omher', 'MIT'}:
+        elif re.search(r'[A-Za-z]{3}', text) and text not in {'Oh My Hermes', 'OMH Desktop', 'Discord', 'GitHub', 'omher', 'MIT'}:
             raise LocaleError(f'{locale}: unsupported chrome text: {text}')
     return edits(source, changes)
 
@@ -1193,10 +1194,12 @@ def normalize_links(source, path, locale, fallback):
                         value = urlunsplit(('', '', localized_path(locale, page_path), parts.query, parts.fragment))
                     elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in TRANSLATIONS):
                         attrs['hreflang'] = 'en'
-                        if path != '/faq/':
+                        # The Mac download button opens a translated window; its page is only the way without scripts.
+                        opens_window = 'data-mac-install' in n.attrs
+                        if path != '/faq/' and not opens_window:
                             attrs = {'lang': 'en', **attrs}
                         # Visible hint, not a title-only inaccessible fallback.
-                        if 'brand' not in n.attrs.get('class', '').split():
+                        if 'brand' not in n.attrs.get('class', '').split() and not opens_window:
                             hint = 'EN' if locale in FAQ_ONLY and any(a.tag == 'header' for a in ancestors(n)) else fallback
                             changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(hint) + ')</span>'))
                 if value != n.attrs[key]:
@@ -1215,14 +1218,6 @@ def normalize_links(source, path, locale, fallback):
             value = css_urls(doc.contents(n), path)
             if value != doc.contents(n):
                 changes.append((n.inner, n.end_inner, value))
-        if n.tag == 'script' and not n.attrs.get('src') and n.attrs.get('type') != 'application/ld+json':
-            code = doc.contents(n)
-            # Four explicit home image assignments, never a global JS regex.
-            for literal in ["'assets/oh-my-hermes-wordmark.png'", "'assets/kami-peek.png'", '`assets/kami-face/${n}.png`', '`assets/kami-full-${n}.png`']:
-                start = code.find(literal)
-                if start >= 0:
-                    require(code.count(literal) == 1, f'ambiguous image assignment: {literal}')
-                    changes.append((n.inner + start + 1, n.inner + start + 1, '/'))
     return edits(source, changes)
 
 

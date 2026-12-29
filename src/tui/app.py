@@ -106,6 +106,7 @@ from __future__ import annotations
 
 import base64
 from collections import deque
+import contextlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -157,9 +158,13 @@ from . import gateway_contract as contract
 from .composer import COMPLETE, EXIT, IMAGE_LABEL, INTERRUPT, NOTHING, PROMPT, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer, ComposerAction
 from .frame import INFO_INSET, MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_NORMAL, MODE_PLAN, MODE_SHELL, Frame, badge_forms, branch_forms, build_frame
 from .git_status import GitWatcher
-from .inline_image import MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, preview_from
+from .inline_image import (
+    MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, placed, preview_from,
+)
 from .history import SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_HINTS, HistorySearch, append_entry, history_path, load_history
+from ..plugin_bundle.omh.console_choices import _pid_alive, session_graphics_marker
 from .gateway import (
+    graphics_marker,
     CANCEL_POLL_SECONDS,
     Event,
     GatewayCallError,
@@ -368,6 +373,7 @@ from .subagent_session import PLACEHOLDER as VIEW_PLACEHOLDER
 from .subagent_session import DEST_MAIN, SubagentView, poll_due_at, rule_label
 from .subagents import Hit, Roster
 from .terminal import (
+    INLINE_DIRECT,
     INLINE_KITTY,
     INLINE_UNICODE,
     Terminal,
@@ -426,6 +432,7 @@ from .transcript import (
     CommandBlock,
     NoticeBlock,
     SteerBlock,
+    ImageBlock,
     Transcript,
     UserBlock,
     as_text,
@@ -2316,6 +2323,98 @@ def could_be_drop(text: str) -> bool:
     )
 
 
+def unescaped_drop(text: str) -> str:
+    """A dropped POSIX path without the shell escapes the terminal put on it (`shot\\ \\(1\\).png`): Hermes reads only
+    `\\ `. Anything else, a Windows path included, is returned as it is."""
+    if not text.lstrip().startswith(("/", "~", "./", "../")):
+        return text
+    return re.sub(r"\\([^\w\n])", r"\1", text)
+
+
+_SHOWN_IMAGES_CAP = 256
+
+
+def _safe_graphics_dir(folder: str, *, create: bool) -> bool:
+    """True only when `folder` (`<omh_home>/runtime/tui-graphics`) and its `runtime` parent are real directories."""
+    if not folder:
+        return False
+    runtime_dir = os.path.dirname(folder)
+    if not runtime_dir:
+        return False
+    try:
+        if create:
+            if os.path.lexists(runtime_dir):
+                if not stat.S_ISDIR(os.lstat(runtime_dir).st_mode):
+                    return False
+            else:
+                os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
+            if os.path.lexists(folder):
+                if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    return False
+            else:
+                os.mkdir(folder, 0o700)
+        return stat.S_ISDIR(os.lstat(runtime_dir).st_mode) and stat.S_ISDIR(os.lstat(folder).st_mode)
+    except OSError:
+        return False
+
+
+def _touch_graphics_marker(path: str) -> bool:
+    """Create a graphics marker file with owner-only permissions, refusing symlinked directories or files."""
+    if not path or not _safe_graphics_dir(os.path.dirname(path), create=True):
+        return False
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+            return False
+        fd = os.open(path, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return False
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
+
+
+def _unlink_graphics_marker(path: str) -> None:
+    """Remove a graphics marker only when it is a regular file inside a non-symlinked `tui-graphics` directory."""
+    if not path or not _safe_graphics_dir(os.path.dirname(path), create=False):
+        return
+    try:
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def _sweep_dead_graphics_markers(folder: str, limit: int = 64) -> None:
+    """Best-effort cleanup of stale graphics markers whose owning TUI PID is no longer alive."""
+    if not _safe_graphics_dir(folder, create=False):
+        return
+    checked = 0
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if checked >= limit:
+                    break
+                checked += 1
+                name = entry.name
+                pid_text = name.rpartition(".")[2] if name.startswith("s-") else name
+                if not pid_text.isdigit():
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                if not _pid_alive(int(pid_text)):
+                    with contextlib.suppress(OSError):
+                        os.unlink(entry.path)
+    except OSError:
+        pass
+
+
 def with_label(text: str, label: str) -> str:
     """`text` with an image's `label` after it, a space between them unless it ends in one."""
     return f"{text}{'' if not text or text[-1].isspace() else ' '}{label}"
@@ -2792,6 +2891,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region = self._new_region()
         self.sid = ""
         self.stored_id = ""
+        self._graphics_announced = False
+        self._graphics_session_marker = ""
         self._session_generation = 0
         self._rewind_picker_from_colon = False
         self._session_picker_from_colon = False
@@ -3087,6 +3188,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The preview of each attached image Hermes rendered (`_request_preview`), by its `[Image #N]` label, at most
         # PREVIEW_KEEP of the newest, without the transmit; and the kitty image ids already sent to the terminal.
         self.previews: dict[str, Preview] = {}
+        self.shown_images: dict[tuple[str, int, int], None] = {}  # tool images drawn, by file revision (bounded)
         self.inline_placed: set[int] = set()  # sent to the main screen's image store, the one its placeholders show
         self.rendering: set[str] = set()  # the labels whose `image.render` is still out
         # Echoes of prompts sent with an image still rendering, each with the transcript it is in and the time it is
@@ -3846,6 +3948,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._cancel_dag_resume()
         self._invalidate_diff_pager("session changed")
         self._record_live(left)
+        self.shown_images.clear()
+        self._sync_graphics_session_marker()
         self._forget_waits()  # the waits and their end line were the session being left
         write_active_session(self.environ.get("HERMES_TUI_ACTIVE_SESSION_FILE", ""), stored)
         hermes_home = self.environ.get("HERMES_HOME", "")
@@ -5592,6 +5696,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._observe_persistent(payload)
                 self._dag_moment(payload)
                 self._take_waking(payload)
+                self._show_tool_image(payload)
             if event.type in ("tool.complete", "message.complete") and self.git is not None:
                 self.git.refresh()  # a tool or the turn may have changed the files or the branch
             if event.type == "message.start":
@@ -7449,7 +7554,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.held_input.extend(self.decoder.feed(typed))
 
     def _attachment_input(self, event: Key | Paste) -> bool:
-        """Ctrl+V and a one-line paste shaped like a path (a drop); True when handled.
+        """Ctrl+V, an empty paste, and a one-line paste shaped like a path (a drop); True when handled.
+
+        A terminal with no text to paste may send an empty paste when the clipboard holds an image (Cmd+V), so
+        that asks Hermes for the image.
 
         Only a paste Hermes could take for a drop (`could_be_drop`) waits on
         its answer. Any other paste is typed at once, in order with the keys
@@ -7458,12 +7566,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         one must not land before it.
         """
         if isinstance(event, Paste):
+            if not event.text:
+                if self.slot is not None:
+                    return True
+                self.composer._clear_visual()
+                self.composer._invalidate_reselection()
+                self._paste("")
+                return True
             if "\n" in event.text or not could_be_drop(event.text) or not self.sid:
                 return False
             sid, text = self.sid, event.text
             self._intake(  # an image drop stages: as `/image` waits, so does this
                 "input.detect_drop",
-                {"session_id": sid, "text": text},
+                {"session_id": sid, "text": unescaped_drop(text)},
                 lambda result: self._on_drop(sid, text, result),
                 lambda error: self._on_drop_refused(text),
             )
@@ -12063,21 +12178,120 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         the method) and no answer at all say nothing."""
         if self.color_depth == NO_COLOR or not self.sid:
             return
-        terminal = inline_graphics(self.environ)
-        if terminal == INLINE_KITTY and self.color_depth != TRUECOLOR:
-            terminal = INLINE_UNICODE
-        cols = max(1, min(PREVIEW_MAX_COLS, self.size[0] - len(RAIL) - len(OUTPUT_INDENT) - len(OUTPUT_MARK)))
         epoch, label = self.image_epoch, attachment.label
-        # Graphics only for a kitty ask: Hermes answers half-blocks when it is told no graphics, even where its own
-        # `display.inline_images` names kitty.
-        params = {"path": attachment.path, "cols": cols, "rows": PREVIEW_MAX_ROWS,
-                  "graphics": terminal == INLINE_KITTY, "terminal": terminal}
-        request_id = self._request(
-            "image.render", params, lambda result: self._on_preview(epoch, label, terminal, result),
-            on_error=lambda error: self._preview_over(label), on_expiry=lambda seconds: self._preview_over(label),
+        request_id = self._render_image(
+            attachment.path, lambda terminal, result: self._on_preview(epoch, label, terminal, result),
+            over=lambda: self._preview_over(label),
         )
         if request_id is not None:
             self.rendering.add(label)
+
+    def _render_image(
+        self, path: str, answer: Callable[[str, dict[str, Any]], None], over: Callable[[], object] = lambda: None,
+    ) -> object:
+        """`image.render` for `path` in the form this terminal draws; `answer` gets that form and the result."""
+        terminal = inline_graphics(self.environ)
+        if terminal == INLINE_KITTY and self.color_depth != TRUECOLOR:
+            terminal = INLINE_UNICODE
+        elif terminal != INLINE_KITTY and getattr(self.terminal, "kitty_graphics", False):
+            terminal = INLINE_DIRECT
+        cols = max(1, min(PREVIEW_MAX_COLS, self.size[0] - len(RAIL) - len(OUTPUT_INDENT) - len(OUTPUT_MARK)))
+        kitty = terminal != INLINE_UNICODE
+        # Graphics only for a kitty ask: Hermes answers half-blocks when it is told no graphics, even where its own
+        # `display.inline_images` names kitty. A picture placed directly stays within the screen it is placed on.
+        params = {"path": path, "cols": cols, "rows": max(1, min(PREVIEW_MAX_ROWS, self.size[1] - 4)),
+                  "graphics": kitty, "terminal": INLINE_KITTY if kitty else INLINE_UNICODE}
+        return self._request(
+            "image.render", params, lambda result: answer(terminal, result),
+            on_error=lambda error: over(), on_expiry=lambda seconds: over(),
+        )
+
+    def _preview_of(self, asked: str, result: dict[str, Any], column: int) -> Preview | None:
+        """The preview to keep from an `image.render` answer, painted at the TUI's colour depth: a kitty image goes to
+        the main screen once (its transmit, checked by `preview_from`) and only its placeholder rows are kept, or,
+        asked for direct placement, the picture travels with its rows, `column` cells in. A kitty answer to a
+        half-block ask is dropped: the terminal cannot show it."""
+        preview = preview_from(result)
+        if preview is None or (preview.mode == MODE_KITTY and asked == INLINE_UNICODE):
+            return None
+        preview = preview_at(preview, self.color_depth)
+        if preview.mode != MODE_KITTY:
+            return preview
+        if asked == INLINE_DIRECT:
+            max_cols = max(1, self.size[0] - column)
+            return placed(preview, column, getattr(self.terminal, "cell_ratio", lambda: 2.0)(), max_cols=max_cols)
+        self._send_transmit(preview.image_id, preview.transmit)
+        return replace(preview, transmit="")
+
+    def _show_tool_image(self, payload: Mapping[str, Any]) -> None:
+        """The image a tool call made or looked at (`image_path`), under the call; once per revision of the file."""
+        if payload.get("is_error"):
+            return
+        path = payload.get("image_path")
+        if not isinstance(path, str) or not path or self.color_depth == NO_COLOR or not self.sid:
+            return
+        try:
+            found = os.stat(path)
+        except (OSError, ValueError):
+            return
+        if not stat.S_ISREG(found.st_mode):
+            return
+        revision = (path, found.st_mtime_ns, found.st_size)
+        if revision in self.shown_images:
+            return
+        self.shown_images[revision] = None
+        while len(self.shown_images) > _SHOWN_IMAGES_CAP:
+            del self.shown_images[next(iter(self.shown_images))]
+        epoch = self.image_epoch
+
+        def answer(asked: str, result: dict[str, Any]) -> None:
+            if epoch != self.image_epoch:
+                return
+            preview = self._preview_of(asked, result, len(OUTPUT_INDENT) + len(OUTPUT_MARK))
+            if preview is not None:
+                caption = clean_text(os.path.basename(path)) or "image"
+                self.transcript.add_aside(ImageBlock(caption, preview))
+                self.dirty = True
+
+        self._render_image(path, answer)
+
+    def _draws_images(self) -> bool:
+        return self.color_depth != NO_COLOR and bool(
+            getattr(self.terminal, "kitty_graphics", False)
+            or inline_graphics(self.environ) == INLINE_KITTY
+            or supports_omher_media(self.environ)
+        )
+
+    def _sync_graphics_session_marker(self) -> None:
+        target = ""
+        session_key = self.stored_id or getattr(self, "sid", "")
+        if self._graphics_announced and self._draws_images() and session_key:
+            home = self._omh_home()
+            if home is not None:
+                target = session_graphics_marker(str(home), session_key, os.getpid())
+        if self._graphics_session_marker and self._graphics_session_marker != target:
+            _unlink_graphics_marker(self._graphics_session_marker)
+            self._graphics_session_marker = ""
+        if target and target != self._graphics_session_marker:
+            if _touch_graphics_marker(target):
+                self._graphics_session_marker = target
+
+    def clear_graphics(self) -> None:
+        """Remove this TUI's per-session graphics marker on exit."""
+        if self._graphics_session_marker:
+            _unlink_graphics_marker(self._graphics_session_marker)
+            self._graphics_session_marker = ""
+
+    def announce_graphics(self, path: str) -> None:
+        """Leave `path` and the active session marker behind while this terminal draws pictures: the OMH plugin, in
+        the gateway, asks for visual follow-ups only then (`visuals_line`)."""
+        self._graphics_announced = True
+        if not self._draws_images():
+            return
+        if path:
+            _sweep_dead_graphics_markers(os.path.dirname(path))
+            _touch_graphics_marker(path)
+        self._sync_graphics_session_marker()
 
     def _preview_over(self, label: str) -> bool:
         """The render for `label` is over (answered, refused or unanswered): an echo that waited for it may print."""
@@ -12090,15 +12304,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         image goes to the main screen once (its transmit, checked by `preview_from`), and only its placeholder rows
         are kept. A kitty answer to a half-block ask (`asked`) is dropped: the terminal cannot show it. A prompt
         already sent with that image shows it too while its echo is not yet printed."""
-        preview = preview_from(result) if epoch == self.image_epoch else None
-        if preview is not None and preview.mode == MODE_KITTY and asked != INLINE_KITTY:
-            preview = None
+        column = len(RAIL) + len(OUTPUT_INDENT) + len(OUTPUT_MARK)
+        preview = self._preview_of(asked, result, column) if epoch == self.image_epoch else None
         if preview is not None:
-            preview = preview_at(preview, self.color_depth)
-            if preview.mode == MODE_KITTY:
-                self._send_transmit(preview.image_id, preview.transmit)
             self.previews.pop(label, None)
-            self.previews[label] = replace(preview, transmit="")
+            self.previews[label] = preview
             while len(self.previews) > PREVIEW_KEEP:
                 del self.previews[next(iter(self.previews))]
             self.transcript.set_user_previews(lambda caption: self.previews.get(caption_label(caption)))
@@ -16156,6 +16366,7 @@ def _run(
         with terminal:
             background, typed, row = terminal.query_background()
             app.adopt_background(background, environ)
+            app.announce_graphics(graphics_marker(environ))
             # Started: the shell's rows and the launcher's warnings are pushed off the screen and erased with the scrollback.
             app.clear_launch_screen(row)
             code = app.run(typed)
@@ -16194,6 +16405,8 @@ def main(
     if attach_refused(environ):
         _say(stderr, attach_message(environ))
         return 1
+    marker = graphics_marker(environ)
+    _unlink_graphics_marker(marker)  # an earlier process with this pid
     try:
         client = make_client(gateway_spawn(environ))
     except GatewayUnavailable as error:
@@ -16225,6 +16438,9 @@ def main(
             client.close(grace=CLOSE_GRACE_SECONDS, terminate_grace=TERMINATE_GRACE_SECONDS)
         finally:
             _restore_signals(previous_handlers)
+            _unlink_graphics_marker(marker)
+            if built and hasattr(built[-1], "clear_graphics"):
+                built[-1].clear_graphics()
             _record_session_end(environ, built, code, signalled)
 
 

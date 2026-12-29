@@ -47,7 +47,9 @@ from omh.wrapper.localized_copy import CAPABILITY_NOTE_SENTENCES, ChatCopy, card
 from omh.wrapper.route_hints import build_chat_route_hint_payload
 
 FAMILY = "learn_and_gather"
-SIBLING = "retain_knowledge"
+# Non-memory sibling: disabling `retain_knowledge` intentionally omits the
+# awareness primer's memory-capture sentence (#4287 / #4290).
+SIBLING = "operate_and_observe"
 EXPLICIT = "/omh-web-research compare redis and valkey"
 # A plain request the router dispatches to `ai-job-search` (FAMILY).
 NATURAL = "Help with my job search for library coordinator roles in Boston."

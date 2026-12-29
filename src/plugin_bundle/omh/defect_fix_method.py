@@ -36,15 +36,13 @@ from typing import Final
 METHOD_BLOCK: Final[str] = (
     "[OMH Debugging Method] This turn asks to fix a code defect (method of omh-app-debugging and "
     "omh-verification-gate, condensed; no need to load them):\n"
-    "1. Reproduce first: run the failing test or the reported call and read the actual wrong value or "
-    "traceback.\n"
-    "2. Trace the bad value back to where it is first produced (the parser, loader or constructor), "
-    "not where it surfaced, and fix it there; reuse a helper the code base already has for that job.\n"
-    "3. Before calling it fixed, feed other valid variants of the same input through the public entry "
-    "point (other formats the input may arrive in, edge and boundary values) with a one-off check you "
-    "do not commit.\n"
-    "4. Iterate on impacted tests first, then run the whole test suite (or fast package suite) "
-    "and compare against pre-edit failures.\n"
+    "1. Reproduce first: inspect the wrong value or traceback. For named unittest methods use "
+    'omh_gather_evidence with commands=[symptom,passing control], behavior={"phase":"before","ids":["issue"]}. '
+    "Use one pair per requirement. Repeat the same pairs after edits with phase after.\n"
+    "2. Trace the bad value to where it is first produced and fix it there. Reuse existing helpers.\n"
+    "3. Try other valid variants and boundaries through the public entry point.\n"
+    "4. Run impacted tests, then the whole test suite or fast package suite. Compare pre-edit failures. "
+    "Report unverified conditions first. Use phase status after reopening.\n"
     "A patch that only makes the named check pass where the symptom showed is a symptom mask, not a fix."
 )
 

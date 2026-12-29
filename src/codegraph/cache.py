@@ -1,9 +1,9 @@
 """Machine-local per-file cache for `omh codegraph` builds (#4185).
 
-`omh codegraph build` parses every scanned Python file with `ast` on every run,
+`omh codegraph build` parses every scanned source file on every run,
 so a large repository pays the full parse cost each time even when one file
 changed. The cache keeps the parse result per repository-relative path,
-validated by `(size, mtime_ns)`, under `<omh_home>/codegraph/<repo-hash>/`, so
+validated by `(size, mtime_ns, ctime_ns)`, under `<omh_home>/codegraph/<repo-hash>/`, so
 the repository itself stays clean and unchanged files are not re-parsed.
 
 The cache is a speed-up only: a missing, unreadable or stale entry costs one
@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_json
+from ..local_store import atomic_write_text
 from ..paths import default_omh_home
 
 CODEGRAPH_CACHE_SCHEMA_VERSION = "omh_codegraph_cache/v1"
@@ -70,16 +70,14 @@ def save_codegraph_cache(
     cache_dir: Path, *, repo_root: Path, package_dirs: dict[str, str], entries: dict[str, dict[str, Any]]
 ) -> Path:
     path = cache_dir / CACHE_FILE_NAME
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(
-        path,
-        {
-            "schema_version": CODEGRAPH_CACHE_SCHEMA_VERSION,
-            "repo_root": str(repo_root),
-            "package_dirs": package_dirs,
-            "entries": dict(sorted(entries.items())),
-        },
-    )
+    payload = {
+        "schema_version": CODEGRAPH_CACHE_SCHEMA_VERSION,
+        "repo_root": str(repo_root),
+        "package_dirs": package_dirs,
+        "entries": entries,
+    }
+    # The cache is machine-only and read in full even for a one-file change.
+    atomic_write_text(path, json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
     return path
 
 
@@ -101,9 +99,22 @@ def cache_entry_matches(
         isinstance(imports, list)
         and isinstance(defines, list)
         and isinstance(symbols, list)
-        and all(isinstance(item, dict) and isinstance(item.get("module"), str) for item in imports)
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("module"), str)
+            and isinstance(item.get("kind"), str)
+            and isinstance(item.get("line"), int)
+            and isinstance(item.get("call_lines", []), list)
+            and all(isinstance(line, int) for line in item.get("call_lines", []))
+            for item in imports
+        )
         and all(isinstance(name, str) for name in defines)
-        and all(isinstance(sym, dict) and isinstance(sym.get("qualified_name"), str) for sym in symbols)
+        and all(
+            isinstance(sym, dict)
+            and isinstance(sym.get("line"), int)
+            and all(isinstance(sym.get(field), str) for field in ("path", "kind", "name", "qualified_name"))
+            for sym in symbols
+        )
     )
 
 

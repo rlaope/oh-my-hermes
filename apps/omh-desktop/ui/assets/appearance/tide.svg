@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Tide</title>
+  <defs>
+    <linearGradient id="ocean" x1=".26" y1="0" x2=".68" y2="1">
+      <stop stop-color="#168788"/>
+      <stop offset=".5" stop-color="#07526b"/>
+      <stop offset="1" stop-color="#09293d"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".22" y1="0" x2=".82" y2="1">
+      <stop stop-color="#f4ffe9"/>
+      <stop offset=".54" stop-color="#9afbdd"/>
+      <stop offset="1" stop-color="#52e7eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="192" fill="url(#ocean)"/>
+  <path d="M3 784C395 494 710 830 1021 510V702C614 956 403 638 24 914Q3 877 3 816Z" fill="#5cebdd" fill-opacity=".1"/>
+  <rect x="5" y="5" width="1014" height="1014" rx="187" fill="none" stroke="#b9ffde" stroke-opacity=".26" stroke-width="10"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

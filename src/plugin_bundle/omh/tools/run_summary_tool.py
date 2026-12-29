@@ -33,7 +33,7 @@ from ..cost_receipt import build_cost_receipt
 from ..delegation_graph import ROUTE_TASKS, closing_usage, graph_segments, run_usage_text
 from ..delegation_ledger import read_ledger
 from ..sqlite_readonly import connect_readonly
-from . import _parameter, _string_choice
+from . import _parameter
 
 RUN_SUMMARY_CLAIM_BOUNDARY = (
     "Observed host accounting from state.db (session row plus direct "
@@ -91,29 +91,26 @@ _ELAPSED_UNKNOWN: str = "unknown"
 OMH_RUN_SUMMARY_SCHEMA = {
     "name": "omh_run_summary",
     "description": (
-        "Run summary and cost receipt from Hermes' own accounting. Render "
-        "the localized end-of-run summary (elapsed seconds and token usage) — "
-        "the calling session plus its delegate_task children. Call it once "
-        "when a workflow run (e.g. ulw-work) completes, pass the language the "
-        "conversation is in, and print summary_text verbatim as the closing "
-        "lines. Never estimate these numbers yourself. When the user asks what "
-        "this work cost, relay cost_receipt.text: observed cost, unpriced "
-        "usage and missing records stay apart."
+        "Once at workflow end, print summary_text verbatim in chat language. For costs relay cost_receipt.text. "
+        "Never estimate."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "language": _string_choice(
-                sorted(_SUMMARY_LABELS),
-                "Language for the summary labels (explicit caller choice; "
-                "defaults to en)."
-            ),
-            "session_id": _parameter(
-                "string",
-                "Optional session id override; defaults to the calling "
-                "session the host reports."
-            ),
-            "hermes_home": _parameter("string", "Standalone operator use only. Native Hermes calls reject it; omit."),
+            "language": {"type": "string", "enum": sorted(_SUMMARY_LABELS), "default": "en"},
+            "session_id": _parameter("string", "Defaults to calling session."),
+            "work_budget": {
+                "type": "object",
+                "description": "User-supplied amounts only. Advisory, includes Kanban.",
+                "properties": {
+                    "limit_usd": {"type": "number", "minimum": 0},
+                    "verify_reserve_usd": {"type": "number", "minimum": 0},
+                    "next_run_usd": {"type": "number", "minimum": 0},
+                },
+                "required": ["limit_usd"],
+                "additionalProperties": False,
+            },
+            "hermes_home": _parameter("string", "Native Hermes calls reject this."),
             "observation": OBSERVATION_SCHEMA,
         },
     },
@@ -261,6 +258,7 @@ def omh_run_summary_handler(args: dict[str, Any], **kwargs) -> str:
         hermes_home=home,
         omh_home=runtime_paths.plugin_home(args.get("omh_home")),
         session_id=session_id,
+        work_budget=args.get("work_budget"),
     )
     session, children, usage = _rows(home / "state.db", session_id)
     if session is None:

@@ -1,4 +1,9 @@
-import { sessionGroup } from "./inbox.js"
+import { updateNotice } from "./updates.js"
+import { isProjectPath } from "./project.js"
+import { liveWorking, sessionGroup } from "./inbox.js"
+import { keys } from "./shortcuts.js"
+import { attentionItems } from "./attention.js"
+import { recoveryLabel } from "./turnRecovery.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
 
 export const title = (s) =>
@@ -27,8 +32,10 @@ export function grouping(profile, mode, storage = globalThis.localStorage) {
 export function sessionProject(session, live) {
   const row = live?.info?.project || live?.info?.cwd ? live.info : session
   if (row.project === "none") return "none"
-  if (typeof row.cwd === "string" && row.cwd.startsWith("/")) return row.cwd.replace(/\/+$/, "") || "/"
-  return "unknown"
+  if (!isProjectPath(row.cwd)) return "unknown"
+  if (row.cwd.startsWith("/")) return row.cwd.replace(/\/+$/, "") || "/"
+  const key = row.cwd.replaceAll("/", "\\").replace(/\\+$/, "")
+  return key.endsWith(":") ? key + "\\" : key
 }
 
 const statuses = ["Needs you", "Working", "Unread", "Idle"]
@@ -49,9 +56,10 @@ export function sessionGroups(s) {
     groups.get(key).rows.push({ session, i, live, status })
   })
   if (!projects) return statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k }))
-  const folders = [...groups.keys()].filter((k) => k.startsWith("/"))
+  const folders = [...groups.keys()].filter(isProjectPath)
   // Shortest unique path suffix keeps similarly named checkouts distinguishable.
-  const paths = folders.map((path) => path.split("/").filter(Boolean))
+  const separator = path => path.startsWith("/") ? "/" : "\\"
+  const paths = folders.map((path) => path.split(separator(path)).filter(Boolean))
   const root = new Map()
   const counts = paths.map((parts) => {
     let node = root
@@ -68,7 +76,7 @@ export function sessionGroups(s) {
   })
   folders.forEach((key, i) => {
     const length = counts[i].findIndex((entry) => entry.count === 1) + 1
-    const label = length ? paths[i].slice(-length).join("/") : key
+    const label = length ? paths[i].slice(-length).join(separator(key)) : key
     groups.get(key).label = ["No project", "Unknown folder"].includes(label) ? key : label
   })
   if (groups.has("none")) groups.get("none").label = "No project"
@@ -76,29 +84,38 @@ export function sessionGroups(s) {
   return [...folders, "none", "unknown"].filter((k) => groups.has(k)).map((k) => groups.get(k))
 }
 
+function requestLabel(live) {
+  const card = live?.decisions?.[0]
+  return !card ? recoveryLabel(live) || "Waiting" : card.kind === "clarify" || card.questions?.length ? "Reply" : "Review"
+}
+
 function thread(s, { session, i, live, status }) {
-  const state =
-    status === "Working"
-      ? spin
-      : status !== "Idle"
-        ? '<i class="status ' + (status === "Unread" ? "cyan" : "amber") + '"></i>'
-        : "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
+  const request = status === "Needs you" ? requestLabel(live) : ""
+  let state
+  if (request) {
+    const symbol = request === "Reply" ? "chat" : request === "Review" ? "shield" : "clock"
+    state = '<span class="threadWait">' + icon(symbol) + request + '</span>'
+  } else if (status === "Working") state = spin
+  else if (status === "Unread") state = '<i class="status cyan"></i>'
+  else state = "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
   const name = live?.title || title(session)
   return btn(
     "session:" + i,
     '<span class="clip">' + esc(name) + "</span>" + state,
     "wide thread " + (!s.page && s.c === live ? "sel" : ""),
-    name + " · " + status,
+    name + " · " + status + (request ? " · " + request : ""),
   )
 }
 
 function groupView(s, { key, label, rows }) {
   const projects = s.groupBy === "projects"
   const folded = s.folded?.has(key)
-  const folder = key.startsWith("/")
+  const folder = isProjectPath(key)
   const tooltip = folder ? key : label
   const symbol = folder ? "folder" : key === "none" ? "chat" : "stack"
-  const summary = '<span class="groupCount">' + rows.length + "</span>"
+  const waiting = rows.filter(row => row.status === "Needs you").length
+  const summary = '<span class="groupCount">' + rows.length + "</span>" +
+    (projects && folded && waiting ? '<span class="threadWait">' + waiting + ' waiting</span>' : "")
   const header =
     '<button type="button" class="groupHead" aria-expanded="' +
     !folded +
@@ -123,6 +140,7 @@ function groupView(s, { key, label, rows }) {
   return (
     '<section class="threadGroup' +
     (projects ? " byFolder" : "") +
+    (waiting ? " hasRequests" : "") +
     '"><div class="row groupRow">' +
     header +
     add +
@@ -167,6 +185,10 @@ function groupingControl(s) {
 }
 
 function draw(s) {
+  const pending = s.offline ? 0 : attentionItems(s).length
+  const profile = s.profile === "default" ? "Hermes" : s.profile
+  const connected = s.connected && !s.offline && !s.restoring
+  const connection = s.restoring ? "Reconnecting" : connected ? "Connected" : "Offline"
   return (
     '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
@@ -176,14 +198,17 @@ function draw(s) {
       ? [["reconnect", "refresh", "Reconnect to Hermes"]]
       : [
           ["new", "plus", "New conversation"],
+          ["attention", "inbox", "Inbox"],
           ["automations", "clock", "Automations"],
           ["plugins", "grid", "Plugins"],
+          ["routing", "route", "Model routing"],
         ]
     )
       .map(([key, i, n]) =>
         btn(
           key,
-          icon(i) + n + (key === "new" ? '<kbd class="end">⌘N</kbd>' : ""),
+          icon(i) + n + (key === "attention" && pending ? '<span class="requestCount end">' + pending + '</span>' :
+            key === "new" ? '<kbd class="end">' + keys.new + "</kbd>" : ""),
           "wide navmain " + (s.page === key || (!s.page && key === "new" && !s.c.id) ? "sel" : ""),
         ),
       )
@@ -200,19 +225,16 @@ function draw(s) {
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
         : "") +
-    '</div><div class="profile row">' +
+    '</div>' + updateNotice(s) + '<div class="profile row">' +
     btn(
       "profiles",
-      '<div class="avatar">' +
-        esc(s.profile.slice(0, 1).toUpperCase()) +
-        '</div><span class="clip">' +
-        esc(s.profile) +
-        "<small>Hermes profile</small></span>" +
-        mini(),
-      "",
-      "Choose Hermes profile",
+      '<i aria-hidden="true" class="status ' + (connected ? 'online' : 'offline') + '"></i>' +
+        '<span class="clip">' + esc(profile) + "</span>" + mini(),
+      "profileSwitch",
+      "Choose Hermes profile · " + profile + " · " + connection,
     ) +
-    ic("settings", "gear", "Connection details") +
+    (s.env?.version ? '<small class="runtimeVersion clip">OMH ' + esc(s.env.version) + '</small>' : "") +
+    ic("settings", "gear", "Settings and memory", ["memory", "general", "versions"].includes(s.page) ? "sel" : "") +
     "</div></nav>"
   )
 }
@@ -232,6 +254,13 @@ export function sidebar(s) {
     s.c,
     s.c.id,
     s.profile,
+    s.connected,
+    s.restoring,
+    s.env?.version,
+    s.env?.hermes_version,
+    s.desktopVersion,
+    s.updateAvailable,
+    s.updating,
     s.offline,
     s.page,
     !!s.nextPage,
@@ -248,8 +277,9 @@ export function sidebar(s) {
         l.c === c &&
         l.stored === c.stored &&
         l.title === c.title &&
-        l.running === c.running &&
-        l.waiting === !!c.decisions?.length &&
+        l.running === liveWorking(c) &&
+        l.waiting === c.decisions?.length &&
+        l.request === requestLabel(c) &&
         l.cwd === c.info?.cwd &&
         l.project === c.info?.project
       )
@@ -259,8 +289,9 @@ export function sidebar(s) {
     c,
     stored: c.stored,
     title: c.title,
-    running: c.running,
-    waiting: !!c.decisions?.length,
+    running: liveWorking(c),
+    waiting: c.decisions?.length,
+    request: requestLabel(c),
     cwd: c.info?.cwd,
     project: c.info?.project,
   }))

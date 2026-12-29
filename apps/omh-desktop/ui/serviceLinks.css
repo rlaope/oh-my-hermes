@@ -1,0 +1,28 @@
+.link[data-service] svg, .service-id svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -.13em;
+  margin: 0 .3em 0 0;
+  color: var(--body);
+}
+.link[data-service]:is(:hover, :focus-visible) svg { color: var(--ink); }
+.service-id svg { color: var(--dim); user-select: none; }
+.service-id { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.gw-thread-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 9px 0 0 -5px;
+}
+.gw-thread-actions button, .gw-copy-status {
+  color: var(--dim);
+  font-size: 12px;
+  padding: 4px 6px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.gw-thread-actions button:is(:hover, :focus-visible):enabled { color: var(--ink); }
+.gw-thread-actions button svg { width: 13px; height: 13px; }
+.gw-copy-status:empty { display: none; }

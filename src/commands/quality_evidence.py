@@ -342,7 +342,12 @@ def cmd_quality_evidence_cost_receipt(args: argparse.Namespace) -> int:
     as "cost nothing".
     """
     paths = _paths(args)
-    receipt = build_cost_receipt(hermes_home=paths.hermes_home, omh_home=paths.omh_home, session_id=args.session)
+    work_budget = {key: getattr(args, key) for key in ("limit_usd", "verify_reserve_usd", "next_run_usd")
+                   if getattr(args, key, None) is not None}
+    receipt = build_cost_receipt(hermes_home=paths.hermes_home, omh_home=paths.omh_home, session_id=args.session,
+                                 work_budget=work_budget or None)
+    if receipt.get("work_budget", {}).get("status") == "invalid_budget":
+        raise OmhError(receipt["work_budget"]["text"])
     if receipt.get("status") != "observed":
         raise OmhError(str(receipt.get("reason") or "no cost receipt"))
     if not _print_requested_json(args, receipt):
@@ -701,6 +706,9 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         ),
     )
     receipt.add_argument("--session", required=True, help="Any Hermes session id of the conversation.")
+    receipt.add_argument("--limit-usd", type=float, help="Compare recorded spend with this budget. Advisory only.")
+    receipt.add_argument("--verify-reserve-usd", type=float, help="Hold this amount aside in the comparison.")
+    receipt.add_argument("--next-run-usd", type=float, help="Compare this next run amount with the remaining budget.")
     add_flag(receipt, "--json", "Print the machine-readable omh_cost_receipt/v1 payload.")
     receipt.set_defaults(func=cmd_quality_evidence_cost_receipt)
 

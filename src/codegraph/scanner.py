@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import os
+import stat
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from .cache import (
     save_codegraph_cache,
     scan_looks_truncated,
 )
+from .impact import refresh_impact_index
+from .typescript import is_typescript_source, is_typescript_test, resolve_typescript_import, scan_typescript_file
 from .schema import CLAIM_BOUNDARY, CODEGRAPH_SCHEMA_VERSION, resolve_repo_root, utc_now
 
 
@@ -26,6 +29,7 @@ EXCLUDED_DIR_NAMES = {
     ".pytest_cache",
     ".ruff_cache",
     "node_modules",
+    ".pnpm-store",
     "dist",
     "build",
 }
@@ -48,14 +52,18 @@ def build_codegraph(
     """
     repo_root = resolve_repo_root(repo)
     warnings: list[str] = []
-    python_paths = list(_iter_python_files(repo_root, warnings))
+    paths = _source_files(repo_root, warnings)
     scripts, package_dirs = _read_pyproject_scripts(repo_root, warnings)
-    module_to_paths = _module_to_paths(repo_root, python_paths, package_dirs)
+    python_modules = {
+        path: _module_names_for_path(path, package_dirs) for path in paths if path.endswith(".py")
+    }
+    ts_paths = paths.keys() - python_modules.keys()
+    module_to_paths = _module_to_paths(python_modules)
     package_script_tags = _package_script_tags_by_path(repo_root, module_to_paths, scripts, package_dirs)
     cache_dir = codegraph_cache_dir(repo_root) if use_cache else None
     cached_entries = (
         load_codegraph_cache(cache_dir, repo_root=repo_root, package_dirs=package_dirs)
-        if cache_dir is not None
+        if cache_dir is not None and not force
         else {}
     )
     fresh_entries: dict[str, dict[str, Any]] = {}
@@ -67,29 +75,31 @@ def build_codegraph(
     parsed_file_count = 0
     reparsed_file_count = 0
 
-    for path in python_paths:
-        rel_path = _relative_path(repo_root, path)
-        module_names = _module_names_for_path(repo_root, path, package_dirs)
-        primary_module = module_names[0] if module_names else rel_path.removesuffix(".py").replace("/", ".")
+    ts_sites: dict[tuple[str, str], dict[str, Any]] = {}
+    for rel_path, stat_result in paths.items():
+        typescript = rel_path in ts_paths
+        if typescript:
+            primary_module = rel_path
+            tags = ["test"] if is_typescript_test(rel_path) else []
+        else:
+            module_names = python_modules[rel_path]
+            primary_module = module_names[0] if module_names else rel_path.removesuffix(".py").replace("/", ".")
+            tags = _entrypoint_tags(rel_path, package_script_tags.get(rel_path, []))
         record: dict[str, Any] = {
             "path": rel_path,
-            "kind": "python",
+            "kind": "typescript" if typescript else "python",
             "imports": [],
             "defines": [],
-            "entrypoint_tags": _entrypoint_tags(rel_path, package_script_tags.get(rel_path, [])),
+            "entrypoint_tags": tags,
         }
-        try:
-            stat_result: os.stat_result | None = path.stat()
-            stat_error = ""
-        except OSError as exc:
-            stat_result = None
-            stat_error = f"{type(exc).__name__}: {exc}"
         cached = cached_entries.get(rel_path)
         entry: dict[str, Any] | None = None
-        if (
-            stat_result is not None
-            and cached is not None
-            and not force
+        if isinstance(stat_result, OSError):
+            imports, file_symbols = [], []
+            error_message = f"{type(stat_result).__name__}: {stat_result}"
+        elif (
+            cached is not None
+            and cached.get("ctime_ns") == stat_result.st_ctime_ns
             and cache_entry_matches(
                 cached,
                 size=stat_result.st_size,
@@ -101,11 +111,10 @@ def build_codegraph(
             file_symbols = cached["symbols"]
             error_message = ""
             entry = cached
-        elif stat_result is None:
-            imports, file_symbols, error_message = [], [], stat_error
         else:
-            imports, file_symbols, error_message = _scan_python_file(
-                path, rel_path=rel_path, primary_module=primary_module
+            scan = scan_typescript_file if typescript else _scan_python_file
+            imports, file_symbols, error_message = scan(
+                repo_root / rel_path, rel_path=rel_path, primary_module=primary_module
             )
         if error_message:
             parse_error_count += 1
@@ -124,6 +133,7 @@ def build_codegraph(
             fresh_entries[rel_path] = {
                 "size": stat_result.st_size,
                 "mtime_ns": stat_result.st_mtime_ns,
+                "ctime_ns": stat_result.st_ctime_ns,
                 "primary_module": primary_module,
                 "imports": imports,
                 "defines": record["defines"],
@@ -138,9 +148,16 @@ def build_codegraph(
             module = str(item["module"])
             name = item.get("name")
             edge_keys.add((rel_path, _import_edge_target(item), "imports"))
+            if typescript:
+                target = resolve_typescript_import(rel_path, module, ts_paths)
+                if target is not None:
+                    edge_keys.add((rel_path, target, "imports_internal"))
+                    ts_sites.setdefault((rel_path, target), item)
+                continue
             for internal_path in _resolve_internal_import(module, str(name) if name else None, module_to_paths):
                 edge_keys.add((rel_path, internal_path, "imports_internal"))
 
+    cache_dirty = False
     if cache_dir is not None:
         if not force and scan_looks_truncated(
             cached_file_count=len(cached_entries), scanned_file_count=len(files)
@@ -168,12 +185,21 @@ def build_codegraph(
         {"from": source, "to": target, "kind": kind}
         for source, target, kind in sorted(edge_keys, key=lambda item: (item[0], item[2], item[1]))
     ]
+    if cache_dir is not None:
+        try:
+            refresh_impact_index(
+                cache_dir, repo_root, entries=fresh_entries, edges=edges, ts_sites=ts_sites,
+                dirty=cache_dirty, complete=not warnings,
+            )
+        except OSError as exc:
+            warnings.append(f"impact_index_error: {type(exc).__name__}: {exc}")
     files = sorted(files, key=lambda item: item["path"])
     symbols = sorted(symbols, key=lambda item: (item["path"], item["line"], item["qualified_name"]))
     warnings = sorted(dict.fromkeys(warnings))
     stats = {
         "file_count": len(files),
-        "python_file_count": len(files),
+        "python_file_count": len(python_modules),
+        "typescript_file_count": len(ts_paths),
         "parsed_file_count": parsed_file_count,
         "parse_error_count": parse_error_count,
         "symbol_count": len(symbols),
@@ -204,45 +230,56 @@ def _scan_python_file(
         tree = ast.parse(source, filename=rel_path)
     except (OSError, SyntaxError, UnicodeDecodeError) as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
-    imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
-    file_symbols = _extract_symbols(tree, rel_path=rel_path, module_name=primary_module)
-    return imports, file_symbols, ""
+    visitor = _SourceVisitor(rel_path=rel_path, module_name=primary_module)
+    visitor.visit(tree)
+    visitor.imports.sort(key=lambda item: (item["line"], item["kind"], item["module"], str(item["name"])))
+    return visitor.imports, visitor.symbols, ""
 
 
-def _iter_python_files(repo_root: Path, warnings: list[str]) -> list[Path]:
-    paths: list[Path] = []
+def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_result | OSError]:
+    """Carry repository components through the walk and reuse each entry's stat.
 
-    def on_walk_error(exc: OSError) -> None:
-        location = exc.filename or str(repo_root)
-        warnings.append(f"walk_error: {location}: {exc}")
-
-    for current_root, dir_names, file_names in os.walk(
-        repo_root,
-        topdown=True,
-        onerror=on_walk_error,
-        followlinks=False,
-    ):
-        current = Path(current_root)
-        try:
-            rel_parts = current.relative_to(repo_root).parts
-        except ValueError:
+    No source is reopened for discovery. Graph records, warnings and cache keys
+    are sorted at publication, so directory enumeration order is immaterial.
+    """
+    paths: dict[str, os.stat_result | OSError] = {}
+    pending: list[tuple[str, tuple[str, ...]]] = [(str(repo_root), ())]
+    while pending:
+        directory, parts = pending.pop()
+        # Like os.walk(followlinks=False), check again before descending in
+        # case a queued directory has since been replaced by a link.
+        if parts and os.path.islink(directory):
             continue
-        dir_names[:] = [
-            name
-            for name in sorted(dir_names)
-            if not _is_excluded_dir(rel_parts + (name,))
-        ]
-        for file_name in sorted(file_names):
-            if not file_name.endswith(".py"):
-                continue
-            path = current / file_name
-            if _is_excluded_dir(path.parent.relative_to(repo_root).parts):
-                continue
-            if path.is_symlink():
-                warnings.append(f"skipped_symlink: {_relative_path(repo_root, path)}")
-                continue
-            paths.append(path)
-    return sorted(paths, key=lambda path: _relative_path(repo_root, path))
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            child = (*parts, name)
+                            if not _is_excluded_dir(child):
+                                pending.append((entry.path, child))
+                            continue
+                    except OSError as exc:
+                        warnings.append(f"walk_error: {entry.path}: {exc}")
+                        continue
+                    if not name.endswith(".py") and not is_typescript_source(name, parts):
+                        continue
+                    rel_path = "/".join((*parts, name))
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError as exc:
+                        paths[rel_path] = exc
+                        continue
+                    if stat.S_ISLNK(info.st_mode):
+                        warnings.append(f"skipped_symlink: {rel_path}")
+                    elif not stat.S_ISREG(info.st_mode):
+                        warnings.append(f"skipped_special_file: {rel_path}")
+                    else:
+                        paths[rel_path] = info
+        except OSError as exc:
+            warnings.append(f"walk_error: {exc.filename or directory}: {exc}")
+    return paths
 
 
 def _is_excluded_dir(parts: tuple[str, ...]) -> bool:
@@ -253,39 +290,28 @@ def _is_excluded_dir(parts: tuple[str, ...]) -> bool:
     return any(parts[: len(excluded)] == excluded for excluded in EXCLUDED_RELATIVE_DIRS)
 
 
-def _relative_path(repo_root: Path, path: Path) -> str:
-    return path.relative_to(repo_root).as_posix()
-
-
-def _module_to_paths(repo_root: Path, paths: list[Path], package_dirs: dict[str, str]) -> dict[str, list[str]]:
+def _module_to_paths(python_modules: dict[str, list[str]]) -> dict[str, list[str]]:
     mapping: dict[str, list[str]] = {}
-    for path in paths:
-        rel_path = _relative_path(repo_root, path)
-        for module_name in _module_names_for_path(repo_root, path, package_dirs):
+    for rel_path, names in python_modules.items():
+        for module_name in names:
             mapping.setdefault(module_name, []).append(rel_path)
     return {module: sorted(dict.fromkeys(items)) for module, items in sorted(mapping.items())}
 
 
-def _module_names_for_path(repo_root: Path, path: Path, package_dirs: dict[str, str]) -> list[str]:
-    rel = path.relative_to(repo_root)
-    parts = list(rel.with_suffix("").parts)
-    if not parts:
-        return []
+def _module_names_for_path(rel_path: str, package_dirs: dict[str, str]) -> list[str]:
+    parts = rel_path.removesuffix(".py").split("/")
     if parts[-1] == "__init__":
         parts = parts[:-1]
     if not parts:
         return []
-    names = _package_dir_module_names(rel, package_dirs)
+    names = _package_dir_module_names(parts, package_dirs) if package_dirs else []
     names.append(".".join(parts))
     if parts[0] == "src" and len(parts) > 1:
         names.append(".".join(parts[1:]))
     return list(dict.fromkeys(name for name in names if name))
 
 
-def _package_dir_module_names(rel: Path, package_dirs: dict[str, str]) -> list[str]:
-    rel_parts = list(rel.with_suffix("").parts)
-    if rel_parts and rel_parts[-1] == "__init__":
-        rel_parts = rel_parts[:-1]
+def _package_dir_module_names(rel_parts: list[str], package_dirs: dict[str, str]) -> list[str]:
     names: list[str] = []
     for package_name, package_path in sorted(package_dirs.items()):
         base_parts = tuple(part for part in Path(package_path).parts if part not in (".", ""))
@@ -300,40 +326,6 @@ def _package_dir_module_names(rel: Path, package_dirs: dict[str, str]) -> list[s
         if module_parts:
             names.append(".".join(module_parts))
     return names
-
-
-def _extract_imports(tree: ast.AST, *, rel_path: str, current_module: str) -> list[dict[str, Any]]:
-    imports: list[dict[str, Any]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                item: dict[str, Any] = {
-                    "kind": "import",
-                    "module": alias.name,
-                    "name": None,
-                    "line": node.lineno,
-                }
-                if alias.asname:
-                    item["alias"] = alias.asname
-                imports.append(item)
-        elif isinstance(node, ast.ImportFrom):
-            module = _resolve_from_import_module(node, rel_path=rel_path, current_module=current_module)
-            for alias in node.names:
-                item = {
-                    "kind": "from_import",
-                    "module": module,
-                    "name": alias.name,
-                    "line": node.lineno,
-                }
-                if node.level:
-                    item["level"] = node.level
-                if alias.asname:
-                    item["alias"] = alias.asname
-                imports.append(item)
-    return sorted(
-        imports,
-        key=lambda item: (int(item["line"]), str(item["kind"]), str(item["module"]), str(item["name"])),
-    )
 
 
 def _resolve_from_import_module(node: ast.ImportFrom, *, rel_path: str, current_module: str) -> str:
@@ -370,12 +362,42 @@ def _resolve_internal_import(module: str, name: str | None, module_to_paths: dic
     return sorted(dict.fromkeys(resolved))
 
 
-class _SymbolVisitor(ast.NodeVisitor):
+class _SourceVisitor(ast.NodeVisitor):
+    """Collect definitions and imports in one pass over Python statements.
+
+    Expressions cannot contain import statements or named class/function
+    definitions. The non-statement containers of suites are exception
+    handlers and match cases.
+    """
+
     def __init__(self, *, rel_path: str, module_name: str) -> None:
         self.rel_path = rel_path
         self.module_name = module_name
         self.stack: list[str] = []
         self.symbols: list[dict[str, Any]] = []
+        self.imports: list[dict[str, Any]] = []
+
+    def generic_visit(self, node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                self.visit(child)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            item: dict[str, Any] = {"kind": "import", "module": alias.name, "name": None, "line": node.lineno}
+            if alias.asname:
+                item["alias"] = alias.asname
+            self.imports.append(item)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = _resolve_from_import_module(node, rel_path=self.rel_path, current_module=self.module_name)
+        for alias in node.names:
+            item = {"kind": "from_import", "module": module, "name": alias.name, "line": node.lineno}
+            if node.level:
+                item["level"] = node.level
+            if alias.asname:
+                item["alias"] = alias.asname
+            self.imports.append(item)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._add_symbol(node.name, "class", node.lineno)
@@ -408,30 +430,16 @@ class _SymbolVisitor(ast.NodeVisitor):
         )
 
 
-def _extract_symbols(tree: ast.AST, *, rel_path: str, module_name: str) -> list[dict[str, Any]]:
-    visitor = _SymbolVisitor(rel_path=rel_path, module_name=module_name)
-    visitor.visit(tree)
-    return visitor.symbols
-
-
 def _entrypoint_tags(rel_path: str, package_script_tags: list[str]) -> list[str]:
     tags: list[str] = []
-    path = Path(rel_path)
-    parts = path.parts
-    if rel_path.startswith("tests/") or path.name.startswith("test_"):
+    name = rel_path.rpartition("/")[2]
+    if rel_path.startswith("tests/") or name.startswith("test_"):
         tags.append("test")
-    if len(parts) >= 3 and parts[0] == "src" and parts[1] == "commands" and path.name != "__init__.py":
+    if rel_path.startswith("src/commands/") and name != "__init__.py":
         tags.append("cli_command")
     if rel_path in {"src/cli/__init__.py", "src/cli/__main__.py"}:
         tags.append("cli_entrypoint")
-    if (
-        len(parts) >= 5
-        and parts[0] == "src"
-        and parts[1] == "plugin_bundle"
-        and parts[2] == "omh"
-        and parts[3] == "tools"
-        and path.name != "__init__.py"
-    ):
+    if rel_path.startswith("src/plugin_bundle/omh/tools/") and name != "__init__.py":
         tags.append("plugin_tool")
     tags.extend(package_script_tags)
     return sorted(dict.fromkeys(tags))

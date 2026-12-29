@@ -204,7 +204,11 @@ export interface WorkLog {
 }
 
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
+export interface MessageReply { id: string; stamp: string; request: string }
+
 export interface Msg {
+  reply_stamp?: string;
+  message_reply?: MessageReply;
   id: string;
   /** An owned user row's opaque admission match, also returned on chat.send. */
   admission_key?: string;
@@ -540,6 +544,95 @@ export interface PluginRow {
   update_available: boolean;
   /** Secret settings the plugin needs that are not set yet (env names); it stays off until they are. */
   needs_env: string[];
+}
+
+/** One login saved for a site in a bot's own Hermes vault (rule 124). Of a 2FA key only that there is one. */
+export interface SavedLogin {
+  id: string;
+  origin: string;
+  /** As the network resolves it (punycode). */
+  host: string;
+  /** What `host` looks like when it is not plain ASCII. */
+  reads_as?: string;
+  label: string;
+  identifier: string;
+  has_otp: boolean;
+  revision: number;
+}
+export interface LoginManager {
+  id: string;
+  name: string;
+  installed: boolean;
+  enabled: boolean;
+  unlocked: boolean;
+  /** How many logins it offers; null when they were not read. */
+  items: number | null;
+}
+export interface LoginsAnswer {
+  bot: string;
+  /** Reading could start Chrome, so only the managers were read: ask the person, then send `browser_ok`. */
+  needs_browser: boolean;
+  rows: SavedLogin[];
+  /** Cards and addresses in the same vault. */
+  others: number;
+  managers: LoginManager[];
+}
+
+/** The last time a bot's chat history shows a login filled in on a site, or saved for one. */
+export interface LoginUse {
+  /** Unix seconds. */
+  at: number;
+  action: "fill" | "save_login";
+  /** The bot's own vault, a password manager, or the person's own browser. */
+  backend: "local" | "onepassword" | "bitwarden" | "browser";
+  origin: string;
+  host: string;
+  reads_as?: string;
+  /** The id of a login of the bot's own vault, also of one removed since. */
+  login?: string;
+}
+
+/** A model provider whose key Hermes keeps in the bot's own files (rule 126). Never the key, nor a part of it. */
+export interface KeyProvider {
+  id: string;
+  name: string;
+  /** A key is in the bot's `.env`. It may be wrong or used up: nobody tried it here. */
+  saved: boolean;
+  /** A key or sign-in for it is in Hermes' own sign-in store (`hermes auth add`). */
+  store: boolean;
+  /** Variables of the provider's further keys, which a save leaves and Hermes may use instead of the new key. Remove
+   *  clears them. */
+  others: string[];
+  /** The same for a variable that the bot's settings name. Remove leaves it. */
+  pointed: string[];
+  /** Whoever manages this computer set it, so it cannot be changed here. */
+  locked: boolean;
+  /** Other providers that use the same key. */
+  shared: string[];
+  /** Where Hermes sends the key. `default`: the provider's own address; `other`: `sites` are named in the bot's settings;
+   *  `unknown`: it cannot be told, and `sites` is what is known of it. */
+  address: "default" | "other" | "unknown";
+  sites: { origin: string; host: string; reads_as?: string }[];
+  /** Every further address a saved key can reach: other settings of the bot use the key too, or other providers do. */
+  also: KeyProvider["sites"];
+  /** The setting or variable that uses the key and whose address cannot be read, else "". No key is saved then. */
+  unclear: string;
+}
+
+/** One app of a bot's own settings (`apps.keys`, rule 127). */
+export interface AppKey {
+  name: string;
+  /** It has a key, or a header that stands for one. Nobody tried it here. */
+  saved: boolean;
+  /** Variables its header names instead of its own. A new key leaves them in the bot's `.env`. */
+  old: string[];
+  /** Why no key can be set here; empty when one can. `program`: it starts a program; `address`: one omher sends no key to;
+   *  `oauth`: it signs in; `headers`: Hermes would drop its other headers; `taken`: another setting uses its variable. */
+  why: "" | "program" | "locked" | "address" | "oauth" | "headers" | "taken";
+  /** The state of its address, to send back with a key. */
+  seen: string;
+  /** Without its path, which can hold a key. */
+  site: { origin: string; host: string; reads_as?: string } | null;
 }
 
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
@@ -988,6 +1081,16 @@ export interface ComputerDriverRun {
   unconfirmed?: boolean;
 }
 
+/** Read-only projection of a GenUI task_card record. No plugin code or actions. */
+export interface GenuiTaskCard {
+  rev: number;
+  title: string;
+  status: string;
+  status_text: string;
+  explanation: string;
+  steps: Array<{ label: string; state: string; detail: string }>;
+}
+
 /** Where a bot's speech goes, as its `config.yaml` names it (`voice.info`, BOUNDARY rule 54). `auto`: Hermes picks its
  *  local model when installed, else a cloud provider whose key is set; `edge`: Hermes' default TTS, Microsoft's online
  *  service; `off`: STT is turned off; `other`: a name omher does not know. */
@@ -1235,6 +1338,7 @@ export interface OpMap {
       text: string;
       session?: string;
       reply_to?: string;
+      message_reply?: MessageReply;
       queued?: boolean;
       attachment_ids?: string[];
       voice_turn?: boolean;
@@ -1402,6 +1506,32 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Rule 124: the logins and password managers of a running bot. It never starts the bot, and no answer holds a secret. */
+  "logins.list": { params: { bot: string; browser_ok?: boolean }; result: LoginsAnswer };
+  "logins.add": { params: { bot: string; address: string; identifier: string; password: string; otp?: string; label?: string }; result: Record<string, never> };
+  /** Only what changes. A changed address or username needs `password` too and drops the 2FA key; `otp: ""` removes it. */
+  "logins.update": {
+    params: { bot: string; login: string; revision: number; site: string; address?: string; identifier?: string; password?: string; otp?: string; label?: string };
+    result: Record<string, never>;
+  };
+  "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };
+  /** Read from the bot's own chat history, also while it is off. It is history, not proof. */
+  "logins.used": { params: { bot: string }; result: { rows: LoginUse[] } };
+  "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
+  "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
+  "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
+  /** Rule 126: the model providers that take a key. It needs no running bot; the two changes do. */
+  "keys.models": { params: { bot: string }; result: { bot: string; rows: KeyProvider[] } };
+  /** `seen`: the row's `address` and the origins of its `sites`, as the page showed them. Hermes writes the key and then
+   *  asks the provider for its models with it; omher does not learn what the provider said. */
+  "keys.model_set": { params: { bot: string; provider: string; key: string; seen: string[] }; result: Record<string, never> };
+  /** Every key of the provider and its account sign-in. */
+  "keys.model_remove": { params: { bot: string; provider: string }; result: Record<string, never> };
+  /** Rule 127: the apps in a bot's settings and whether each has a key. It needs no running bot; the two changes do. */
+  "apps.keys": { params: { bot: string }; result: { bot: string; rows: AppKey[] } };
+  /** Hermes connects to the app by itself soon after, with the key when there is one. */
+  "apps.add": { params: { bot: string; name: string; address: string; key?: string }; result: Record<string, never> };
+  "apps.key_set": { params: { bot: string; name: string; key: string; seen: string }; result: Record<string, never> };
   /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
    *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
   "clarify.save": {
@@ -1415,6 +1545,12 @@ export interface OpMap {
   };
   /** Rule 121: this page is a secure context and draws the secure cards. Sent on every new socket, before a chat is opened. */
   "secure.ready": { params: Record<string, never>; result: Record<string, never> };
+  /** Rule 121: only the web server's own push watcher may send it, never a page: whether a push service took the notice of
+   *  one login or code prompt, so that the prompt waits for the phone (`accepted`), or is declined when no page is open. */
+  "secure.hold": {
+    params: { bot: string; request_id: string; kind: SecureKind; session?: string; accepted: boolean };
+    result: { held: boolean };
+  };
   /** Rule 121: the one op that carries a login (`identifier` and `password`), or a code, key or password (`value`). It
    *  goes into Hermes' response and nowhere else, and it is never sent again. `decline` alone answers "no". */
   "secure.respond": {
@@ -1738,6 +1874,7 @@ export interface OpMap {
   };
   /** Voice (BOUNDARY rule 54): whether this Hermes takes voice, and what the bot's `config.yaml` names for speech. */
   "voice.info": { params: { bot?: string }; result: VoiceInfo };
+  "genui.component": { params: { bot: string; key: string }; result: { card: GenuiTaskCard | null } };
   /** A recording to the bot's own Hermes (`POST /api/audio/transcribe` on its gateway's loopback listener). Only the
    *  bot (or default local bot), the bytes, their type, and optional prompt_hint / tidy go out; the bridge picks the
    *  address, the path and the ticket. */
@@ -1793,6 +1930,10 @@ export interface OpMap {
   /** `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then read back. 0: no limit. Refused (`older_key`)
    *  while the older `clarify.timeout` counts. */
   "clarify.limit_set": { params: { bot: string; seconds: 90 | 300 | 900 | 0 }; result: ClarifyLimitSet };
+  "chat.speed": {
+    params: { bot: string; session?: string; expected: string; model: string; provider: string; ticket?: string; value?: string };
+    result: { value: string; options: string[]; ticket: string };
+  };
   "models.options": { params: { bot: string }; result: ModelOptions };
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };
@@ -1948,7 +2089,7 @@ export interface OpMap {
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
   /** The account new sessions of the CLI start with (running sessions are untouched). */
-  "accounts.set_active": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
+  "accounts.set_active": { params: { cli: AccountCli; account: string; auto?: boolean }; result: Record<string, never> };
   /** Deletes ~/.omher/accounts/<cli>/<id>/ and nothing else. */
   "accounts.remove": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
   /** The person's own name for a row ("" clears it); `default` = the CLI's own login. */
@@ -2353,7 +2494,7 @@ export type BridgeEvent =
   | (EventBase & { event: "delta"; text: string; segment_id?: string })
   /** Public Hermes commentary; seals the live segment without ending the turn. */
   | (EventBase & { event: "progress"; id: string; text: string; already_streamed: boolean })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
+  | (EventBase & { event: "message"; reply_stamp?: string; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
   /** A command's answer that came while a turn runs (`chat.command`): a note in the chat, not the turn's answer. */
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** Answer to a non-blocking `/btw` side-question (`chat.btw` -> Hermes `btw.complete`, rule 86). */
@@ -2420,6 +2561,8 @@ export type BridgeEvent =
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
+  /** Rules 113 and 121: all a phone hears of a secure prompt it cannot answer, and all the push watcher hears of any. */
+  | (EventBase & { event: "secure.waiting"; request_id: string; kind: SecureKind; left_s?: number })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
    *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;
@@ -2454,8 +2597,9 @@ export type BridgeEvent =
   /** After `bots.restart` said ok: the bot is attached again (`ok`), or did not come back in time. Also `ok` when a
    *  bot whose gateway went away without omher restarting it (an update, a relaunch) is attached again. */
   | (EventBase & { event: "bot.restarted"; ok: boolean })
-  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. */
-  | (EventBase & { event: "accounts.update" })
+  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. `auto`: a page's
+   *  auto-switch did it, so no page switches again because of it. */
+  | (EventBase & { event: "accounts.update"; auto?: boolean })
   | (EventBase & { event: "folder.closed"; reason?: string })
   /** The bridge re-attached after a Hermes event replay gap; reload the chat for missed state. */
   | (EventBase & { event: "chat.resync" })

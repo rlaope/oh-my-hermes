@@ -1,0 +1,188 @@
+import { projectArgs } from "./project.js"
+import { rpc } from "./rpc.js"
+import { closeViewer, viewImages } from "./imageViewer.js"
+
+// Scope previews to the current conversation. Keep only downsampled stills
+// between renders. Opening an original always rechecks its source.
+let owner, previews = new Map(), observer, resize, generation = 0
+let waiting = [], active = 0
+const inflight = new Map()
+const locations = new WeakMap()
+
+function selectionURL(bytes, path) {
+  const mime = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp" }[path.split(".").pop().toLowerCase()]
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(Error("Unable to read this selection."))
+    reader.onload = () => resolve(reader.result)
+    reader.readAsDataURL(new Blob([bytes], { type: "image/" + mime }))
+  })
+}
+
+export async function readPhoto(c, item, file, original = false) {
+  const ref = item.ref
+  let src
+  if (item.selection) {
+    if (!c.files.includes(ref)) throw Error("Attachment removed.")
+    const bytes = await window.__TAURI__.core.invoke("selection_preview", { path: ref })
+    src = await selectionURL(bytes, ref)
+  } else if (item.workspace && file?.path === ref) {
+    const target = c.id ? { session_id: c.id } : projectArgs(c)
+    src = original ? (await rpc("workspace.preview", { ...target, path: ref })).src : file.src
+  } else {
+    if (!c.id) throw Error("Open this conversation first.")
+    src = (await rpc("media.read", { session_id: c.id, ref })).src
+  }
+  if (typeof src !== "string" || !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(src))
+    throw Error("Unsupported image.")
+  return src
+}
+
+async function thumbnail(src) {
+  const image = new Image()
+  image.src = src
+  await image.decode()
+  const scale = Math.min(1, 640 / image.naturalWidth, 400 / image.naturalHeight)
+  const canvas = document.createElement("canvas")
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const ctx = canvas.getContext("2d")
+  ctx.imageSmoothingQuality = "high"
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+  const thumb = canvas.toDataURL("image/png")
+  canvas.width = canvas.height = 0
+  if (thumb === "data:,") throw Error("Preview unavailable.")
+  return thumb
+}
+
+function descriptor(node) {
+  const { photo, name, selection } = node.dataset
+  return { ref: photo, name, selection: !!selection, workspace: !!node.closest(".workspacePhoto") }
+}
+const keyOf = item => (item.selection ? "draft:" : item.workspace ? "workspace:" : "chat:") + item.ref
+
+function paint(node, src) {
+  const image = node.querySelector("img")
+  const wait = node.querySelector(".photoWait")
+  if (src) {
+    node.classList.remove("unavailable")
+    node.title = node.dataset.name
+    image.src = src
+    image.hidden = false
+    wait.hidden = true
+  } else {
+    node.classList.add("unavailable")
+    node.title = "Preview unavailable · " + node.dataset.name + " · Click to retry"
+    wait.querySelector("span").hidden = false
+  }
+}
+
+function pump() {
+  while (active < 2 && waiting.length) {
+    const job = waiting.shift()
+    if (!job.node.isConnected || !job.node.getClientRects().length) continue
+    const { item, node, c, file } = job
+    const key = keyOf(item)
+    if (previews.has(key)) {
+      paint(node, previews.get(key))
+      continue
+    }
+    if (inflight.has(key)) {
+      inflight.get(key).push(node)
+      continue
+    }
+    const token = generation
+    inflight.set(key, [node])
+    active++
+    readPhoto(c, item, file).then(thumbnail).catch(() => "").then(src => {
+      if (generation !== token) return
+      for (const target of inflight.get(key) || []) if (target.isConnected) paint(target, src)
+      inflight.delete(key)
+      if (!item.selection || c.files.includes(item.ref)) previews.set(key, src)
+      while (previews.size > 48) previews.delete(previews.keys().next().value)
+    }).finally(() => { active--; pump() })
+  }
+}
+
+function edges(rail) {
+  const frame = rail.parentElement
+  frame.classList.toggle("railBefore", rail.scrollLeft > 2)
+  frame.classList.toggle("railAfter", rail.scrollWidth - rail.clientWidth - rail.scrollLeft > 2)
+}
+
+export function rememberMedia() {
+  if (!owner) return
+  const groups = new Map()
+  for (const el of document.querySelectorAll("[data-gallery]")) {
+    const rail = el.querySelector(".photoRail") || el
+    groups.set(el.getAttribute("data-gallery"), { left: rail.scrollLeft, closed: el.matches("details:not([open])") })
+  }
+  if (groups.size) locations.set(owner, groups)
+}
+
+export function mountMedia(c, file = null) {
+  if (owner !== c) {
+    generation++
+    previews.clear()
+    inflight.clear()
+    closeViewer()
+    owner = c
+  }
+  observer?.disconnect()
+  resize?.disconnect()
+  waiting = []
+  if (!c) return
+  for (const key of previews.keys()) {
+    if ((key.startsWith("draft:") && !c.files.includes(key.slice(6))) ||
+        (key.startsWith("workspace:") && key !== "workspace:" + file?.path)) previews.delete(key)
+  }
+  const groups = document.querySelectorAll("[data-gallery]")
+  if (!groups.length) return
+  observer = new IntersectionObserver((entries, source) => {
+    if (source !== observer) return
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      const node = entry.target
+      source.unobserve(node)
+      waiting.push({ item: descriptor(node), node, c, file })
+    }
+    pump()
+  }, { rootMargin: "140px" })
+  resize = new ResizeObserver(entries => entries.forEach(entry => edges(entry.target)))
+  for (const group of groups) {
+    const saved = locations.get(c)?.get(group.getAttribute("data-gallery"))
+    if (saved?.closed) group.removeAttribute("open")
+    const rail = group.querySelector(".photoRail")
+    if (saved) (rail || group).scrollLeft = saved.left
+    if (rail) {
+      rail.addEventListener("scroll", () => edges(rail), { passive: true })
+      resize.observe(rail)
+    }
+    for (const tile of group.querySelectorAll(".photoTile")) {
+      const key = keyOf(descriptor(tile))
+      if (previews.has(key)) paint(tile, previews.get(key))
+      else observer.observe(tile)
+    }
+  }
+}
+
+export function photoAction(s, node, action) {
+  const group = node.closest("[data-gallery]")
+  if (!group) return
+  if (action === "photo") {
+    const items = Array.from(group.querySelectorAll(".photoTile"), descriptor)
+    const c = s.c
+    const file = s.modal?.image
+    viewImages(group.dataset.gallery, items, Number(node.dataset.index), item => readPhoto(c, item, file, true))
+    if (node.classList.contains("unavailable")) {
+      const item = descriptor(node)
+      previews.delete(keyOf(item))
+      waiting.push({ item, node, c, file })
+      pump()
+    }
+    return
+  }
+  const rail = group.querySelector(".photoRail")
+  rail.scrollBy({ left: (action === "photosBack" ? -1 : 1) * Math.max(150, rail.clientWidth * .8),
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+}

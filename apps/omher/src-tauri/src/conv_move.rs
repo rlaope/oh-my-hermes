@@ -1014,6 +1014,7 @@ cd -- '/srv/a'\"'\"'b c' || exit 1; claude --resume 0c649483-6cfb-4dc5-8299-a8c1
     /// scripts above really run, file and all; host `*@down` fails as `ssh` does instead.
     #[cfg(unix)]
     const FAKE: &str = r#"#!/bin/sh
+[ "$1" = --first-run ] && exit 0
 host=""; prev=""; for a in "$@"; do [ "$prev" = "--" ] && host="$a"; prev="$a"; done
 dir=$(dirname "$0")
 if [ "$1" = "-G" ]; then
@@ -1061,16 +1062,13 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
     /// conversation, whose folder is the working folder's real path (so `pwd -P` agrees on macOS's `/private/var`).
     #[cfg(unix)]
     fn rig(name: &str, version: &str) -> Rig {
-        use std::os::unix::fs::PermissionsExt;
         let dir = temp(name).canonicalize().unwrap();
         let prog = dir.join("ssh");
-        std::fs::write(&prog, FAKE).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&prog, FAKE);
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for (n, body) in [("claude", format!("#!/bin/sh\necho '{version} (Claude Code)'\n")), ("tmux", "#!/bin/sh\nexit 0\n".to_string())] {
-            std::fs::write(bin.join(n), body).unwrap();
-            std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&bin.join(n), body);
         }
         let there = dir.join("home");
         std::fs::create_dir_all(there.join(".claude/projects")).unwrap();
@@ -1091,6 +1089,9 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
         let root = dir.join("claude-here");
         let cwd = work.to_string_lossy().into_owned();
         put(&root, &crate::past_chats::claude_slug(&cwd), ID, &transcript(&cwd, "2.1.332", 50));
+        // macOS checks a program the first time it runs, which takes seconds while many wait for it. The app gives
+        // `ssh -G` five, and the person's own ssh was checked long ago: so is this one, before anything times it.
+        assert!(Command::new(&prog).arg("--first-run").status().unwrap().success());
         Rig { dir, prog, home, there, root }
     }
 
@@ -1267,10 +1268,8 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
         assert!(prepare(r.prog.as_os_str(), &r.home, true, "server", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).is_err());
         // what tmux would run there, run here with a stand-in claude that writes its argv and folder: it starts in the
         // folder with --resume and the id, without CLAUDE_CONFIG_DIR, then the login shell (a stand-in that exits)
-        use std::os::unix::fs::PermissionsExt;
         let log = r.dir.join("claude.log");
-        std::fs::write(r.dir.join("bin/claude"), format!("#!/bin/sh\n{{ pwd -P; echo \"$@\"; echo \"cfg=${{CLAUDE_CONFIG_DIR-unset}}\"; }} > '{}'\n", log.display())).unwrap();
-        std::fs::set_permissions(r.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&r.dir.join("bin/claude"), format!("#!/bin/sh\n{{ pwd -P; echo \"$@\"; echo \"cfg=${{CLAUDE_CONFIG_DIR-unset}}\"; }} > '{}'\n", log.display()));
         let st = Command::new("/bin/sh")
             .arg("-c")
             .arg(resume_inner(&r.cwd(), ID).unwrap())
@@ -1497,7 +1496,6 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
         // every shell this computer has, as the login shell there and as its `sh` (CI on Linux: dash): a login shell
         // that runs the command in a child (dash) reports the script's TERM as exit 143 and "Terminated", one that
         // execs it (bash, zsh) is ended by the signal itself
-        use std::os::unix::fs::PermissionsExt;
         let shells: Vec<&str> = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"].into_iter().filter(|p| Path::new(p).exists()).collect();
         assert!(!shells.is_empty());
         // each shell as the login shell that execs the command (as bash and zsh do for one command), and as one that
@@ -1506,8 +1504,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
             let r = rig(&format!("trapwindow-{}-{forks}", sh.rsplit('/').next().unwrap()), "2.1.332");
             let login = if forks {
                 let w = r.dir.join("forking-login");
-                std::fs::write(&w, format!("#!/bin/sh\nexec {sh} -c \"$2\"'; exit $?'\n")).unwrap();
-                std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::test_program::write(&w, format!("#!/bin/sh\nexec {sh} -c \"$2\"'; exit $?'\n"));
                 w.to_string_lossy().into_owned()
             } else {
                 sh.to_string()
@@ -1515,8 +1512,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
             std::fs::write(r.dir.join("login"), &login).unwrap();
             std::os::unix::fs::symlink(sh, r.dir.join("bin/sh")).unwrap();
             let rm = r.dir.join("bin/rm");
-            std::fs::write(&rm, "#!/bin/sh\n/bin/rm \"$@\"\nfor a in \"$@\"; do t=\"$a\"; done\nb=$(basename \"$t\"); n=${b#.}; n=${n%.omher-part}\nif [ -e \"$(dirname \"$t\")/$n\" ]; then kill -TERM $PPID; fi\n").unwrap();
-            std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&rm, "#!/bin/sh\n/bin/rm \"$@\"\nfor a in \"$@\"; do t=\"$a\"; done\nb=$(basename \"$t\"); n=${b#.}; n=${n%.omher-part}\nif [ -e \"$(dirname \"$t\")/$n\" ]; then kill -TERM $PPID; fi\n");
             // what the copy itself ends with there, for the record
             let (sz, sha) = sha256_of(open_plain(&r.here()).unwrap()).unwrap();
             let script = copy_script(&r.cwd(), ID, sz, &sha).unwrap();

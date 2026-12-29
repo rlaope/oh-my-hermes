@@ -48,6 +48,7 @@ import { useViewportPin } from "./keyboard";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
+import { LateNotice } from "../connections/vault/LateNotice";
 import { WhatsNewDialog } from "../sidebar/WhatsNewDialog";
 import { useNeedsAutoOpen } from "../needs/NeedsTab";
 import { t } from "../i18n";
@@ -396,6 +397,7 @@ export function App() {
         <DeviceAuthorizeHost />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
+        <LateNotice />
         {/* once after an update into a new version, or on demand from Settings › General (whatsNew.ts) */}
         <WhatsNewDialog />
         </Region>

@@ -916,15 +916,29 @@ where
     S: Fn(&Path, &Path) -> bool,
     E: Fn(&Path) -> bool,
 {
-    if wanted.is_empty() || is_dir(Path::new(wanted)) {
+    if wanted.is_empty() {
         return None;
     }
     if host == VolumeHost::Windows {
         let root = windows_volume_root(wanted)?;
+        if is_dir(Path::new(wanted)) {
+            return None;
+        }
         let root_path = Path::new(&root);
         return (!is_dir(root_path)).then(|| root_path.to_path_buf());
     }
     let segs = posix_segments(wanted)?;
+    let is_volume_candidate = match host {
+        VolumeHost::Mac => segs.len() >= 2 && segs[0] == "Volumes",
+        VolumeHost::Linux => {
+            (segs.len() >= 4 && segs[0] == "run" && segs[1] == "media")
+                || (segs.len() >= 2 && matches!(segs[0], "media" | "mnt"))
+        }
+        VolumeHost::Windows => unreachable!(),
+    };
+    if !is_volume_candidate || is_dir(Path::new(wanted)) {
+        return None;
+    }
     let check_mount = |parent: &Path, mount: &Path, wanted_is_mount: bool| -> Option<PathBuf> {
         if !is_dir(mount) {
             return Some(mount.to_path_buf());
@@ -3837,7 +3851,6 @@ mod tests {
     fn pty_runs_the_chatgpt_apps_codex_wrapper() {
         // the layout and wrapper the ChatGPT app ships: bin/codex is a sh script that resolves its own folder
         // and execs ../CodexCLI.app/Contents/MacOS/codex with the arguments
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-bundle-{}", std::process::id()));
         let bin = root.join("ChatGPT.app/Contents/Resources/codex-cli/bin");
         let real = root.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS");
@@ -3845,8 +3858,7 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let wrapper = "#!/bin/sh\nset -eu\nentry=\"$0\"\nwhile [ -L \"$entry\" ]; do\n  parent=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\n  entry=$(readlink \"$entry\")\n  case \"$entry\" in /*) ;; *) entry=\"$parent/$entry\" ;; esac\ndone\nbin_dir=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\nexec \"$bin_dir/../CodexCLI.app/Contents/MacOS/codex\" \"$@\"\n";
         for (p, body) in [(bin.join("codex"), wrapper), (real.join("codex"), "#!/bin/sh\necho \"bundled codex $*\"\n")] {
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&p, body);
         }
         let path = resolve("codex", &[bin.clone()], is_program_file, Os::Unix).expect("wrapper found");
         let argv = argv_for(&path, Os::Unix).unwrap();
@@ -3885,12 +3897,10 @@ mod tests {
     /// A folder with a fake `claude` (`#!/bin/sh` running `body`) for a session's PATH.
     #[cfg(unix)]
     fn fake_claude(tag: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-fg-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("claude");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&p, format!("#!/bin/sh\n{body}\n"));
         dir
     }
 

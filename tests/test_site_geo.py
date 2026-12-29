@@ -69,7 +69,7 @@ class SiteGeoTests(unittest.TestCase):
             site = Path(tmp)
             shutil.copytree(SITE / "docs", site / "docs", ignore=shutil.ignore_patterns("*.png", "*.webp"))
             home = (SITE / "index.html").read_text(encoding="utf-8").replace("One front door", "x")
-            (site / "index.html").write_text(home.replace("i know them all", "i know"), encoding="utf-8")
+            (site / "index.html").write_text(home.replace('data-skn="', 'data-n="'), encoding="utf-8")
             with self.assertRaises(SystemExit):
                 self.mod.stamp_counts(site, self.mod.skill_names())
 
@@ -79,7 +79,7 @@ class SiteGeoTests(unittest.TestCase):
             with self.subTest(meta=key):
                 content = re.search(rf'<meta {re.escape(key)} content="([^"]+)"', geo).group(1)
                 self.assertNotIn("⚚", content)
-                assert_contains(self, content, "Oh My Hermes (OMH)", "Hermes Agent", "omher")
+                assert_contains(self, content, "Oh-My-Hermes (OMH)", "Hermes Agent", "omher")
         self.assertIn('data-i18n="footer.definition"', geo)
         translations = (SITE / "i18n.js").read_text(encoding="utf-8")
         block = translations.split('"footer.definition": {', 1)[1].split("}", 1)[0]
@@ -192,6 +192,8 @@ class SiteGeoTests(unittest.TestCase):
             urls = self.mod.sitemap_urls(site)
             llms = (site / "llms.txt").read_text(encoding="utf-8")
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
+            # The list names pages without the "| Oh-My-Hermes" ending of their titles.
+            self.assertNotRegex(llms, r"[|·]\s*Oh.My.Hermes\s*\]")
             assert_contains(self, llms, "plugin for Hermes Agent", "omher is the desktop app")
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)

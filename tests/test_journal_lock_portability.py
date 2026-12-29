@@ -39,7 +39,12 @@ SRC_ROOT = REPO_ROOT / "src"
 #                          bounded ~2 s non-blocking retry and never raise;
 #                          local_store.file_lock waits 10 s and raises. It has
 #                          its own msvcrt LK_NBLCK/LK_UNLCK branch for Windows
+#   install/desktop_app  - the macOS app installer checks Darwin before
+#                          acquiring its dedicated, nonblocking install lock.
+#                          The lock must be opened with O_NOFOLLOW and an
+#                          existing install must fail immediately on contention.
 FCNTL_FLOCK_ALLOWED = {
+    "src/install/desktop_app.py",
     "src/system/local_store.py",
     "src/plugin_bundle/omh/awareness_delivery.py",
     "src/plugin_bundle/omh/host_observation.py",

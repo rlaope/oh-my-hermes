@@ -1,11 +1,13 @@
 // Hermes' secure prompts in the store (docs/OMHER-BOUNDARY.md rule 121): the card's state, one hand-over, and never the
 // value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askOpen, askText, createStore, selectAsks, type BridgeLike, type SecureItem } from "./store";
-import type { BridgeEvent } from "../lib/protocol";
+import { askOpen, askText, createStore, notifySessionEvent, selectAsks, type BridgeLike, type SecureItem } from "./store";
+import type { Bot, BridgeEvent } from "../lib/protocol";
 import { connectedBridge, promptWorkspaceReply } from "./__fixtures__/bridge";
-import { noteFor } from "../lib/notify";
+import { noteFor, showNote } from "../lib/notify";
 import { openAskKind } from "./workStatus";
+
+vi.mock("../lib/notify", async (original) => ({ ...(await original<typeof import("../lib/notify")>()), showNote: vi.fn() }));
 
 const T0 = 1_800_000_000_000;
 const CANARY = "c4nary-Pa55 w0rd";
@@ -14,12 +16,13 @@ const LOGIN: BridgeEvent = {
   origin: "https://login.example.test", host: "login.example.test", left_s: 180,
 };
 
-async function open(answer: () => Promise<unknown> = async () => ({ status: "taken" })) {
+async function open(answer: () => Promise<unknown> = async () => ({ status: "taken" }), ready: () => Promise<unknown> = async () => ({})) {
   const calls: { op: string; params: Record<string, unknown>; options: unknown }[] = [];
   const { bridge, emit, status } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>, options: unknown) => {
       calls.push({ op, params, options });
       if (op === "secure.respond") return answer();
+      if (op === "secure.ready") return ready();
       return promptWorkspaceReply(op);
     }) as BridgeLike["request"],
   });
@@ -136,12 +139,44 @@ describe("a secure prompt", () => {
     vi.stubGlobal("isSecureContext", true);
     expect((await open()).calls[0].op).toBe("secure.ready");
     vi.stubGlobal("window", { __OMHER_RELAY__: 1 });
-    expect((await open()).calls.map((c) => c.op)).not.toContain("secure.ready"); // a phone (rule 113)
+    const phone = await open();
+    expect(phone.calls[0].op).toBe("secure.ready");
+    expect(phone.store.getState().secureWay).toBeNull();
+    vi.stubGlobal("isSecureContext", false);
+    const plain = await open();
+    expect(plain.calls.map((c) => c.op)).not.toContain("secure.ready");
+    expect(plain.store.getState().secureWay).toBe("insecure");
+  });
+
+  it("knows why the bridge takes no login or code from this phone", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    for (const [code, way] of [["way_cloudflare", "cloudflare"], ["way_unknown", "unknown"], ["unknown_op", null], ["forbidden", null], ["disconnected", null], [undefined, null]])
+      expect((await open(undefined, () => Promise.reject({ code }))).store.getState().secureWay, String(code)).toBe(way);
+  });
+
+  it("on a phone that may not answer: says that a bot waits and for which kind, and takes nothing", async () => {
+    const { store, emit, card, sent } = await open();
+    emit({ event: "secure.waiting", bot: "kami", request_id: "srq-1", kind: "vault.save_login", left_s: 60 });
+    expect(card()).toMatchObject({ waiting: true, ask: { kind: "vault.save_login" }, until: T0 + 60_000 });
+    expect(selectAsks(store.getState()).map((a) => askText(a.item))).toEqual(["Log in to a site"]);
+    emit({ event: "secure.waiting", bot: "kami", request_id: "srq-1", kind: "vault.save_login", left_s: 50 }); // raised again
+    expect(selectAsks(store.getState())).toHaveLength(1);
+    await store.actions.respondSecure("srq-1", { value: CANARY }, "kami");
+    expect(sent()).toEqual([]);
+    emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved" });
+    expect(selectAsks(store.getState())).toEqual([]);
   });
 
   it("notifies without the site or the command", () => {
     const ctx = { name: () => "Kami", watching: () => false };
     expect(noteFor(LOGIN, ctx)).toEqual({ title: "Kami needs you to enter something", body: "It is waiting for you.", bot: "kami", tag: "kami:secure" });
     expect(JSON.stringify(noteFor({ event: "secure.request", bot: "kami", request_id: "x", kind: "sudo", command: "sudo cat /private" }, ctx))).not.toContain("private");
+  });
+
+  it("notifies with the bot's name for a chat no list named yet", async () => {
+    const { store } = await open();
+    const kami = { name: "kami", display_name: "Weekend planner" } as Bot;
+    notifySessionEvent({ ...LOGIN, bot: "fold:kami:f1" }, { ...store.getState(), bots: [kami] });
+    expect(showNote).toHaveBeenCalledWith(expect.objectContaining({ title: "Weekend planner needs you to enter something" }), expect.anything(), false);
   });
 });

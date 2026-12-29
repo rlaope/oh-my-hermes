@@ -69,13 +69,17 @@ class Foreground:
             raise ValueError("Persistent needs a stored session in a local OMH profile.")
         if persistent_input.policy(self.home) == "off":
             raise ValueError(persistent_input.DISABLED)
+        return self.verify_idle(automatic=automatic)
+
+    def verify_idle(self, *, automatic: bool = False) -> bool:
+        """Recheck the live session binding and independent gateway owners immediately before admission."""
         sessions = self.call("session.active_list", {}).get("sessions", [])
         row = next((r for r in sessions if r.get("id") == self.sid), {})
         if row.get("session_key") != self.stored or row.get("status") != "idle":
             raise ValueError("The session is busy, still starting, or no longer attached.")
         control = self.call("session.control.read", self.params).get("control")
         if not isinstance(control, dict) or "goal" not in control or conflict(control):
-            raise ValueError("Check this session's Hermes goal or loop before starting Persistent.")
+            raise ValueError("Check this session's Hermes goal or loop before starting work.")
         self.occupied = False
         if self.call("approval.pending", self.params).get("approvals") != []:
             raise ValueError("A decision is waiting for you.")

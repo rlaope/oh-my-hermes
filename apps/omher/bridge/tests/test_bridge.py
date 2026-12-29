@@ -2390,7 +2390,12 @@ class ReadOnlyRule(BridgeCase):
             self.assertIsNone(re.search(rf"\b{re.escape(needle)}\b", src), needle)
         # `openai` (voice notice, rule 54) and `anthropic` (Hermes `session_model_usage.billing_provider` slug)
         # appear as provider ids only: neither client library is ever imported or called.
-        self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
+        # One exception, the quoted host name `.openai.azure.com`: rule 126 compares an address from the settings with it, as
+        # Hermes gives such a host the OpenAI key. It is text only, nothing connects to it from here.
+        client = r"\b(?:import openai|from openai|openai\.(?!azure\.com\"))"
+        self.assertIsNone(re.search(client, src))
+        for use in ("import openai", "from openai import OpenAI", "openai.chat.completions", "openai.AzureOpenAI(", "openai.azure.chat"):
+            self.assertIsNotNone(re.search(client, use), use)
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
         # HTTP stays in the audited voice, emoji, cloud, ACP and rule 102 component metadata readers.
         # tests/test_omher_boundary.py pins each function and connection type.
@@ -6575,6 +6580,40 @@ class Accounts(unittest.TestCase):
         two = self.groups(h, now=1794200000.0)["claude"]["accounts"][1]
         self.assertEqual((two["email"], two["state"], two["label"]), ("two@example.com", "limited", "Two"))
         self.assertIsNotNone(two["resets_at"])
+
+    def test_two_pages_that_auto_switch_at_once_switch_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}):
+            root = ob.omher_accounts_root()
+            for one in ("a", "b", "c"):
+                (root / "claude" / one).mkdir(parents=True)
+            clock, sent = [100.0], []
+            bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tmp) / "hermes")
+            bridge.clock = lambda: clock[0]
+
+            async def emit(event, bot, **fields):
+                sent.append((event, fields))
+            bridge.emit = emit
+
+            async def switch(account, **p):
+                try:
+                    reply = await bridge.op_accounts_set_active({"cli": "claude", "account": account, **p})
+                except ob.BridgeError as e:
+                    return e.code
+                await reply.after()
+                return ob._read_active(root)["claude"]
+
+            async def go():
+                self.assertEqual(await switch("a"), "a")
+                self.assertEqual(await asyncio.gather(switch("b", auto=True), switch("c", auto=True)), ["b", "switched"])
+                clock[0] += ob.AUTO_SWITCH_GAP - 1
+                self.assertEqual(await switch("c", auto=True), "switched")
+                self.assertEqual(await switch("a"), "a")  # the person is never held
+                clock[0] += 1
+                self.assertEqual(await switch("a", auto=True), "switched")  # a page that read before it was changed
+                self.assertEqual(await switch("nope", auto=True), "not_found")
+                self.assertEqual(await switch("c", auto=True), "c")  # a refused one holds nothing
+            asyncio.run(go())
+            self.assertEqual(sent, [("accounts.update", f) for f in ({}, {"auto": True}, {}, {"auto": True})])
 
     def test_ops_are_registered_and_accounts_code_runs_no_program_or_http(self):
         bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tempfile.gettempdir()))

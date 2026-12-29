@@ -7,6 +7,7 @@ import sys
 from ..version import __version__
 from ..maintenance.build_identity import build_identity_summary, probe_build_identity
 from ..installer import OmhError
+from .desktop import _add_desktop_commands
 from .achievements import (
     _add_achievements_commands,
     cmd_achievements_export,
@@ -304,6 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_release_commands(sub)
     _add_demo_commands(sub)
     _add_design_commands(sub)
+    _add_desktop_commands(sub)
     _add_chat_commands(sub)
     _add_achievements_commands(sub)
     _add_capabilities_commands(sub)
