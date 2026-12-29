@@ -20,7 +20,7 @@ import logging
 import sqlite3
 from typing import Any
 
-from . import card_review, runtime_paths
+from . import card_review, delegated_fast, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
 from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains
 from .tools.delegate_route_tool import reachable_positions
@@ -307,8 +307,7 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         route = _sanitize_route(merged, label=label)
         call = current_call()
         if call:
-            from .delegated_fast import configured_route
-            return configured_route(runtime_paths.plugin_home(hermes=True), call, task.get("index"), route)
+            return delegated_fast.configured_route(runtime_paths.plugin_home(hermes=True), call, task.get("index"), route)
         return route
 
 

@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 import stat
 
+from . import live_session
+
 _NAME = "delegated-fast.json"
 _LIMIT = 131072
 _windows = os.name == "nt"
@@ -161,8 +163,7 @@ def preference(root: Path, profile: Path | None = None, session: str = "", choic
             identity = str(profile.relative_to(root))
         keys["bot"] = "bot:" + hashlib.sha256(identity.encode()).hexdigest()
         if session:
-            from .live_session import compaction_ancestors
-            lineage = compaction_ancestors(str(profile), session)
+            lineage = live_session.compaction_ancestors(str(profile), session)
             if lineage["status"] != "resolved":
                 raise ValueError("unverified conversation")
             ancestors = lineage["ancestors"]
