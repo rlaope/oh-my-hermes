@@ -5002,6 +5002,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // rows never go out, not even when the archive itself ends its turn
   const threadKeys = new Set<string>();
   const goneThreads = new Set<string>();
+  const archiving = new Set<string>();
+  // Only a list started after an archive can attest to a restore in Hermes.
+  const archiveRevision = new Map<string, number>();
+  const noteArchive = (bot: string) => archiveRevision.set(bot, (archiveRevision.get(bot) ?? 0) + 1);
   /** A thread chat whose thread is removed, archived or no longer listed: nothing of it is sent. */
   const threadGone = (key: string) => {
     if (goneThreads.has(key)) return true;
@@ -6086,6 +6090,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
     void loadProjects(bot);
     try {
+      const revision = archiveRevision.get(bot);
+      const connection = state.connectionId;
       let r: Awaited<ReturnType<typeof listThreads>>;
       try {
         r = await listThreads(bot);
@@ -6093,6 +6099,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // an offline bot stays quiet: it is read again when it comes online (bot.status)
         if (state.bots.find((b) => b.name === bot)?.status !== "offline") dispatch({ type: "threads.failed", bot, failed: true });
         throw e;
+      }
+      if (connection !== state.connectionId || revision !== archiveRevision.get(bot)) return;
+      for (const row of r.threads) {
+        const key = threadKey(bot, row.thread);
+        if (!archiving.has(key)) goneThreads.delete(key);
       }
       const selected = state.selectedBot === bot && state.ui.view === "chat" && state.ui.thread && cachedThread(bot, state.ui.thread)
         ? state.ui.thread : null;
@@ -6151,7 +6162,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const previous = state.chats[key];
     try {
       const res = await threadReq("thread.open", { bot, thread });
-      if (!current()) return;
+      if (!current() || goneThreads.has(key)) return;
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since, thread: true });
       reconcileCrossedEnd(bot, thread, previous, res);
       restoreHeldQueue(key);
@@ -6440,6 +6451,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             const key = threadKey(tev.bot, tev.thread);
             const open = state.ui.view === "chat" && state.selectedBot === tev.bot && state.ui.thread === tev.thread;
             if (open && !goneThreads.has(key)) openThreadLost(tev.bot, tev.thread); // not this window's own x
+            noteArchive(tev.bot);
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
@@ -7515,6 +7527,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async removeThread(bot, thread) {
       const key = threadKey(bot, thread);
+      // The same row can be confirmed from the Space and the sidebar.
+      if (goneThreads.has(key)) return;
+      archiving.add(key);
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
       goneThreads.add(key);
@@ -7522,15 +7537,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const [id, p] of held) if (p.bot === key) held.delete(id);
       dispatch({ type: "chat.forget", bot: key });
       try {
-        await threadReq("thread.remove", { bot, thread });
+        const result = await threadReq("thread.remove", { bot, thread });
+        if (result.thread !== thread || result.archived !== true) throw new Error(tr("thread.archiveUnconfirmed"));
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
         const typed = getDraft(key).trim();
         if (texts.length) dispatch({ type: "ui.draft", bot: key, text: [...texts, ...(typed ? [typed] : [])].join("\n") });
-        if (state.ui.thread === thread) void loadThread(bot, thread);
+        if (state.selectedBot === bot && state.ui.thread === thread) void loadThread(bot, thread);
         throw e;
+      } finally {
+        archiving.delete(key);
       }
+      noteArchive(bot);
       setChatRoute(key, null);
       dispatch({ type: "thread.gone", bot, thread });
     },

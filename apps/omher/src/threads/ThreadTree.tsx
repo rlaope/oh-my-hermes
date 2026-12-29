@@ -7,7 +7,7 @@
 // No "+ New thread" line under the cards (owner, 2026-11-19: a line that is always there under the bot is too much;
 // it reversed 2026-11-18). A new thread opens from the bot row's + on hover, its right-click menu, or ./thread.
 import { useRef, useState } from "react";
-import { askText, selectAsks, useStore, type AppState } from "../state/store";
+import { getStore, askText, selectAsks, useStore, type AppState } from "../state/store";
 import { shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
 import { useNow, useWakeAt } from "../elsewhere/useNow";
@@ -17,6 +17,7 @@ import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
 import { threadKey, THREADS_SHOWN, type ThreadRow } from "./types";
+import { serverMode, useServerMode } from "../app/remote";
 import { ConfirmRemove } from "./ConfirmRemove";
 import { HarnessStack } from "../harness/HarnessMark";
 import type { HarnessFacts } from "../harness/registry";
@@ -177,7 +178,6 @@ export function ThreadsFailed({ bot, name }: { bot: string; name: string }) {
 export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; all: boolean; onAll: (all: boolean) => void }) {
   const s = useStore();
   const rows = s.threads[bot] ?? [];
-  const [asking, setAsking] = useState<{ thread: string; at: DOMRect } | null>(null);
   // a working thread's "· 2m 05s" counts to the second (read before any return: the tree stays mounted from 0 threads to 1)
   // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
   const busy = rows.some((r) => threadHasLiveWork(s.chats[threadKey(bot, r.thread)]));
@@ -278,33 +278,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
                 </svg>
               </span>
             </button>
-            <button
-              type="button"
-              className="th-x"
-              aria-label={t("thread.remove", { title })}
-              title={t("thread.remove", { title })}
-              data-testid="thread-x"
-              onClick={(e) => setAsking({ thread: r.thread, at: e.currentTarget.getBoundingClientRect() })}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <path d="M2.5 2.5 7.5 7.5M7.5 2.5 2.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              </svg>
-            </button>
-            {asking?.thread === r.thread && (
-              <ConfirmRemove
-                at={asking.at}
-                running={st === "running" || st === "waiting" || st === "needs_you"}
-                onCancel={() => setAsking(null)}
-                onConfirm={async () => {
-                  try {
-                    await s.removeThread(bot, r.thread);
-                  } catch (e) {
-                    s.systemNote(t("thread.removeFailed", { error: e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e) }), bot);
-                  }
-                  setAsking(null);
-                }}
-              />
-            )}
+            <RemoveThreadButton bot={bot} row={r} status={st} />
           </li>
         );
       })}
@@ -329,5 +303,71 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         </li>
       )}
     </ul>
+  );
+}
+
+// A Space can show two profiles with the same stored session id. Bind consent to
+// the full row and connection, and check the live store even between render frames.
+function archiveTarget(s: AppState, bot: string, row: ThreadRow, status: ThreadStatus, server = serverMode()) {
+  const owners = s.bots.filter((b) => b.name === bot);
+  const owner = owners[0];
+  if (!owner || owners.length !== 1 || owner.status === "offline" || !bot || !row.thread || row.pending ||
+      s.conn !== "open" || !s.ownerScopeSettled || s.threadsFailed[bot] ||
+      (server.mode === "remote" && !server.host) || (bot.includes(":") && !owner.host) ||
+      (owner.host && (!owner.host.host || !owner.host.peer || !bot.startsWith(`${owner.host.peer}:`)))) return null;
+  return JSON.stringify([s.connectionId, s.ownerScope, server, owner.host, bot, row.thread, row.started_at, row.cwd, row.title, status]);
+}
+
+export function RemoveThreadButton({ bot, row, status }: { bot: string; row: ThreadRow; status: ThreadStatus }) {
+  const s = useStore();
+  const target = archiveTarget(s, bot, row, status, useServerMode());
+  if (!target) return null;
+  return <ArchiveTrigger key={target} target={target} bot={bot} row={row} status={status} />;
+}
+
+function ArchiveTrigger({ target, bot, row, status }: { target: string; bot: string; row: ThreadRow; status: ThreadStatus }) {
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const title = `${row.title || t("thread.untitled")} · ${bot}`;
+  const confirm = async () => {
+    const store = getStore();
+    const now = store.getState();
+    const rows = now.threads[bot]?.filter((r) => r.thread === row.thread);
+    if (rows?.length !== 1 || archiveTarget(now, bot, rows[0]!, rowStatus(now, bot, rows[0]!)) !== target) {
+      setAt(null);
+      return;
+    }
+    try {
+      await store.actions.removeThread(bot, row.thread);
+    } catch (e) {
+      const message = t("thread.removeFailed", { error: e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e) });
+      store.actions.systemNote(message, bot);
+      return message;
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="th-x"
+        aria-label={t("thread.remove", { title })}
+        title={t("thread.remove", { title })}
+        data-testid="thread-x"
+        onClick={(e) => setAt(e.currentTarget.getBoundingClientRect())}
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2.5 2.5 7.5 7.5M7.5 2.5 2.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      </button>
+      {at && (
+        <ConfirmRemove
+          at={at}
+          subject={`${bot} · ${row.title || t("thread.untitled")}`}
+          running={status === "running" || status === "needs_you"}
+          waiting={status === "waiting"}
+          onCancel={() => setAt(null)}
+          onConfirm={confirm}
+        />
+      )}
+    </>
   );
 }

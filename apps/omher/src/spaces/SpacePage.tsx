@@ -16,6 +16,7 @@ import { useTermAsks } from "../sessions/termAsks";
 import { AgentMark } from "../sessions/AgentMark";
 import { TermAskActs } from "../sidebar/Needs";
 import { selectSidebarBots, useStore } from "../state/store";
+import { RemoveThreadButton } from "../threads/ThreadTree";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import { Avatar, PlusIcon } from "../ui";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
@@ -154,6 +155,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
             compact
           />
         )}
+        <RemoveThreadButton bot={entry.bot.name} row={entry.row} status={entry.status} />
       </div>
     );
   };
@@ -227,6 +229,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
                         <Avatar bot={entry.bot.name} size={18} />
                         <span className="sp-wait-title">{title}</span>
                       </button>
+                      <RemoveThreadButton bot={entry.bot.name} row={entry.row} status={entry.status} />
                     </div>
                     <div className="sp-wait-cards">
                       {entry.asks.length > 0 ? (

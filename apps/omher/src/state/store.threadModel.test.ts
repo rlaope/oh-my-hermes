@@ -158,6 +158,8 @@ function fake(setModel: (params: Record<string, unknown>) => unknown, getOptions
           return opened("claude-opus-5-5", "claude-proxy", { session_id: "s-kami", reasoning_wire: "high" });
         case "models.options":
           return getOptions();
+        case "thread.remove":
+          return { thread: TH, archived: true };
         case "thread.list":
           return { threads: [{ thread: TH, title: "one", cwd: "", started_at: 1, running: false, needs: false, message_count: 0 }] };
         case "thread.open":
