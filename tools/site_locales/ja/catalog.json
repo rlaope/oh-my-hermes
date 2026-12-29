@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
+  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -61,8 +61,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
+        "site/index.html": "c5776f6b0690f85f3373f44e67f935fa4cec882f2504ba5e18dbb01e7416bc61",
+        "site/i18n.js": "36bbbe6133fa42ca6b49ecab6c0499af77c7563dc8931795b618a6710397fa59"
       },
       "metadata": {
         "title": "Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH",
@@ -83,8 +83,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/index.html": "6e6359863affb58e48c7568beb30bf052d76455c03b5a1b4ea4ffde833db557e",
+        "site/i18n.js": "36bbbe6133fa42ca6b49ecab6c0499af77c7563dc8931795b618a6710397fa59",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
@@ -224,7 +224,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "b4c9e1f8d3aef35053d6782dae25ddf875e92b696331996fdee1b239bdc193a7"
+        "site/desktop/index.html": "a7a3813f89343a59bb05bf97acd6f715589a697de528bf2468e6e61fb7f74449"
       },
       "metadata": {
         "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
@@ -254,7 +254,7 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "20e44175eb06329525ec6ac9ba5107633d5231315f5282b61af60dc61ff5769a"
+        "site/features/index.html": "05844a20081af4420d81c05d852627b6f916467d50557ca33a2d1b917c5f1d3b"
       },
       "metadata": {
         "title": "OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド",
@@ -269,7 +269,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
         "title": "Oh-My-Hermes よくある質問｜インストール、更新、作業の再開",
@@ -427,7 +427,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "570a2103688e03dd1ab522f80780f883fa676d0285aa710c938b17336bc05267"
+        "site/docs/memory/index.html": "308930d9c08c557ec2003f36b53406eb0794c3b5d924470e691a2896ca714766"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
@@ -451,7 +451,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "80454cb51a74f5e3f96cc23cc0418b345196cf7146589a3d6218f44ebf88ddab"
+        "site/docs/skill-router/index.html": "e50921d948d9e9ab3dc84c26c297284b731a09a7b06f7a0030f4561244a5ede4"
       },
       "metadata": {
         "title": "OMH スキルルーター｜Hermes Agent のワークフロー選択",
@@ -475,7 +475,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "70d6962b7ef19c6e8703d64b267eab113996978edddb45da3b2277e3c4c7630f"
+        "site/docs/plugin/index.html": "b1c51d87e4ad1b9556d407861472bf7b383805bb15ece26847f1960adbd023cc"
       },
       "metadata": {
         "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
@@ -499,7 +499,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "c97b5ebc7fda1bd063eeba91bcf361d7b69e9b1ae60808a3fefdb75d56877edd"
+        "site/docs/tui/index.html": "2e6e061472e773c16e00ebe389d3d565b9cde575d5ebf1fcb9e27771bdef1a71"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
@@ -523,7 +523,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "be545638022a1afe4078eecfdd3f695ef28744efb0a74151e536076f246575cd"
+        "site/docs/dag-ulw/index.html": "7926c08d72f482670d154674f85076eb78ea2797a9870dcc75c30dcbf10ab400"
       },
       "metadata": {
         "title": "DAG によるグラフエンジニアリング｜Oh-My-Hermes",
@@ -551,7 +551,7 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "766d1202e707c95502ca84e52c999ab31f9f4975fc7fc9628cb9cc7aec38dd56"
+        "site/blog/index.html": "3166046ed29ab0e7a611b2fa86cd2b67eb0e65a06c1c6f5d2cabe4d432e1881a"
       },
       "metadata": {
         "title": "技術ブログ | Oh-My-Hermes",
@@ -566,7 +566,7 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "3dca82e536d45ec42fc69faedb01623c1bfdbd1f73df38e5ff7ef5d59a84f0ec"
+        "site/blog/first-memory-save/index.html": "cffbc02c2188d5381b66afcaabf403714501af431bcf4c30690a5dd0270676bf"
       },
       "metadata": {
         "title": "なぜ1行の保存に1万個のファイルを開いたのか | Oh-My-Hermes",

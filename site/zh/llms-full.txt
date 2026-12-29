@@ -130,7 +130,7 @@ OMH 是 Hermes Agent 的免费插件。它规划工作、分配工作，并检�
 curl -fsSL https://omher.app/install | sh
 omh setup
 
-为 Hermes Agent 打造 · v7.0.0
+为 Hermes Agent 打造 · v7.0.2
 
 ### 计划 · 未运行
 
