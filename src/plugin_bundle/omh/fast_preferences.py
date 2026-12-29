@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 import stat
 
-from . import live_session
+from . import awareness_delivery, live_session
 
 _NAME = "delegated-fast.json"
 _LIMIT = 131072
@@ -57,8 +57,10 @@ def _store(root, choice):
                 fd = os.open(".omher", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=parent)
                 stack.callback(os.close, fd)
                 if choice is not None:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    mechanism = stack.enter_context(
+                        awareness_delivery._awareness_delivery_lock_at(fd, _NAME, timeout_seconds=0.2))
+                    if mechanism == awareness_delivery.LOCK_MECHANISM_NONE:
+                        raise OSError("preference locking unavailable")
         except FileNotFoundError:
             if create:
                 raise

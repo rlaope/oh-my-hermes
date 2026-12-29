@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from apps.omher.bridge.tests.symlink_support import CAN_SYMLINK, NO_SYMLINK
-from tests.test_omh_delegated_fast_mode import delegated_fast as fast, ob, patch_modules
+from tests.test_omh_delegated_fast_mode import delegated_fast as fast, ob
 
 
 class Review(unittest.TestCase):
@@ -57,6 +57,7 @@ class Review(unittest.TestCase):
         self.assertEqual(target.read_text(), "unchanged")
 
     def test_refusal_after_server_error_and_native_recovery(self):
+        from _module_patch import patch_modules
         try:
             from agent.fast_mode import fast_mode_unprovisioned  # noqa: F401
         except ImportError:

@@ -249,7 +249,7 @@ def _refused(error, option):
     return "speed" in option and bool(_SPEED_ERROR.fullmatch(str(body.get("message"))))
 
 
-def execute(request, next_call, model='', provider='', base_url='', *, session_id='', platform='', **kwargs):
+def execute(request, next_call, model="", provider="", base_url="", *, session_id='', platform='', **kwargs):
     if platform != 'subagent' or not isinstance(request, dict):
         return next_call()
     home = _home()
