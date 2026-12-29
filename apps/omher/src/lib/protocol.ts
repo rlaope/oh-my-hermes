@@ -1492,6 +1492,10 @@ export interface OpMap {
       }[];
     };
   };
+  "omh.delegated_fast": {
+    params: { scope: "global" | "bot" | "session"; bot?: string; session?: string; expected?: string; choice?: "inherit" | "on" | "off" };
+    result: { choice: "inherit" | "on" | "off"; enabled: boolean; source: "global" | "bot" | "session" | "default" };
+  };
   "delegation.pause": {
     params: { bot: string; paused: boolean };
     result: { supported: boolean; paused: boolean };

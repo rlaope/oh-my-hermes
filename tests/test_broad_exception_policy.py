@@ -78,6 +78,12 @@ def _intentional(path: str, /, **rationales: str) -> tuple[ClassifiedSite, ...]:
 
 
 CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
+    *_intentional("src/plugin_bundle/omh/delegated_fast.py",
+        execute=(
+            "The middleware recognizes a speed validation refusal and immediately re-raises the same "
+            "downstream exception, whatever SDK supplied it. Hermes owns recovery."
+        ),
+    ),
     *_intentional("src/plugin_bundle/omh/main_session.py",
         _safe=(
             "The free main chat runs inside hooks every OMH user shares: an unexpected failure is logged with its class name "
@@ -1080,8 +1086,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 136 -> 137 / 123 -> 124: `_look_before_work`, the run of a Kanban card's check before the work begins.
 # 137 -> 138 / 124 -> 125: `pre_tool_call`, which refuses for a turn no person started before it raises a gate's error again.
 # 138 -> 137 / 125 -> 124: `/persistent outcome` is gone, and the boundary of its stop with it.
-EXPECTED_HANDLER_COUNT = 137
-EXPECTED_ANCHOR_COUNT = 124
+# One middleware frame re-raises the downstream provider error.
+EXPECTED_HANDLER_COUNT = 138
+EXPECTED_ANCHOR_COUNT = 125
 
 
 class DerivedSite(NamedTuple):

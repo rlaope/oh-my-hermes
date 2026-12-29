@@ -319,9 +319,10 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             # Hermes validates these declarations against the kinds actually registered.
             manifest = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "plugin.yaml"
             self.assertCountEqual(_manifest_list(manifest, "provides_middleware"), manager._middleware.keys())
-            # Middleware registered exactly once per kind across dual load.
+            # Each callback registers exactly once across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
-            self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)
+            self.assertEqual([cb.__name__ for cb in manager._middleware["llm_execution"]],
+                             ["execute", "local_llm_execution_middleware"])
             self.assertEqual(len(manager._middleware.get("tool_request", [])), 1)
             # ContextEngine slot is NOT squatted when context.engine != omh_local.
             self.assertIsNone(manager._context_engine)

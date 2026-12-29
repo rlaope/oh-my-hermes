@@ -6,9 +6,17 @@ import { t } from "../i18n";
 
 const W = 236;
 
-export function ConfirmRemove({ at, running, onCancel, onConfirm }: { at: DOMRect; running: boolean; onCancel: () => void; onConfirm: () => Promise<void> }) {
+export function ConfirmRemove({ at, subject, running, waiting, onCancel, onConfirm }: {
+  at: DOMRect;
+  subject: string;
+  running: boolean;
+  waiting: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<string | undefined>;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
@@ -24,16 +32,17 @@ export function ConfirmRemove({ at, running, onCancel, onConfirm }: { at: DOMRec
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [onCancel]);
+  const question = waiting ? t("thread.removeWaiting") : running ? t("thread.removeRunning") : t("thread.removeAsk");
   const left = Math.max(6, Math.min(at.right - W, window.innerWidth - W - 6));
-  const top = Math.min(at.bottom + 4, window.innerHeight - 96);
+  const top = Math.max(6, Math.min(at.bottom + 4, window.innerHeight - 156));
   return createPortal(
     <div
       ref={ref}
       className="th-confirm"
       role="alertdialog"
       aria-modal="false"
-      aria-label={running ? t("thread.removeRunning") : t("thread.removeAsk")}
-      style={{ left, top, width: W }}
+      aria-label={`${subject}: ${question}`}
+      style={{ left, top, width: W, maxHeight: `calc(100vh - ${top + 6}px)`, overflow: "auto" }}
       data-testid="thread-confirm"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -43,7 +52,8 @@ export function ConfirmRemove({ at, running, onCancel, onConfirm }: { at: DOMRec
         }
       }}
     >
-      <p>{running ? t("thread.removeRunning") : t("thread.removeAsk")}</p>
+      <strong title={subject}>{subject}</strong>
+      <p role={error ? "alert" : undefined}>{error || question}</p>
       <div className="th-confirm-b">
         <button type="button" onClick={onCancel} data-default data-testid="thread-cancel">
           {t("thread.cancel")}
@@ -54,8 +64,9 @@ export function ConfirmRemove({ at, running, onCancel, onConfirm }: { at: DOMRec
           disabled={busy}
           data-testid="thread-confirm-remove"
           onClick={async () => {
+            ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
             setBusy(true);
-            await onConfirm();
+            setError(await onConfirm());
           }}
         >
           {running ? t("thread.stopRemove") : t("thread.removeYes")}

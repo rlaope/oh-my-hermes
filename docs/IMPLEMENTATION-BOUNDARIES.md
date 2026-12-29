@@ -458,6 +458,14 @@ check-then-use window remains under the per-user temp root.
     opens the session in the home it was recorded in. Full statement:
     [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md), "Coming back after a
     closed terminal".
+- **Delegated speed** (`src/plugin_bundle/omh/delegated_fast.py`, omher rule 131).
+  A separate `llm_execution` registration only acts on an identified OMH
+  child. Explicit route tiers remain Hermes-owned. It may remove inherited
+  speed or request the host-supported option, never select a different model,
+  contact a provider or invoke the downstream call twice. Only the original
+  speed validation failure on the same profile and route, before any output,
+  is eligible for a classification override. A zero Anthropic Fast limit uses
+  Hermes recovery only for a Fast attempt without partial output. No SDK client inspection.
 - **Local-LLM official plugin middleware and context engine**
   (`src/plugin_bundle/omh/local_middleware.py`,
   `src/plugin_bundle/omh/local_context_engine.py`): uses only Hermes' own

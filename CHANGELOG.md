@@ -19,6 +19,16 @@ All notable changes will be documented here.
   an Agents update to a Hermes silence marker. The next visible reply can
   still show the pending update, including the end of a delegated run.
 
+- **Archive a thread from either Space view in omher.** Choose Remove in the
+  sidebar or on the Space page. You can restore the thread in Hermes. If Hermes
+  is busy and refuses to archive it, you can still answer a pending approval.
+  (#4332 by @jaehyeokl)
+
+- In the local omher desktop app, you can request Fast mode for new OMH
+  delegations across all bots, for one bot, or for the current chat without
+  changing the main chat’s speed. Fast is off by default and may cost more.
+  Unsupported routes stay at normal speed (#4304 by @jaehyeokl).
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

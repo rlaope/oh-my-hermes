@@ -256,6 +256,11 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "and never blocks",
         ),
         (
+            "transform_api_error_classification", "delegated_fast.py", 2000,
+            "allowing Hermes to retry an OMH child's initial speed-only validation refusal once "
+            "without priority, rotation or fallback; never starting another child",
+        ),
+        (
             "transform_llm_output", "hooks/result_transforms.py", 2000,
             "one appended sentence on a turn's final response telling the "
             "person the session has stopped, only when that turn started "

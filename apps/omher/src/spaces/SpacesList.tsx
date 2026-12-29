@@ -23,6 +23,7 @@ import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
 import { selectSidebarBots, useStore } from "../state/store";
+import { RemoveThreadButton } from "../threads/ThreadTree";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import { Avatar, ChevronDown, ChevronRight, PlusIcon } from "../ui";
 import { AgentMark } from "../sessions/AgentMark";
@@ -247,6 +248,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
                             compact
                           />
                         )}
+                        <RemoveThreadButton bot={entry.bot.name} row={entry.row} status={entry.status} />
                       </div>
                     );
                   })}

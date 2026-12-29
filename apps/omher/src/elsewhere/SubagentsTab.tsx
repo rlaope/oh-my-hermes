@@ -4,6 +4,7 @@ import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
+import { DelegatedFast } from "../settings/DelegatedFast";
 import { Refresh } from "./PanelTabs";
 import { actionButton, guardedButton } from "../ui/actionButton";
 
@@ -186,6 +187,8 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
           <Refresh onClick={() => void load()} disabled={loading} testId="subagents-refresh" label={t("sa.refresh")} />
         </div>
       </div>
+      {!bot.host && <DelegatedFast key={JSON.stringify([bot.name, session, s.chats[bot.name]?.sessionId])}
+        scope="session" bot={bot.name} session={session} expected={session ?? s.chats[bot.name]?.sessionId ?? undefined} />}
       {delegation && (
         <div className="pn-note" data-testid="delegation-bar">
           {delegation.paused
