@@ -300,25 +300,23 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         )
 
     def test_a_routed_ultrabrain_child_is_labeled_ultrabrain(self):
-        # Fable at xhigh heads ultrabrain since 2026-11-09 (owner decision;
-        # Fable 5.2 since 2026-11-10); it sat third in architect and labelled
-        # that before. Fable 5.1 left every shipped chain on 2026-11-10, so
-        # it labels nothing now.
+        # Fable at xhigh is second in ultrabrain and fourth in architect.
         self.assertEqual(
             mixture_category_for("claude-fable-5-2", "xhigh", parent_model="kimi-k3"),
             "ultrabrain",
         )
         self.assertEqual(mixture_category_for("claude-fable-5-1", "xhigh", parent_model="kimi-k3"), "")
 
-    def test_an_astra_xhigh_child_is_labeled_forensics(self):
-        # Astra at xhigh sits second in ultrabrain and architect and heads
-        # only forensics since 2026-11-09, so the head match labels it there.
-        # GPT-6.3 Astra took every GPT-6.2 Astra slot (and the deep-work head
-        # at max) on 2026-12-12, so the labels moved with the pair and both
-        # retired Astra ids label nothing.
+    def test_astra_effort_disambiguates_the_shipped_categories(self):
+        # Astra at xhigh heads both ultrabrain and forensics. The earlier
+        # category in canonical order wins without explicit provenance.
+        self.assertEqual(
+            mixture_category_for("gpt-6.3-astra", "high", parent_model="kimi-k3"),
+            "visual-engineering",
+        )
         self.assertEqual(
             mixture_category_for("gpt-6.3-astra", "xhigh", parent_model="kimi-k3"),
-            "forensics",
+            "ultrabrain",
         )
         self.assertEqual(
             mixture_category_for("gpt-6.3-astra", "max", parent_model="kimi-k3"),
@@ -336,30 +334,24 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
-        # gpt-6.3-astra appears only at xhigh (forensics head and ultrabrain/
-        # architect) and max (deep-work head); a medium run on a different
-        # parent matches nothing and must not be dressed up as a routed dispatch.
+        # A medium run on a different parent matches no dispatched slot.
         self.assertEqual(
             mixture_category_for("gpt-6.3-astra", "medium", parent_model="kimi-k3"), ""
         )
 
     def test_head_match_beats_membership_match(self):
-        # glm-5.3-flash:low heads `quick`; the head attribution wins over its
-        # membership anywhere else.
+        # DeepSeek heads quick and swarm, ahead of both low-effort tails.
         self.assertEqual(
-            mixture_category_for("glm-5.3-flash", "low", parent_model="kimi-k3"),
+            mixture_category_for("deepseek-flash", "low", parent_model="kimi-k3"),
             "quick",
         )
+        self.assertEqual(mixture_category_for("glm-5.3-flash", "low", parent_model="kimi-k3"), "")
 
     def test_earliest_chain_position_beats_category_order(self):
-        # A model that sits third in an earlier category but second in a
-        # later one is labelled by the shallower fall-through slot: that is
-        # the likelier route. The shipped chains no longer carry such a pair
-        # (the 5.2 Ultrafast entry that did left on 2026-09-11), so the rule
-        # is pinned on explicit chains.
+        # The shallower fall-through slot wins, even in a later category.
         chains = {
             "unspecified-low": (("glm-5.3", "low"), ("deepseek-v4.1-flash", "low"), ("kimi-k3", "low")),
-            "quick": (("glm-5.3-flash", "low"), ("kimi-k3", "low")),
+            "quick": (("claude-sonnet-5-6", "low"), ("kimi-k3", "low")),
         }
         self.assertEqual(
             mixture_category_for("kimi-k3", "low", parent_model="claude-opus-5", chains=chains),
@@ -381,29 +373,12 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         )
 
     def test_every_head_labels_its_own_category_except_the_accepted_collisions(self):
-        # A head shared by two categories labels only the earlier one in
-        # canonical order. The owner accepted two such collisions on
-        # 2026-10-13 -- (claude-opus-5-5, high) heads deep and
-        # visual-engineering, (claude-opus-5-5, medium) heads writing and
-        # capable -- and chose `max` for deep-work so its label survives.
-        # The first ended on 2026-11-10, when Fable 5.2 took
-        # visual-engineering's head; visual-engineering now labels its own.
-        # One more was accepted with the routing-recipe heads on 2026-10-28:
-        # (claude-opus-5-6, xhigh) heads architect and synthesize, so that
-        # label reaches a child only through a route-provenance record. The
-        # (gpt-6-astra, xhigh) collision of ultrabrain and forensics ended on
-        # 2026-11-09, when Fable 5.1 took ultrabrain's head; forensics now
-        # labels its own head. The owner's Google AI Ultra placement
-        # (2026-12-10) adds one: (gemini-4-neon, high) heads deep and
-        # artistry, so artistry's label reaches a child only through a
-        # route-provenance record (or through Opus 5.6 at high, second
-        # there). The review split (2026-12-10) adds another on the same
-        # pair: review-wide's head is deep's head, so review-wide is a label
-        # only a routed lane carries. Routing is unaffected; a new collision
-        # fails here by name.
+        # Shared heads project to the first category in canonical order.
+        # Recorded route provenance can still identify each specific lane.
         accepted = {
             "artistry": "deep",
-            "capable": "writing",
+            "swarm": "quick",
+            "forensics": "ultrabrain",
             "synthesize": "architect",
             "review-wide": "deep",
         }
@@ -416,11 +391,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 )
 
     def test_a_membership_only_model_falls_back_to_its_first_chain(self):
-        # Kimi K3.1 Pro at medium heads no chain; since 2026-12-10 it sits
-        # third in writing, fourth in unspecified-high, and fifth in capable,
-        # so the shallowest slot labels it. The earlier pin,
-        # (claude-opus-5-6, medium), heads writing since 2026-10-13, so it is
-        # no longer a membership-only model.
+        # Kimi at medium sits third in writing, fourth in unspecified-high,
+        # and fifth in capable, so the shallowest slot labels it.
         self.assertEqual(
             mixture_category_for("kimi-k3.1-pro", "medium", parent_model="gpt-6-astra"),
             "writing",
@@ -431,16 +403,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # whose effort matches no entry — e.g. an inherited medium on the
         # quick chain's head — shows the bare model, not a routed category.
         self.assertEqual(
-            mixture_category_for("glm-5.3-flash", "medium", parent_model="kimi-k3"),
+            mixture_category_for("deepseek-flash", "medium", parent_model="kimi-k3"),
             "",
         )
 
     def test_an_ultrafast_variant_projects_onto_its_base_models_category(self):
-        # Providers serve some chain models through speed variants (e.g. the
-        # OpenGateway Ultrafast tier: glm-5.3 via glm-5.3-ultrafast); the
-        # variant projects onto the base model's category instead of leaving
-        # the HUD row unlabeled. Kimi K3's tier lost its label with its base
-        # model, which left the shipped chains on 2026-10-24.
+        # A historical session can carry a retired speed tier. Its HUD label
+        # follows the base model, if still shipped, without offering the tier
+        # to new users. The retired Kimi K3 base no longer has a category.
         self.assertEqual(
             mixture_category_for("glm-5.3-ultrafast", "low", parent_model="gpt-5.6-sol"),
             "unspecified-low",
@@ -491,7 +461,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # third there against fifth in architect (the shallower slot wins).
         # Medium projects to writing since 2026-12-10 (third there, fourth in
         # unspecified-high behind Gemini 4 Hydrogen).
-        for effort, category in (("xhigh", "forensics"), ("medium", "writing"), ("low", "quick")):
+        for effort, category in (("xhigh", "forensics"), ("medium", "writing"), ("low", "")):
             with self.subTest(effort=effort):
                 self.assertEqual(
                     mixture_category_for("moonshotai/kimi-k3.1-pro", effort, parent_model="gpt-6.1-sol"), category
@@ -535,9 +505,10 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertIs(provider_serves_alias(spelling, "openai-codex"), True)
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
                 self.assertIsNone(provider_serves_alias(spelling, "openrouter"))
-                self.assertEqual(mixture_category_for(spelling, "xhigh", parent_model="gpt-6.2-sol"), "forensics")
+                self.assertEqual(mixture_category_for(spelling, "xhigh", parent_model="gpt-6.2-sol"), "ultrabrain")
+                self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.2-sol"), "visual-engineering")
                 self.assertEqual(mixture_category_for(spelling, "max", parent_model="gpt-6.2-sol"), "deep-work")
-                for effort in ("low", "medium", "high"):
+                for effort in ("low", "medium"):
                     self.assertEqual(mixture_category_for(spelling, effort, parent_model="gpt-6.2-sol"), "")
         for suffix in ("fast", "batch", "pro", "ultrafast", "persistent"):
             with self.subTest(suffix=suffix):
@@ -915,21 +886,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # The DeepSeek chains name the declared pointer (`deepseek-flash`),
         # so the exact id labels its category through the reverse
         # projection and the pointer through a direct chain match.
-        # Since 2026-10-13: DeepSeek sits only at `low` (it left `deep`), and
-        # (claude-opus-5-6, medium) heads writing -- capable shares that head
-        # and loses the label to the earlier category (accepted collision).
         contracts = {
-            # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.3
-            # Astra since 2026-12-12, after GPT-6.2 Astra on 2026-11-18), and
-            # Sol at high sits in deep (GPT-6.2 Sol since 2026-11-18).
-            "gpt-6.3-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
+            "gpt-6.3-astra": ("openai", "xhigh", "ultrabrain", "openai", "anthropic"),
             "gpt-6.2-sol": ("openai", "high", "deep", "openai", "anthropic"),
-            "deepseek-v4.1-flash": ("deepseek", "low", "swarm", "deepseek", "anthropic"),
-            "claude-opus-5-6": ("anthropic", "medium", "writing", "anthropic", "openai"),
-            "claude-sonnet-5-6": ("anthropic", "medium", "writing", "anthropic", "openai"),
+            "deepseek-v4.1-flash": ("deepseek", "low", "quick", "deepseek", "anthropic"),
+            "claude-opus-5-6": ("anthropic", "medium", "capable", "anthropic", "openai"),
+            "claude-sonnet-5-6": ("anthropic", "low", "quick", "anthropic", "openai"),
             "claude-haiku-5-5": ("anthropic", "low", "simple-work", "anthropic", "openai"),
-            # Fable at `xhigh` heads ultrabrain since 2026-11-09 (Fable 5.2
-            # since 2026-11-10).
+            "gemini-helium": ("google", "low", "quick", "google", "anthropic"),
             "claude-fable-5-2": ("anthropic", "xhigh", "ultrabrain", "anthropic", "openai"),
         }
         # A contract in no shipped chain, named by no provider-family row,
@@ -980,16 +944,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         unknown = "openai/gpt-6-astra-pro-turbo"
         self.assertEqual(mixture_category_for(unknown, "xhigh", parent_model="kimi-k3"), "")
         self.assertIsNone(provider_serves_alias(unknown, "openai"))
-        # Both DeepSeek spellings label the DeepSeek slots at their effort --
-        # swarm since 2026-10-28, whose head it is; the vendor-routed legacy
-        # id is not a declared alias and stays bare.
+        # The declared DeepSeek pointer and snapshots share quick's label.
         for spelling in (
             "deepseek-flash",
             "deepseek/deepseek-v4.1-flash",
             "deepseek/deepseek-v4.1-flash-1017",
             "deepseek/deepseek-v4.1-flash-1214",
         ):
-            self.assertEqual(mixture_category_for(spelling, "low", parent_model="kimi-k3"), "swarm")
+            self.assertEqual(mixture_category_for(spelling, "low", parent_model="kimi-k3"), "quick")
         # Both dated snapshot spellings reach the pointer because each declared
         # row equals the pointer's own row; a mode or tier variant still does not.
         for snapshot in ("deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214"):
@@ -1109,11 +1071,10 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 )
                 self.assertIs(provider_serves_alias(spelling, "openai"), True)
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
-        # A snapshot of the exact id reaches the served pointer the chain names
-        # (the swarm head since 2026-10-28).
+        # A snapshot of the exact id reaches the served pointer the chain names.
         self.assertEqual(
             mixture_category_for("deepseek/deepseek-v4.1-flash-2026-09-01", "low", parent_model="kimi-k3"),
-            "swarm",
+            "quick",
         )
         # The exact-contract label follows the snapshot too.
         self.assertEqual(
@@ -1468,7 +1429,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 {
                     "id": "20260818_100100_provider",
                     "model": "moonshotai/kimi-k3.1-pro",
-                    "effort": "low",
+                    "effort": "medium",
                     "started_at": NOW - 60,
                     "usage": {"last_seen": NOW - 5, "output_tokens": 10},
                 }
@@ -1485,7 +1446,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertEqual(row["provider"], "gateway")
         self.assertEqual(row["provider_source"], "model_provider_routes")
         self.assertEqual(row["model"], "moonshotai/kimi-k3.1-pro")
-        self.assertEqual(row["category"], "quick")
+        self.assertEqual(row["category"], "writing")
 
     def test_a_live_child_projects_a_running_row_with_model_effort_and_metrics(self):
         _build_state_db(
@@ -1956,7 +1917,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # off the model follows it -- category here, and pricing below.
         self.assertEqual(row["model"], "claude-fable-5-2")
         self.assertEqual(row["effort"], "high")
-        self.assertEqual(row["category"], "visual-engineering")
+        self.assertEqual(row["category"], "artistry")
         self.assertTrue(row["cost_approximate"])
 
     def test_two_observed_usage_models_leave_an_empty_model_untouched(self):
@@ -3267,7 +3228,7 @@ class HudMergeTest(unittest.TestCase):
                     {
                         "id": "20260818_100100_provider",
                         "model": "moonshotai/kimi-k3.1-pro",
-                        "effort": "low",
+                        "effort": "medium",
                         "started_at": time.time() - 30,
                         "usage": {
                             "api_calls": 1,
@@ -3282,7 +3243,7 @@ class HudMergeTest(unittest.TestCase):
 
             self.assertEqual(row["alias"], "kimi-k3.1-pro")
             self.assertEqual(row["provider"], "gateway")
-            self.assertEqual(row["category"], "quick")
+            self.assertEqual(row["category"], "writing")
 
     def test_read_omh_hud_merges_native_rows_and_stays_active_while_they_linger(self):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
@@ -3397,7 +3358,7 @@ def _record(**overrides) -> dict:
         "alias": "kimi-k3.1-pro",
         "wire_model": "moonshotai/kimi-k3.1-pro",
         "provider": "gateway",
-        "reasoning_effort": "low",
+        "reasoning_effort": "medium",
         "from_alias": "claude-fable-5-1",
         "written_at": NOW - 120,
     }
@@ -3517,7 +3478,7 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
                 {
                     "id": "20260818_100200_lane",
                     "model": child_model,
-                    "effort": "low",
+                    "effort": "medium",
                     "started_at": NOW - 60,
                     "usage": {"last_seen": NOW - 5, "output_tokens": 10},
                 }
@@ -3609,7 +3570,7 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
         row = self._row("moonshotai/kimi-k3.1-pro")
         self.assertNotIn("route_origin", row)
         self.assertNotIn("category_source", row)
-        self.assertEqual(row["category"], "quick")
+        self.assertEqual(row["category"], "writing")
 
     def test_a_route_to_the_parents_own_model_keeps_its_category_and_says_so(self):
         # The parent's own model can also be a chain head (the owner's
@@ -3678,7 +3639,7 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
         )
         row = self._row("moonshotai/kimi-k3.1-pro")
         self.assertNotIn("route_origin", row)
-        self.assertEqual(row["category"], "quick")
+        self.assertEqual(row["category"], "writing")
 
     def test_the_written_document_carries_a_claim_boundary(self):
         append_delegation_route_provenance(_record(), self.home)
@@ -3698,4 +3659,4 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
                 (self.home / "state.db").unlink(missing_ok=True)
                 row = self._row("moonshotai/kimi-k3.1-pro")
                 self.assertNotIn("route_origin", row)
-                self.assertEqual(row["category"], "quick")
+                self.assertEqual(row["category"], "writing")

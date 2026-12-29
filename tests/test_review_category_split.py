@@ -165,7 +165,7 @@ class ShippedChainsTests(unittest.TestCase):
         # projects to forensics (third there, fifth in architect).
         self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh"), "review-deep")
         self.assertEqual(mixture_category_for("gemini-4-neon", "high"), "deep")
-        self.assertEqual(mixture_category_for("claude-opus-5-6", "high"), "artistry")
+        self.assertEqual(mixture_category_for("claude-opus-5-6", "high"), "visual-engineering")
         self.assertEqual(mixture_category_for("kimi-k3.1-pro", "xhigh"), "forensics")
 
     def test_the_review_role_still_resolves_through_its_own_sources(self) -> None:
@@ -361,7 +361,7 @@ class MigrationTests(_NoAmbientProviders):
     def test_an_old_review_key_moves_once(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = _homes(Path(tmp))
-            path = _write(omh_home, {"review": OLD_REVIEW, "quick": [{"model": "glm-5.3-flash", "reasoning_effort": "low"}]})
+            path = _write(omh_home, {"review": OLD_REVIEW, "quick": [{"model": "deepseek-flash", "reasoning_effort": "low"}]})
             result = migrate_review_split(omh_home, hermes_home)
             self.assertEqual(result["status"], "migrated")
             document = json.loads(path.read_text(encoding="utf-8"))
@@ -484,7 +484,7 @@ class MigrationTests(_NoAmbientProviders):
     def test_a_symlink_to_a_document_without_review_says_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = _homes(Path(tmp))
-            target = _write(omh_home, {"quick": [{"model": "glm-5.3-flash"}]}).rename(Path(tmp) / "dotfiles.json")
+            target = _write(omh_home, {"quick": [{"model": "deepseek-flash"}]}).rename(Path(tmp) / "dotfiles.json")
             _chains_path(omh_home).symlink_to(target)
             result = migrate_review_split(omh_home, hermes_home)
             self.assertEqual((result["status"], review_split_line(result)), ("not_needed", ""))
@@ -670,7 +670,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             omh_home, _hermes_home = _homes(root)
             _write(omh_home, {"review": OLD_REVIEW})
             status, stdout, stderr = run_cli(
-                _base(root) + ["model-chains", "set", "quick", "glm-5.3-flash:low", "--json"], output_json=False)
+                _base(root) + ["model-chains", "set", "quick", "deepseek-flash:low", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             self.assertEqual(json.loads(stdout)["migration"]["status"], "migrated")
 
@@ -736,7 +736,7 @@ class ReviewSplitGateTests(_NoAmbientProviders):
             _install_plugin(hermes_home, split_reader=False)
             path = _write(omh_home, {"review": OLD_REVIEW})
             status, _stdout, stderr = run_cli(
-                _base(root) + ["model-chains", "set", "quick", "glm-5.3-flash:low"], output_json=False)
+                _base(root) + ["model-chains", "set", "quick", "deepseek-flash:low"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             self.assertEqual(set(json.loads(path.read_text(encoding="utf-8"))["categories"]), {"review", "quick"})
             status, _stdout, stderr = run_cli(

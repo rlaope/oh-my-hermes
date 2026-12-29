@@ -68,7 +68,7 @@ export function versionsPage(s) {
       (drafts ? "On" : "Off") + '</span><i aria-hidden="true" class="settingSwitch' +
       (drafts ? " active" : "") + '"></i>', "wide preferenceAction", "Keep drafts after quitting",
       !!(s.restoring || s.updating || s.offline), drafts) +
-    '<p>Desktop saves open session IDs to reopen tabs automatically. Turn this on to save unsent text ' +
+    '<p>Desktop saves open session IDs to reopen conversations automatically. Turn this on to save unsent text ' +
     'in plaintext on this device for this profile. Attachments are never saved and drafts are never sent automatically.</p>' +
     btn("toggleRecovery", icon("clock") + 'Keep interrupted prompts after quitting<span class="end">' +
       (recovery ? "On" : "Off") + '</span><i aria-hidden="true" class="settingSwitch' +
@@ -229,7 +229,7 @@ function restartContent(s, gatewayOnly) {
   const scope = gatewayOnly ? "gateway" : s.restartGateway ? "both" : "app"
   const blocked = restartBlock(s, scope)
   return '<p>' + (gatewayOnly ? "Restart the shared Hermes gateway and reconnect this app?" :
-    "Restart Desktop now? Your saved conversation tabs will reopen. Persistent work may need Resume.") + "</p>" +
+    "Restart Desktop now? Your saved conversations will reopen. Persistent work may need Resume.") + "</p>" +
     (!gatewayOnly ? btn("restartGateway", icon(s.restartGateway ? "tick" : "box") +
       '<span class="space">Also restart the shared Hermes gateway</span>', "restartChoice wide",
       "Also restart the shared Hermes gateway", false, !!s.restartGateway) : "") +

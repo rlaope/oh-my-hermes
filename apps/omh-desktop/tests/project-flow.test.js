@@ -4,7 +4,7 @@ import { setImmediate as settle } from "node:timers/promises"
 
 // Drive the real desktop event handlers and RPC client. Only the DOM and native
 // host are replaced, in this Node test's own process.
-test("a project choice is required for every new chat, including after selecting a model", async () => {
+test("a new chat can send directly or opt into a folder before its first send", async () => {
   const handlers = {}
   const addEventListener = (name, fn) => {
     handlers[name] = fn
@@ -108,12 +108,15 @@ test("a project choice is required for every new chat, including after selecting
   assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
   await command("closeTab")
   assert.equal(windowCloses, 1)
-  assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
+  assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
   await click("grouping")
   await click("refresh")
   assert.equal(paramsFor("session.list").length, 2)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
-  assert.ok(app.innerHTML.indexOf('data-action="project"') < app.innerHTML.indexOf('id="draft"'))
+  assert.doesNotMatch(app.innerHTML, /class="subject clip"|data-action="project"|Choose project/)
+  await click("add")
+  assert.match(app.innerHTML, /data-action="project"[^>]*>.*Add folder…/)
+  await click("add")
   assert.match(app.innerHTML, /data-action="mic"/)
   assert.match(app.innerHTML, /Reasoning effort · Medium/)
   assert.doesNotMatch(app.innerHTML, /data-action="effort"/)
@@ -126,7 +129,7 @@ test("a project choice is required for every new chat, including after selecting
   assert.equal(paramsFor("model.options").length, 1)
   await click("model:0")
   assert.match(app.innerHTML, /data-action="model:0"[^>]+aria-pressed="true"/)
-  assert.match(app.innerHTML, /class="effortLegend row".*selected.*Use model.*aria-label="Reasoning effort"/s)
+  assert.match(app.innerHTML, /class="effortLegend".*selected.*aria-label="Reasoning effort".*Use model/s)
   assert.deepEqual(paramsFor("model.switch"), [])
   await click("effortChoice:3")
   assert.match(app.innerHTML, /selected · Reasoning effort · High/)
@@ -135,11 +138,9 @@ test("a project choice is required for every new chat, including after selecting
   assert.match(app.innerHTML, /Close the window\?/)
   assert.equal(windowCloses, 1)
   await click("close")
-  await enter()
   assert.deepEqual(paramsFor("session.create"), [])
   assert.deepEqual(paramsFor("prompt.submit"), [])
   assert.deepEqual(paramsFor("model.switch"), [])
-  await click("noProject")
   assert.match(app.innerHTML, /keep this draft/)
   await click("yolo")
   await click("close")
@@ -169,10 +170,14 @@ test("a project choice is required for every new chat, including after selecting
 
   for (const [i, action] of ["browseProject", "recentProject:0"].entries()) {
     await click("new")
-    assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
+    assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
     type("folder chat")
+    await click("add")
     await click("project")
+    assert.match(app.innerHTML, /class="pop scroll projectPop"/)
     await click(action)
+    assert.match(app.innerHTML, /projectChoice.*selected/)
+    assert.doesNotMatch(app.innerHTML, /class="subject clip"/)
     assert.equal(paramsFor("session.create").length, i + 1)
     await enter()
     assert.deepEqual(paramsFor("session.create")[i + 1], { project: "folder", cwd: "/work/selected" })
@@ -194,15 +199,13 @@ test("a project choice is required for every new chat, including after selecting
   await click("groupBy:status")
   await click("new")
   type("/dag new task")
-  await click("project")
+  await command("project")
   await click("browseProject")
-  assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
-  await enter()
   assert.match(app.innerHTML, /\/dag new task/)
+  assert.doesNotMatch(app.innerHTML, /projectChoice/)
   assert.deepEqual(paramsFor("tasks.command"), [])
   assert.equal(paramsFor("session.create").length, 3)
   assert.equal(paramsFor("connect").length, 1)
-  await click("noProject")
   type("")
   await click("add")
   await click("attach")
@@ -236,7 +239,8 @@ test("a project choice is required for every new chat, including after selecting
   }
   const draftText = () => app.innerHTML.match(/id="draft"[^>]*>([^<]*)<\/textarea>/)?.[1]
   await command("newTab")
-  assert.match(app.innerHTML, /aria-label="Conversation tabs"/)
+  assert.doesNotMatch(app.innerHTML, /chatTabs|Conversation tabs|class="icon addTab"/)
+  assert.doesNotMatch(app.innerHTML, /class="subject clip"|projectChoice/)
   assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
   type("first draft")
   let prevented = false
@@ -244,6 +248,7 @@ test("a project choice is required for every new chat, including after selecting
   await settle()
   assert.ok(prevented)
   assert.equal(draftText(), "")
+  assert.match(app.innerHTML, /aria-label="Drafts".*first draft/s)
   type("second draft")
   await command("previousTab")
   assert.equal(draftText(), "first draft")
@@ -260,7 +265,7 @@ test("a project choice is required for every new chat, including after selecting
   handlers.keydown({ key: "Escape" })
   assert.equal(draftText(), "first draft")
   await command("new")
-  assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
+  assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
   await command("previousTab")
   assert.equal(draftText(), "first draft")
   await command("commands")

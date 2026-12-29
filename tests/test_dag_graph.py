@@ -64,8 +64,8 @@ def defined(home) -> None:
 
 def started(home, node: str, *, now: float) -> None:
     start(home, f"child-{node}", f"sa-{node}", f"{node} [dag:export/{node}]", now=now)
-    home.session(f"child-{node}", "glm-5.3-flash", parent=PARENT, effort="low")
-    home.usage(f"child-{node}", "glm-5.3-flash", last_seen=now)
+    home.session(f"child-{node}", "deepseek-flash", parent=PARENT, effort="low")
+    home.usage(f"child-{node}", "deepseek-flash", last_seen=now)
 
 
 class GraphTests(unittest.TestCase):
@@ -81,7 +81,7 @@ class GraphTests(unittest.TestCase):
         by_id = {node["id"]: node for node in graph["nodes"]}
         self.assertEqual(set(by_id), {"root", "d:export:api", "d:export:ui", "d:export:verify"})
         self.assertEqual(by_id["d:export:api"]["state"], "running")
-        self.assertEqual(by_id["d:export:api"]["model"], "glm-5.3-flash")
+        self.assertEqual(by_id["d:export:api"]["model"], "deepseek-flash")
         self.assertEqual(by_id["d:export:ui"]["state"], "dispatched")
         self.assertEqual((by_id["d:export:ui"]["category"], by_id["d:export:ui"]["category_source"]),
                          ("unspecified-low", "dag_plan"))
@@ -127,7 +127,7 @@ class GraphTests(unittest.TestCase):
                 started(home, "api", now=now)
                 if count is not None:
                     home.tokens("child-api", count)
-                home.usage("child-api", "glm-5.3-flash", last_seen=now + seconds - 1)  # running, not no news
+                home.usage("child-api", "deepseek-flash", last_seen=now + seconds - 1)  # running, not no news
                 return render_delegation_view(build_delegation_graph(home.omh, home.hermes, PARENT, now=now + seconds),
                                               width=width)
 
@@ -276,7 +276,7 @@ class GraphTests(unittest.TestCase):
                 {"id": "csv", "label": "Add CSV export", "category": "quick", "prompt": PROMPT, "depends_on": ["api"],
                  "write_scope": ["src/api.py"]}])
             graph = build_delegation_graph(home.omh, home.hermes, PARENT)
-        lanes = [dict(node, model="glm-5.3-flash", effort="low") for node in graph["nodes"] if node["kind"] != "root"]
+        lanes = [dict(node, model="deepseek-flash", effort="low") for node in graph["nodes"] if node["kind"] != "root"]
         api = next(node for node in lanes if node["id"] == "d:export:api")
         api.update(status="accepted", elapsed_seconds=3_725)
         late = dict(graph, nodes=[node for node in graph["nodes"] if node["kind"] == "root"] + lanes)
@@ -302,7 +302,7 @@ class GraphTests(unittest.TestCase):
             started(home, "api", now=now)
             call(action="define", run="second", name="second feature", nodes=[NODES[0]])
             start(home, "child-only", "sa-only", "only [dag:second/api]", now=now + 1)
-            home.session("child-only", "glm-5.3-flash", parent=PARENT, effort="low")
+            home.session("child-only", "deepseek-flash", parent=PARENT, effort="low")
 
             def drawn(**kwargs: str) -> tuple[str, set[str], set[str]]:
                 graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 2, **kwargs)
@@ -335,7 +335,7 @@ class GraphTests(unittest.TestCase):
             started(home, "api", now=now)
             # A plain delegate_task spawn in the same conversation, and a child it spawned: both outside.
             start(home, "child-free", "sa-free", "Fix the typo", now=now + 1)
-            home.session("child-free", "glm-5.3-flash", parent=PARENT, effort="low")
+            home.session("child-free", "deepseek-flash", parent=PARENT, effort="low")
             start(home, "grand-0", "sa-free-leaf", "Sweep under the free child", parent="child-free",
                   parent_subagent="sa-free", now=now + 2)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 4)
@@ -352,7 +352,7 @@ class GraphTests(unittest.TestCase):
         # Every field a plain lane carries is still there: state, title, usage, group and session tail.
         free = by_id["s:sa-free"]
         self.assertEqual((free["title"], free["group"].split(" ")[0], free["model"], free["session_tail"]),
-                         ("Fix the typo", "wave", "glm-5.3-flash", "child-fr"))
+                         ("Fix the typo", "wave", "deepseek-flash", "child-fr"))
         # With no dag run in the conversation the same children are plain lanes, as before.
         with homes() as home:
             home.session(PARENT, "claude-opus-5-5")
@@ -367,7 +367,7 @@ class GraphTests(unittest.TestCase):
             now = time.time()
             started(home, "api", now=now)
             start(home, "child-free", "sa-free", "Fix the typo", now=now + 1)
-            home.session("child-free", "glm-5.3-flash", parent=PARENT, effort="low")
+            home.session("child-free", "deepseek-flash", parent=PARENT, effort="low")
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 2)
             tree = render_delegation_view(graph, width=100, layout="tree").text_lines()
             boxes = render_delegation_view(graph, width=100, layout="box", max_lines=44).text_lines()
@@ -494,8 +494,8 @@ class MessengerTests(unittest.TestCase):
                 for node in ("api", "ui"):
                     started(home, node, now=now)
                 start(home, "child-free", "sa-free", "Fix a typo", now=now)
-                home.session("child-free", "glm-5.3-flash", parent=PARENT)
-                home.usage("child-free", "glm-5.3-flash", last_seen=now)
+                home.session("child-free", "deepseek-flash", parent=PARENT)
+                home.usage("child-free", "deepseek-flash", last_seen=now)
                 first = reply("Working.", platform=platform)
                 self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", first)
                 self.assertIn("🔵 Agents · 1 task", first)
@@ -530,7 +530,7 @@ class MessengerTests(unittest.TestCase):
             now = time.time()
             started(home, "api", now=now)
             start(home, "child-free", "sa-free", "Fix a typo", now=now)
-            home.session("child-free", "glm-5.3-flash", parent=PARENT)
+            home.session("child-free", "deepseek-flash", parent=PARENT)
             reply("Working.")
             for child in ("child-api", "child-free"):
                 stop(home, child, now=now + 1)
@@ -548,12 +548,12 @@ class MessengerTests(unittest.TestCase):
             now = time.time()
             started(home, "api", now=now)
             start(home, "child-free", "sa-free", "Fix a typo", now=now)
-            home.session("child-free", "glm-5.3-flash", parent=PARENT)
+            home.session("child-free", "deepseek-flash", parent=PARENT)
             reply("Working.")
             stop(home, "child-api", now=now + 1)
             write_handoff(home, "api")
             call(action="settle", run="export", node="api", outcome="accepted")
-            home.usage("child-free", "glm-5.3-flash", last_seen=now)
+            home.usage("child-free", "deepseek-flash", last_seen=now)
             self.assertIsNone(reply("x" * 1795, turn="t2"))
             rendered = reply("Working.", turn="t3")
             self.assertEqual(rendered.split("\n\n")[-1],
@@ -604,7 +604,7 @@ class MessengerTests(unittest.TestCase):
                 started(home, node, now=now)
             self.assertIn("🟣 DAG · export feature · 2 tasks · 1 layer", reply("Dispatched.", turn="t1"))
             for node in ("api", "ui"):
-                home.session(f"child-{node}", "glm-5.3-flash", parent=PARENT, effort="low", ended=now + 5)
+                home.session(f"child-{node}", "deepseek-flash", parent=PARENT, effort="low", ended=now + 5)
             quiet = reply("Still waiting on both parts.", turn="t2")
             graph = build_delegation_graph(home.omh, home.hermes, PARENT)
         lanes = [node for node in graph["nodes"] if node["kind"] != "root"]

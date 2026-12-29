@@ -53,7 +53,7 @@ def three_lanes(home, *, now: float | None = None) -> None:
     now = time.time() if now is None else now
     home.session(PARENT, "claude-opus-5-5", effort="high")
     for index, (title, category, model) in enumerate((("Refresh HUD docs", "writing", "claude-opus-5-5"),
-                                                      ("Polish HUD CLI", "quick", "glm-5.3-flash"),
+                                                      ("Polish HUD CLI", "quick", "deepseek-flash"),
                                                       ("Update HUD tests", "deep", "claude-opus-5-5"))):
         route(home, category, model, "medium", written_at=now - 5 + index)
         start(home, f"child-{index}", f"sa-{index}", title, now=now - 4 + index)
@@ -124,7 +124,7 @@ class MomentTests(unittest.TestCase):
             home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
             self.assertEqual(reply("Lane one runs.", turn="turn-5"),
                              "Lane one runs.\n\n🔵 Agents · 0/3 done · 1 running")
-            home.usage("child-1", "glm-5.3-flash", last_seen=time.time())
+            home.usage("child-1", "deepseek-flash", last_seen=time.time())
             stop(home, "child-1", now=time.time())
             self.assertEqual(reply("Polish finished.", turn="turn-6"),
                              "Polish finished.\n\n🔵 Agents · 1/3 done · 1 running")
@@ -144,7 +144,7 @@ class MomentTests(unittest.TestCase):
             three_lanes(home)
             self.assertEqual(reply(), START3)
             home.rotate(PARENT, later)
-            home.usage("child-1", "glm-5.3-flash", last_seen=time.time())
+            home.usage("child-1", "deepseek-flash", last_seen=time.time())
             stop(home, "child-1", parent=later, now=time.time())
 
             def hud() -> dict:
@@ -235,11 +235,11 @@ class MomentTests(unittest.TestCase):
             three_lanes(home)
             self.assertIsNotNone(reply())
             self.assertIsNone(reply("Same graph.", turn="turn-4"), "same fingerprint")
-            home.session("child-1", "glm-5.3-flash", parent=PARENT, effort="high")  # a label moves, no count does
+            home.session("child-1", "deepseek-flash", parent=PARENT, effort="high")  # a label moves, no count does
             fingerprint = posted_record(home.omh, PARENT)["fingerprint"]
             self.assertIsNone(reply("Effort observed.", turn="turn-5"), "a new fingerprint with the same counts")
             self.assertEqual(posted_record(home.omh, PARENT)["fingerprint"], fingerprint)
-            home.usage("child-1", "glm-5.3-flash", last_seen=time.time())
+            home.usage("child-1", "deepseek-flash", last_seen=time.time())
             self.assertIsNotNone(reply("Running now.", turn="turn-6"), "the counts moved")
 
     def test_a_run_whose_team_part_never_moves_ends_stalled_with_what_settled(self) -> None:

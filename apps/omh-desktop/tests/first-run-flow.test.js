@@ -51,6 +51,7 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   profileReady = true
   await click("retry")
   assert.deepEqual(connection, ["work"])
-  assert.match(app.innerHTML, /Choose project/)
+  assert.match(app.innerHTML, /id="draft"/)
+  assert.doesNotMatch(app.innerHTML, /Choose project|projectChoice/)
   assert.equal(installed.length, 1)
 })

@@ -153,7 +153,7 @@ class GeneratedChainTableTests(unittest.TestCase):
 class ChainTableFailureSurfaceTests(unittest.TestCase):
     def test_stale_row_is_named_with_both_orders(self) -> None:
         text = _installation_text().replace(
-            "| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), "
+            "| `ultrabrain` | Deepest reasoning | GPT-6.3 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), "
             "Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |",
             "| `ultrabrain` | Deepest reasoning | GPT-5.6 Sol (`xhigh`) |",
         )
@@ -162,7 +162,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         self.assertIn("`ultrabrain`", findings[0])
         self.assertIn("GPT-5.6 Sol (`xhigh`)", findings[0])
         self.assertIn(
-            "Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`)",
+            "GPT-6.3 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`)",
             findings[0],
         )
 

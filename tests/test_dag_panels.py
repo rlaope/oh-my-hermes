@@ -52,9 +52,9 @@ def child(home, session: str, *, now: float, goal: str = "") -> None:
     """A native child of the parent; with a goal its start reached the ledger, without one it did not."""
     if goal:
         start(home, session, f"sa-{session}", goal, now=now)
-    home.session(session, "glm-5.3-flash", parent=PARENT, effort="low", started=now)
+    home.session(session, "deepseek-flash", parent=PARENT, effort="low", started=now)
     home.execute("UPDATE sessions SET parent_session_id = ? WHERE id = ?", (PARENT, session))
-    home.usage(session, "glm-5.3-flash", last_seen=now)
+    home.usage(session, "deepseek-flash", last_seen=now)
 
 
 def dag_run_handoff(home, node: str):

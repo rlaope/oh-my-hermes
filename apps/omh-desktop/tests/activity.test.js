@@ -310,3 +310,14 @@ test("read, edit, search, browser and Git bursts retain all details and stable r
   assert.deepEqual(Array.from(html.matchAll(/data-row="group-(\d+)"/g), m => m[1]), ["0","2","4","6","8"])
   assert.equal((html.match(/class="toolStep done"/g) || []).length, 10)
 })
+
+test("an empty first status probe is distinct from a refused DAG operation", () => {
+  const render = (action, run) => transcript(conversation({history: [
+    {role:"tool", name:"omh_dag", args:{action,run},
+      content:JSON.stringify({action, status:"refused",reason:"run_not_found"})},
+  ]}))
+  assert.match(render("status"), /No active DAG/)
+  assert.doesNotMatch(render("status"), />Blocked</)
+  assert.match(render("settle"), />Blocked</)
+  assert.match(render("status","named-run"), />Blocked</)
+})

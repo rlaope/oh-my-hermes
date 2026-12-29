@@ -10,7 +10,6 @@ import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
-import { tabStrip } from "./tabs.js"
 import { keys } from "./shortcuts.js"
 import { recoveryBar } from "./turnRecovery.js"
 import { sidebar, title } from "./sidebar.js"
@@ -42,8 +41,8 @@ export const caption = (text) => '<div class="caption">' + esc(text) + "</div>"
 export const ref = (s, session) => s.open.find((t) => t.stored === session.id || t.id === session.id)
 export const commands = [
   ["new", "plus", "New conversation", keys.new],
-  ["newTab", "chat", "New tab", keys.newTab],
-  ["reopenTab", "stack", "Reopen closed tab", keys.reopenTab],
+  ["newTab", "chat", "New conversation here", keys.newTab],
+  ["reopenTab", "stack", "Reopen closed conversation", keys.reopenTab],
   ["project", "folder", "Choose project", keys.project],
   ["files", "file", "Files", keys.files],
   ["review", "review", "Review changes"],
@@ -72,20 +71,10 @@ export const commands = [
 export { workflows } from "./invocations.js"
 
 function projectButton(c) {
-  const selection = projectArgs(c)
-  const none = selection?.project === "none"
-  const label = none ? "No project" : c.info.cwd ? base(c.info.cwd) : c.id ? "Session" : "Choose project"
-  return btn(
-    "project",
-    icon(none ? "chat" : "folder") + '<span class="clip">' + esc(label) + "</span>" + mini(),
-    "crumb projectChoice" + (!c.id && !selection ? " required" : ""),
-    c.id
-      ? (c.info.cwd || label) + " · Start a new conversation elsewhere"
-      : c.info.cwd ||
-          (none
-            ? "No project · Separate folder for this conversation"
-            : "Choose project or work without one (" + keys.project + ")"),
-  )
+  const folder = projectArgs(c)
+  if (folder?.project !== "folder") return ""
+  return btn("project", icon("folder") + '<span class="clip">' + esc(base(folder.cwd)) + "</span>",
+    "crumb projectChoice", c.id ? folder.cwd + " · Start a new conversation elsewhere" : folder.cwd)
 }
 
 export function projectMenu(s) {
@@ -122,18 +111,15 @@ function topbar(s) {
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
     memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
-  const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
+  const name = pages[s.page] || (s.offline && !c.id ? "Local history" : c.id ? title(c) : "")
   return (
     '<div class="top ' +
     (s.collapsed ? "withLights" : "") +
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
     (s.page ? ic("backToChat", "left", "Back to conversation") :
-      !s.offline ? projectButton(c) + '<span class="slash">/</span>' +
-        (s.menu === "projects" ? '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
-          projectMenu(s) + "</div>" : "") : "") +
-    (!s.page && s.tabs?.length > 1 ? tabStrip(s) : '<span class="subject clip">' + esc(name) + "</span>") +
-    (!s.page && !s.offline ? ic("newTab", "plus", "New tab (" + keys.newTab + ")", "addTab") : "") +
+      !s.offline ? projectButton(c) : "") +
+    (name ? '<span class="subject clip" title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
     '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
       ? ic(
@@ -143,6 +129,7 @@ function topbar(s) {
           c.collapsed ? "" : "sel",
         )
       : "") +
+    (c.id && !s.page ? ic("share", "share", "Share conversation") : "") +
     (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
     ic("gateway", "gateway", "Gateway (" + keys.gateway + ")") +
     ic("search", "search", "Find actions and work (" + keys.search + ")") +
@@ -224,7 +211,7 @@ function menu(s) {
                 return btn(
                   "model:" + i,
                   mark(m.model, m.provider) +
-                    '<span class="clip space">' +
+                    '<span class="modelIdentity space"><span class="clip">' +
                     esc(labels[i]) +
                     (m.unavailable
                       ? '<small class="modeltype">Unavailable</small>'
@@ -233,12 +220,10 @@ function menu(s) {
                         : "") +
                     '</span><small class="clip">' +
                     esc((m.provider_name || m.provider || "").replace(/ \(subscription\)$/i, "")) +
-                    "</small>" +
-                    (current
-                      ? icon("tick", "pink")
-                      : m.unavailable || m.configured === false
-                        ? icon("shield")
-                        : ""),
+                    "</small></span>" +
+                    (m.unavailable || m.configured === false
+                      ? icon("shield")
+                      : icon("right", "modelNext")),
                   "wide choice" + (current ? " sel" : ""),
                   [m.provider_name, m.provider, ...(m.variants?.map(r => r.model) || [m.model]), ...modelFeatures(m)]
                     .filter(Boolean).join(" · "), false, !!current,
@@ -246,16 +231,19 @@ function menu(s) {
               })
               .join("") + '<p class="modelEmpty" role="status">No matching models</p>'
           : '<p class="inset">No available models reported by Hermes.</p>') +
-      '</div>' + (models ? modelEffort(s) : "") +
+      '</div>' + (models?.length ? modelEffort(s) : "") +
       "</div>"
     )
   }
+  if (s.menu === "projects")
+    return '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' + projectMenu(s) + "</div>"
   if (s.menu === "add")
     return (
       '<div class="pop">' +
       [
         ["attach", "paperclip", "Attach images & files"],
-        ["files", "folder", "Browse workspace"],
+        ["project", "folder", s.c.id ? "New chat in folder…" : s.c.info.project === "folder" ? "Change folder…" : "Add folder…"],
+        ["files", "file", "Browse workspace"],
         ["btw", "chat", "Ask a side question"],
         ["commands", "term", "Commands"],
         ["commandHistory", "clock", "Command history"],

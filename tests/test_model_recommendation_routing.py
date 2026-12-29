@@ -33,25 +33,15 @@ _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
 _OPUS = _active("claude-opus-5-6", "ccapi", "claude")
 _GROK = _active("grok-build-0.1", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
-# Artistry's Gemini entry is Gemini 4 Neon since 2026-12-10 (owner decision),
-# on a Gemini API key here.
 _GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
-# Shipped chain members (the superseded GLM 5.2 Ultrafast and Fable 5
-# entries left the chains on 2026-09-11): the quick head, the entry right
-# behind Opus 5.6 in writing, and the
-# visual-engineering head, Fable 5.2 since 2026-11-10. Each category is
-# exercised on a model that its own chain ranks above Kimi K3.1 Pro, the
-# companion every chain ends on.
-_GLM_FLASH = _active("glm-5.3-flash", "zai", "glm")
-_FABLE = _active("claude-fable-5-2", "ccapi", "claude")
-_SONNET = _active("claude-sonnet-5-6", "ccapi", "claude")
+_DEEPSEEK_FLASH = _active("deepseek-flash", "deepseek", "deepseek")
 
 
 _CATEGORY_ACTIVE = {
-    "quick": _GLM_FLASH,
-    "writing": _SONNET,
+    "quick": _DEEPSEEK_FLASH,
+    "writing": _GEMINI_NEON,
     "artistry": _GEMINI_NEON,
-    "visual-engineering": _FABLE,
+    "visual-engineering": _OPUS,
 }
 
 
@@ -147,6 +137,18 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 self.assertEqual(route["category"], canonical)
                 self.assertEqual(route["role"], "implementation")
                 self.assertEqual(route["selected_model"], f"{active['provider']}/{active['model_id']}")
+
+    def test_retired_flash_inventory_cannot_restore_a_shipped_route(self) -> None:
+        active = [
+            _active("glm-5.3-flash", "zai", "glm"),
+            _active("glm-5.3-flash-ultrafast", "og", "glm"),
+            _active("glm-5.3-ultrafast", "og", "glm"),
+        ]
+        for category in ("quick", "swarm"):
+            with self.subTest(category=category):
+                route = resolve_model_route("hermes", requested_category=category, active_models=active)
+                self.assertEqual(route["status"], "model_unrouted")
+                self.assertEqual(route["selected_model"], "")
 
     def test_non_category_text_does_not_trigger_a_category(self) -> None:
         from omh.coding.model_routing import category_from_text
@@ -289,13 +291,13 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             role="implementation",
             requested_category="quick",
             requested_domain="x_platform_data",
-            active_models=[_GLM_FLASH, _OPUS],
+            active_models=[_DEEPSEEK_FLASH, _OPUS],
         )
 
-        self.assertEqual(route["selected_model"], "zai/glm-5.3-flash")
+        self.assertEqual(route["selected_model"], "deepseek/deepseek-flash")
         self.assertEqual(
             route["recommendation"]["projection"]["binding"],
-            "zai/glm-5.3-flash",
+            "deepseek/deepseek-flash",
         )
         affinity = next(
             entry for entry in route["attempted"] if entry["stage"] == "domain_affinity"
@@ -548,8 +550,8 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 "observations": [
                     {
                         "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "zai",
-                        "model_id": "glm-5.3-flash",
+                        "provider": "deepseek",
+                        "model_id": "deepseek-flash",
                         "variant": "",
                         "timestamp": "",
                         "status": "confirmed_active",
@@ -569,7 +571,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         route = json.loads(stdout)
         self.assertEqual(route["category"], "quick")
         self.assertEqual(route["role"], "implementation")
-        self.assertEqual(route["selected_model"], "zai/glm-5.3-flash")
+        self.assertEqual(route["selected_model"], "deepseek/deepseek-flash")
 
     def test_cli_routes_hermes_from_confirmed_discovery_and_freezes_missing_explicit(self) -> None:
         inventory = {

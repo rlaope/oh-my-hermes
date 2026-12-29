@@ -9,7 +9,11 @@ export function conversation(data = {}) {
   return {
     id: data.session_id,
     stored: data.stored_id || data.session_id,
-    info: data.info ?? {},
+    // A new chat always sends an explicit private-workspace request. Never infer
+    // a folder from the launcher or assign an origin to a resumed session.
+    info: data.session_id || data.readOnly || data.info?.project || data.info?.cwd
+      ? data.info ?? {}
+      : { ...data.info, project: "none", cwd: "" },
     title: data.title || "",
     tasks: data.tasks || {},
     messages: historyRows(data.history),

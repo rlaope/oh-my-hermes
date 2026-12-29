@@ -51,7 +51,7 @@ Running · Done 1/5 · 1 failed
 
                                   ┌──────────────────────────────┐
                                   │ Export API                   │
-                                  │ quick · glm-5.3-flash:low    │
+                                  │ quick · gemini-helium:low    │
                                   │ ✓ Accepted 12s               │
                                   │ Start node                   │
                                   └──────────────────────────────┘
@@ -60,7 +60,7 @@ Running · Done 1/5 · 1 failed
                 ▼                                 ▼                                 ▼
 ┌──────────────────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────────────┐
 │ Export button                │  │ Export docs                  │  │ Export CLI flag              │
-│ unspecified-high · glm-5.3:… │  │ writing                      │  │ quick · glm-5.3-flash:low    │
+│ unspecified-high · glm-5.3:… │  │ writing                      │  │ quick · gemini-helium:low    │
 │ ● Running 21s                │  │ ◌ Handed out                 │  │ ✗ Failed 8s                  │
 │ ← Export API                 │  │ ← Export API                 │  │ ← Export API                 │
 └──────────────────────────────┘  └──────────────────────────────┘  └──────────────────────────────┘
@@ -96,7 +96,7 @@ Running - Done 1/5 - 1 failed
 
                   +--------------------------------+
                   | Export API                     |
-                  | quick - glm-5.3-flash:low      |
+                  | quick - gemini-helium:low      |
                   | + Accepted 12s                 |
                   | Start node                     |
                   +--------------------------------+
@@ -110,7 +110,7 @@ Running - Done 1/5 - 1 failed
 +--------------------------------+  +--------------------------------+
 +--------------------------------+
 | Export CLI flag                |
-| quick - glm-5.3-flash:low      |
+| quick - gemini-helium:low      |
 | x Failed 8s                    |
 | <- Export API                  |
 +--------------------------------+
@@ -180,7 +180,7 @@ DAG · export feature · 5 nodes · 6 edges · 1 running · 1 failed · 1 dispat
 ├─ layer 2
 │  ├─ ● Export button    unspecified-high  glm-5.3:low        running 21s
 │  ├─ ◌ Export docs      writing                              handed out
-│  └─ ✗ Export CLI flag  quick             glm-5.3-flash:low  failed 8s
+│  └─ ✗ Export CLI flag  quick             gemini-helium:low  failed 8s
 └─ +2 more nodes (1 done)
 """
 
@@ -189,7 +189,7 @@ DAG · export feature · 5 nodes · 6 edges · 1 running · 1 failed · 1 dispat
 ◆ main · opus-5-5:high
 ├─ layer 2
 │  ├─ ● Export button    unspecified-high  glm-5.3:low        running 21s
-│  └─ ✗ Export CLI flag  quick             glm-5.3-flash:low  failed 8s
+│  └─ ✗ Export CLI flag  quick             gemini-helium:low  failed 8s
 └─ +3 more nodes (1 done)
 """
 
@@ -199,7 +199,7 @@ DAG · delegation · 6 nodes · 5 edges · 1 running · 5 waiting
 ├─ layer 1
 │  └─ ● Schema           deep   opus-5-5:high      running 30s
 └─ layer 2
-   ├─ · Migrate table 4  quick  glm-5.3-flash:low  waiting
+   ├─ · Migrate table 4  quick  gemini-helium:low  waiting
    └─ +4 more nodes
 """
 
@@ -300,7 +300,7 @@ def fan(widths: tuple[int, ...], edges: list[tuple[str, str]], *, running: str =
         for place in "abcdefgh"[:count]:
             order += 1
             lane_id = f"{at}{place}"
-            lanes.append(lane(lane_id, f"Lane {lane_id}", "quick", "glm-5.3-flash", "low",
+            lanes.append(lane(lane_id, f"Lane {lane_id}", "quick", "gemini-helium", "low",
                               "running" if lane_id == running else "done", elapsed=12, order=order))
     first = [item["id"] for item in lanes if item["id"].startswith("1")]
     return graph([root(), *lanes], [*(("root", lane_id, "dispatch") for lane_id in first),
@@ -451,12 +451,12 @@ class SnapshotTests(unittest.TestCase):
 class BoxTests(unittest.TestCase):
     def test_each_box_holds_its_title_facts_status_and_parents(self) -> None:
         boxes = box_lines(render_delegation_view(dag_export_run(), width=120))
-        self.assertEqual(boxes["d:r1:api"], ["Export API", "quick · glm-5.3-flash:low", "✓ Accepted 12s", "Start node"])
+        self.assertEqual(boxes["d:r1:api"], ["Export API", "quick · gemini-helium:low", "✓ Accepted 12s", "Start node"])
         self.assertEqual(boxes[BUTTON], ["Export button", "unspecified-high · glm-5.3:low", "● Running 21s",
                                          "← Export API"])
         self.assertEqual(boxes[DOCS], ["Export docs", "writing", "◌ Handed out", "← Export API"],
                          "a model no child has reported yet is left out, never `?`")
-        self.assertEqual(boxes[CLI], ["Export CLI flag", "quick · glm-5.3-flash:low", "✗ Failed 8s", "← Export API"])
+        self.assertEqual(boxes[CLI], ["Export CLI flag", "quick · gemini-helium:low", "✗ Failed 8s", "← Export API"])
         self.assertEqual(boxes["d:r1:verify"],
                          ["Verify export", "unspecified-high", "○ Waits on 3 lanes", "← Export button, Export docs,…"])
         self.assertNotIn("main", " ".join(" ".join(lines) for lines in boxes.values()), "the root is not a box")
@@ -485,7 +485,7 @@ class BoxTests(unittest.TestCase):
         # An extend round the check found missing, built on the repair, is not part of the repair: it stays below the
         # check that found it.
         later = dag_export_button_repair_run()
-        later["nodes"].append(lane("d:r1:csv", "CSV export", "quick", "glm-5.3-flash", "low", "running", elapsed=4,
+        later["nodes"].append(lane("d:r1:csv", "CSV export", "quick", "gemini-helium", "low", "running", elapsed=4,
                                    order=7, group="extend 1"))
         later["edges"] += [{"from": fix, "to": "d:r1:csv", "kind": "depends_on"},
                            {"from": verify, "to": "d:r1:csv", "kind": "extend"}]
@@ -494,7 +494,7 @@ class BoxTests(unittest.TestCase):
         self.assertLess(order.index(verify), order.index("d:r1:csv"))
         # A repair of two nodes, one on the other: the check waits on both.
         two = dag_export_button_repair_run()
-        two["nodes"].append(lane("d:r1:button-check", "Check the button", "quick", "glm-5.3-flash", "low", "waiting",
+        two["nodes"].append(lane("d:r1:button-check", "Check the button", "quick", "gemini-helium", "low", "waiting",
                                  order=7, group="layer 3"))
         two["edges"].append({"from": fix, "to": "d:r1:button-check", "kind": "depends_on"})
         rows = {node_id: (top, bottom) for node_id, top, bottom in render_delegation_view(two, width=120).boxes}
@@ -502,7 +502,7 @@ class BoxTests(unittest.TestCase):
         self.assertLess(rows["d:r1:button-check"][1], rows[verify][0])
         # An extend round the repaired node's own check added came after its repair too.
         found = dag_export_button_repair_run()
-        found["nodes"].append(lane("d:r1:key", "Export key rotation", "quick", "glm-5.3-flash", "low", "waiting",
+        found["nodes"].append(lane("d:r1:key", "Export key rotation", "quick", "gemini-helium", "low", "waiting",
                                    order=7, group="extend 1"))
         found["edges"].append({"from": BUTTON, "to": "d:r1:key", "kind": "extend"})
         view = render_delegation_view(found, width=120)
@@ -515,7 +515,7 @@ class BoxTests(unittest.TestCase):
         # it stays on the frontier under the button, beside the repair, and only the check waits below it.
         fix, verify = "d:r1:button-fix", "d:r1:verify"
         run = dag_export_button_repair_run()
-        run["nodes"].append({**lane("s:sa-spec", "Read the button spec", "quick", "glm-5.3-flash", "low", "done",
+        run["nodes"].append({**lane("s:sa-spec", "Read the button spec", "quick", "gemini-helium", "low", "done",
                                     elapsed=4, order=7), "session_tail": "a1b2c3d4"})
         run["edges"].append({"from": BUTTON, "to": "s:sa-spec", "kind": "dispatch"})
         rows = {node_id: (top, bottom) for node_id, top, bottom in render_delegation_view(run, width=120).boxes}
@@ -529,7 +529,7 @@ class BoxTests(unittest.TestCase):
 
         def extended(finder: str) -> dict:
             run = dag_export_button_repair_run()
-            run["nodes"].append({**lane("d:r1:csv", "CSV export", "quick", "glm-5.3-flash", "low", "running",
+            run["nodes"].append({**lane("d:r1:csv", "CSV export", "quick", "gemini-helium", "low", "running",
                                         elapsed=4, order=7, group="extend 1"), "dag_origin": "extend:1"})
             run["edges"] += [{"from": finder, "to": "d:r1:csv", "kind": "depends_on"},
                              {"from": fix, "to": "d:r1:csv", "kind": "depends_on"}]
@@ -826,7 +826,7 @@ class TreeTests(unittest.TestCase):
         wide = graph(
             [root(), lane("a", "Schema", "deep", "claude-opus-5-5", "high", "running", elapsed=30, group="layer 1",
                           order=1),
-             *(lane(f"b{index}", f"Migrate table {index}", "quick", "glm-5.3-flash", "low", "waiting",
+             *(lane(f"b{index}", f"Migrate table {index}", "quick", "gemini-helium", "low", "waiting",
                     group="layer 2", order=2 + index) for index in range(5))],
             [("root", "a", "dispatch"), *(("a", f"b{index}", "depends_on") for index in range(5))],
         )
@@ -841,7 +841,7 @@ class TreeTests(unittest.TestCase):
             nodes, edges = [root()], []
             for index in range(generator.randint(2, 12)):
                 parent = generator.choice(["root"] + [node["id"] for node in nodes[1:]])
-                nodes.append(lane(f"n{index}", f"Task {index}", "quick", "glm-5.3-flash", "",
+                nodes.append(lane(f"n{index}", f"Task {index}", "quick", "gemini-helium", "",
                                   generator.choice(["running", "done", "failed", "waiting"]), order=index,
                                   group=generator.choice(["", "wave 1 · 14:02", "wave 2 · 14:09", "layer 3"])))
                 edges.append((parent, f"n{index}", "dispatch"))
@@ -873,11 +873,11 @@ class TreeTests(unittest.TestCase):
                 self.assertIn(" unspecified-high ", button, "never cut to `unspecified…`")
                 self.assertTrue(all(cells(row) <= width for row in rows))
         tight = next(row for row in text(dag_export_run(), width=72, layout="tree").splitlines() if "Export API" in row)
-        self.assertIn("quick             glm-5.3-flas…  accepted 12s", tight, "the model is cut, not the category")
+        self.assertIn("quick             gemini-heliu…  accepted 12s", tight, "the model is cut, not the category")
 
     def test_a_duration_past_100_hours_keeps_its_room_in_the_tree(self) -> None:
         def lone(index: int, title: str, state: str, status: str, elapsed, category: str = "quick") -> dict:
-            return lane(f"n{index}", title, category, "glm-5.3-flash", "low", state, elapsed=elapsed, order=index,
+            return lane(f"n{index}", title, category, "gemini-helium", "low", state, elapsed=elapsed, order=index,
                         status=status)
 
         # The category column's widening and the spare cells a nested repair's title takes back both measure the
@@ -887,7 +887,7 @@ class TreeTests(unittest.TestCase):
                       lone(2, "Export docs", "waiting", "waiting", None, "writing")],
                      [("root", "n1", "dispatch"), ("root", "n2", "dispatch")])
         row = text(wide, width=91, layout="tree").splitlines()[2]
-        self.assertTrue(row.endswith("unspecified-high  glm-5.3-flas…  running 111h 06m"), row)
+        self.assertTrue(row.endswith("unspecified-high  gemini-heliu…  running 111h 06m"), row)
         nested_repair = graph([root(), lone(1, "Fix", "running", "running", 400_000),
                                lone(2, "Export button, with the key and the long header row", "dispatched",
                                     "handed out", None)],
@@ -909,27 +909,27 @@ class TreeTests(unittest.TestCase):
                              if "Verify export" in row).endswith("waits on 3 lanes"))
 
     def test_the_model_gives_way_down_to_its_floor_and_then_the_title(self) -> None:
-        wide = graph([root(), lane("v", "Render the landing page hero", "visual-engineering", "glm-5.3-flash", "",
+        wide = graph([root(), lane("v", "Render the landing page hero", "visual-engineering", "gemini-helium", "",
                                    "running", elapsed=5)], [("root", "v", "dispatch")])
         row = next(line for line in text(wide, width=72, layout="tree").splitlines() if "Render" in line)
-        self.assertEqual(row, "└─ ● Render the landing pag…  visual-engineering  glm-5.3…  running 5s",
+        self.assertEqual(row, "└─ ● Render the landing pag…  visual-engineering  gemini-…  running 5s",
                          "the model keeps TREE_MODEL_MIN (8) cells; the title gives the rest")
 
     def test_the_hidden_count_says_what_the_reader_left_out_not_the_outside_lanes(self) -> None:
         """Mutation: subtract the drawn outside lanes from `hidden_nodes`, which erased genuinely hidden run lanes."""
         payload = graph(
             [root(),
-             lane("a", "Export API", "quick", "glm-5.3-flash", "low", "running", elapsed=30, group="layer 1", order=1),
+             lane("a", "Export API", "quick", "gemini-helium", "low", "running", elapsed=30, group="layer 1", order=1),
              lane("v", "Verify", "inherit", "?", "", "waiting", order=2, group="layer 2", waits=2)],
             [("root", "a", "dispatch"), ("a", "v", "depends_on")],
             source="dag",
         )
         payload["nodes"] += [
-            {"id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "glm-5.3-flash",
+            {"id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "gemini-helium",
              "effort": "low", "state": "done", "status": "done", "elapsed_seconds": None, "order": 3,
              "group": "wave 2 · 14:02", "waits_on": 0},
             {"id": "s:sa-leaf", "kind": "lane", "title": "Sweep the cache", "category": "quick",
-             "model": "glm-5.3-flash", "effort": "low", "state": "done", "status": "done", "elapsed_seconds": None,
+             "model": "gemini-helium", "effort": "low", "state": "done", "status": "done", "elapsed_seconds": None,
              "order": 4, "group": "wave 2 · 14:02", "waits_on": 0},
         ]
         for node in payload["nodes"][-2:]:
@@ -949,22 +949,22 @@ class TreeTests(unittest.TestCase):
         nested_cut = graph(
             [root(),
              lane("x", "Schema", "deep", "claude-opus-5-5", "high", "running", elapsed=30, group="layer 1", order=1),
-             lane("y", "Migrate", "quick", "glm-5.3-flash", "low", "running", elapsed=20, group="layer 2", order=2),
-             lane("y1", "Table one", "quick", "glm-5.3-flash", "low", "waiting", order=3),
-             lane("y2", "Table two", "quick", "glm-5.3-flash", "low", "waiting", order=4)],
+             lane("y", "Migrate", "quick", "gemini-helium", "low", "running", elapsed=20, group="layer 2", order=2),
+             lane("y1", "Table one", "quick", "gemini-helium", "low", "waiting", order=3),
+             lane("y2", "Table two", "quick", "gemini-helium", "low", "waiting", order=4)],
             [("root", "x", "dispatch"), ("root", "y", "dispatch"), ("y", "y1", "dispatch"), ("y", "y2", "dispatch")],
         )
         lines = text(nested_cut, width=100, layout="tree", max_lines=7).splitlines()
-        self.assertEqual(lines[-3:], ["└─ layer 2", "   ├─ ● Migrate   quick  glm-5.3-flash:low  running 20s",
+        self.assertEqual(lines[-3:], ["└─ layer 2", "   ├─ ● Migrate   quick  gemini-helium:low  running 20s",
                                       "   └─ +2 more nodes"], "the hidden children sit under layer 2")
 
     def test_a_known_model_with_no_category_record_shows_no_question_mark(self) -> None:
-        unrouted = graph([root(), lane("a", "Port it", "?", "glm-5.3-flash", "low", "running", elapsed=5)],
+        unrouted = graph([root(), lane("a", "Port it", "?", "gemini-helium", "low", "running", elapsed=5)],
                          [("root", "a", "dispatch")])
         self.assertEqual(text(unrouted, width=100, layout="tree").splitlines()[-1],
-                         "└─ ● Port it     glm-5.3-flash:low  running 5s", "the category column is blank")
-        self.assertIn("     glm-5.3-flash:low · running 5s", text(unrouted, width=50, layout="tree"))
-        self.assertEqual(box_lines(render_delegation_view(unrouted, width=80))["a"][1], "glm-5.3-flash:low")
+                         "└─ ● Port it     gemini-helium:low  running 5s", "the category column is blank")
+        self.assertIn("     gemini-helium:low · running 5s", text(unrouted, width=50, layout="tree"))
+        self.assertEqual(box_lines(render_delegation_view(unrouted, width=80))["a"][1], "gemini-helium:low")
 
 
 class ReviewTests(unittest.TestCase):
@@ -991,7 +991,7 @@ class ReviewTests(unittest.TestCase):
         words = ["Export", "보고서 작성 및 검토 단계", "x" * 40, "CSV export, with the header row", "A"]
         for trial in range(80):
             nodes = [root()] + [lane(f"n{index}", " ".join(generator.choice(words) for _ in range(generator.randint(1, 3))),
-                                     "quick", "glm-5.3-flash", "", generator.choice(["running", "done", "waiting"]),
+                                     "quick", "gemini-helium", "", generator.choice(["running", "done", "waiting"]),
                                      order=index) for index in range(6)]
             edges = [("root", "n0", "dispatch")] + [
                 (f"n{generator.randint(0, index - 1)}", f"n{index}", generator.choice(["depends_on", "repair", "extend"]))
@@ -1011,7 +1011,7 @@ class ReviewTests(unittest.TestCase):
         """A category that fills the box exactly leaves no room for ` · model`: the category gives way to the
         ellipsis rather than the model vanishing with nothing to say so."""
         for charset, category, expected in (("unicode", "a" * 22, "a" * 21 + "…"), ("ascii", "a" * 21, "a" * 19 + "...")):
-            full = graph([root(), lane("x", "Short", category, "glm-5.3-flash", "low", "running", elapsed=5)],
+            full = graph([root(), lane("x", "Short", category, "gemini-helium", "low", "running", elapsed=5)],
                          [("root", "x", "dispatch")])
             with self.subTest(charset=charset):
                 self.assertEqual(box_lines(render_delegation_view(full, width=26, charset=charset))["x"][1], expected)
@@ -1433,7 +1433,7 @@ class FieldTests(unittest.TestCase):
             [root(),
              lane("a", "Refresh docs", "writing", "claude-opus-5-5", "medium", "done", elapsed=250,
                   group="wave 1 · 14:02", order=1),
-             lane("b", "Polish CLI output", "quick", "glm-5.3-flash", "low", "done", elapsed=62,
+             lane("b", "Polish CLI output", "quick", "gemini-helium", "low", "done", elapsed=62,
                   group="wave 1 · 14:02", order=2),
              lane("v", "Integration verify", "inherit", "claude-opus-5-5", "", "running", elapsed=30,
                   group="wave 2 · 14:09", order=3)],

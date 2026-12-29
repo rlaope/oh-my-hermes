@@ -30,7 +30,7 @@ function reasoning(c) {
   const active = c.nextEffort ? "" : c.info.reasoning_effort_wire
   const label = levelName(active || requested)
   const changed = requested && active && requested !== active
-  return { label, requested, changed, hint: changed
+  return { label, requested, effective: active || requested, changed, hint: changed
     ? levelName(requested) + " requested · " + label + " on this route"
     : "Reasoning effort · " + label }
 }
@@ -43,25 +43,70 @@ export function modelButton(c) {
     "model", name + " · " + hint, !!c.pending)
 }
 
+// Fixed positions keep the same level recognizable across different ladders.
+// Metadata from Hermes still determines which actions exist and in what order.
+const effortScale = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+function effortMark(level) {
+  const rank = effortScale.indexOf(level)
+  if (rank < 0) return icon("spark")
+  const bars = effortScale.slice(1).map((_, i) => {
+    const x = 1.5 + 3 * i
+    return '<path d="M' + x + ' 13V' + (11 - i * 1.6).toFixed(1) + '"/>'
+  })
+  return '<svg class="effortMark" aria-hidden="true" viewBox="0 0 21 15" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round">' + bars.slice(0, rank).join("") +
+    '<g opacity=".22">' + bars.slice(rank).join("") + '</g></svg>'
+}
+
 export function modelEffort(s) {
-  const { requested, changed, hint } = reasoning(s.c)
+  const { requested, effective, changed, hint } = reasoning(s.c)
   const options = levels(s)
   const model = pickedModel(s)
   const isNew = model && (model.model !== s.c.info.model || model.provider !== s.c.info.provider)
-  const keep = !requested || options.includes(requested)
+  const keep = !requested || options.includes(requested) || !options.length
   const selected = modelLabel(model?.name || model?.model || s.c.info.model)
   const locked = s.c.running && isNew
-  return '<section class="effortPane"><div class="effortLegend row">' + icon("spark") +
-    'Reasoning<span class="clip space" title="' + esc(selected) + '">' + esc(selected) + '</span>' +
+  const active = isNew ? requested : effective
+  const message = locked ? "Available after this turn" : !options.length ? "Model default" :
+    changed && !isNew ? hint : !keep ? "Choose a level to switch" : ""
+  return '<section class="effortPane"><div class="effortLegend">Reasoning' +
+    '<small class="clip" title="' + esc(selected) + '">' + esc(selected) + '</small></div>' +
+    '<div class="levelChoices scroll" role="group" aria-label="Reasoning effort">' +
+    options.map((v, i) => btn("effortChoice:" + i,
+      effortMark(v) + '<span class="clip space">' + esc(levelName(v)) + "</span>" +
+      (v === active ? icon("tick") : ""), "effortChoice", "Use " + selected + " · " + levelName(v), locked, v === active)
+    ).join("") + '</div>' +
+    (message ? '<p class="effortHint">' + esc(message) + '</p>' : "") +
     (isNew && (keep || locked) ? btn("useModel", locked ? "Queue model" : "Use model", "useModel") : "") +
-    '</div><div class="levelChoices" role="group" aria-label="Reasoning effort">' +
-    options.map((v, i) => '<button type="button" data-action="effortChoice:' + i +
-      '" aria-pressed="' + (v === requested) + '"' + (locked ? " disabled" : "") +
-      ' title="' + esc("Use " + selected + " · " + levelName(v)) + '">' + esc(levelName(v)) + "</button>").join("") +
-    '</div>' + (locked ? '<p class="effortHint">Available after this turn</p>' :
-      changed && !isNew ? '<p class="effortHint">' + esc(hint) + '</p>' :
-      !keep ? '<p class="effortHint">Choose an available level to switch.</p>' : "") +
-    contextControl(s, model) + "</section>"
+    "</section>" + contextControl(s, model)
+}
+
+// Arrows browse within one column. Enter/Right previews a route, while
+// changing effort or explicitly using the model commits the choice.
+export function navigateModels(target, key) {
+  if (!key.startsWith("arrow")) return false
+  const picker = target.closest?.(".modelPicker")
+  if (!picker) return false
+  const model = target.matches(".choice")
+  const detail = target.matches(".effortChoice, .useModel")
+  if (key === "arrowright" && model) {
+    target.click()
+    return true
+  }
+  if (key === "arrowleft" && detail) {
+    const back = picker.querySelector(".choice.sel:not([hidden])") || picker.querySelector("#modelQuery")
+    back?.focus()
+    return true
+  }
+  if (key !== "arrowup" && key !== "arrowdown") return false
+  if (!model && !detail && target.id !== "modelQuery") return false
+  const rows = detail
+    ? [...picker.querySelectorAll(".effortPane button:enabled")]
+    : [picker.querySelector("#modelQuery"), ...picker.querySelectorAll(".choice:not([hidden]):enabled")]
+  const index = rows.indexOf(target)
+  if (index < 0) return false
+  rows[(index + (key === "arrowdown" ? 1 : -1) + rows.length) % rows.length].focus()
+  return true
 }
 
 export function autoAccept(c) {

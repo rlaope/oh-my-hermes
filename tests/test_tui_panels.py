@@ -106,7 +106,7 @@ def with_delegation(payload: dict, lanes: list[dict], *, source: str = "native",
               "state": "root", "status": "", "order": 0, "group": ""}]
     for index, lane in enumerate(lanes, start=1):
         nodes.append({"id": f"n{index}", "kind": "lane", "title": f"Lane {index}", "category": "quick",
-                      "model": "glm-5.3-flash", "effort": "low", "state": "running", "status": "running",
+                      "model": "deepseek-flash", "effort": "low", "state": "running", "status": "running",
                       "elapsed_seconds": 60 + index, "order": index, "group": "", "waits_on": 0, **lane})
     payload["delegation_graph"] = {
         "schema_version": "delegation_graph/v1", "status": "active", "scope": "session", "source": source,

@@ -56,7 +56,7 @@ CLIPROXY_SESSION = (
     "  opengateway:\n"
     "    api: https://apis.opengateway.ai/v1\n"
     "    key_env: OPENGATEWAY_API_KEY\n"
-    "    default_model: z-ai/glm-5.3-flash-ultrafast\n"
+    "    default_model: deepseek/deepseek-flash\n"
     "    transport: chat_completions\n"
 )
 

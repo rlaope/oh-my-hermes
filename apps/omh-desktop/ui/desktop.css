@@ -336,7 +336,6 @@ main {
   min-width: 0;
   color: var(--dim);
 }
-.top .crumb svg:last-child,
 .mini svg {
   width: 13px;
   height: 13px;
@@ -347,9 +346,6 @@ main {
 .top .subject {
   font-weight: 550;
   color: var(--ink);
-}
-.top .slash {
-  color: color-mix(in srgb, var(--faint) 55%, var(--line));
 }
 .deck {
   flex: 1;
@@ -1034,7 +1030,6 @@ aside {
   .art canvas {
     width: 154%;
   }
-  .top .slash,
   .top .subject,
   .tools .eff,
   .top .opt,

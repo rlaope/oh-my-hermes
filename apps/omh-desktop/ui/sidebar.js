@@ -1,3 +1,5 @@
+import { conversationShelf, menuIcon } from "./conversationMenu.js"
+import { hasDraft } from "./tabs.js"
 import { updateNotice } from "./updates.js"
 import { isProjectPath } from "./project.js"
 import { liveWorking, sessionGroup } from "./inbox.js"
@@ -43,6 +45,8 @@ const statuses = ["Needs you", "Working", "Unread", "Idle"]
 export function sessionGroups(s) {
   const projects = s.groupBy === "projects"
   const groups = new Map()
+  const special = new Map()
+  const shelf = conversationShelf(s)
   const liveById = new Map()
   for (const c of s.open) {
     liveById.set(c.id, c)
@@ -51,11 +55,28 @@ export function sessionGroups(s) {
   s.sessions.forEach((session, i) => {
     const live = liveById.get(session.id)
     const status = sessionGroup(session, live, s.inbox)
+    const prefs = shelf.get(session.id)
+    const active = status === "Needs you" || status === "Working"
+    // Never hide a pending decision or live job inside a folded archive.
+    const custom = prefs.archived ? (active ? "" : "@archive") :
+      prefs.pinned ? "@pinned" : prefs.section ? "@section:" + prefs.section : ""
+    if (custom) {
+      const label = custom === "@archive" ? "Archived" : custom === "@pinned" ? "Pinned" : prefs.section
+      if (!special.has(custom)) special.set(custom, { key:custom, label, custom:true, rows:[] })
+      special.get(custom).rows.push({ session, i, live, status })
+      return
+    }
     const key = projects ? sessionProject(session, live) : status
     if (!groups.has(key)) groups.set(key, { key, rows: [] })
     groups.get(key).rows.push({ session, i, live, status })
   })
-  if (!projects) return statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k }))
+  const arrange = regular => [
+    special.get("@pinned"),
+    ...[...special.values()].filter(g => g.key.startsWith("@section:")).sort((a,b) => a.label.localeCompare(b.label)),
+    ...regular,
+    special.get("@archive"),
+  ].filter(Boolean)
+  if (!projects) return arrange(statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k })))
   const folders = [...groups.keys()].filter(isProjectPath)
   // Shortest unique path suffix keeps similarly named checkouts distinguishable.
   const separator = path => path.startsWith("/") ? "/" : "\\"
@@ -81,7 +102,7 @@ export function sessionGroups(s) {
   })
   if (groups.has("none")) groups.get("none").label = "No project"
   if (groups.has("unknown")) groups.get("unknown").label = "Unknown folder"
-  return [...folders, "none", "unknown"].filter((k) => groups.has(k)).map((k) => groups.get(k))
+  return arrange([...folders, "none", "unknown"].filter((k) => groups.has(k)).map((k) => groups.get(k)))
 }
 
 function requestLabel(live) {
@@ -98,24 +119,27 @@ function thread(s, { session, i, live, status }) {
   } else if (status === "Working") state = spin
   else if (status === "Unread") state = '<i class="status cyan"></i>'
   else state = "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
-  const name = live?.title || title(session)
-  return btn(
+  const name = conversationShelf(s).get(session.id).alias || live?.title || title(session)
+  const open = btn(
     "session:" + i,
     '<span class="clip">' + esc(name) + "</span>" + state,
     "wide thread " + (!s.page && s.c === live ? "sel" : ""),
     name + " · " + status + (request ? " · " + request : ""),
   )
+  return `<div class="conversationRow" data-index="${i}">${open}
+    <button type="button" class="threadMenu" data-action="threadMenu:${i}" aria-haspopup="menu"
+      aria-expanded="false" aria-label="Actions for ${esc(name)}" title="Conversation actions">${icon("dots")}</button></div>`
 }
 
-function groupView(s, { key, label, rows }) {
-  const projects = s.groupBy === "projects"
-  const folded = s.folded?.has(key)
+function groupView(s, { key, label, rows, custom }) {
+  const projects = !custom && s.groupBy === "projects"
+  const folded = key === "@archive" ? !s.folded?.has(key) : s.folded?.has(key)
   const folder = isProjectPath(key)
   const tooltip = folder ? key : label
   const symbol = folder ? "folder" : key === "none" ? "chat" : "stack"
   const waiting = rows.filter(row => row.status === "Needs you").length
   const summary = '<span class="groupCount">' + rows.length + "</span>" +
-    (projects && folded && waiting ? '<span class="threadWait">' + waiting + ' waiting</span>' : "")
+    ((projects || custom) && folded && waiting ? '<span class="threadWait">' + waiting + ' waiting</span>' : "")
   const header =
     '<button type="button" class="groupHead" aria-expanded="' +
     !folded +
@@ -125,7 +149,8 @@ function groupView(s, { key, label, rows }) {
     esc(tooltip) +
     '">' +
     mini(folded ? "right" : "down") +
-    (projects ? icon(symbol) + '<span class="clip">' + esc(label) + "</span>" : esc(label)) +
+    (custom ? menuIcon(key === "@archive" ? "archive" : key === "@pinned" ? "pin" : "stack") : "") +
+    (projects || custom ? (projects ? icon(symbol) : "") + '<span class="clip">' + esc(label) + "</span>" : esc(label)) +
     summary +
     "</button>"
   const add =
@@ -184,6 +209,19 @@ function groupingControl(s) {
   )
 }
 
+// Unsent chats have no session ID yet. Keep their original handles so
+// returning from another conversation never re-uploads or loses a draft.
+export function draftRows(s) {
+  if (s.offline) return ""
+  const rows = (s.tabs || []).map((c, index) => {
+    if (c.id || c === s.c || !hasDraft(c)) return ""
+    const name = c.draft.trim().slice(0, 80) || (c.files.length === 1 ? "1 attachment" : c.files.length + " attachments")
+    return btn("tab:" + index, icon("pencil") + '<span class="clip">' + esc(name) + "</span>",
+      "wide thread", "Resume draft · " + name)
+  }).join("")
+  return rows ? '<section class="threadGroup" aria-label="Drafts"><div class="caption">Drafts</div>' + rows + "</section>" : ""
+}
+
 function draw(s) {
   const pending = s.offline ? 0 : attentionItems(s).length
   const profile = s.profile === "default" ? "Hermes" : s.profile
@@ -215,12 +253,13 @@ function draw(s) {
       .join("") +
     groupingControl(s) +
     '<div class="scroll">' +
+    draftRows(s) +
     sessionGroups(s)
       .map((group) => groupView(s, group))
       .join("") +
     (s.nextPage
       ? btn("older", "More conversations", "wide dim")
-      : !s.sessions.length
+      : !s.sessions.length && !s.tabs?.some(c => !c.id && c !== s.c && hasDraft(c))
         ? '<p class="muted">' +
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
@@ -246,6 +285,9 @@ export function sidebar(s) {
   const last = cache.get(s)
   const keys = [
     s.sessions,
+    conversationShelf(s),
+    conversationShelf(s).revision,
+    s.tabs?.length,
     s.inbox,
     s.inbox?.revision,
     s.groupBy,

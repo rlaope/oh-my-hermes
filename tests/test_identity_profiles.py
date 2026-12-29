@@ -47,7 +47,7 @@ _VALID = {
         "prompt": "Implement small scripts directly.",
         "model_chain": [
             {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-            {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+            {"model_id": "claude-sonnet-5-6", "reasoning_effort": "low"},
         ],
     },
     "review": {
@@ -75,7 +75,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
                 config["identities"]["script-coding"]["model_chain"],
                 (
                     {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                    {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+                    {"model_id": "claude-sonnet-5-6", "reasoning_effort": "low"},
                 ),
             )
             fingerprint = config["fingerprint"]

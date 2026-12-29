@@ -66,8 +66,6 @@ test("quota recovery and command history preserve draft ownership without replay
 
   await import("../ui/desktop.js")
   await settle()
-  await click("project")
-  await click("noProject")
   const original = "Review the working tree"
   type(original)
   await press("Enter")

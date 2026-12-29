@@ -178,6 +178,13 @@ export function toolSummary(row, cwd) {
   }
   name = fileToolName(name)
   const result = object(row.text)
+  // A status probe before the first definition found no run. Keep the
+  // original refusal in the disclosure and never soften a blocked mutation.
+  if (name === "omh_dag" && row.finished && !row.missing && !args.run &&
+      result.status === "refused" && result.reason === "run_not_found" &&
+      result.action === "status" && (!args.action || args.action === "status")) {
+    return { name, args, result, phase: "empty", action: { glyph: "dag", label: "No active DAG" } }
+  }
   const phase = outcome(row, result)
   const action = describe(name, args, result, phase, cwd)
   return { name, args, result, phase, action }

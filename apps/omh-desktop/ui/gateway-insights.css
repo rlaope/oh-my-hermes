@@ -28,11 +28,12 @@
   max-width: 38%;
   font-size: 13px;
 }
-.gwi-map {
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 14px 20px 4px;
-  background: radial-gradient(circle, var(--hover-fill) 0.9px, transparent 1px) 0 0 / 16px 16px, var(--side);
+.gwi-network { max-width: 1440px; }
+.gwi-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.gwi-map, .gwi-recent { min-width: 0; }
+@media (min-width: 1140px) {
+  .gwi-layout:has(.gwi-recent) { grid-template-columns: minmax(0, 1fr) 24%; }
+  .gwi-recent { position: sticky; top: 18px; align-self: start; padding-left: 22px; border-left: 1px solid var(--line); }
 }
 .gwi-head, .gwi-lane, .gwi-bot {
   display: grid;
@@ -45,24 +46,22 @@
   font-weight: 500;
   color: var(--dim);
 }
-.gwi-group { padding: 8px 0; }
+.gwi-group { padding: 14px 0; }
 .gwi-group + .gwi-group { border-top: 1px solid var(--hover-fill); }
 .gwi-bot {
-  min-height: 58px;
+  min-height: 66px;
   grid-template-columns: 46% 11.75% 42.25%;
 }
-.gwi-channels { display: grid; grid-auto-rows: 58px; align-items: center; }
+.gwi-channels { display: grid; grid-auto-rows: 66px; align-items: center; }
 .gwi-node {
   justify-content: start;
   min-width: 0;
   width: 100%;
   padding: 5px 11px;
-  background: var(--tile);
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   font-size: 13px;
   line-height: 1.42;
-  transition: border-color .15s, background .15s;
+  transition: background .15s;
 }
 .gwi-node > span, .gwi-name, .gwi-name > span { min-width: 0; }
 .gwi-node b, .gwi-node small, .gwi-name b, .gwi-name small {
@@ -76,27 +75,45 @@
   height: 17px;
   flex: none;
 }
-.gwi-lane > .gwi-node {
-  color: var(--green);
-  background: color-mix(in srgb, var(--green) 6%, var(--side));
-  border-color: color-mix(in srgb, var(--green) 18%, var(--line));
+.gwi-lane > .gwi-node { padding-right: 0; }
+.gwi-lane > .gwi-node::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--dim) 29%, var(--line));
 }
+.gwi-lane:has(.gwi-bot:is(:hover,:focus-within)) > .gwi-node::after,
+.gwi-lane > .gwi-node:is(:hover,:focus-visible)::after { background: var(--green); }
+.gwi-lane > .gwi-node > .i {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  padding: 8px;
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+  color: var(--green);
+}
+.gwi-bot > .gwi-node { padding-block: 9px; background: var(--tile); }
+.gwi-bot > .gwi-node > span { flex: 1; }
+.gwi-bot .gw-bot-title b { flex: 1 1 auto; }
+.gwi-bot .gw-alias { flex: 0 1 auto; }
 .gwi-links {
   align-self: stretch;
   position: relative;
-  stroke: color-mix(in srgb, var(--violet) 48%, var(--line));
+  stroke: color-mix(in srgb, var(--dim) 29%, var(--line));
   stroke-width: 1.3;
   fill: none;
-  transition: stroke .15s;
 }
 .gwi-links > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.gwi-lane > .gwi-links { stroke: color-mix(in srgb, var(--green) 42%, var(--line)); }
-.gwi-lane:is(:hover,:focus-within) > .gwi-links { stroke: var(--green); }
+/* A lane has at most three visible trunks. Illuminate only the route under
+   the pointer or keyboard focus, leaving unrelated gateways alone. */
+.gwi-lane:has(.gwi-bot:nth-child(1):is(:hover,:focus-within)) > .gwi-links path:nth-child(1),
+.gwi-lane:has(.gwi-bot:nth-child(2):is(:hover,:focus-within)) > .gwi-links path:nth-child(2),
+.gwi-lane:has(.gwi-bot:nth-child(3):is(:hover,:focus-within)) > .gwi-links path:nth-child(3),
+.gwi-lane:has(> .gwi-node:is(:hover,:focus-visible)) > .gwi-links { stroke: var(--green); }
 .gwi-bot:is(:hover,:focus-within) .gwi-links { stroke: var(--violet); }
-.gwi button.gwi-node:is(:hover,:focus-visible) {
-  background: var(--raise);
-  border-color: var(--violet);
-}
+.gwi button.gwi-node:is(:hover,:focus-visible),
+.gwi-bot:is(:hover,:focus-within) > .gwi-node { background: var(--raise); }
 .gwi-offline { color: var(--dim); font-size: 13px; }
 .gwi .gwi-count { flex: none; gap: 4px; margin-left: auto; color: var(--violet); }
 .gwi .gwi-count svg { width: 13px; }
@@ -122,10 +139,11 @@
 }
 .gwi-roster .gwi-bot:not(:last-child)::after { top: 50%; }
 .gwi-more[aria-expanded="true"] svg, .gwi-row[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.gwi-recent { margin-top: 24px; }
-.gwi-recent h3 { font-size: 14px; margin-bottom: 8px; }
-.gwi-recent button { width: 100%; justify-content: start; padding: 9px 8px; font-size: 13px; }
-.gwi-recent small { margin-left: auto; max-width: 34%; flex: none; }
+.gwi-recent h3 { font-size: 13px; font-weight: 550; margin-bottom: 8px; }
+.gwi-recent button { width: 100%; justify-content: start; padding: 10px 8px; font-size: 13px; }
+.gwi-recent button > span { flex: 1; min-width: 0; }
+.gwi-recent .clip { display: block; }
+.gwi-recent small { margin-top: 4px; }
 .gwi-recent .i:last-child, .gwi-row > svg { color: var(--faint); }
 
 .gwi-summary {
@@ -195,12 +213,11 @@
 .gwi-detail .gwi-row { padding-block: 8px; }
 .gwi-detail .gwi-row > :first-child { color: var(--violet); }
 @media (max-width: 960px) {
-  .gwi-map { padding-inline: 12px; }
   .gwi-node { padding-inline: 7px; gap: 6px; }
   .gwi-row { gap: 8px; grid-template-columns: minmax(0, 2fr) .8fr 1.2fr 1.2fr 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gwi-links, .gwi-node { transition: none; }
+  .gwi-node { transition: none; }
 }
 
 .gwi-head > span, .gwi-local, .gwi-offline, .gwi-summary .gwi-stats small, .gwi-recent h3, .gwi-account {
@@ -232,7 +249,6 @@
   margin-right: 5px;
 }
 .gwi-bot > .gwi-node > .gw-avatar { width: 28px; height: 28px; flex: none; }
-.gwi-bot:is(:hover,:focus-within) > .gwi-node { border-color: var(--violet); }
 .gwi-summary .gwi-stats small { line-height: 1.4; margin-bottom: 4px; }
 .gwi-summary .gwi-stats > :nth-child(2) .i { color: var(--violet); transform: rotate(180deg); }
 .gwi-summary .gwi-stats > :nth-child(3) .i { color: var(--cyan); }

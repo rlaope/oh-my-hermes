@@ -213,7 +213,7 @@ def big_run(sizes: tuple[int, ...], states: dict[str, str] | None = None) -> dic
         for _index in range(size):
             order += 1
             key = f"n{order}"
-            nodes.append({**lane(f"d:r1:{key}", f"Migrate service {order} config", "quick", "glm-5.3-flash", "low",
+            nodes.append({**lane(f"d:r1:{key}", f"Migrate service {order} config", "quick", "gemini-helium", "low",
                                  (states or {}).get(key, "waiting"), order=order, group=f"layer {layer}"),
                           "dag_node": key})
             edges.append((above or "root", f"d:r1:{key}", "depends_on" if above else "dispatch"))
@@ -289,7 +289,7 @@ class CondensedTests(unittest.TestCase):
         self.assertEqual(condensed[3].strip(), "layer 2 · 40 nodes · 1 running · 1 failed · 38 waiting")
         boxes = [line for line in condensed if "│" in line]
         self.assertEqual([line.strip(" │") for line in boxes], [
-            "Migrate service 7 config", "quick · glm-5.3-flash:low", "● Running", "← Migrate service 1 conf…"])
+            "Migrate service 7 config", "quick · gemini-helium:low", "● Running", "← Migrate service 1 conf…"])
         self.assertEqual(condensed[-1].strip(), "… 44 more nodes · /dag shows the whole graph")
 
     def test_a_big_runs_end_is_its_tally_and_the_nodes_that_stopped(self) -> None:

@@ -31,7 +31,7 @@ from test_local_session_status import _Host  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, delegation_ledger, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
 
-GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
+GPT, FLASH = "gpt-6.2-sol", "deepseek-flash"
 CONFIG = """\
 model:
   provider: house
@@ -61,7 +61,7 @@ class _Routes(cards._Card):
         self.plugin = _Plugin()
         register(self.plugin)
         Path(self.home.hermes, "config.yaml").write_text(CONFIG, encoding="utf-8")
-        self.serve(GPT, LUNA, GEMINI)
+        self.serve(GPT, FLASH, GEMINI)
         dag_tests.slots_table(self.home)
 
     def serve(self, *models: str) -> None:
@@ -118,10 +118,12 @@ class PickedRouteTest(_Routes):
     def test_a_dag_node_runs_on_its_categorys_model_when_the_task_names_none(self) -> None:
         self.define(dag_tests.node("a", category="unspecified-high", scope=("a.py",)),
                     dag_tests.node("b", category="quick", scope=("b.py",)),
-                    dag_tests.node("c", category="writing", scope=("c.py",)))
-        routes = self.routes(*({"goal": f"Node {name} [dag:feat/{name}]"} for name in "abc"))
+                    dag_tests.node("c", category="writing", scope=("c.py",)),
+                    dag_tests.node("d", category="visual-engineering", scope=("d.py",)))
+        routes = self.routes(*({"goal": f"Node {name} [dag:feat/{name}]"} for name in "abcd"))
         self.assertEqual([(route["provider"], route["model"], route["label"]) for route in routes], [
-            ("other", GPT, "omh:unspecified-high"), ("other", LUNA, "omh:quick"), ("house", OPUS, "omh:writing")])
+            ("other", GPT, "omh:unspecified-high"), ("other", FLASH, "omh:quick"),
+            ("other", GEMINI, "omh:writing"), ("house", OPUS, "omh:visual-engineering")])
 
     def failed(self, goal: str, *tools: str) -> dict:
         """The route of a node whose child then ended in a provider error, after it used ``tools``."""
@@ -389,10 +391,10 @@ class TogetherTest(_Routes):
         result = self.calls(HERMES_KANBAN_TASK=cards.CARD)
         self.assertEqual([call["nodes"] for call in result["calls"]], [["a"], ["b"]])
         self.assertEqual(result["calls"][0]["route"]["tool"], "omh_delegate_route")
-        route(self.home, "quick", LUNA, "low", written_at=time.time())
+        route(self.home, "quick", FLASH, "low", written_at=time.time())
         dag_tests.child_started(self.home, "feat", "b")
         dag_tests.call(action="settle", run="feat", node="b", outcome="failed", provider_error=True)
-        self.assertEqual(self.recorded(), [LUNA])
+        self.assertEqual(self.recorded(), [FLASH])
         attempts = {node["id"]: node["attempts"] for node in dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "feat"))["nodes"]}
         self.assertEqual((attempts["b"][0]["outcome"], "model" in attempts["b"][0]), ("retry", False))
 

@@ -1305,9 +1305,9 @@ class ReviewCategoryLintTests(unittest.TestCase):
             return "\n".join(lines) + "\n"
 
         unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
-                           ("flash", "glm-5.3-flash", "low"))
+                           ("flash", "deepseek-flash", "low"))
         served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("sol-x", "openai/gpt-6.1-sol", "xhigh"),
-                         ("flash", "glm-5.3-flash", "low"))
+                         ("flash", "deepseek-flash", "low"))
         definitions = [node("api", scope=("src/api.py",)),
                        node("diff", category="unspecified-high", depends_on=("api",), role="review"),
                        node("check", depends_on=("api", "diff"), role="verify")]
@@ -1336,11 +1336,11 @@ class ReviewCategoryLintTests(unittest.TestCase):
         # Astra at xhigh is on the `ultrabrain` chain; Kimi K3.1 Pro at xhigh is on `architect` and `forensics`
         # only, and Opus at medium serves only the ladder.
         unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
-                           ("flash", "glm-5.3-flash", "low"))
+                           ("flash", "deepseek-flash", "low"))
         architect_only = options(("sol", "openai/gpt-6.1-sol", "medium"), ("kimi-x", "kimi-k3.1-pro", "xhigh"),
-                                 ("flash", "glm-5.3-flash", "low"))
+                                 ("flash", "deepseek-flash", "low"))
         served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("astra", "openai/gpt-6.3-astra", "xhigh"),
-                         ("flash", "glm-5.3-flash", "low"))
+                         ("flash", "deepseek-flash", "low"))
         definitions = [node("api", scope=("src/api.py",)), node("ui", category="unspecified-low", scope=("src/ui.py",)),
                        node("diff", category="review", depends_on=("api", "ui"), role="review"),
                        node("check", category="unspecified-high", depends_on=("api", "ui", "diff"), role="verify")]

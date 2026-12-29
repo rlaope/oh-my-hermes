@@ -61,6 +61,7 @@ _MODEL_DOCS: Final[dict[str, tuple[str, ...]]] = {
     "kimi-k3.1-pro": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
     "kimi-k3.1-pro-highspeed": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
     "gemini-4-argon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
+    "gemini-helium": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
     "gemini-4-hydrogen": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
     "gemini-4-neon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
     "gemini-4-carbon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),

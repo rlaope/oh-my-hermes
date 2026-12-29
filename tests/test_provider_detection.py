@@ -644,10 +644,11 @@ class LinkedEntitlementTests(unittest.TestCase):
                 providers, ({"id": "openai-codex", "kind": "openai-codex", "source": "login", "evidence": "auth.json"},)
             )
             chains = effective_mixture_category_chains(omh_home, hermes_home)
-        quick = HERMES_MIXTURE_CATEGORY_CHAINS["quick"]
-        self.assertNotEqual(quick[0][0], "gpt-6-luna")
-        self.assertEqual(chains["quick"][0][0], "gpt-6-luna")
-        self.assertEqual(sorted(chains["quick"]), sorted(quick))
+        swarm = HERMES_MIXTURE_CATEGORY_CHAINS["swarm"]
+        self.assertNotEqual(swarm[0][0], "gpt-6-luna")
+        self.assertEqual(chains["swarm"][0], ("gpt-6-luna", "low"))
+        self.assertEqual(sorted(chains["swarm"]), sorted(swarm))
+        self.assertEqual(chains["quick"], HERMES_MIXTURE_CATEGORY_CHAINS["quick"])
 
     def test_an_installed_provider_plugin_counts_without_an_interview_and_reorders_the_chains(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -668,11 +669,11 @@ class LinkedEntitlementTests(unittest.TestCase):
         self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-6")
         self.assertEqual(sorted(chains["review-deep"]), sorted(review))
 
-    def test_a_google_ai_ultra_sign_in_places_the_plan_models_but_not_argon(self) -> None:
+    def test_a_google_ai_ultra_sign_in_only_promotes_plan_models(self) -> None:
         # Hermes' official Google plugin stores a "Sign in with Google (AI
         # Ultra)" login as a `credential_pool["google-ai-ultra"]` row with a
         # `manual:loopback_pkce` source. The plan serves only its own models,
-        # so Gemini 4 Argon (API key only) stays unserved.
+        # so Gemini 4 Argon and Gemini Helium still require an API key.
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             omh_home = Path(tmp) / "omh"
             hermes_home = Path(tmp) / "hermes"
@@ -692,26 +693,29 @@ class LinkedEntitlementTests(unittest.TestCase):
         for alias in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"):
             self.assertTrue(alias_is_served(alias, entitlements), alias)
         self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
+        self.assertFalse(alias_is_served("gemini-helium", entitlements))
         self.assertFalse(alias_is_served("claude-opus-5-5", entitlements))
         self.assertEqual(chains["deep"][:2], (("gemini-4-neon", "high"), ("gemini-4-carbon", "high")))
         self.assertEqual(chains["capable"][0], ("gemini-4-hydrogen", "medium"))
-        self.assertEqual(chains["quick"][0], ("gemini-3.5-flash-lite", "low"))
+        self.assertEqual(chains["simple-work"][0], ("gemini-3.5-flash-lite", "low"))
+        self.assertEqual(chains["visual-engineering"][0], ("gemini-4-neon", "high"))
         self.assertEqual(chains["architect"][0], ("gemini-4-carbon", "high"))
-        # No plan model in google-search or swarm: nothing there is served by
-        # the plan, so both keep their shipped order.
-        for category in ("google-search", "swarm"):
+        # The plan serves no model in these categories. Keep their original order.
+        for category in ("google-search", "quick", "swarm"):
             self.assertEqual(chains[category], HERMES_MIXTURE_CATEGORY_CHAINS[category])
         self.assertNotIn(TOKEN, json.dumps(providers))
         self.assertNotIn("someone@example.com", json.dumps(providers))
 
-    def test_a_gemini_api_key_serves_argon_and_the_plan_models_alike(self) -> None:
+    def test_a_gemini_api_key_serves_helium_argon_and_the_plan_models_alike(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             omh_home = Path(tmp) / "omh"
             hermes_home = Path(tmp) / "hermes"
             _write(hermes_home / ".env", f"GEMINI_API_KEY={KEY_VALUE}\n")
             entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
+            chains = effective_mixture_category_chains(omh_home, hermes_home)
         self.assertEqual(entitlements["providers"], {"gemini": "gemini"})
-        for alias in ("gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.5-flash-lite"):
+        self.assertEqual(chains["quick"][0], ("gemini-helium", "low"))
+        for alias in ("gemini-helium", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.5-flash-lite"):
             self.assertTrue(alias_is_served(alias, entitlements), alias)
 
     def test_a_plugin_row_sorts_between_config_and_env(self) -> None:
@@ -835,7 +839,8 @@ class SurfaceTests(unittest.TestCase):
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("Linked Hermes providers: openai-codex (login)", text)
-            self.assertIn("quick: gpt-6-luna:low", text)
+            self.assertIn("swarm: gpt-6-luna:low, deepseek-flash:low", text)
+            self.assertIn("quick: deepseek-flash:low, claude-sonnet-5-6:low, gemini-helium:low", text)
             self.assertIn("(reordered by this machine's providers)", text)
             self.assertNotIn(TOKEN, text)
             _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])

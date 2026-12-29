@@ -31,12 +31,20 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&action("new", "New Conversation", "Cmd+N")?)
-        .item(&action("newTab", "New Tab", "Cmd+T")?)
-        .item(&action("reopenTab", "Reopen Closed Tab", "Cmd+Shift+T")?)
+        .item(&action("newTab", "New Conversation Here", "Cmd+T")?)
+        .item(&action(
+            "reopenTab",
+            "Reopen Closed Conversation",
+            "Cmd+Shift+T",
+        )?)
         .separator()
         .item(&action("project", "Choose Project…", "Cmd+O")?)
         .separator()
-        .item(&action("closeTab", "Close Tab or Window", "Cmd+W")?)
+        .item(&action(
+            "closeTab",
+            "Close Conversation or Window",
+            "Cmd+W",
+        )?)
         .build()?;
     // Keep native responder-chain actions for text inputs and IMEs.
     let edit = SubmenuBuilder::new(app, "Edit")
@@ -70,10 +78,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&action(
             "previousTab",
-            "Show Previous Tab",
+            "Show Previous Conversation",
             "Ctrl+Shift+Tab",
         )?)
-        .item(&action("nextTab", "Show Next Tab", "Ctrl+Tab")?)
+        .item(&action("nextTab", "Show Next Conversation", "Ctrl+Tab")?)
         .build()?;
     let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help")
         .item(&action("shortcuts", "Keyboard Shortcuts", "Cmd+Slash")?)
