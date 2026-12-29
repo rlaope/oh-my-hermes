@@ -74,7 +74,7 @@ unchecked and explain why under **Not Tested / Not Applicable**.
 
 - [ ] Release-channel impact considered (`stable`, `preview`, or `local`)
 - [ ] Runtime/native capability claims are backed by evidence or marked as not observed
-- [ ] Prepared handoffs or plans are labeled `prepared_not_observed`, never as execution, review, CI, or merge evidence
+- [ ] Prepared handoffs or plans are labeled `prepared_not_observed`, never as evidence of execution, review, CI, or integration into the target branch
 - [ ] Evidence contains no credentials, raw prompts, raw platform events, transcripts, or unrelated private data
 - [ ] Known manual Hermes checks are listed, including any `omh release hermes-smoke --live` gap
 
