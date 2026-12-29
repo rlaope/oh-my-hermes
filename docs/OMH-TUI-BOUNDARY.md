@@ -388,6 +388,18 @@ and says nothing. The echo of a prompt sent with an image stays in the live
 region until its previews answer, at most 2 seconds, and is then printed with
 what it has.
 
+At startup, outside tmux, screen, Apple Terminal and the dashboard PTY, the TUI
+also sends one kitty graphics query (`a=q`, `KITTY_GRAPHICS_QUERY`). A terminal
+that answers `OK` (such as WezTerm or Zellij over a kitty-capable terminal)
+renders previews and regular-file `tool.complete` `image_path` outputs with
+Hermes' checked `image.render` response rewritten to direct placement (`a=T,C=1`)
+sized to the terminal's cell ratio and clamped to its width. While a
+picture-drawing TUI runs, it writes empty owner-only markers under
+`<OMH_HOME>/runtime/tui-graphics/` (per-PID for a direct stdio gateway and
+per-session `s-<hash>.<pid>` for a shared gateway, never passed into a shared
+gateway daemon's environment) so `visuals_line` adds `[OMH Visuals]` only for
+attended TUI sessions whose screen draws pictures.
+
 ## Leaving a session, approvals and session settings
 
 Bare `/sessions` also reads a local inventory on a foreground TUI worker. It

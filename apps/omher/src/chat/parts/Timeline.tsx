@@ -73,6 +73,8 @@ type TimelineProps = {
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
   speak?: Bot;
+  /** Local desktop bot name for read-only GenUI task cards (BOUNDARY rule 129); unset for peers, servers, phones and SESSIONS. */
+  genuiBot?: string;
 };
 
 export function Timeline(props: TimelineProps) {
@@ -106,6 +108,7 @@ const Transcript = memo(function Transcript({
   emptyHint,
   afterAnswer,
   speak,
+  genuiBot,
   chat,
   writing,
   retryMessage,
@@ -368,14 +371,14 @@ const Transcript = memo(function Transcript({
               <div className="line sys" data-testid="command-line">
                 <span className="line-t">{it.command}</span>
               </div>
-              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} genuiBot={genuiBot} />
             </>
           );
         if (it.watch)
           return (
             <>
               <WatchLine name={it.watch.name} ts={it.watch.ts} text={it.text} />
-              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} passive={it.previewOnly} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} genuiBot={genuiBot} passive={it.previewOnly} />
               {!it.previewOnly && afterAnswer?.(it)}
             </>
           );
@@ -383,7 +386,7 @@ const Transcript = memo(function Transcript({
           <>
             <Bubble item={it} bot={bot.name} face={it.id === midFace || !botSpoke(prev)} faceEl={it.id === midFace && speak
               ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" /> : face}
-              quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} passive={it.previewOnly} />
+              quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} genuiBot={genuiBot} passive={it.previewOnly} />
             {!it.previewOnly && afterAnswer?.(it)}
           </>
         );
