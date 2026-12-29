@@ -699,6 +699,19 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                                      "an _OptionGrammar in evidence_tool before shipping it")
 
 
+class ChildEnvironmentTests(unittest.TestCase):
+    def test_a_check_gets_what_windows_programs_need(self) -> None:
+        """On Windows `import asyncio` needs SYSTEMROOT and the home folder USERPROFILE. Elsewhere they are only passed on."""
+        given = {name: os.environ.get(name, "x") for name in ("SYSTEMDRIVE", "SYSTEMROOT")}
+        given |= {"TEMP": tempfile.gettempdir(), "USERPROFILE": str(Path.home())}
+        code = "import asyncio, json, os, pathlib; pathlib.Path.home(); print(json.dumps(dict(os.environ)))"
+        with patch.dict(os.environ, given):
+            run = evidence_tool.run_verification_command([sys.executable, "-c", code], workdir=Path(given["TEMP"]), timeout=30)
+        self.assertEqual(run["exit_code"], 0, run["output"])
+        child = json.loads(str(run["stdout"]))
+        self.assertEqual({name: child.get(name) for name in given}, given)
+
+
 class EndedCommandTests(unittest.TestCase):
     """A command OMH ends takes along everything it started, as `npm test` or a script starts its tests."""
 
