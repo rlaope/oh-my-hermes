@@ -191,6 +191,10 @@ class RowPermissionBlockedTests(unittest.TestCase):
                 )
 
 
+def _limit_failure(**details):
+    return {"unit_id": "core", "failure_kind": "limit_shaped", **details}
+
+
 class RowAccountLimitTests(unittest.TestCase):
     def test_a_limit_checks_the_account_before_anything_else(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "limit_shaped"}, last_attempt=LAST)
@@ -199,43 +203,28 @@ class RowAccountLimitTests(unittest.TestCase):
         self.assertEqual(plan["requires"], [REQUIRE_ACCOUNT_CHANGED_OR_RESET_ELAPSED])
 
     def test_the_same_account_inside_the_cooldown_is_not_a_rerun(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "account_tag": LAST["account_tag"],
-            "limit_signal": {"stale": False, "reset_text": "6:10pm (Asia/Seoul)"},
-            "proposed_attempt": dict(LAST),
-        }
+        unit = _limit_failure(
+            account_tag=LAST["account_tag"],
+            limit_signal={"stale": False, "reset_text": "6:10pm (Asia/Seoul)"},
+            proposed_attempt=dict(LAST),
+        )
         plan = recovery_plan(unit, last_attempt=LAST)
         self.assertFalse(plan["allowed_rerun"])
         self.assertIn(REQUIRE_ACCOUNT_CHANGED_OR_RESET_ELAPSED, plan["unmet"])
 
     def test_a_different_account_tag_allows_the_rerun(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": False},
-            "proposed_attempt": {**LAST, "account_tag": "codex:99ff88ee"},
-        }
+        unit = _limit_failure(
+            limit_signal={"stale": False}, proposed_attempt={**LAST, "account_tag": "codex:99ff88ee"},
+        )
         plan = recovery_plan(unit, last_attempt=LAST)
         self.assertTrue(plan["allowed_rerun"])
 
     def test_an_unreadable_tag_on_either_side_cannot_show_a_change(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": False},
-            "proposed_attempt": {**LAST, "account_tag": ""},
-        }
+        unit = _limit_failure(limit_signal={"stale": False}, proposed_attempt={**LAST, "account_tag": ""})
         self.assertFalse(recovery_plan(unit, last_attempt=LAST)["allowed_rerun"])
 
     def test_an_elapsed_window_allows_the_rerun_under_the_same_account(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": True},
-            "proposed_attempt": dict(LAST),
-        }
+        unit = _limit_failure(limit_signal={"stale": True}, proposed_attempt=dict(LAST))
         self.assertTrue(recovery_plan(unit, last_attempt=LAST)["allowed_rerun"])
 
     def test_reset_text_is_taken_literally_and_never_parsed(self) -> None:

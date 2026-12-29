@@ -78,12 +78,20 @@ _record_hermes_occurrence = partial(
 )
 
 
+def _observed_occurrence(intent, observed_at, **options):
+    return _record_hermes_occurrence(intent, runtime_run_ref="run-42", observed_at=observed_at, **options)
+
+
+def _activate_with_approval(intent, *, observer, activation_surface, **options):
+    return activate_recurring_intent(
+        intent, observer=observer, approval_ref="approval-1", activation_surface=activation_surface, **options,
+    )
+
+
 class RecurringIntentCronBindingTests(unittest.TestCase):
     def test_binding_round_trip_preserves_an_approved_legacy_revision(self) -> None:
         legacy = build_recurring_intent(REQUEST, policy_preset="quiet_swe_watch")
-        active = activate_recurring_intent(
-            legacy, observer="operator", approval_ref="approval-1", activation_surface="hermes",
-        )
+        active = _activate_with_approval(legacy, observer="operator", activation_surface="hermes")
         self.assertNotIn("cron_binding", active)
         self.assertEqual(validate_recurring_intent(active), [])
         link = bind_recurring_intent_cron(
@@ -297,12 +305,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
         )
 
         with self.assertRaises(ValueError) as caught:
-            activate_recurring_intent(
-                intent,
-                observer="   ",
-                approval_ref="approval-1",
-                activation_surface="hermes-automation",
-            )
+            _activate_with_approval(intent, observer="   ", activation_surface="hermes-automation")
 
         self.assertIn("activation requires a recorded observer", str(caught.exception))
 
@@ -341,12 +344,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
                 activation_surface="hermes-automation",
             )
         with self.assertRaises(ValueError) as missing_surface:
-            activate_recurring_intent(
-                intent,
-                observer="hermes-runtime",
-                approval_ref="approval-1",
-                activation_surface="",
-            )
+            _activate_with_approval(intent, observer="hermes-runtime", activation_surface="")
 
         self.assertIn("requires a recorded approval reference", str(missing_approval.exception))
         self.assertIn("requires the approved runtime surface that performed it", str(missing_surface.exception))
@@ -356,12 +354,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
 
         assert_field_checks(self, intent, "overlap_posture", posture="unspecified", explicit=FALSY)
         with self.assertRaises(ValueError) as caught:
-            activate_recurring_intent(
-                intent,
-                observer="hermes-runtime",
-                approval_ref="approval-1",
-                activation_surface="hermes-automation",
-            )
+            _activate_with_approval(intent, observer="hermes-runtime", activation_surface="hermes-automation")
 
         self.assertIn("activation requires an explicit overlap posture", str(caught.exception))
 
@@ -402,11 +395,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
     def test_occurrence_names_the_exact_revision_it_ran_under(self) -> None:
         activated = _activated_intent()
 
-        recorded = _record_hermes_occurrence(
-            activated,
-            runtime_run_ref="run-42",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(activated, "2026-06-17T00:00:00Z")
 
         occurrence = recorded["occurrences"][0]
         self.assertEqual(occurrence["intent_revision_id"], recorded["revision"]["revision_id"])
@@ -418,11 +407,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertEqual(validate_recurring_intent(recorded), [])
 
     def test_a_changed_intent_produces_a_new_revision_that_the_old_occurrence_does_not_cover(self) -> None:
-        recorded = _record_hermes_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
         original_revision = recorded["revision"]["revision_id"]
 
         revised = revise_recurring_intent(recorded, revised_at="2026-06-18T00:00:00Z", schedule="every week")
@@ -461,11 +446,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertIn("must change at least one meaningful field", str(caught.exception))
 
     def test_occurrence_naming_an_unknown_revision_is_refused(self) -> None:
-        recorded = _record_hermes_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
         recorded["occurrences"][0]["intent_revision_id"] = "rev-0000000000000000"
 
         self.assertIn(
@@ -481,11 +462,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
 
         self.assertIn("occurrence requires a runtime run reference", str(caught.exception))
 
-        recorded = _record_hermes_occurrence(
-            activated,
-            runtime_run_ref="run-42",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(activated, "2026-06-17T00:00:00Z")
         recorded["occurrences"][0]["runtime_run"] = {"surface": "hermes-runtime", "run_ref": ""}
 
         self.assertIn(
@@ -494,18 +471,10 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         )
 
     def test_the_same_runtime_run_cannot_be_linked_twice(self) -> None:
-        recorded = _record_hermes_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
 
         with self.assertRaises(ValueError) as caught:
-            _record_hermes_occurrence(
-                recorded,
-                runtime_run_ref="run-42",
-                observed_at="2026-06-18T00:00:00Z",
-            )
+            _observed_occurrence(recorded, "2026-06-18T00:00:00Z")
 
         self.assertIn("runtime run run-42 is already linked", str(caught.exception))
 
@@ -564,11 +533,8 @@ class RecurringIntentStoreTests(unittest.TestCase):
 
             activated = update_recurring_intent(
                 paths,
-                activate_recurring_intent(
-                    written,
-                    observer="hermes-runtime",
-                    approval_ref="approval-1",
-                    activation_surface="hermes-automation",
+                _activate_with_approval(
+                    written, observer="hermes-runtime", activation_surface="hermes-automation",
                     observed_at="2026-06-16T02:00:00Z",
                 ),
             )

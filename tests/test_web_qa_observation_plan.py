@@ -83,6 +83,10 @@ def observation_request() -> dict[str, object]:
     }
 
 
+def _anonymous_route(route_id, url):
+    return {"route_id": route_id, "state_id": "anonymous", "expected_terminal": "document_ready", "url": url}
+
+
 class WebQaObservationPlanTests(unittest.TestCase):
     def test_builds_closed_full_matrix_with_all_typed_channels(self) -> None:
         plan = build_web_qa_observation_plan(observation_request())
@@ -177,12 +181,7 @@ class WebQaObservationPlanTests(unittest.TestCase):
 
         oversized_container = observation_request()
         oversized_container["condition"]["routes"] = [
-            {
-                "route_id": f"route-{number}",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "https://qa.example.test/",
-            }
+            _anonymous_route(f"route-{number}", "https://qa.example.test/")
             for number in range(3_000)
         ]
         with self.assertRaisesRegex(WebQaObservationPlanError, "node bound"):
@@ -222,18 +221,8 @@ class WebQaObservationPlanTests(unittest.TestCase):
     def test_canonicalizes_ipv6_and_scheme_specific_ports(self) -> None:
         request = observation_request()
         request["condition"]["routes"] = [
-            {
-                "route_id": "ipv6-default",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "https://[2001:db8::1]:443/checkout",
-            },
-            {
-                "route_id": "ipv6-non-default",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "http://[2001:db8::2]:8080/catalog",
-            },
+            _anonymous_route("ipv6-default", "https://[2001:db8::1]:443/checkout"),
+            _anonymous_route("ipv6-non-default", "http://[2001:db8::2]:8080/catalog"),
         ]
         routes = build_web_qa_observation_plan(request)["condition"]["routes"]
 

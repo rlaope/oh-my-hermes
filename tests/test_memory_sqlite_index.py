@@ -178,6 +178,10 @@ class DirectoryFingerprintTests(unittest.TestCase):
             self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
 
 
+def _reviewed_project_memory(record_id, summary, **options):
+    return reviewed(record_id, scope=PROJECT, summary=summary, **options)
+
+
 class IncrementalSyncTests(unittest.TestCase):
     def test_add_edit_same_second_size_and_mtime_and_delete_match_direct_json(self) -> None:
         with temporary_root(resolve=True) as root:
@@ -209,8 +213,8 @@ class IncrementalSyncTests(unittest.TestCase):
 
             # Edit 1: same-second SIZE change (force identical mtime_ns!).
             orig_stat = p1.stat()
-            r1_edited, v1_edited = reviewed(
-                "mem-1", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline with canary gates"
+            r1_edited, v1_edited = _reviewed_project_memory(
+                "mem-1", "Deploy via OCI auto-deploy pipeline with canary gates",
             )
             p1.write_text(json.dumps(r1_edited, sort_keys=True), encoding="utf-8", newline="\n")
             os.utime(p1, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
@@ -656,30 +660,13 @@ class Fts5MultilingualTests(unittest.TestCase):
             memory_dir = omh_home / "memory"
 
             pairs = [
-                reviewed(
-                    "mem-ko",
-                    scope=PROJECT,
-                    summary="프로덕션 배포는 main 머지 후 자동으로 실행된다",
-                    tags=["deploy", "배포"],
-                ),
-                reviewed(
-                    "mem-en",
-                    scope=PROJECT,
-                    summary="Database migrations use PostgreSQL advisory locks",
+                _reviewed_project_memory("mem-ko", "프로덕션 배포는 main 머지 후 자동으로 실행된다", tags=["deploy", "배포"]),
+                _reviewed_project_memory(
+                    "mem-en", "Database migrations use PostgreSQL advisory locks",
                     tags=["postgres", "migrations"],
                 ),
-                reviewed(
-                    "mem-ja",
-                    scope=PROJECT,
-                    summary="本番環境のデプロイ手順はチェックリストに従う",
-                    tags=["release"],
-                ),
-                reviewed(
-                    "mem-zh",
-                    scope=PROJECT,
-                    summary="发布流程需要通过自动化测试和代码审查",
-                    tags=["ci"],
-                ),
+                _reviewed_project_memory("mem-ja", "本番環境のデプロイ手順はチェックリストに従う", tags=["release"]),
+                _reviewed_project_memory("mem-zh", "发布流程需要通过自动化测试和代码审查", tags=["ci"]),
             ]
             for rec, rev in pairs:
                 _write_pair(root, rec, rev)
@@ -789,20 +776,12 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
-            r_target, v_target = reviewed(
-                "mem-deploy-current",
-                scope=PROJECT,
-                summary="Deploy via OCI auto-deploy pipeline",
-                tags=["oci", "pipeline"],
-                subject="deploy-method",
-                approved_at="2026-10-10T00:00:00Z",
+            r_target, v_target = _reviewed_project_memory(
+                "mem-deploy-current", "Deploy via OCI auto-deploy pipeline", tags=["oci", "pipeline"],
+                subject="deploy-method", approved_at="2026-10-10T00:00:00Z",
             )
-            r_old_subject, v_old_subject = reviewed(
-                "mem-deploy-old",
-                scope=PROJECT,
-                summary="Deploy via manual scp script",
-                tags=["scp"],
-                subject="deploy-method",
+            r_old_subject, v_old_subject = _reviewed_project_memory(
+                "mem-deploy-old", "Deploy via manual scp script", tags=["scp"], subject="deploy-method",
                 approved_at="2026-09-01T00:00:00Z",
             )
             foreign_scope = {"kind": "project", "ref": "project:other-repo"}
@@ -812,26 +791,17 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                 summary="Deploy via OCI auto-deploy pipeline in foreign repo",
                 approved_at="2026-10-12T00:00:00Z",
             )
-            r_expired, v_expired = reviewed(
-                "mem-deploy-expired",
-                scope=PROJECT,
-                summary="Staging OCI deploy window ended last week",
+            r_expired, v_expired = _reviewed_project_memory(
+                "mem-deploy-expired", "Staging OCI deploy window ended last week",
                 retention={"class": "volatile", "admitted_at": "2026-09-20T00:00:00Z", "expires_at": "2026-10-01T00:00:00Z"},
-                ttl={"expires_at": "2026-10-01T00:00:00Z"},
-                approved_at="2026-09-20T00:00:00Z",
+                ttl={"expires_at": "2026-10-01T00:00:00Z"}, approved_at="2026-09-20T00:00:00Z",
             )
-            r_archived, v_archived = reviewed(
-                "mem-deploy-archived",
-                scope=PROJECT,
-                summary="Deploy via OCI auto-deploy legacy runbook",
-                attention={"tier": "archive"},
-                approved_at="2026-10-05T00:00:00Z",
+            r_archived, v_archived = _reviewed_project_memory(
+                "mem-deploy-archived", "Deploy via OCI auto-deploy legacy runbook",
+                attention={"tier": "archive"}, approved_at="2026-10-05T00:00:00Z",
             )
-            r_unrelated, v_unrelated = reviewed(
-                "mem-standup",
-                scope=PROJECT,
-                summary="Team standup happens at 10am every Monday",
-                tags=["standup"],
+            r_unrelated, v_unrelated = _reviewed_project_memory(
+                "mem-standup", "Team standup happens at 10am every Monday", tags=["standup"],
                 approved_at="2026-10-11T00:00:00Z",
             )
 
@@ -1086,10 +1056,9 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             reviews_dir.mkdir(parents=True)
 
             for idx in range(count):
-                rec, rev = reviewed(
+                rec, rev = _reviewed_project_memory(
                     f"mem-{idx:04d}",
-                    scope=PROJECT,
-                    summary=f"Service shard {idx} deploys through OCI pipeline with automated smoke test {idx}",
+                    f"Service shard {idx} deploys through OCI pipeline with automated smoke test {idx}",
                     tags=["deploy", "oci", f"shard-{idx % 12}"],
                 )
                 (records_dir / f"{rec['record_id']}.json").write_text(
@@ -1119,10 +1088,8 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             self.assertEqual(warm_snap.reviews, direct_revs)
 
             # Modifying 1 single record triggers exactly 1 disk JSON read on the next turn.
-            edited_rec, _ = reviewed(
-                "mem-0042",
-                scope=PROJECT,
-                summary="Service shard 42 deploys through OCI canary pipeline",
+            edited_rec, _ = _reviewed_project_memory(
+                "mem-0042", "Service shard 42 deploys through OCI canary pipeline",
                 tags=["deploy", "oci", "canary"],
             )
             (records_dir / "mem-0042.json").write_text(json.dumps(edited_rec), encoding="utf-8", newline="\n")

@@ -911,6 +911,13 @@ def _plan_store(path: Path, grant_end: int) -> None:
     )
 
 
+def _gemini_entitlements(**options):
+    return {
+        "schema_version": "provider_entitlements/v1", "providers": {"gemini": "gemini"},
+        "subscription_clis": [], **options,
+    }
+
+
 class GoogleAiUltraTests(unittest.TestCase):
     def test_the_plugins_legacy_aliases_are_the_plan_not_a_gateway(self) -> None:
         for alias in ("google-account", "solstice", "solstice-oauth"):
@@ -996,12 +1003,7 @@ class GoogleAiUltraTests(unittest.TestCase):
     def test_a_bad_route_value_counts_as_unset_and_keeps_the_rest_of_the_document(self) -> None:
         from omh.plugin_bundle.omh.hermes_delegation import GEMINI_ROUTE_IGNORED_STATUS, parse_provider_entitlements
 
-        base = {
-            "schema_version": "provider_entitlements/v1",
-            "providers": {"gemini": "gemini"},
-            "subscription_clis": [],
-            "excluded_providers": ["google-ai-ultra"],
-        }
+        base = _gemini_entitlements(excluded_providers=["google-ai-ultra"])
         for written, expected in (("api_key", "api_key"), ("api-key", "api_key"), ("API_KEY", "api_key"), (" Plan ", "plan")):
             with self.subTest(written=written):
                 parsed, status = parse_provider_entitlements({**base, "gemini_route": written})
@@ -1025,13 +1027,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             _write(
                 document_path,
                 json.dumps(
-                    {
-                        "schema_version": "provider_entitlements/v1",
-                        "providers": {"gemini": "gemini"},
-                        "subscription_clis": [],
-                        "excluded_providers": ["google-ai-ultra"],
-                        "gemini_route": "apikey",
-                    }
+                    _gemini_entitlements(excluded_providers=["google-ai-ultra"], gemini_route="apikey")
                 ),
             )
             entitlements, _status, _rows = effective_provider_entitlements(root / "omh", root / "hermes")
@@ -1052,12 +1048,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             root = Path(tmp)
             _write(
                 root / "omh" / "routing" / "providers.json",
-                json.dumps({
-                    "schema_version": "provider_entitlements/v1",
-                    "providers": {"gemini": "gemini"},
-                    "subscription_clis": [],
-                    "gemini_route": None,
-                }),
+                json.dumps(_gemini_entitlements(gemini_route=None)),
             )
             homes = cli_homes(root / "omh", root / "nowhere")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)

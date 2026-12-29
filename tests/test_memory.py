@@ -83,6 +83,13 @@ def _capture_procedure(paths, summary: str, **options):
     return capture_project_memory_candidate(paths, summary, record_type="procedure", **options)
 
 
+def _project_preference(item_id, key, value, summary):
+    return {
+        "item_id": item_id, "key": key, "value": value, "summary": summary,
+        "scope": {"kind": "project", "ref": "default"},
+    }
+
+
 class MemoryContractTests(unittest.TestCase):
     def test_project_memory_capture_review_approve_and_recall_are_local_and_typed(self) -> None:
         with temporary_memory_paths() as paths:
@@ -1115,34 +1122,14 @@ class MemoryContractTests(unittest.TestCase):
             )
             wrapper_snapshot = _wrapper_snapshot(
                 [
-                    {
-                        "item_id": "executor-pref",
-                        "key": "default_executor",
-                        "value": "codex",
-                        "summary": "Use Codex by default",
-                        "scope": {"kind": "project", "ref": "default"},
-                    },
-                    {
-                        "item_id": "target-mode",
-                        "key": "target_mode",
-                        "value": "single_agent_target",
-                        "summary": "Assume one Hermes agent",
-                        "scope": {"kind": "project", "ref": "default"},
-                    },
-                    {
-                        "item_id": "release-verified",
-                        "key": "verification_status",
-                        "value": "verified",
-                        "summary": "Release is verified",
-                        "scope": {"kind": "project", "ref": "default"},
-                    },
-                    {
-                        "item_id": "private-note",
-                        "key": "note",
-                        "value": "raw-secret-token-123",
-                        "summary": "Private note",
-                        "scope": {"kind": "project", "ref": "default"},
-                    },
+                    _project_preference("executor-pref", "default_executor", "codex", "Use Codex by default"),
+                    _project_preference(
+                        "target-mode", "target_mode", "single_agent_target", "Assume one Hermes agent",
+                    ),
+                    _project_preference(
+                        "release-verified", "verification_status", "verified", "Release is verified",
+                    ),
+                    _project_preference("private-note", "note", "raw-secret-token-123", "Private note"),
                 ]
             )
 
@@ -1161,13 +1148,7 @@ class MemoryContractTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             wrapper_snapshot = _wrapper_snapshot(
                 [
-                    {
-                        "item_id": "release-verified",
-                        "key": "verification_status",
-                        "value": "verified",
-                        "summary": "Release is verified",
-                        "scope": {"kind": "project", "ref": "default"},
-                    }
+                    _project_preference("release-verified", "verification_status", "verified", "Release is verified")
                 ]
             )
             wrapper_snapshot["source"] = "runtime_evidence"
@@ -1348,13 +1329,7 @@ class MemoryContractTests(unittest.TestCase):
                 paths,
                 wrapper_snapshot=_wrapper_snapshot(
                     [
-                        {
-                            "item_id": "executor-pref",
-                            "key": "default_executor",
-                            "value": "codex",
-                            "summary": "Use Codex by default",
-                            "scope": {"kind": "project", "ref": "default"},
-                        }
+                        _project_preference("executor-pref", "default_executor", "codex", "Use Codex by default")
                     ]
                 ),
             )

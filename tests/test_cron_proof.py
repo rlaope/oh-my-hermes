@@ -118,6 +118,10 @@ def _create_deliveries_db(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _enabled_job(job_id, *, last_status, **details):
+    return {"id": job_id, "enabled": True, "last_status": last_status, **details}
+
+
 class CronProofTests(unittest.TestCase):
     def test_no_subprocess_or_network_imports(self) -> None:
         src = Path(__file__).resolve().parents[1] / "src" / "maintenance" / "cron_proof.py"
@@ -287,25 +291,12 @@ class CronProofTests(unittest.TestCase):
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "silent_err",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
-                    {
-                        "id": "silent_stop",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
-                    {
-                        "id": "retry_job",
-                        "enabled": True,
-                        "last_status": "error",
-                        "failure_streak": 1,
-                        "next_run_at": "2026-12-09T08:15:00Z",
-                    },
+                    _enabled_job("silent_err", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
+                    _enabled_job("silent_stop", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
+                    _enabled_job(
+                        "retry_job", last_status="error", failure_streak=1,
+                        next_run_at="2026-12-09T08:15:00Z",
+                    ),
                 ],
             )
             exec_conn = _create_executions_db(root / "cron" / "executions.db")
@@ -389,12 +380,10 @@ class CronProofTests(unittest.TestCase):
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "secret_job",
-                        "enabled": True,
-                        "last_status": "error",
-                        "last_error": "Bearer supersecrettokenvalue12345678901234567890\x1b[31m boom",
-                    }
+                    _enabled_job(
+                        "secret_job", last_status="error",
+                        last_error="Bearer supersecrettokenvalue12345678901234567890\x1b[31m boom",
+                    )
                 ],
             )
             c = _create_executions_db(root / "cron" / "executions.db")
@@ -478,12 +467,7 @@ class CronProofTests(unittest.TestCase):
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "detected_auth",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
+                    _enabled_job("detected_auth", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
                     {
                         "id": "vpn_retry",
                         "enabled": True,

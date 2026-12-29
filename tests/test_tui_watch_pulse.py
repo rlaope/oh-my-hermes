@@ -53,6 +53,10 @@ def _payload_with_needs_action(count: int) -> dict:
     }
 
 
+def _watch_line(theme, badge, branch, *, mode, width, watch, **options):
+    return info_line(mode=mode, width=width, theme=theme, badge=badge, branch=branch, watch=watch, **options)
+
+
 class WatchPulseTests(unittest.TestCase):
     def test_watch_pulse_does_not_import_bot_board(self) -> None:
         env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
@@ -204,26 +208,12 @@ class WatchPulseTests(unittest.TestCase):
         chip = watch_chip(2, theme)
 
         # Wide terminal shows badge, branch, and watch chip.
-        wide = info_line(
-            mode=MODE_NORMAL,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
-        )
+        wide = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=120, watch=chip)
         wide_text = line_text(wide)
         assert_contains(self, wide_text, "! 2 watches · Ctrl+S", "main", "OMH")
 
         # Zero cells when watch=().
-        healthy = info_line(
-            mode=MODE_NORMAL,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=(),
-        )
+        healthy = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=120, watch=())
         self.assertNotIn("watch", line_text(healthy))
 
         # Narrow width where badge + branch fit, but badge + branch + watch do not:
@@ -231,26 +221,14 @@ class WatchPulseTests(unittest.TestCase):
         badge_w = line_width(badge[0])
         branch_w = line_width(branch[0])
         narrow_width = badge_w + 2 + branch_w + 2  # fits badge + branch, not watch chip
-        narrow = info_line(
-            mode=MODE_NORMAL,
-            width=narrow_width,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
-        )
+        narrow = _watch_line(theme, badge, branch, mode=MODE_NORMAL, width=narrow_width, watch=chip)
         narrow_text = line_text(narrow)
         self.assertNotIn("! 2 watches", narrow_text)
         assert_contains(self, narrow_text, "main", "OMH")
 
         # Also works in accept mode with right telemetry.
-        accept_wide = info_line(
-            mode=MODE_ACCEPT,
-            width=120,
-            theme=theme,
-            badge=badge,
-            branch=branch,
-            watch=chip,
+        accept_wide = _watch_line(
+            theme, badge, branch, mode=MODE_ACCEPT, width=120, watch=chip,
             right=((Span("gpt-5", theme.muted),),),
         )
         self.assertIn("! 2 watches · Ctrl+S", line_text(accept_wide))

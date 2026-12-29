@@ -100,6 +100,12 @@ def _check_guidance(text: str):
     )
 
 
+def _guidance_compatibility(guidance_text, **requirements):
+    return build_executor_guidance_compatibility(
+        guidance_ref=GUIDANCE_REF, guidance_text=guidance_text, **requirements,
+    )
+
+
 class HostSpecificLeakageTests(unittest.TestCase):
     """AC1: host-specific leakage is detected before handoff."""
 
@@ -139,10 +145,7 @@ class HostSpecificLeakageTests(unittest.TestCase):
         assert_fields(self, codex_axis, state="unsupported", unmet=["TodoWrite"])
 
     def test_executor_neutral_guidance_is_not_flagged(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=_rendered_executor_guidance(),
-        )
+        payload = _guidance_compatibility(_rendered_executor_guidance())
 
         assert_fields(self, payload, "leakage", status="clean", findings=[])
         self.assertEqual(payload["summary"]["leakage_finding_count"], 0)
@@ -191,10 +194,8 @@ class OwnerCoverageTests(unittest.TestCase):
         self.assertEqual(list(SUPPORTED_GUIDANCE_OWNERS), published)
 
     def test_every_supported_owner_receives_a_state_and_a_fallback(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            LEAKY_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("parallel_agents",),
             required_observations=("worker_dispatch", "review"),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
@@ -274,10 +275,8 @@ class UnknownCapabilityTests(unittest.TestCase):
                     self.assertFalse(reads_as_observed_availability(state))
 
     def test_unknown_capability_never_yields_an_available_state(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("parallel_agents", "background_work"),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -300,10 +299,8 @@ class UnknownCapabilityTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["state_counts"]["available"], 0)
 
     def test_a_record_claiming_availability_over_an_unknown_axis_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_capabilities=("background_work",),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -327,10 +324,8 @@ class UnknownCapabilityTests(unittest.TestCase):
         )
 
     def test_unobservable_lifecycle_evidence_is_unknown_not_supported(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
+        payload = _guidance_compatibility(
+            NEUTRAL_GUIDANCE, required_sections=DECLARED_SECTIONS,
             required_observations=("worker_dispatch",),
         )
 
@@ -349,11 +344,9 @@ class UnknownCapabilityTests(unittest.TestCase):
 
 class OwnerDifferentialTests(unittest.TestCase):
     def test_the_same_guidance_differs_only_in_owner_specific_fields(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text="Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n",
-            required_sections=DECLARED_SECTIONS,
-            required_capabilities=("parallel_agents",),
+        payload = _guidance_compatibility(
+            "Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n",
+            required_sections=DECLARED_SECTIONS, required_capabilities=("parallel_agents",),
             required_observations=("worker_dispatch",),
             capability_snapshots={"claude-code": _claude_code_snapshot()},
         )
@@ -442,23 +435,11 @@ class RecordContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds 131072 bytes"):
             build_executor_guidance_compatibility(guidance_ref=GUIDANCE_REF, guidance_text="x" * 131_073)
         with self.assertRaisesRegex(ValueError, "unsupported required capability name"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                required_capabilities=("teleportation",),
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, required_capabilities=("teleportation",))
         with self.assertRaisesRegex(ValueError, "unsupported required observation"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                required_observations=("vibes",),
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, required_observations=("vibes",))
         with self.assertRaisesRegex(ExecutorGuidanceCompatibilityError, "unsupported capability snapshot owner"):
-            build_executor_guidance_compatibility(
-                guidance_ref=GUIDANCE_REF,
-                guidance_text=NEUTRAL_GUIDANCE,
-                capability_snapshots={"cursor": _claude_code_snapshot()},
-            )
+            _guidance_compatibility(NEUTRAL_GUIDANCE, capability_snapshots={"cursor": _claude_code_snapshot()})
 
 
 if __name__ == "__main__":

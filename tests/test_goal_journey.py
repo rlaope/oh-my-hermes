@@ -82,6 +82,12 @@ def _criterion(journey: dict[str, object], criterion_id: str) -> dict[str, objec
     return next(item for item in journey["criteria"] if item["id"] == criterion_id)
 
 
+def _checkpoint_first_criterion(paths, goal_id, summary, *, evidence_refs, **options):
+    return record_goal_checkpoint(
+        paths, goal_id, summary, criteria_refs=["AC001"], evidence_refs=evidence_refs, **options,
+    )
+
+
 class GoalJourneyProjectionTests(unittest.TestCase):
     def test_a_later_session_reconstructs_the_journey_from_local_metadata(self) -> None:
         # Acceptance criterion 1. Nothing is handed in but the goal id: the
@@ -97,12 +103,8 @@ class GoalJourneyProjectionTests(unittest.TestCase):
                 goal_id="goal-journey",
                 linked_runtime_runs=[run_id],
             )
-            record_goal_checkpoint(
-                paths,
-                "goal-journey",
-                "Projection landed",
-                criteria_refs=["AC001"],
-                evidence_refs=["tests/test_goal_journey.py"],
+            _checkpoint_first_criterion(
+                paths, "goal-journey", "Projection landed", evidence_refs=["tests/test_goal_journey.py"],
                 linked_runtime_run_id=run_id,
             )
 
@@ -192,13 +194,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
                 goal_id="goal-runtime-gate",
                 linked_runtime_runs=[run_id],
             )
-            record_goal_checkpoint(
-                paths,
-                "goal-runtime-gate",
-                "Implementation landed",
-                criteria_refs=["AC001"],
-                evidence_refs=["unit"],
-            )
+            _checkpoint_first_criterion(paths, "goal-runtime-gate", "Implementation landed", evidence_refs=["unit"])
 
             journey = build_goal_journey(paths, "goal-runtime-gate", now=PINNED_NOW)
 
@@ -227,12 +223,8 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             record_goal_checkpoint(
                 paths, "goal-generic-done", "Everything is done", evidence_refs=["looks fine"]
             )
-            record_goal_checkpoint(
-                paths,
-                "goal-generic-done",
-                "Parser fix landed",
-                criteria_refs=["AC001"],
-                evidence_refs=["tests/test_parser.py"],
+            _checkpoint_first_criterion(
+                paths, "goal-generic-done", "Parser fix landed", evidence_refs=["tests/test_parser.py"],
             )
 
             journey = build_goal_journey(paths, "goal-generic-done", now=PINNED_NOW)
@@ -244,9 +236,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
     def test_a_complete_ledger_with_an_unproven_criterion_reads_as_blocked(self) -> None:
         with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Finish the goal", ["Criterion one"], goal_id="goal-overclaim")
-            record_goal_checkpoint(
-                paths, "goal-overclaim", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-overclaim", "Landed", evidence_refs=["unit"])
             complete_goal_ledger(paths, "goal-overclaim", evidence_refs=["unit"])
             path = goal_ledger_path(paths, "goal-overclaim")
             stored = json.loads(path.read_text(encoding="utf-8"))
@@ -283,9 +273,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(build_goal_journey(paths, "goal-cancelled")["stage"], "cancelled")
 
             create_goal_ledger(paths, "Finished goal", ["Criterion one"], goal_id="goal-done")
-            record_goal_checkpoint(
-                paths, "goal-done", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-done", "Landed", evidence_refs=["unit"])
             complete_goal_ledger(paths, "goal-done", evidence_refs=["unit"])
             finished = build_goal_journey(paths, "goal-done", now=PINNED_NOW)
             self.assertEqual(finished["stage"], "verified_complete")
@@ -301,9 +289,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
                 goal_id="goal-readonly",
                 linked_runtime_runs=[run_id],
             )
-            record_goal_checkpoint(
-                paths, "goal-readonly", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-readonly", "Landed", evidence_refs=["unit"])
             before = _tree_snapshot(paths.omh_home)
 
             build_goal_journey(paths, "goal-readonly", now=PINNED_NOW)
@@ -313,9 +299,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
     def test_two_projections_of_an_unchanged_goal_are_identical(self) -> None:
         with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Deterministic goal", ["Criterion one"], goal_id="goal-stable")
-            record_goal_checkpoint(
-                paths, "goal-stable", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-stable", "Landed", evidence_refs=["unit"])
 
             first = build_goal_journey(paths, "goal-stable", now=PINNED_NOW)
             second = build_goal_journey(paths, "goal-stable", now=PINNED_NOW)
@@ -330,9 +314,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
     def test_evidence_freshness_is_unknown_without_now_and_stale_past_the_window(self) -> None:
         with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Aging goal", ["Criterion one"], goal_id="goal-fresh")
-            record_goal_checkpoint(
-                paths, "goal-fresh", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-fresh", "Landed", evidence_refs=["unit"])
             undated = build_goal_journey(paths, "goal-fresh")
             recorded_at = str(_criterion(undated, "AC001")["evidence_recorded_at"])
             recorded = datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
@@ -355,8 +337,8 @@ class GoalJourneyProjectionTests(unittest.TestCase):
     def test_checkpoint_history_is_tail_bounded_without_changing_the_verdict(self) -> None:
         with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Long goal", ["Criterion one"], goal_id="goal-long")
-            satisfying = record_goal_checkpoint(
-                paths, "goal-long", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
+            satisfying = _checkpoint_first_criterion(
+                paths, "goal-long", "Landed", evidence_refs=["unit"],
             )["checkpoints"][0]["checkpoint_id"]
             extra = GOAL_JOURNEY_CHECKPOINT_LIMIT + 5
             for index in range(extra):
@@ -398,9 +380,7 @@ class GoalJourneyValidationTests(unittest.TestCase):
     def _journey(self, root: Path) -> dict[str, object]:
         paths = _paths(root)
         create_goal_ledger(paths, "Validated goal", ["Criterion one"], goal_id="goal-valid")
-        record_goal_checkpoint(
-            paths, "goal-valid", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-        )
+        _checkpoint_first_criterion(paths, "goal-valid", "Landed", evidence_refs=["unit"])
         return build_goal_journey(paths, "goal-valid", now=PINNED_NOW)
 
     def test_validator_accepts_a_built_journey(self) -> None:
@@ -455,9 +435,7 @@ class GoalJourneyRenderTests(unittest.TestCase):
             create_goal_ledger(
                 paths, "Rendered goal", ["Criterion one", "Criterion two"], goal_id="goal-render"
             )
-            record_goal_checkpoint(
-                paths, "goal-render", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-            )
+            _checkpoint_first_criterion(paths, "goal-render", "Landed", evidence_refs=["unit"])
 
             text = render_goal_journey_text(build_goal_journey(paths, "goal-render", now=PINNED_NOW))
 
@@ -475,9 +453,7 @@ class GoalJourneyCliTests(unittest.TestCase):
     def _create(self, root: Path) -> None:
         paths = _paths(root)
         create_goal_ledger(paths, "CLI goal", ["Criterion one"], goal_id="goal-cli-journey")
-        record_goal_checkpoint(
-            paths, "goal-cli-journey", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
-        )
+        _checkpoint_first_criterion(paths, "goal-cli-journey", "Landed", evidence_refs=["unit"])
 
     def test_journey_defaults_to_plain_text_and_opts_into_json(self) -> None:
         with temporary_root() as root:

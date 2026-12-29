@@ -77,6 +77,20 @@ def _ultrawork_delegation(target):
     return build_coding_delegation_payload("$ultrawork complete the goal", executor_target=target)
 
 
+def _runtime_record(run_id, **fields):
+    return {"schema_version": 1, "run_id": run_id, "updated_at": "now", **fields}
+
+
+def _run_observation(run, **details):
+    return {"target_type": "run", "target_id": run["run_id"], **details}
+
+
+def _local_ultrawork(profile, *, parent_handoff_dispatchable):
+    return build_executor_local_workflow(
+        profile=profile, routed_workflow="ultrawork", parent_handoff_dispatchable=parent_handoff_dispatchable,
+    )
+
+
 class RuntimeArtifactTests(unittest.TestCase):
     def test_executor_local_workflow_round_trips_all_handoff_lanes(self) -> None:
         cases = (
@@ -88,11 +102,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             with self.subTest(profile=profile):
                 payload = _ultrawork_delegation(profile)
                 handoff = payload[handoff_key]
-                binding = build_executor_local_workflow(
-                    profile=profile,
-                    routed_workflow="ultrawork",
-                    parent_handoff_dispatchable=parent_dispatchable,
-                )
+                binding = _local_ultrawork(profile, parent_handoff_dispatchable=parent_dispatchable)
                 self.assertIsNotNone(binding)
                 handoff["executor_local_workflow"] = binding
 
@@ -116,11 +126,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_executor_local_workflow_compaction_is_idempotent(self) -> None:
         payload = _ultrawork_delegation("codex")
-        binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-        )
+        binding = _local_ultrawork("codex", parent_handoff_dispatchable=True)
         self.assertIsNotNone(binding)
         payload["executor_handoff"]["executor_local_workflow"] = binding
 
@@ -151,11 +157,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_executor_local_workflow_rejects_cross_field_forgery(self) -> None:
         executor = _ultrawork_delegation("codex")["executor_handoff"]
-        executor_binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-        )
+        executor_binding = _local_ultrawork("codex", parent_handoff_dispatchable=True)
         self.assertIsNotNone(executor_binding)
         executor["executor_local_workflow"] = executor_binding
 
@@ -194,11 +196,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 self.assertIn(expected_path, json.dumps(validate_coding_executor_handoff(forged)))
 
         runtime = _ultrawork_delegation("omx-runtime")["runtime_handoff"]
-        runtime_binding = build_executor_local_workflow(
-            profile="omx-runtime",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=False,
-        )
+        runtime_binding = _local_ultrawork("omx-runtime", parent_handoff_dispatchable=False)
         self.assertIsNotNone(runtime_binding)
         runtime["executor_local_workflow"] = runtime_binding
         runtime["executor_local_workflow"]["dispatchability"]["candidate_invocation_dispatchable"] = True
@@ -264,11 +262,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             for field, forged_value in mutations:
                 with self.subTest(profile=profile, field=field):
                     handoff = _ultrawork_delegation(profile)[handoff_key]
-                    binding = build_executor_local_workflow(
-                        profile=profile,
-                        routed_workflow="ultrawork",
-                        parent_handoff_dispatchable=parent_dispatchable,
-                    )
+                    binding = _local_ultrawork(profile, parent_handoff_dispatchable=parent_dispatchable)
                     self.assertIsNotNone(binding)
                     binding["dispatchability"][field] = forged_value
                     handoff["executor_local_workflow"] = binding
@@ -360,14 +354,11 @@ class RuntimeArtifactTests(unittest.TestCase):
         for index in range(count):
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch" if index == 0 else "runtime_start",
-                    "status": "observed",
-                    "summary": f"observation {index}",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"],
+                    event="executor_dispatch" if index == 0 else "runtime_start", status="observed",
+                    summary=f"observation {index}",
+                ),
             )
         return run
 
@@ -393,14 +384,10 @@ class RuntimeArtifactTests(unittest.TestCase):
             for index in range(40):
                 append_journal_observation(
                     paths,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "run_id": run["run_id"],
-                        "event": "runtime_start",
-                        "status": "observed",
-                        "summary": f"later observation {index}",
-                    },
+                    _run_observation(
+                        run, run_id=run["run_id"], event="runtime_start", status="observed",
+                        summary=f"later observation {index}",
+                    ),
                 )
             second_shown = show_run(paths, run["run_id"])
 
@@ -1004,15 +991,10 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             observation = write_runtime_observation(
                 run_dir,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "participants": ["leader"],
-                    "summary": "operator started the selected runtime",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="runtime_start", status="observed",
+                    participants=["leader"], summary="operator started the selected runtime",
+                ),
             )
 
             self.assertEqual(validate_runtime_observation_record(observation), [])
@@ -1025,39 +1007,27 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             blocked_worktree = write_runtime_observation(
                 run_dir,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worktree_creation",
-                    "status": "blocked",
-                    "summary": "worktree creation blocked before allocation",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="worktree_creation", status="blocked",
+                    summary="worktree creation blocked before allocation",
+                ),
             )
             self.assertEqual(blocked_worktree["status"], "blocked")
 
             with self.assertRaises(ValueError):
                 write_runtime_observation(
                     run_dir,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "runtime_profile": "omx-runtime",
-                        "event_type": "worktree_creation",
-                        "status": "observed",
-                        "summary": "missing worktree ref",
-                    },
+                    _run_observation(
+                        run, runtime_profile="omx-runtime", event_type="worktree_creation",
+                        status="observed", summary="missing worktree ref",
+                    ),
                 )
 
             all_not_observed = [
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": event_type,
-                    "status": "not_observed",
-                    "summary": "",
-                }
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type=event_type, status="not_observed",
+                    summary="",
+                )
                 for event_type in RUNTIME_OBSERVATION_EVENTS
             ]
             not_observed_summary = summarize_runtime_observation_status(all_not_observed)
@@ -1082,27 +1052,18 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch",
-                    "status": "observed",
-                    "summary": "wrapper dispatched the accepted handoff",
-                    "evidence_refs": ["executor-session.json"],
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_dispatch", status="observed",
+                    summary="wrapper dispatched the accepted handoff",
+                    evidence_refs=["executor-session.json"],
+                ),
             )
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_result",
-                    "status": "observed",
-                    "summary": "executor reported completion",
-                    "evidence_refs": ["executor-result.json"],
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_result", status="observed",
+                    summary="executor reported completion", evidence_refs=["executor-result.json"],
+                ),
             )
 
             shown = show_run(paths, run["run_id"])
@@ -1147,14 +1108,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             ):
                 append_journal_observation(
                     paths,
-                    {
-                        "target_type": "run",
-                        "target_id": run["run_id"],
-                        "run_id": run["run_id"],
-                        "event": event,
-                        "status": "observed",
-                        "summary": summary,
-                    },
+                    _run_observation(run, run_id=run["run_id"], event=event, status="observed", summary=summary),
                 )
 
             status = summarize_delegated_coding_status(paths, run["run_id"])
@@ -1187,25 +1141,17 @@ class RuntimeArtifactTests(unittest.TestCase):
 
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_dispatch",
-                    "status": "observed",
-                    "summary": "dispatch observed",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_dispatch", status="observed",
+                    summary="dispatch observed",
+                ),
             )
             append_journal_observation(
                 paths,
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "run_id": run["run_id"],
-                    "event": "executor_result",
-                    "status": "observed",
-                    "summary": "executor result observed",
-                },
+                _run_observation(
+                    run, run_id=run["run_id"], event="executor_result", status="observed",
+                    summary="executor result observed",
+                ),
             )
             with paths.runtime_journal_events_path.open("a", encoding="utf-8") as handle:
                 handle.write(
@@ -1295,14 +1241,10 @@ class RuntimeArtifactTests(unittest.TestCase):
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             write_runtime_observation(
                 paths.runtime_runs_dir / run["run_id"],
-                {
-                    "target_type": "run",
-                    "target_id": run["run_id"],
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "manually injected observation",
-                },
+                _run_observation(
+                    run, runtime_profile="omx-runtime", event_type="runtime_start", status="observed",
+                    summary="manually injected observation",
+                ),
             )
 
             result = validate_runtime(paths, run["run_id"])
@@ -1624,69 +1566,37 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertIn(
             "review observed=false requires pending or not_observed",
             validate_review_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": True,
-                    "observed": False,
-                    "status": "passed",
-                    "reviewer": "code-review",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=True, observed=False, status="passed", reviewer="code-review",
+                    evidence_refs=[], summary="",
+                )
             ),
         )
         self.assertIn(
             "ci passed status requires all checks to be passed",
             validate_ci_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": True,
-                    "observed": True,
-                    "status": "passed",
-                    "provider": "local",
-                    "checks": [{"name": "unit", "status": "failed"}],
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=True, observed=True, status="passed", provider="local",
+                    checks=[{"name": "unit", "status": "failed"}], evidence_refs=[], summary="",
+                )
             ),
         )
         self.assertIn(
             "ci not_required status requires checks to be empty or not_required",
             validate_ci_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "required": False,
-                    "observed": True,
-                    "status": "not_required",
-                    "provider": "local",
-                    "checks": [{"name": "unit", "status": "failed"}],
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", required=False, observed=True, status="not_required", provider="local",
+                    checks=[{"name": "unit", "status": "failed"}], evidence_refs=[], summary="",
+                )
             ),
         )
 
         def invalid_merge(status: str, *, observed: bool, ready: bool, merged: bool):
             return validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": observed,
-                    "ready": ready,
-                    "merged": merged,
-                    "status": status,
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
+                _runtime_record(
+                    "run-1", observed=observed, ready=ready, merged=merged, status=status,
+                    target_branch="main", merge_commit="", evidence_refs=[], summary="",
+                )
             )
 
         self.assertIn(
@@ -1730,19 +1640,10 @@ class RuntimeArtifactTests(unittest.TestCase):
             for status, ready, merged in (("ready", False, False), ("merged", True, False)):
                 (run_dir / "merge.json").write_text(
                     json.dumps(
-                        {
-                            "schema_version": 1,
-                            "run_id": run["run_id"],
-                            "updated_at": "now",
-                            "observed": True,
-                            "ready": ready,
-                            "merged": merged,
-                            "status": status,
-                            "target_branch": "main",
-                            "merge_commit": "abc123",
-                            "evidence_refs": [],
-                            "summary": "",
-                        },
+                        _runtime_record(
+                            run["run_id"], observed=True, ready=ready, merged=merged, status=status,
+                            target_branch="main", merge_commit="abc123", evidence_refs=[], summary="",
+                        ),
                         sort_keys=True,
                     ),
                     encoding="utf-8",
@@ -1764,17 +1665,10 @@ class RuntimeArtifactTests(unittest.TestCase):
             record_completed_delegation(run_dir)
             (run_dir / "review.json").write_text(
                 json.dumps(
-                    {
-                        "schema_version": 1,
-                        "run_id": run["run_id"],
-                        "updated_at": "now",
-                        "required": False,
-                        "observed": True,
-                        "status": "not_required",
-                        "reviewer": "code-review",
-                        "evidence_refs": [],
-                        "summary": "",
-                    },
+                    _runtime_record(
+                        run["run_id"], required=False, observed=True, status="not_required",
+                        reviewer="code-review", evidence_refs=[], summary="",
+                    ),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
@@ -1792,18 +1686,11 @@ class RuntimeArtifactTests(unittest.TestCase):
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             (run_dir / "ci.json").write_text(
                 json.dumps(
-                    {
-                        "schema_version": 1,
-                        "run_id": run["run_id"],
-                        "updated_at": "now",
-                        "required": False,
-                        "observed": True,
-                        "status": "not_required",
-                        "provider": "local",
-                        "checks": [{"name": "unit", "status": "failed"}],
-                        "evidence_refs": [],
-                        "summary": "",
-                    },
+                    _runtime_record(
+                        run["run_id"], required=False, observed=True, status="not_required",
+                        provider="local", checks=[{"name": "unit", "status": "failed"}], evidence_refs=[],
+                        summary="",
+                    ),
                     sort_keys=True,
                 ),
                 encoding="utf-8",

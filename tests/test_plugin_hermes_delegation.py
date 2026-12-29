@@ -1296,6 +1296,10 @@ class MixtureChainOverridesTest(unittest.TestCase):
         self.assertEqual(tuple(HERMES_MIXTURE_CATEGORY_CHAINS), MODEL_CATEGORIES)
 
 
+def _child_sessions(home, **options):
+    return read_hermes_native_subagents(home, now=NOW, omh_home=home / ".omh", **options)
+
+
 class HermesNativeSubagentReaderTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1371,9 +1375,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
         self.assertEqual((row["scope"], row["parent_session"], row["parent_title"]), ("global", PARENT_ID, "Release notes"))
 
-        (own,) = read_hermes_native_subagents(
-            self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
-        )["rows"]
+        (own,) = _child_sessions(self.home, session_ref=PARENT_ID)["rows"]
         self.assertEqual(own["scope"], "session")
         assert_excludes(self, own, "parent_session", "parent_title")
 
@@ -1413,9 +1415,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
         rows = {
             row["task_id"]: row
-            for row in read_hermes_native_subagents(
-                self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
-            )["rows"]
+            for row in _child_sessions(self.home, session_ref=PARENT_ID)["rows"]
         }
 
         self.assertEqual(rows["opened"]["action"], "Implement the cost engine for jeval")
@@ -1441,9 +1441,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         """
         self._seed_opened("x" * 400)
 
-        rows = read_hermes_native_subagents(
-            self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
-        )["rows"]
+        rows = _child_sessions(self.home, session_ref=PARENT_ID)["rows"]
 
         self.assertLessEqual(len(rows[0]["action"]), _ACTION_LIMIT)
 
@@ -1951,9 +1949,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     "ended1",
                     usage={"first_seen": NOW - 39, "last_seen": NOW - 38, "output_tokens": 12},
                 )
-                payload = read_hermes_native_subagents(
-                    self.home, now=NOW, omh_home=self.home / ".omh", session_ref=scope
-                )
+                payload = _child_sessions(self.home, session_ref=scope)
                 (self.home / "state.db").unlink()
                 (row,) = payload["rows"]
                 assert_fields(self, row, state="done", elapsed_seconds=3.0)
@@ -1967,9 +1963,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
     def test_an_ended_child_without_model_usage_reads_failed(self):
         self._seed_closed("ended2")
-        (row,) = read_hermes_native_subagents(
-            self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
-        )["rows"]
+        (row,) = _child_sessions(self.home, session_ref=PARENT_ID)["rows"]
         assert_fields(self, row, state="failed", failure_hint="no model usage observed")
 
     def test_an_unended_recent_child_still_reads_running(self):
@@ -1987,9 +1981,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     ],
                     include_end_columns=include_end_columns,
                 )
-                payload = read_hermes_native_subagents(
-                    self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
-                )
+                payload = _child_sessions(self.home, session_ref=PARENT_ID)
                 (self.home / "state.db").unlink()
                 (row,) = payload["rows"]
                 assert_fields(self, row, state="running", elapsed_seconds=40.0)
@@ -2260,9 +2252,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         connection.execute("ALTER TABLE messages DROP COLUMN active")
         connection.commit()
         connection.close()
-        attestation = read_hermes_native_subagents(
-            self.home, now=NOW, omh_home=self.home / ".omh"
-        )["rows"][0]["model_attestation"]
+        attestation = _child_sessions(self.home)["rows"][0]["model_attestation"]
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
     def test_a_schema_that_cannot_tell_a_first_segment_attests_nothing(self):
@@ -2576,9 +2566,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             "EXACT_CONTRACT_POINTER_ALIASES",
             {"claude-fable-5-1-preview": ("claude-fable-5-1",)},
         ):
-            attestation = read_hermes_native_subagents(
-                self.home, now=NOW, omh_home=self.home / ".omh"
-            )["rows"][0]["model_attestation"]
+            attestation = _child_sessions(self.home)["rows"][0]["model_attestation"]
         self.assertEqual(attestation["verdict"], "agreement")
         assert_fields(self, attestation, requested="claude-fable-5-1", answering="claude-fable-5-1-preview")
         # The requested side already spells the shared identity, so no third
@@ -2614,9 +2602,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         )
 
     def _read_attestation(self) -> dict:
-        return read_hermes_native_subagents(
-            self.home, now=NOW, omh_home=self.home / ".omh"
-        )["rows"][0]["model_attestation"]
+        return _child_sessions(self.home)["rows"][0]["model_attestation"]
 
     def test_a_child_with_no_recorded_model_is_unknown_whatever_the_config_says(self):
         # `sessions.model` can be empty on a child, and then nothing from the

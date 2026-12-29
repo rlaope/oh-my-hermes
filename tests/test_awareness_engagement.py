@@ -183,6 +183,12 @@ class RouteHintPlanTodoTests(unittest.TestCase):
         self.assertEqual(awareness_module._PLAN_TODO_WORKFLOWS - emittable, set())
 
 
+def _before_turn(message, omh_home, *, is_first_turn, session_id, **options):
+    return pre_llm_call(
+        user_message=message, is_first_turn=is_first_turn, session_id=session_id, omh_home=omh_home, **options,
+    )
+
+
 class FirstTurnCarriesAwarenessTests(unittest.TestCase):
     """The session's first turn says OMH exists without being asked in OMH's words."""
 
@@ -190,12 +196,7 @@ class FirstTurnCarriesAwarenessTests(unittest.TestCase):
         with TemporaryDirectory() as omh_home:
             for index, message in enumerate(ORDINARY_WORK_REQUESTS):
                 with self.subTest(message=message):
-                    result = pre_llm_call(
-                        user_message=message,
-                        is_first_turn=True,
-                        session_id=f"session-{index}",
-                        omh_home=omh_home,
-                    )
+                    result = _before_turn(message, omh_home, is_first_turn=True, session_id=f"session-{index}")
                     self.assertIsNotNone(result)
                     assert result is not None
                     self.assertIn("[OMH Awareness]", result["context"])
@@ -215,12 +216,7 @@ class FirstTurnCarriesAwarenessTests(unittest.TestCase):
                 if awareness_module.awareness_context_matches_message(message):
                     continue
                 with self.subTest(message=message):
-                    result = pre_llm_call(
-                        user_message=message,
-                        is_first_turn=False,
-                        session_id=f"later-{index}",
-                        omh_home=omh_home,
-                    )
+                    result = _before_turn(message, omh_home, is_first_turn=False, session_id=f"later-{index}")
                     line = skill_candidate_line(skill_candidates_for_turn(message))
                     parts = [part for part in (line, METHOD_BLOCK if asks_to_fix_code(message) else "") if part]
                     if not parts:
@@ -252,18 +248,8 @@ class FirstTurnCarriesAwarenessTests(unittest.TestCase):
         """Widening the primer must not let the same route guidance go out twice."""
         message = "ultrawork on the auth refactor"
         with TemporaryDirectory() as omh_home:
-            first = pre_llm_call(
-                user_message=message,
-                is_first_turn=True,
-                session_id="session-fingerprint",
-                omh_home=omh_home,
-            )
-            second = pre_llm_call(
-                user_message=message,
-                is_first_turn=True,
-                session_id="session-fingerprint",
-                omh_home=omh_home,
-            )
+            first = _before_turn(message, omh_home, is_first_turn=True, session_id="session-fingerprint")
+            second = _before_turn(message, omh_home, is_first_turn=True, session_id="session-fingerprint")
 
             self.assertIsNotNone(first)
             assert first is not None
@@ -318,11 +304,8 @@ class BoardReentryCardTests(unittest.TestCase):
         ]
 
     def turn(self, *, first: bool, session_id: str = PARENT_ID) -> str:
-        result = pre_llm_call(
-            user_message="where were we",
-            is_first_turn=first,
-            session_id=session_id,
-            omh_home=self.omh,
+        result = _before_turn(
+            "where were we", self.omh, is_first_turn=first, session_id=session_id,
             hermes_home=str(self.hermes),
         )
         return str(result.get("context", "")) if result else ""

@@ -143,6 +143,12 @@ class BindingAxisTests(unittest.TestCase):
                 self.assertEqual(differing, [axis])
 
 
+def _seed_live_codex_cache(paths):
+    return _seed_cache(
+        paths, "codex", _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
+    )
+
+
 class PreparedAndStaleEvidenceTests(unittest.TestCase):
     """AC1: prepared-only or stale evidence can never produce a ready result."""
 
@@ -208,11 +214,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
 
     def test_a_stale_observation_never_reads_ready_through_the_probe(self) -> None:
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             result = probe_executor_readiness(paths, "codex", now=PAST_WINDOW)
         self.assertNotEqual(result["status"], "ready")
         assert_field_checks(self, result, status="stale", available=FALSY, cache_status="invalidated")
@@ -222,11 +224,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
 
     def test_a_fresh_bound_observation_still_reads_ready_through_the_probe(self) -> None:
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             result = probe_executor_readiness(paths, "codex", now=WITHIN_WINDOW)
         assert_fields(self, result, status="ready", cache_status="cached")
         self.assertNotIn("repair_card", result)
@@ -236,11 +234,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
         # again at dispatch time: a snapshot that claims capabilities nobody
         # observed cannot carry a ready decision to a handoff.
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             write_executor_capability_snapshot(
                 executor_capability_snapshot_path(paths.executor_capability_snapshots_dir, "codex"),
                 build_executor_capability_snapshot(
@@ -256,11 +250,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
 
     def test_a_stale_decision_never_ranks_ready_in_the_choose_executor_card(self) -> None:
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             fresh = executor_choice_context(paths, now=WITHIN_WINDOW)
             stale = executor_choice_context(paths, now=PAST_WINDOW)
 
@@ -469,11 +459,7 @@ class ReProbeGuardTests(unittest.TestCase):
             raise AssertionError("a stale decision must not re-probe without force")
 
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             before = paths.executor_readiness_path.read_bytes()
             with patch("omh.coding.executor_readiness._run_probe", _forbidden):
                 result = probe_executor_readiness(paths, "codex", now=PAST_WINDOW)
@@ -484,11 +470,7 @@ class ReProbeGuardTests(unittest.TestCase):
 
     def test_force_is_what_replaces_a_stale_decision(self) -> None:
         with temporary_project(_paths) as paths:
-            _seed_cache(
-                paths,
-                "codex",
-                _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
-            )
+            _seed_live_codex_cache(paths)
             # omx-runtime resolves no local binary in the test environment, so
             # the forced probe stays a PATH lookup with no subprocess.
             forced = probe_executor_readiness(paths, "omx-runtime", force=True)

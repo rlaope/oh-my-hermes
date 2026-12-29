@@ -27,6 +27,10 @@ from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_h
 DIRECTSDK = "claude-subscription-directsdk-experimental"
 
 
+def _provider_entitlements(providers, **options):
+    return {"schema_version": "provider_entitlements/v1", "providers": providers, "subscription_clis": [], **options}
+
+
 class ProviderInheritanceGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -41,11 +45,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
     def _entitlements(self, providers: dict[str, str]) -> None:
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(path, {
-            "schema_version": "provider_entitlements/v1",
-            "providers": providers,
-            "subscription_clis": [],
-        })
+        write_json_fixture(path, _provider_entitlements(providers))
 
     def _call(self, **args) -> dict:
         return json.loads(
@@ -453,12 +453,7 @@ class GeminiRouteTieTests(unittest.TestCase):
 
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(path, {
-            "schema_version": "provider_entitlements/v1",
-            "providers": {},
-            "subscription_clis": [],
-            "excluded_providers": ["gemini"],
-        })
+        write_json_fixture(path, _provider_entitlements({}, excluded_providers=["gemini"]))
         record_gemini_route(self.omh_home, "api_key")
         result = self._set(category="deep")
         self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
@@ -544,11 +539,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         # Explicitly recording ONLY `antigravity-acp` selects the plugin over the login.
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(path, {
-            "schema_version": "provider_entitlements/v1",
-            "providers": {"antigravity-acp": "google-ai-ultra"},
-            "subscription_clis": [],
-        })
+        write_json_fixture(path, _provider_entitlements({"antigravity-acp": "google-ai-ultra"}))
         result = self._set(model="gemini-4-neon")
         self.assertEqual(result["status"], "routed", result)
         self.assertEqual(result["provider_pinned"]["pinned_provider"], "antigravity-acp")

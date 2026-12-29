@@ -105,6 +105,10 @@ def _blocker_args(summary: str, mutation_id: str) -> list[str]:
     return ["goal", "blocker", "--goal", "goal-cli-guard", "--summary", summary, "--mutation-id", mutation_id]
 
 
+def _goal_action(action, summary, *options):
+    return ["goal", action, "--goal", "goal-cli-guard", "--summary", summary, *options]
+
+
 class GoalCliRevisionGuardTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -260,18 +264,9 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         with temporary_root() as root:
             base = _base(root)
             _create(base)
-            command = base + [
-                "goal",
-                "checkpoint",
-                "--goal",
-                "goal-cli-guard",
-                "--summary",
-                "Only once",
-                "--status",
-                "in_progress",
-                "--mutation-id",
-                "cp-retry",
-            ]
+            command = base + _goal_action(
+                "checkpoint", "Only once", "--status", "in_progress", "--mutation-id", "cp-retry",
+            )
 
             first_status, first_stdout, first_stderr = run_cli(command)
             second_status, second_stdout, second_stderr = run_cli(command)
@@ -334,18 +329,10 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             _create(base)
             # Upstream message ids carry ':' and '/'; goals must not be the one
             # surface that rejects them (wrapper sessions and loop cycles do not).
-            command = base + [
-                "goal",
-                "checkpoint",
-                "--goal",
-                "goal-cli-guard",
-                "--summary",
-                "Snowflake id",
-                "--status",
-                "in_progress",
-                "--mutation-id",
+            command = base + _goal_action(
+                "checkpoint", "Snowflake id", "--status", "in_progress", "--mutation-id",
                 "slack:C123/p1700000000.000100",
-            ]
+            )
 
             first_status, first_stdout, first_stderr = run_cli(command)
             second_status, second_stdout, _second_stderr = run_cli(command)
@@ -418,16 +405,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             base = _base(root)
             _create(base)
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            retry = base + [
-                "goal",
-                "blocker",
-                "--goal",
-                "goal-cli-guard",
-                "--summary",
-                "the original blocker",
-                "--mutation-id",
-                "turn-EVICT-ME",
-            ]
+            retry = base + _goal_action("blocker", "the original blocker", "--mutation-id", "turn-EVICT-ME")
             self.assertEqual(run_cli(retry)[0], 0)
             for index in range(APPLIED_MUTATIONS_LIMIT + 10):
                 assert_cli_ok(self, run_cli(

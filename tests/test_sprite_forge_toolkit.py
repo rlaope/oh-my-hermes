@@ -55,6 +55,10 @@ class ForgeFixture(unittest.TestCase):
         self.assertFalse(self.output.exists(), "a refused run created output")
 
 
+def _process_sheet(source, output, *, rows="2", cols="2"):
+    return ["process", "--input", str(source), "--rows", rows, "--cols", cols, "--output", str(output)]
+
+
 class OfflineCliTests(ForgeFixture):
     def test_an_unsearchable_directory_is_refused(self):
         assert_unsearchable_directory_is_refused(self, helper_api().safe_path, self.root)
@@ -75,9 +79,7 @@ class OfflineCliTests(ForgeFixture):
     def test_process_without_pillow_fails_closed(self):
         api = helper_api()
         self.input.write_bytes(b"\x89PNG\r\n\x1a\n-not-really-a-sheet")
-        code, err = self.run_main(api, ["process", "--input", str(self.input),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)], block_pil=True)
+        code, err = self.run_main(api, _process_sheet(self.input, self.output), block_pil=True)
         self.assertEqual(code, 2, err)
         assert_contains(self, err, "dependency missing", "Pillow")
         self.assertFalse(self.output.exists(), "a refused run created output")
@@ -88,9 +90,7 @@ class OfflineCliTests(ForgeFixture):
         self.output.mkdir()
         sentinel = self.output / "keep.txt"
         sentinel.write_text("keep")
-        code, err = self.run_main(api, ["process", "--input", str(self.input),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(self.input, self.output))
         self.assertEqual(code, 2, err)
         self.assertIn("must be new", err)
         self.assertEqual(sentinel.read_text(), "keep")
@@ -514,9 +514,7 @@ class PillowCliTests(ForgeFixture):
         draw.rectangle([115, 60, 145, 90], fill=(255, 0, 255, 255))
         path = self.root / "alpha.png"
         sheet.save(path, "PNG")
-        code, err = self.run_main(api, ["process", "--input", str(path),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(path, self.output))
         self.assertEqual(code, 0, err)
         first = Image.open(self.output / "frame_000.png").convert("RGBA")
         magenta_kept = sum(1 for p in first.getdata() if p[:3] == (255, 0, 255))
@@ -528,9 +526,7 @@ class PillowCliTests(ForgeFixture):
     def test_cell_bleed_rejected(self):
         api = helper_api()
         path = self.magenta_sheet("bleed.png", rows=2, cols=2, bleed_cell=0)
-        code, err = self.run_main(api, ["process", "--input", str(path),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(path, self.output))
         self.assertEqual(code, 2, err)
         assert_contains(self, err, "bleed", "cell 0")
         self.assertFalse(self.output.exists())
@@ -541,9 +537,7 @@ class PillowCliTests(ForgeFixture):
         self.output.mkdir()
         sentinel = self.output / "keep.txt"
         sentinel.write_text("keep")
-        code, err = self.run_main(api, ["process", "--input", str(path),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(path, self.output))
         self.assertEqual(code, 2, err)
         self.assertIn("must be new", err)
         self.assertEqual(sentinel.read_text(), "keep")
@@ -553,18 +547,14 @@ class PillowCliTests(ForgeFixture):
         api = helper_api()
         path = self.magenta_sheet("small.png", rows=2, cols=2)
         with patch.object(api, "MAX_SIDE_PX", 32):
-            code, err = self.run_main(api, ["process", "--input", str(path),
-                                            "--rows", "2", "--cols", "2",
-                                            "--output", str(self.output)])
+            code, err = self.run_main(api, _process_sheet(path, self.output))
         self.assertEqual(code, 2, err)
         self.assertIn("side length", err)
         self.assertFalse(self.output.exists())
         path2 = self.root / "tiny.png"
         path2.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
         with patch.object(api, "MAX_FILE_BYTES", 4):
-            code, err = self.run_main(api, ["process", "--input", str(path2),
-                                            "--rows", "2", "--cols", "2",
-                                            "--output", str(self.output)])
+            code, err = self.run_main(api, _process_sheet(path2, self.output))
         self.assertEqual(code, 2, err)
         self.assertIn("maximum size", err)
         self.assertFalse(self.output.exists())
@@ -572,18 +562,14 @@ class PillowCliTests(ForgeFixture):
     def test_strip_layout_refused(self):
         api = helper_api()
         path = self.magenta_sheet("strip.png", rows=1, cols=4)
-        code, err = self.run_main(api, ["process", "--input", str(path),
-                                        "--rows", "1", "--cols", "4",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(path, self.output, rows="1", cols="4"))
         self.refused(code, err, "grid")
 
     def test_regenerate_verdict_exit_3(self):
         api = helper_api()
         path = self.magenta_sheet("varied.png", rows=2, cols=2,
                                   heights=(120, 210, 90, 200))
-        code, err = self.run_main(api, ["process", "--input", str(path),
-                                        "--rows", "2", "--cols", "2",
-                                        "--output", str(self.output)])
+        code, err = self.run_main(api, _process_sheet(path, self.output))
         self.assertEqual(code, 3, err)
         qc = json.loads((self.output / "qc.json").read_text())
         self.assertEqual(qc["verdict"], "REGENERATE")

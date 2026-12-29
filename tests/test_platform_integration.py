@@ -272,6 +272,10 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         )
 
 
+def _whatsapp_source(session_scope):
+    return {"platform_id": "whatsapp", "transport_source": "generic", "session_scope": session_scope}
+
+
 class WrapperSessionPlatformContextTests(unittest.TestCase):
     def test_two_event_ids_in_one_conversation_resume_one_session(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -392,11 +396,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(session["schema_version"], "wrapper_session/v1")
             self.assertEqual(
                 session["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "conversation",
-                },
+                _whatsapp_source("conversation"),
             )
             # The compact platform block carries identity and scope only:
             # refs, capabilities, and limits never persist inside it. (The
@@ -469,11 +469,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(result["session"]["thread_key"], "generic:c1:m1")
             self.assertEqual(
                 result["session"]["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "event_fallback",
-                },
+                _whatsapp_source("event_fallback"),
             )
             self.assertEqual(validate_wrapper_session_record(result["session"]), [])
 
@@ -562,11 +558,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(payload["session"]["thread_key"], _whatsapp_key())
             self.assertEqual(
                 payload["session"]["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "conversation",
-                },
+                _whatsapp_source("conversation"),
             )
             self.assertEqual(validate_wrapper_session_record(payload["session"]), [])
 

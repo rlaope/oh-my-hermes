@@ -75,6 +75,10 @@ def _passing_desktop_package(package_id: str) -> dict:
     )
 
 
+def _checkout_package(package_id, **options):
+    return build_web_visual_qa_package(package_id=package_id, target="Checkout page", **options)
+
+
 class WebVisualQaTests(unittest.TestCase):
     def test_prepared_preview_exposes_the_validator_blocker_ids(self) -> None:
         preview = build_prepared_web_visual_qa_chat_state()
@@ -105,15 +109,10 @@ class WebVisualQaTests(unittest.TestCase):
             "evidence_summary": "Mobile captured from the target revision.",
         }
 
-        matching = build_web_visual_qa_package(
-            package_id="checkout-current",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440", "mobile-390", "desktop-1440"),
-            criteria=[criterion],
-            captures=[desktop, mobile],
-            criteria_results=[result],
-            verdict="pass",
+        matching = _checkout_package(
+            "checkout-current", target_lineage=target_lineage,
+            required_viewports=("desktop-1440", "mobile-390", "desktop-1440"), criteria=[criterion],
+            captures=[desktop, mobile], criteria_results=[result], verdict="pass",
         )
 
         self.assertEqual(matching["schema_version"], "web_visual_qa_package/v2")
@@ -121,27 +120,19 @@ class WebVisualQaTests(unittest.TestCase):
         assert_fields(self, matching, verdict="pass", blocking_violations=[])
         self.assertEqual(validate_web_visual_qa_package(matching), [])
 
-        missing_target_lineage = build_web_visual_qa_package(
-            package_id="checkout-missing-target-lineage",
-            target="Checkout page",
-            required_viewports=("desktop-1440",),
-            criteria=[criterion],
-            captures=[desktop],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
+        missing_target_lineage = _checkout_package(
+            "checkout-missing-target-lineage", required_viewports=("desktop-1440",), criteria=[criterion],
+            captures=[desktop], criteria_results=[{**result, "evidence_refs": ["desktop"]}],
             verdict="pass",
         )
         self.assertEqual(missing_target_lineage["verdict"], "hold")
         self.assertEqual(missing_target_lineage["blocking_violations"], ["target_lineage_missing"])
 
-        missing_capture_lineage = build_web_visual_qa_package(
-            package_id="checkout-missing-capture-lineage",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440",),
-            criteria=[criterion],
+        missing_capture_lineage = _checkout_package(
+            "checkout-missing-capture-lineage", target_lineage=target_lineage,
+            required_viewports=("desktop-1440",), criteria=[criterion],
             captures=[{key: value for key, value in desktop.items() if key != "source_lineage"}],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
-            verdict="pass",
+            criteria_results=[{**result, "evidence_refs": ["desktop"]}], verdict="pass",
         )
         self.assertEqual(missing_capture_lineage["verdict"], "hold")
         self.assertEqual(missing_capture_lineage["blocking_violations"], ["capture_source_lineage_missing"])
@@ -188,15 +179,10 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(mismatched_repository["verdict"], "hold")
         self.assertEqual(mismatched_repository["blocking_violations"], ["capture_source_lineage_mismatch"])
 
-        missing_viewport = build_web_visual_qa_package(
-            package_id="checkout-partial",
-            target="Checkout page",
-            target_lineage=target_lineage,
-            required_viewports=("desktop-1440", "mobile-390"),
-            criteria=[criterion],
-            captures=[desktop],
-            criteria_results=[{**result, "evidence_refs": ["desktop"]}],
-            verdict="pass",
+        missing_viewport = _checkout_package(
+            "checkout-partial", target_lineage=target_lineage,
+            required_viewports=("desktop-1440", "mobile-390"), criteria=[criterion], captures=[desktop],
+            criteria_results=[{**result, "evidence_refs": ["desktop"]}], verdict="pass",
         )
         assert_fields(self, missing_viewport, verdict="hold", blocking_violations=["required_viewport_missing"])
 

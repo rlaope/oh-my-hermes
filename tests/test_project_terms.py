@@ -266,6 +266,10 @@ class ProjectTermsCharacterizationTests(unittest.TestCase):
                 self.assertEqual(_canonical_bytes(route), route_before)
 
 
+def _capture_glossary(paths, *, stage):
+    return project_terms_capture.capture_project_terms_file(paths, from_file="PROJECT_TERMS.md", stage=stage)
+
+
 class ProjectTermsCaptureTests(unittest.TestCase):
     def test_windows_cross_api_snapshots_ignore_only_incompatible_ctime(self) -> None:
         before = SimpleNamespace(
@@ -489,11 +493,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     patch.object(os, "write", side_effect=windows_write),
                     _WorkingDirectory(root),
                 ):
-                    payload = project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=stage,
-                    )
+                    payload = _capture_glossary(paths, stage=stage)
                     if stage:
                         candidate_ids = payload["candidate_ids"]
                         self.assertIsInstance(candidate_ids, list)
@@ -582,16 +582,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 patch.object(os, "scandir", side_effect=windows_scandir),
                 _WorkingDirectory(root),
             ):
-                preview = project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=False,
-                )
-                staged = project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                preview = _capture_glossary(paths, stage=False)
+                staged = _capture_glossary(paths, stage=True)
                 candidates = staged["candidate_ids"]
                 self.assertIsInstance(candidates, list)
                 self.assertEqual(len(candidates), 2)
@@ -625,11 +617,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     patch.object(domain_intelligence_store_security, "_NOFOLLOW_FLAG", 0),
                     _WorkingDirectory(root),
                 ):
-                    payload = project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=stage,
-                    )
+                    payload = _capture_glossary(paths, stage=stage)
 
                 self.assertEqual(
                     payload["source_sha256"],

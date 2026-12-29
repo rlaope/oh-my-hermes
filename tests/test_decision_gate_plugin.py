@@ -22,6 +22,13 @@ from omh.workflows.decision_gate_receipts import CONNECTOR_DECISION_STATUSES  # 
 from omh.wrapper_sessions import create_or_resume_wrapper_session, open_wrapper_session_decision_gate  # noqa: E402
 
 
+def _open_plugin_gate(paths, session, *, approver, now):
+    return open_wrapper_session_decision_gate(
+        paths, session_id=str(session["session_id"]), approver=approver,
+        safety_profile_revision="safety-plugin", now=now,
+    )
+
+
 class DecisionGatePluginTests(unittest.TestCase):
     def test_given_a_missing_binding_when_called_then_the_plugin_returns_a_bounded_invalid_result(self) -> None:
         payload = json.loads(omh_decision_gate_handler({"gate_id": "gate-1"}))
@@ -34,13 +41,7 @@ class DecisionGatePluginTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-plugin",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-plugin", now=current)
             args = {"gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve", "actor": "actor-plugin", "connector": "discord", "channel_ref": "channel-plugin", "thread_ref": "thread-plugin", "interaction_ref": "interaction-plugin", "authentication_method": "host_authenticated", "observed_at": current, "event_id": "event-plugin", "wrapper_session_ref": session["session_id"], "wrapper_expected_revision": session["record_revision"]}
             payload = json.loads(omh_decision_gate_handler(args, trusted_connector_event=dict(args)))
 
@@ -57,13 +58,7 @@ class DecisionGatePluginTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-no-host",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-no-host", now=current)
             args = {
                 "gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve",
                 "actor": "actor-no-host", "connector": "discord", "channel_ref": "channel-plugin",
@@ -94,13 +89,7 @@ class DecisionGatePluginTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-host",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-host", now=current)
             args = {
                 "gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve",
                 "actor": "actor-host", "connector": "discord", "channel_ref": "channel-plugin",

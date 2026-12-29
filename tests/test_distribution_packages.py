@@ -318,6 +318,10 @@ class PythonBridgeTests(unittest.TestCase):
             self.assertFalse((root / "escape.py").exists())
 
 
+def _maintenance_command(binary, root, *options):
+    return command_for(binary, "--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), *options)
+
+
 class NpmBunDistributionTests(WheelTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -392,15 +396,7 @@ class NpmBunDistributionTests(WheelTestCase):
         self.assertIn(PROJECT_VERSION, version.stdout)
         doctor_root = cache.parent / f"{cache.name}-doctor"
         doctor = run(
-            command_for(
-                binary,
-                "--omh-home",
-                str(doctor_root / "omh"),
-                "--hermes-home",
-                str(doctor_root / "hermes"),
-                "doctor",
-                "--json",
-            ),
+            _maintenance_command(binary, doctor_root, "doctor", "--json"),
             env=env,
             check=False,
         )
@@ -409,15 +405,7 @@ class NpmBunDistributionTests(WheelTestCase):
         self.assertIn("ok", doctor_payload)
         self.assertIn("checks", doctor_payload)
         update = run(
-            command_for(
-                binary,
-                "--omh-home",
-                str(doctor_root / "omh"),
-                "--hermes-home",
-                str(doctor_root / "hermes"),
-                "update",
-                "--json",
-            ),
+            _maintenance_command(binary, doctor_root, "update", "--json"),
             env=env,
         )
         update_payload = json.loads(update.stdout)
@@ -436,17 +424,8 @@ class NpmBunDistributionTests(WheelTestCase):
         manager_update_env = dict(env)
         manager_update_env.pop("OMH_SKIP_COMMAND_PACKAGE_UPDATE")
         pinned = run(
-            command_for(
-                binary,
-                "--omh-home",
-                str(doctor_root / "omh"),
-                "--hermes-home",
-                str(doctor_root / "hermes"),
-                "update",
-                "--channel",
-                "stable",
-                "--version",
-                PROJECT_VERSION,
+            _maintenance_command(
+                binary, doctor_root, "update", "--channel", "stable", "--version", PROJECT_VERSION,
                 "--json",
             ),
             env=manager_update_env,

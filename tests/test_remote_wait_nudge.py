@@ -419,6 +419,13 @@ class CheckpointWriteOrderTests(RemoteWaitTestCase):
         self.assertEqual(observed_spawns("s1"), {})
 
 
+def _terminal_result(command, result, *, session_id, turn_id, hermes_home, **details):
+    return transform_tool_result(
+        tool_name="terminal", args={"command": command}, result=result,
+        session_id=session_id, turn_id=turn_id, hermes_home=hermes_home, **details,
+    )
+
+
 class DelegatedChildTests(RemoteWaitTestCase):
     """A subagent gets nothing, through the predicate that already exists.
 
@@ -452,13 +459,8 @@ class DelegatedChildTests(RemoteWaitTestCase):
         self.assertIsNone(self.fire("git push", session="child-1", omh_home=str(profile_a)))
         self.assertEqual(remote_wait_declines().get("delegated_session"), 1)
         self.assertIsNone(
-            transform_tool_result(
-                tool_name="terminal",
-                args={"command": "git push"},
-                result=OK_RESULT,
-                session_id="child-1",
-                turn_id="t2",
-                hermes_home=str(self.home),
+            _terminal_result(
+                "git push", OK_RESULT, session_id="child-1", turn_id="t2", hermes_home=str(self.home),
                 omh_home=str(profile_a),
             )
         )
@@ -928,30 +930,18 @@ class SeamCompositionTests(RemoteWaitTestCase):
     """The pass reaches the registered `transform_tool_result` entry."""
 
     def test_the_composed_seam_delivers_the_directive(self) -> None:
-        carried = transform_tool_result(
-            tool_name="terminal",
-            args={"command": "git push"},
-            result=OK_RESULT,
-            session_id="s1",
-            turn_id="t1",
-            hermes_home=str(self.home),
-            duration_ms=12,
-            status="ok",
+        carried = _terminal_result(
+            "git push", OK_RESULT, session_id="s1", turn_id="t1", hermes_home=str(self.home),
+            duration_ms=12, status="ok",
         )
         self.assertIsInstance(carried, str)
         self.assertIn("[OMH unarmed wait]", json.loads(str(carried))[REMOTE_WAIT_NUDGE_KEY])
 
     def test_the_composed_seam_leaves_an_ordinary_result_alone(self) -> None:
         self.assertIsNone(
-            transform_tool_result(
-                tool_name="terminal",
-                args={"command": "git status"},
-                result=OK_RESULT,
-                session_id="s1",
-                turn_id="t1",
-                hermes_home=str(self.home),
-                duration_ms=12,
-                status="ok",
+            _terminal_result(
+                "git status", OK_RESULT, session_id="s1", turn_id="t1", hermes_home=str(self.home),
+                duration_ms=12, status="ok",
             )
         )
 

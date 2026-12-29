@@ -755,6 +755,10 @@ class DispatchGuardTests(unittest.TestCase):
         self.assertEqual(load.call_count, 1)
 
 
+def _dispatch_in_environment(paths, contract, repo, sha, env):
+    return dispatch_fanout(paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, env=env)
+
+
 class ExternalDispatchTests(unittest.TestCase):
     """Real spawns of a fake CLI on a temporary PATH, judged from git."""
 
@@ -772,14 +776,7 @@ class ExternalDispatchTests(unittest.TestCase):
             "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
         }
         with mock.patch.dict(os.environ, environment):
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                env=environment,
-            )
+            summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
         unit = summary["units"][0]
         return paths, repo, sha, unit, summary
 
@@ -856,10 +853,7 @@ class ExternalDispatchTests(unittest.TestCase):
                 "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
             }
             with mock.patch.dict(os.environ, environment):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    env=environment,
-                )
+                summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]
             worktree = repo.parent / "repo-fanout-core"
             head = _git(worktree, "rev-parse", "HEAD")
@@ -897,10 +891,7 @@ class ExternalDispatchTests(unittest.TestCase):
                 "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
             }
             with mock.patch.dict(os.environ, environment):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    env=environment,
-                )
+                summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]
             worktree = repo.parent / "repo-fanout-core"
         self.assertEqual(unit["status"], "user_executor_binding_refused", unit)
@@ -916,10 +907,7 @@ class ExternalDispatchTests(unittest.TestCase):
             contract = write_fanout_contract(
                 paths, build_fanout_contract(_GOAL, [_unit("generic")])
             )
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                env=dict(os.environ),
-            )
+            summary = _dispatch_in_environment(paths, contract, repo, sha, dict(os.environ))
             unit = summary["units"][0]
         self.assertEqual(unit["status"], "unsupported_for_local_dispatch", unit)
 

@@ -25,6 +25,13 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     path.write_text("".join(f"{json.dumps(row, separators=(',', ':'))}\n" for row in rows), encoding="utf-8")
 
 
+def _observation(run_id, event_id, event, status, **details):
+    return {
+        "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION, "run_id": run_id,
+        "event_id": event_id, "event": event, "status": status, **details,
+    }
+
+
 class RuntimeReaderHistoryScalingTests(unittest.TestCase):
     def _read_with_counters(
         self,
@@ -169,31 +176,11 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
     def test_grouped_history_matches_full_scan_for_mixed_and_malformed_fixture(self) -> None:
         selected = ["run-a", "run-b"]
         events = [
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "run-a",
-                "event_id": "event-a1",
-                "event": "runtime_start",
-                "status": "observed",
-                "summary": "started",
-            },
+            _observation("run-a", "event-a1", "runtime_start", "observed", summary="started"),
             {"schema_version": "other/v1", "run_id": "run-a", "event": "merge"},
             {"schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION, "run_id": ""},
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "run-b",
-                "event_id": "event-b1",
-                "event": "verification",
-                "status": "failed",
-                "summary": "failed verification",
-            },
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "unselected",
-                "event_id": "historical",
-                "event": "merge",
-                "status": "observed",
-            },
+            _observation("run-b", "event-b1", "verification", "failed", summary="failed verification"),
+            _observation("unselected", "historical", "merge", "observed"),
         ]
         receipts = [
             {

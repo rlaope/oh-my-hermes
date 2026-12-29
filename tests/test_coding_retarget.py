@@ -168,6 +168,10 @@ def _session_events(paths, session_id: str) -> list[dict[str, Any]]:
     return read_wrapper_session_events(paths.runtime_wrapper_sessions_dir / session_id)
 
 
+def _retarget_owner(before, after, **options):
+    return build_owner_retarget(from_payload=before, to_payload=after, task_source_sha256=TASK_SHA, **options)
+
+
 class TaskContractPreservationTests(unittest.TestCase):
     """AC1: the owner-neutral half of an accepted plan does not move."""
 
@@ -199,11 +203,7 @@ class TaskContractPreservationTests(unittest.TestCase):
             with self.subTest(source=source, target=target):
                 from_payload = _payload(source)
                 to_payload = _payload(target)
-                record = build_owner_retarget(
-                    from_payload=from_payload,
-                    to_payload=to_payload,
-                    task_source_sha256=TASK_SHA,
-                )
+                record = _retarget_owner(from_payload, to_payload)
                 self.assertEqual(validate_owner_retarget(record), [])
                 self.assertEqual(sorted(record), sorted(OWNER_RETARGET_KEYS))
                 # The preserved contract is byte-identical to BOTH sides'
@@ -244,16 +244,8 @@ class TaskContractPreservationTests(unittest.TestCase):
         )
 
     def test_a_retarget_is_deterministic_and_carries_no_wall_clock(self) -> None:
-        first = build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("hermes"),
-            task_source_sha256=TASK_SHA,
-        )
-        second = build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("hermes"),
-            task_source_sha256=TASK_SHA,
-        )
+        first = _retarget_owner(_payload("codex"), _payload("hermes"))
+        second = _retarget_owner(_payload("codex"), _payload("hermes"))
         self.assertEqual(_canonical(first), _canonical(second))
 
 
@@ -293,12 +285,8 @@ class CapabilityDeltaTests(unittest.TestCase):
     """AC2: unsupported or changed owner capability is named before the handoff."""
 
     def _retarget(self, *, from_owner: str, to_owner: str, snapshots: dict[str, Any]) -> dict[str, Any]:
-        return build_owner_retarget(
-            from_payload=_payload(from_owner),
-            to_payload=_payload(to_owner),
-            task_source_sha256=TASK_SHA,
-            capability_snapshots=snapshots,
-            now=RECORDED_NOW,
+        return _retarget_owner(
+            _payload(from_owner), _payload(to_owner), capability_snapshots=snapshots, now=RECORDED_NOW,
         )
 
     def test_a_capability_gap_on_the_new_owner_is_named_and_gates_the_next_action(self) -> None:
@@ -381,11 +369,7 @@ class OwnerRetargetValidatorTests(unittest.TestCase):
     """The closed key set is enforced in both directions."""
 
     def _record(self) -> dict[str, Any]:
-        return build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("claude-code"),
-            task_source_sha256=TASK_SHA,
-        )
+        return _retarget_owner(_payload("codex"), _payload("claude-code"))
 
     def test_a_missing_key_and_an_extra_key_both_fail(self) -> None:
         for key in OWNER_RETARGET_KEYS:
