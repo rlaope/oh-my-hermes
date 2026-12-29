@@ -160,17 +160,24 @@ test("the home shows the real app, its downloads and what is coming soon in ever
     await shot.evaluate((image: HTMLImageElement) => image.decode());
     await expect(page.locator("iframe"), `${lang}: the home loads no preview`).toHaveCount(0);
 
-    // the Download menu: two products to get, two that are coming soon
+    // the Download menu: only mobile is still coming soon
     const menu = page.locator(".dl__m");
     await expect(menu).toBeHidden();
     await page.locator("#dl summary").click();
     await expect(menu.locator("a"), `${lang}: Download menu`).toHaveCount(4);
-    await expect(menu.getByText(SOON[lang], { exact: true }), `${lang}: coming soon in the menu`).toHaveCount(2);
+    await expect(menu.getByText(SOON[lang], { exact: true }), `${lang}: coming soon in the menu`).toHaveCount(1);
+    await expect(menu.locator('a[href="#mobile"] span')).toHaveText(SOON[lang]);
+    await expect(menu.locator('a[href="#desktop"]')).toContainText("OMH Desktop");
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 
-    // the two products that are not out: the words, and nothing to click
-    for (const part of ["#desktop", "#mobile", ".pn--desk", ".pn--mob"]) {
+    await expect(page.locator(".pn--desk a")).toHaveAttribute("href", "#desktop");
+    await expect(page.locator("#desktop, .pn--desk").getByText(SOON[lang], { exact: true })).toHaveCount(0);
+    const release = "https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-";
+    for (const asset of ["macos-arm64.zip", "macos-x86_64.zip", "windows-x86_64.exe", "linux-x86_64.deb", "linux-x86_64.AppImage"]) {
+      await expect(page.locator(`#desktop a[href="${release}${asset}"]`), `${lang}: ${asset}`).toBeVisible();
+    }
+    for (const part of ["#mobile", ".pn--mob"]) {
       await expect(page.locator(part).getByText(SOON[lang], { exact: true }), `${lang}: ${part} says coming soon`).toHaveCount(1);
       await expect(page.locator(`${part} a, ${part} button`), `${lang}: ${part} offers nothing yet`).toHaveCount(0);
     }
