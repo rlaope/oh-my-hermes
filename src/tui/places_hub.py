@@ -22,6 +22,7 @@ from .width import line_width, truncate, truncate_line, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
+STATE_COLS = 14  # columns a state keeps beside a long title
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
@@ -482,9 +483,13 @@ class PlacesHub(Pager):
         for index, item in enumerate(pane.items[pane.top:pane.top + visible], pane.top):
             current = index == pane.index
             status = {"○": theme.running, "✗": theme.error, "!": theme.warn, "◆": theme.hint}.get(item.glyph, theme.muted)
-            lead.append(truncate_line((pointer(current, theme), Span(f"{item.glyph} ", status),
-                                       Span(sanitize_inline(item.title), theme.menu_current if current else theme.text),
-                                       Span(f"  {sanitize_inline(item.state)}", theme.muted)), cols))
+            head = (pointer(current, theme), Span(f"{item.glyph} ", status),
+                    Span(sanitize_inline(item.title), theme.menu_current if current else theme.text))
+            # A long title gives way to the state: the state keeps STATE_COLS, or whatever a short title leaves it.
+            state = sanitize_inline(item.state).replace("_", " ")
+            state = truncate(state, max(STATE_COLS, cols - line_width(head) - 2))
+            tail = (Span(f"  {state}", theme.muted),) if state else ()
+            lead.append((*truncate_line(head, cols - line_width(tail)), *tail))
         return [truncate_line(row, cols) for row in lead]
 
     def _detail(self, cols: int, room: int, theme: Theme) -> list[Line]:
@@ -492,7 +497,8 @@ class PlacesHub(Pager):
         row = pane.selected
         if row is None:
             return []
-        title = truncate_line((Span(f" {sanitize_inline(row.title)}", theme.heading),), cols)
+        # The whole title, wrapped: the list cuts it, so this is where it is read.
+        title = wrap_line((Span(f" {sanitize_inline(row.title)}", theme.heading),), cols)[:max(1, room // 2)]
         body = inert_lines(row.meta, cols, theme.muted) if row.meta else []
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
@@ -504,12 +510,12 @@ class PlacesHub(Pager):
             body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
         if not row.text and not row.messages and not row.detail_error and row.next_view is None:
             body.append((Span("No preview available.", theme.muted),))
-        visible = max(1, room - 1)
+        visible = max(1, room - len(title))
         last_top = max(0, len(body) - visible)
         pane.detail_top = min(pane.detail_top, last_top)
         if pane.detail_top == last_top:
             pane.new_below = False
-        return [title, *body[pane.detail_top:pane.detail_top + visible]]
+        return [*title, *body[pane.detail_top:pane.detail_top + visible]]
 
     def _can_mark_read(self, target: ActionTarget) -> bool:
         return (isinstance(target, InboxEntry) and target.can_mark_read and target.unread and not target.running
