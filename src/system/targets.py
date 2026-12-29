@@ -8,6 +8,7 @@ from typing import Any
 from ..config_adapter import ensure_external_dir, update_config
 from ..local_store import atomic_write_json, file_lock, read_json_object_result, utc_now
 from ..paths import OmhPaths, expand_path
+from .ingress import _TARGET_METADATA_KEYS
 
 
 TARGET_REGISTRY_SCHEMA_VERSION = "omh_target_registry/v1"
@@ -15,14 +16,7 @@ TARGET_OBSERVATION_SCHEMA_VERSION = "omh_target_observation/v1"
 TARGET_TOPOLOGY_SCHEMA_VERSION = "omh_target_topology/v1"
 TARGET_NOTICE_SCHEMA_VERSION = "omh_target_change_notice/v1"
 
-TARGET_METADATA_KEYS = (
-    "agent_ref",
-    "target_ref",
-    "runtime_ref",
-    "hermes_home",
-    "agent_count",
-    "target_count",
-)
+TARGET_METADATA_KEYS = _TARGET_METADATA_KEYS
 
 
 def read_target_registry_result(paths: OmhPaths) -> tuple[dict[str, Any] | None, str | None]:

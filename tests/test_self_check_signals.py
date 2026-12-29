@@ -1,5 +1,6 @@
 """Hermes ledger fixtures for the field half of self-check."""
 
+from _assertions import assert_fields
 from contextlib import closing
 import json
 from pathlib import Path
@@ -95,8 +96,7 @@ class FieldSignals(unittest.TestCase):
         self.add_turn(db, ["e", "f"], finish=None)
         rows = self.rows()
         self.assertEqual(rows["tool_loop"]["status"], "passed")
-        self.assertEqual(rows["missing_reply"]["status"], "passed")
-        self.assertEqual(rows["missing_reply"]["count"], 2)
+        assert_fields(self, rows, "missing_reply", status="passed", count=2)
         for query in ("UPDATE sessions SET hidden=1", "UPDATE sessions SET hidden=0, created_source='cron'",
                       "UPDATE sessions SET created_source='desktop', end_reason='compression'"):
             db.execute(query)
@@ -113,8 +113,7 @@ class FieldSignals(unittest.TestCase):
             self.assertEqual(rows[key]["status"], "excluded")
             self.assertEqual(rows[key]["count"], 1)
         self.assertEqual(rows["tool_loop"]["status"], "unobserved")
-        self.assertEqual(rows["missing_reply"]["count"], 1)
-        self.assertEqual(rows["missing_reply"]["status"], "passed")
+        assert_fields(self, rows, "missing_reply", count=1, status="passed")
 
     def test_bounded_state_tail_and_latency_within_session(self):
         db = self.database()
@@ -159,8 +158,7 @@ class FieldSignals(unittest.TestCase):
                            ]])
             db.commit()
             rows = self.rows()
-            self.assertEqual(rows["cron_execution"]["count"], 2)
-            self.assertEqual(rows["cron_execution"]["status"], "suspect")
+            assert_fields(self, rows, "cron_execution", count=2, status="suspect")
             self.assertEqual(rows["cron_duplicate"]["status"], "passed")
             self.assertEqual(rows["cron_delivery"]["status"], "passed")
             self.assertEqual(rows["user_cancel"]["count"], 1)

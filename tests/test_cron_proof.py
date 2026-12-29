@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_path
 from _local_package import load_local_package
+from _watch_fixtures import _write_jobs
 
 load_local_package()
 
@@ -115,10 +118,15 @@ def _create_deliveries_db(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _write_jobs(home: Path, jobs: list[dict[str, object]]) -> None:
-    cron_dir = home / "cron"
-    cron_dir.mkdir(parents=True, exist_ok=True)
-    (cron_dir / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
+def _enabled_job(job_id, *, last_status, **details):
+    return {"id": job_id, "enabled": True, "last_status": last_status, **details}
+
+
+def _insert_execution(exec_conn, execution_id, job_id, status, claimed_at):
+    return exec_conn.execute(
+        "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
+        (execution_id, job_id, status, claimed_at),
+    )
 
 
 class CronProofTests(unittest.TestCase):
@@ -136,8 +144,7 @@ class CronProofTests(unittest.TestCase):
         self.assertEqual(found & forbidden, set())
 
     def test_multi_profile_discovery_and_missing_deliveries_db(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,
@@ -184,10 +191,7 @@ class CronProofTests(unittest.TestCase):
             (bot / "config.yaml").write_text("model: test\n", encoding="utf-8")
             _write_jobs(bot, [{"id": "bot_job", "name": "Bot job", "enabled": True, "last_status": "ok"}])
             bot_exec = _create_executions_db(bot / "cron" / "executions.db")
-            bot_exec.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("bx_1", "bot_job", "completed", "2026-12-09T08:00:00Z"),
-            )
+            _insert_execution(bot_exec, "bx_1", "bot_job", "completed", "2026-12-09T08:00:00Z")
             bot_exec.commit()
             bot_exec.close()
 
@@ -203,8 +207,7 @@ class CronProofTests(unittest.TestCase):
             jobs = {j["id"]: j for j in profiles["default"]["jobs"]}
             self.assertEqual(len(jobs["job_ok_1"]["executions"]), 10)
             self.assertEqual(jobs["job_ok_1"]["health_state"], "healthy_quiet")
-            self.assertEqual(jobs["job_ok_1"]["execution_state"], "completed")
-            self.assertEqual(jobs["job_ok_1"]["delivery_state"], "delivered")
+            assert_fields(self, jobs, "job_ok_1", execution_state="completed", delivery_state="delivered")
 
             self.assertEqual(jobs["job_no_row"]["execution_state"], "no_recorded_execution")
             self.assertEqual(jobs["job_no_row"]["health_state"], "healthy_quiet")
@@ -212,16 +215,12 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["job_paused"]["health_state"], "paused")
 
     def test_wal_live_reads_without_immutable_and_wal_error_unreadable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(root, [{"id": "wal_job", "enabled": True, "last_status": "ok"}])
             exec_conn = _create_executions_db(root / "cron" / "executions.db", wal=True)
             # Keep an open write transaction / uncheckpointed WAL frame.
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("wal_ex_1", "wal_job", "running", "2026-12-09T08:05:00Z"),
-            )
+            _insert_execution(exec_conn, "wal_ex_1", "wal_job", "running", "2026-12-09T08:05:00Z")
             exec_conn.commit()
             try:
                 payload = cron_proof_payload(root, now=1796803200.0)
@@ -238,8 +237,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(bad["profiles"][0]["state"], "unreadable")
 
     def test_old_schema_degrades_without_operational_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(root, [{"id": "old_job", "enabled": True, "last_status": "ok"}])
             exec_conn = _create_executions_db(root / "cron" / "executions.db", old_schema=True)
@@ -253,8 +251,7 @@ class CronProofTests(unittest.TestCase):
             payload = cron_proof_payload(root, now=1796803200.0)
             prof = payload["profiles"][0]
             self.assertEqual(prof["state"], "ok")
-            self.assertEqual(prof["jobs"][0]["execution_state"], "completed")
-            self.assertEqual(prof["jobs"][0]["incidents"], [])
+            assert_fields(self, prof, "jobs", 0, execution_state="completed", incidents=[])
 
     def test_symlink_guards_refuse_profile_and_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,42 +287,22 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(profiles["sidecarbot"]["state"], "refused")
 
     def test_tick2_silent_green_detection_and_retrying_transient(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "silent_err",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
-                    {
-                        "id": "silent_stop",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
-                    {
-                        "id": "retry_job",
-                        "enabled": True,
-                        "last_status": "error",
-                        "failure_streak": 1,
-                        "next_run_at": "2026-12-09T08:15:00Z",
-                    },
+                    _enabled_job("silent_err", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
+                    _enabled_job("silent_stop", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
+                    _enabled_job(
+                        "retry_job", last_status="error", failure_streak=1,
+                        next_run_at="2026-12-09T08:15:00Z",
+                    ),
                 ],
             )
             exec_conn = _create_executions_db(root / "cron" / "executions.db")
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("e1", "silent_err", "completed", "2026-12-09T08:00:00Z"),
-            )
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("e2", "silent_stop", "completed", "2026-12-09T08:00:00Z"),
-            )
+            _insert_execution(exec_conn, "e1", "silent_err", "completed", "2026-12-09T08:00:00Z")
+            _insert_execution(exec_conn, "e2", "silent_stop", "completed", "2026-12-09T08:00:00Z")
             exec_conn.execute(
                 "INSERT INTO executions (id, job_id, status, claimed_at, error) VALUES (?, ?, ?, ?, ?)",
                 ("e3", "retry_job", "failed", "2026-12-09T08:00:00Z", "HTTP 503"),
@@ -361,16 +338,14 @@ class CronProofTests(unittest.TestCase):
             payload = cron_proof_payload(root, now=1796803200.0)
             jobs = {j["id"]: j for j in payload["profiles"][0]["jobs"]}
             self.assertEqual(jobs["silent_err"]["health_state"], "needs_action")
-            self.assertEqual(jobs["silent_err"]["monitor_signal"]["kind"], "error")
-            self.assertEqual(jobs["silent_err"]["monitor_signal"]["reason"], "gh_auth_expired")
+            assert_fields(self, jobs, "silent_err", "monitor_signal", kind="error", reason="gh_auth_expired")
 
             self.assertEqual(jobs["silent_stop"]["health_state"], "needs_action")
             self.assertEqual(jobs["silent_stop"]["monitor_signal"]["kind"], "stop_watch")
             self.assertEqual(jobs["silent_stop"]["monitor_signal"]["reason"], "state_unreadable")
 
             self.assertEqual(jobs["retry_job"]["health_state"], "retrying_transient")
-            self.assertEqual(jobs["retry_job"]["execution_state"], "failed")
-            self.assertEqual(jobs["retry_job"]["delivery_state"], "pending")
+            assert_fields(self, jobs, "retry_job", execution_state="failed", delivery_state="pending")
 
     def test_a_watch_that_ended_on_its_own_is_not_a_silent_failure(self) -> None:
         # pr_watch.py prints these when the PR merged or closed, or the deadline passed (src/skills/pr_watch_toolkit)
@@ -394,19 +369,16 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(cron_proof_module._classify_health_state({"enabled": True}, [], [], signal, "none"), "needs_action")
 
     def test_redaction_and_never_reads_dotenv(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             (root / ".env").write_text("DISCORD_BOT_TOKEN=secret_should_never_be_read\n", encoding="utf-8")
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "secret_job",
-                        "enabled": True,
-                        "last_status": "error",
-                        "last_error": "Bearer supersecrettokenvalue12345678901234567890\x1b[31m boom",
-                    }
+                    _enabled_job(
+                        "secret_job", last_status="error",
+                        last_error="Bearer supersecrettokenvalue12345678901234567890\x1b[31m boom",
+                    )
                 ],
             )
             c = _create_executions_db(root / "cron" / "executions.db")
@@ -414,8 +386,7 @@ class CronProofTests(unittest.TestCase):
 
             payload = cron_proof_payload(root, now=1796803200.0)
             err = payload["profiles"][0]["jobs"][0]["last_error"]
-            self.assertNotIn("supersecrettokenvalue12345678901234567890", err)
-            self.assertNotIn("\x1b", err)
+            assert_excludes(self, err, "supersecrettokenvalue12345678901234567890", "\x1b")
             self.assertNotIn("secret_should_never_be_read", json.dumps(payload))
 
     def test_fit_enforces_one_mib_cap(self) -> None:
@@ -486,18 +457,12 @@ class CronProofTests(unittest.TestCase):
             self.assertTrue(parsed["proof_boundary"]["read_only"])
 
     def test_detected_incident_and_unreachable_retry_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,
                 [
-                    {
-                        "id": "detected_auth",
-                        "enabled": True,
-                        "last_status": "ok",
-                        "last_run_at": "2026-12-09T08:00:00Z",
-                    },
+                    _enabled_job("detected_auth", last_status="ok", last_run_at="2026-12-09T08:00:00Z"),
                     {
                         "id": "vpn_retry",
                         "enabled": True,
@@ -528,8 +493,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["detected_auth"]["health_state"], "needs_action")
             self.assertEqual(payload["counts"]["open_incidents"], 1)
             self.assertEqual(jobs["vpn_retry"]["health_state"], "retrying_transient")
-            self.assertEqual(jobs["vpn_retry"]["retry_pending"]["cause"], "model_unreachable")
-            self.assertEqual(jobs["vpn_retry"]["retry_pending"]["attempt"], 1)
+            assert_fields(self, jobs, "vpn_retry", "retry_pending", cause="model_unreachable", attempt=1)
             self.assertIn("DNS lookup failed", jobs["vpn_retry"]["last_error"])
 
     def test_symlinked_hermes_root_is_read_but_linked_profile_is_refused(self) -> None:

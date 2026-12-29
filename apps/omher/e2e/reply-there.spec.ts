@@ -1,6 +1,8 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockReply, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -11,23 +13,7 @@ const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "sh
 const BLOCK = "[omher] Reply target:";
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls, mock.submits). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).calls;
 const submits = async (): Promise<{ bot: string; session_id: string; text: string }[]> => (await mock("mock.submits")).submits;
 
@@ -89,8 +75,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("places").click();
   await dockPanel(page);
   await expect(page.getByTestId("details-panel").getByTestId("where-row")).toHaveCount(4);
@@ -98,9 +83,7 @@ async function open(page: Page) {
 /** The panel row for one of the bot's sessions elsewhere. */
 const row = (page: Page, session: string) => page.getByTestId("details-panel").locator(`[data-testid=where-row][data-session=${session}]`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("hover Reply there → chip → send: the submitted text carries the target block once", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -171,8 +154,7 @@ test("Reply there on a Discord row; the chip is removable (× and Backspace)", a
   await expect(chip).toHaveCount(0);
 
   // a removed chip sends a plain turn
-  await page.getByTestId("composer").fill("status?");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "status?");
   await expect.poll(async () => (await submits()).length).toBe(1);
   const sub = await submits();
   expect(sub[0].text).toBe("status?");
@@ -182,8 +164,7 @@ test("Reply there on a Discord row; the chip is removable (× and Backspace)", a
 test("'there' without a chip is an ordinary turn: nothing is guessed", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page);
-  await page.getByTestId("composer").fill("거기 슬랙에 남겨줘");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "거기 슬랙에 남겨줘");
   await expect.poll(async () => (await submits()).length).toBe(1);
   expect((await submits())[0].text).toBe("거기 슬랙에 남겨줘");
   expect((await calls()).filter((c) => c.op === "chat.send")[0].params).toEqual({ bot: "kami", text: "거기 슬랙에 남겨줘" });
@@ -192,13 +173,7 @@ test("'there' without a chip is an ordinary turn: nothing is guessed", async ({ 
 
 test("a session with no thread offers no Reply there", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "elsewhere.list" && msg.ok) {

@@ -2,6 +2,7 @@
 // labels, a pale label's dot shows on light, the repo account chip names a login, and Linear's connect state fills the
 // pane with one primary action. 1280x820 and the 900x600 minimum window, en and ko.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { lineCount } from "./layout-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -9,23 +10,7 @@ const REPO = "rlaope/oh-my-hermes";
 const D = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 function data() {
   const rows = [
@@ -70,8 +55,7 @@ async function setup(page: Page, o: { lang?: string; theme?: "dark" | "light"; w
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("tasks-open").click();
-  await expect(page.getByTestId("tasks-page")).toBeVisible();
-  await expect(page.getByTestId("tasks-row-1836")).toBeVisible();
+  for (const id of ["tasks-page", "tasks-row-1836"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 /** Rows of the list's toolbar: the controls on each and the gap left at the row's right end (px). */
@@ -89,9 +73,7 @@ const toolbarRows = (page: Page) =>
     return [...rows.values()].map((x) => ({ n: x.n, gap: Math.round(right - x.r) }));
   });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const [w, lang] of [
   [1280, "en"],

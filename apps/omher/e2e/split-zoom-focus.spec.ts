@@ -4,18 +4,12 @@
 // notification. Splitting, closing or moving a pane while zoomed shows every pane again (tmux).
 // Off macOS: OMHER_E2E_PLATFORM=Win32.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
-import { dragRowOnto, openFromSidebar, type Side } from "./split-drag-helpers";
+import { ptyOf } from "./terminal-actions";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
+import { dragRowOnto, openFromSidebar, type Side, sessions, term } from "./split-drag-helpers";
 
-type Sessions = { startTerminal(a: string, cwd: string): string; ptyOf(id: string): number | null };
 type Call = { op: string; id?: number; data?: string };
-const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const out = (page: Page, id: number, d: string) => page.evaluate(([p, s]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, s as string), [id, d] as const);
-const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const textarea = (page: Page, id: string) => term(page, id).locator(".xterm-helper-textarea");
 const split = (page: Page) => page.getByTestId("session-split");
 // a split's session in TERMINALS: its cell in the split's card
@@ -41,16 +35,6 @@ async function keys(page: Page) {
     prev: mac ? "Meta+BracketLeft" : "Control+Shift+Tab",
     zoom: mac ? "Meta+Shift+Enter" : "Control+Shift+Enter",
   };
-}
-
-async function sessions(page: Page, folders: string[]): Promise<string[]> {
-  const ids: string[] = [];
-  for (const f of folders) {
-    const id = await start(page, f);
-    await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
-    ids.push(id);
-  }
-  return ids;
 }
 
 /** `pick`'s TERMINALS row dragged onto the `side` part of `from`'s pane; `pick` has the keyboard. */
@@ -80,9 +64,7 @@ async function expectZoomedOn(page: Page, id: string) {
   await expect.poll(() => focusedTerm(page)).toBe(id);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("zoomed: ⌘] / ⌘[ and ⌘⌥arrows move the zoom to the new pane, and typing goes to that pane's program", async ({ page }) => {
   await openApp(page);

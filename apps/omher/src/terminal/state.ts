@@ -8,6 +8,7 @@
 // The tabs (each one's folder) are kept on this computer (`omher.termpanel.tabs`) and come back after omher restarts,
 // hidden: the next time the panel shows, each starts a fresh login shell in its folder, with what it showed before
 // written back first (term/history.ts, key `panel-<n>`).
+import { readPreference } from "../lib/localPrefs";
 import { useSyncExternalStore } from "react";
 import { windowWatched } from "../lib/notify";
 import { MAX_PANES, equalize, neighbor, panesOf, removePane, resizePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
@@ -94,11 +95,7 @@ export function parseSavedTabs(raw: string | null): { tabs: TermTab[]; active: n
 }
 
 function readSaved(): { tabs: TermTab[]; active: number | null } {
-  try {
-    return parseSavedTabs(typeof localStorage !== "undefined" ? localStorage.getItem(TABS_KEY) : null);
-  } catch {
-    return { tabs: [], active: null };
-  }
+  return readPreference(TABS_KEY, parseSavedTabs, () => ({ tabs: [], active: null }));
 }
 
 function save(): void {

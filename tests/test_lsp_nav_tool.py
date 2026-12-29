@@ -347,9 +347,7 @@ class CheckFnGatingTests(unittest.TestCase):
     def _profile(self, text):
         from omh.plugin_bundle.omh import runtime_paths
 
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        home = Path(tmp.name)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         if text is not None:
             (home / "config.yaml").write_text(text, encoding="utf-8")
         patcher = mock.patch.object(runtime_paths, "default_hermes_home", return_value=home)

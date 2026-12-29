@@ -5,9 +5,10 @@
 // program's. Off closes as before. Run once with OMHER_E2E_PLATFORM=Win32 for the Ctrl paths.
 // Shots (dark and light) when OMHER_SHOTS=<dir>: kclose-toast-dark.png, kclose-toast-light.png.
 import { expect, test, type Page } from "@playwright/test";
+import { ptyOf } from "./terminal-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mock, openApp, platformIsMac, type OpenOpts } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, type OpenOpts, mockResetHook } from "./term-find-helpers";
 import { closeFromSidebar } from "./split-drag-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -27,10 +28,6 @@ type SessionCall = { op: string; session?: string };
 
 const S = (page: Page) => page.evaluateHandle(() => (window as unknown as { __omherSessions: Sessions }).__omherSessions);
 const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const ids = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessions: Sessions }).__omherSessions.getState().list.map((r) => r.id));
 const out = (page: Page, id: number, d: string) => page.evaluate(([p, s]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, s as string), [id, d] as const);
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []));
@@ -53,9 +50,7 @@ async function shell(page: Page, cwd: string): Promise<string> {
 /** Close session `id` from TERMINALS: its row's x, or Close in its split cell's menu. */
 const closeRow = (page: Page, id: string) => closeFromSidebar(page, id);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a closed row's program keeps running for the undo window; Undo puts the same terminal back where it was", async ({ page }) => {
   await app(page);
@@ -76,8 +71,7 @@ test("a closed row's program keeps running for the undo window; Undo puts the sa
   await expect(term(page, b)).toHaveCount(0);
   const toast = page.getByTestId(`close-toast-${b}`);
   await expect(toast).toBeVisible();
-  await expect(toast).toContainText("api-server");
-  await expect(toast).toContainText("closed");
+  for (const text of ["api-server", "closed"]) await expect(toast).toContainText(text);
   await expect(toast.getByTestId("close-toast-left")).toHaveText(/^(10|9) s$/);
   // nothing stopped, nothing removed
   expect((await shellCalls(page)).filter((x) => x.op === "close")).toEqual([]);
@@ -211,8 +205,7 @@ test("a shell that ends by itself closes its row with no toast", async ({ page }
 
 test("Settings › Terminal: Undo window after closing is Off / 5 s / 10 s, 10 s by default", async ({ page }) => {
   await app(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const seg = page.getByTestId("term-undo-close");
   await expect(seg.getByRole("radio")).toHaveText(["Off", "5 s", "10 s"]);
   await expect(seg.getByRole("radio", { name: "10 s" })).toHaveAttribute("aria-checked", "true");

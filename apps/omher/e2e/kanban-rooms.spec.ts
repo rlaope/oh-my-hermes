@@ -2,27 +2,16 @@
 // waiting on the person under Needs you, a quiet recent room under Done; old idle rooms stay off the board, and
 // clicking a room card opens that room.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "kr1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "kr1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
+const mock = mockReply(MOCK, "kr1", "checked-result");
+
+function seedRoom(room_id: string, name: string, driver_status: "idle" | "working", updated_at: number, members = ["kami", "friren"]) {
+  return mock("mock.roomSeed", { room_id, name, members, driver_status, updated_at });
 }
 
 async function openKanban(page: Page) {
@@ -50,13 +39,7 @@ async function expectRoomCountClearOfAvatars(card: Locator) {
 
 test.beforeEach(async () => {
   await mock("mock.reset");
-  await mock("mock.roomSeed", {
-    room_id: "room-work",
-    name: "Release Triage",
-    members: ["kami", "friren"],
-    driver_status: "working",
-    updated_at: NOW - 60,
-  });
+  await seedRoom("room-work", "Release Triage", "working", NOW - 60);
   await mock("mock.roomSeed", {
     room_id: "room-need",
     name: "Docs Review",
@@ -75,30 +58,12 @@ test.beforeEach(async () => {
       },
     ],
   });
-  await mock("mock.roomSeed", {
-    room_id: "room-idle",
-    name: "Quiet Room",
-    members: ["kami", "friren"],
-    driver_status: "idle",
-    updated_at: NOW - 600,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-old",
-    name: "Old Chatter",
-    members: ["kami", "friren"],
-    driver_status: "idle",
-    updated_at: NOW - 48 * 3600,
-  });
+  await seedRoom("room-idle", "Quiet Room", "idle", NOW - 600);
+  await seedRoom("room-old", "Old Chatter", "idle", NOW - 48 * 3600);
 });
 
 test("a room card stacks up to three member avatars and counts the rest", async ({ page }) => {
-  await mock("mock.roomSeed", {
-    room_id: "room-many",
-    name: "Big Review",
-    members: ["kami", "friren", "default", "omh-tui", "hermes"],
-    driver_status: "idle",
-    updated_at: NOW - 180,
-  });
+  await seedRoom("room-many", "Big Review", "idle", NOW - 180, ["kami", "friren", "default", "omh-tui", "hermes"]);
   await openKanban(page);
   const card = page.getByTestId("kanban-card-room:room-many");
   await expect(card).toBeVisible();
@@ -115,8 +80,7 @@ test("room cards follow the room's own state and clicking one opens that room", 
   const work = page.getByTestId("kanban-card-room:room-work");
   await expect(work).toBeVisible();
   await expect(page.getByTestId("kanban-col-working").getByTestId("kanban-card-room:room-work")).toBeVisible();
-  await expect(work).toContainText("Release Triage");
-  await expect(work).toContainText("2 members");
+  for (const text of ["Release Triage", "2 members"]) await expect(work).toContainText(text);
   await expect(work.getByTestId("kb-card-avatars").locator("img")).toHaveCount(2);
   await expect(work.getByTestId("kb-card-avatars").getByTestId("kb-room-ring")).toHaveClass(/ui-ring/);
   await expectRoomCountClearOfAvatars(work);
@@ -226,13 +190,7 @@ for (const approval of [true, false]) {
 
 test("board search finds rooms by member profiles and display names", async ({ page }) => {
   // The default profile is called Hermes. The OMH TUI display name belongs to omh-tui.
-  await mock("mock.roomSeed", {
-    room_id: "room-aliases",
-    name: "Weekly Sync",
-    members: ["DEFAULT", "OMH TUI"],
-    driver_status: "idle",
-    updated_at: NOW - 180,
-  });
+  await seedRoom("room-aliases", "Weekly Sync", "idle", NOW - 180, ["DEFAULT", "OMH TUI"]);
   await openKanban(page);
   const work = page.getByTestId("kanban-card-room:room-work");
   const aliases = page.getByTestId("kanban-card-room:room-aliases");
@@ -281,8 +239,7 @@ test("link a real board entry locally, reopen from the card and unlink without c
   await link.press("Enter");
   await expect(modal.getByTestId("items-page-id")).toHaveText(task.id);
   await expect(modal.getByTestId("items-page-title")).toBeVisible();
-  await expect(modal.getByTestId("items-comment-box")).toHaveCount(0);
-  await expect(modal.getByTestId("items-unblock")).toHaveCount(0);
+  for (const id of ["items-comment-box", "items-unblock"]) await expect(modal.getByTestId(id)).toHaveCount(0);
   const calls = (await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[];
   expect(calls.filter((row) => row.op === "kanban.show").map((row) => row.params)).toContainEqual({
     bot: "kami", board: "release", task: task.id,

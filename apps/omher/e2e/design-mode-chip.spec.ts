@@ -2,26 +2,10 @@
 // focuses the textarea, sends the full structured context block to the agent, and renders as a collapsible chip
 // inside the user's chat bubble (raw details collapsed by default, toggled on click).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const submits = async (): Promise<{ bot: string; session_id: string; text: string }[]> => (await mock("mock.submits")).submits;
 
@@ -49,11 +33,6 @@ const CARD_TITLE = {
   selector: "#pricing-title",
 };
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
 async function attachPick(page: Page, pick: Record<string, unknown>) {
   const ok = await page.evaluate(async (p) => {
     const mod = await import("/src/preview/attachedElements.ts");
@@ -62,9 +41,7 @@ async function attachPick(page: Page, pick: Record<string, unknown>) {
   expect(ok).toBe(true);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("composer design chips attach, focus, remove via button & Backspace, send full context, and bubble toggles details", async ({ page }) => {
   await open(page);
@@ -121,8 +98,7 @@ test("composer design chips attach, focus, remove via button & Backspace, send f
   const chip = userBubble.getByTestId("bubble-design-chip");
   await expect(chip).toHaveCount(1);
   await expect(chip).toHaveAttribute("aria-expanded", "false");
-  await expect(chip).toContainText("<button#hero-cta.cta>");
-  await expect(chip).toContainText("src/Hero.tsx:29");
+  for (const text of ["<button#hero-cta.cta>", "src/Hero.tsx:29"]) await expect(chip).toContainText(text);
   await expect(userBubble.locator(".b")).toContainText("Make this button pill-shaped");
   await expect(userBubble.locator(".b")).not.toContainText("[UI Element from Preview]");
   await expect(userBubble.getByTestId("bubble-design-details")).toHaveCount(0);
@@ -132,9 +108,8 @@ test("composer design chips attach, focus, remove via button & Backspace, send f
   await expect(chip).toHaveAttribute("aria-expanded", "true");
   const details = userBubble.getByTestId("bubble-design-details");
   await expect(details).toHaveCount(1);
-  await expect(details).toContainText("#hero-cta");
-  await expect(details).toContainText("160×44 @ (48, 312)");
-  await expect(details).toContainText("background-color: #ec4899");
+  for (const text of ["#hero-cta", "160×44 @ (48, 312)", "background-color: #ec4899"])
+    await expect(details).toContainText(text);
 
   // Clicking again collapses it cleanly.
   await chip.click();

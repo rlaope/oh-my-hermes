@@ -4,27 +4,16 @@
 // gets the Ended line with Restart, which starts the program again (Grok: a new conversation); an ended DSH chat's
 // Restart continues DeepSeek Harness's own session.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const SHOT_TAG = process.env.OMHER_SHOT_TAG || "after";
-
-async function mock(op: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 type Call = { op: string; agent?: string; cwd?: string; id?: number; resume?: string; input?: { kind: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -37,25 +26,18 @@ async function open(page: Page, installed = ["claude", "codex", "omh", "omo", "g
     w.__omherPickFolder = "/home/you/code/omher";
     w.__omherMockAgents = a;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
 }
 
 async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, text);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a status after the turn's end leaves the chat idle: Send, no spinner, Ready, no ring", async ({ page }) => {
   await open(page);

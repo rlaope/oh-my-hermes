@@ -8,9 +8,7 @@ import threading
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import (  # noqa: E402
     awareness, dag_ulw_cues, domain_signals, reference_regions, show_reel_cues, text_fold, workflow_intent,

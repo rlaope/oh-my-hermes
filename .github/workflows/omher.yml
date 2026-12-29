@@ -56,6 +56,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The preview tests serve the entire checked-in site.
+          sparse-checkout: |
+            apps/omher
+            site
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -77,7 +82,7 @@ jobs:
       - name: Install Chromium and its Linux libraries, with CJK fonts
         working-directory: apps/omher
         run: |
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps --only-shell chromium
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # Left out here and run in the macOS job: specs that measure text or terminal cells against the macOS and
       # Windows UI fonts (Linux's fallback fonts run wider and its cells round to whole pixels).
@@ -116,6 +121,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The UI checks read the API contract and the top-level changelog.
+          sparse-checkout: |
+            apps/omher
+            docs/omher
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -136,14 +146,15 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         working-directory: apps/omher
-        run: pnpm typecheck
+        # The following Tauri build rechecks this tree with tsc -b in the same job.
+        run: pnpm typecheck --incremental
       - name: Unit tests (vitest)
         working-directory: apps/omher
         run: pnpm test
       # WebKit too on macOS: the macOS window is WebKit, and e2e/cards-webkit.spec.ts runs there
       - name: Install Chromium (and WebKit on macOS) for Playwright
         working-directory: apps/omher
-        run: pnpm exec playwright install chromium ${{ runner.os == 'macOS' && 'webkit' || '' }}
+        run: pnpm exec playwright install --only-shell chromium ${{ runner.os == 'macOS' && 'webkit' || '' }}
       # The whole suite runs in the e2e job on Linux. Here only the specs whose keys, fonts, paths or engine differ
       # per platform: the macOS runner queue alone used to hold a PR 45-65 minutes before an hour of e2e.
       - name: End-to-end tests that behave per platform

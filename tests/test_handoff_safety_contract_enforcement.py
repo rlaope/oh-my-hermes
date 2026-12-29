@@ -48,7 +48,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import hashlib
 import itertools
 import json
@@ -62,10 +62,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import cli_homes, run_cli
+from _policy_ast import parse_source, policy_nodes
 
 from omh.coding.action_gate import (  # noqa: E402
     MUTATING_ACTIONS,
@@ -93,46 +91,78 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
 THIS_TEST = "tests/test_handoff_safety_contract_enforcement.py"
 
-# Parsing 476 modules five times over is wasted work; parse once per process.
-_SOURCE_MODULES: list[tuple[str, ast.Module]] = []
-
-
-def _source_modules() -> list[tuple[str, ast.Module]]:
-    """Every module under `src/`, as (repo-relative posix path, parsed tree).
+@lru_cache(maxsize=1)
+def _source_modules() -> list[tuple[str, _AstIndex]]:
+    """Every module under `src/`, as (repo-relative posix path, policy index).
 
     Paths are `as_posix()` so allowlist keys compare equal on Windows CI, where
     `Path.relative_to` would otherwise yield backslash-separated strings.
     """
-    if not _SOURCE_MODULES:
-        for path in sorted(SOURCE_ROOT.rglob("*.py")):
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source, filename=str(path))
-            _SOURCE_MODULES.append((path.relative_to(REPO_ROOT).as_posix(), tree))
-    return _SOURCE_MODULES
+    return [
+        (path.relative_to(REPO_ROOT).as_posix(), _index_source(path.read_text(encoding="utf-8"), str(path)))
+        for path in sorted(SOURCE_ROOT.rglob("*.py"))
+    ]
 
 
-@dataclass(frozen=True, slots=True)
-class _AstImportIndex:
-    """Single-pass AST import summary for one parsed module."""
+def tearDownModule() -> None:
+    # Long-lived workers move on to unrelated modules. Release this checkout's
+    # source snapshots and indexes at that boundary.
+    _argv_literals.cache_clear()
+    _source_modules.cache_clear()
 
+
+@dataclass(frozen=True)
+class _AstIndex:
+    """Keep just the facts used across the checkout, in ast.walk order.
+
+    Include imports at every scope, even inside functions. Only a few targeted
+    checks need a whole tree. Parse those from the same snapshot on demand.
+    """
+
+    source: str
+    filename: str
+    calls: tuple[tuple[str, int, bool], ...]  # callee, line, direct os attribute
+    argv: tuple[tuple[int, list[str | None]], ...]
+    from_imports: tuple[ast.ImportFrom, ...]
     imported_modules: tuple[tuple[str, tuple[str, ...], int], ...]
     all_stems: frozenset[str]
     all_dotted_parts: tuple[tuple[tuple[str, ...], str, int], ...]
 
+    @cached_property
+    def tree(self) -> ast.Module:
+        return parse_source(self.source, filename=self.filename)
 
-@lru_cache(maxsize=None)
-def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
+
+def _index_source(source: str, filename: str) -> _AstIndex:
+    calls = []
+    argv = []
+    from_imports = []
     imported_modules: list[tuple[str, tuple[str, ...], int]] = []
     stems: set[str] = set()
     dotted_parts: list[tuple[tuple[str, ...], str, int]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+    for node in policy_nodes(parse_source(source, filename=filename)):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name):
+                calls.append((func.id, node.lineno, False))
+            elif isinstance(func, ast.Attribute):
+                is_os = isinstance(func.value, ast.Name) and func.value.id == "os"
+                calls.append((func.attr, node.lineno, is_os))
+        elif isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+            first = node.elts[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                argv.append((node.lineno, [
+                    item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None
+                    for item in node.elts
+                ]))
+        elif isinstance(node, ast.Import):
             for alias in node.names:
                 imported_modules.append((alias.name, (), node.lineno))
                 parts = tuple(alias.name.split("."))
                 stems.add(parts[-1])
                 dotted_parts.append((parts, alias.name, node.lineno))
         elif isinstance(node, ast.ImportFrom):
+            from_imports.append(node)
             module = node.module or ""
             stems.add(module.split(".")[-1])
             dotted_parts.append((tuple(module.split(".")), module, node.lineno))
@@ -145,18 +175,10 @@ def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
             if node.level:
                 continue
             imported_modules.append((module, tuple(alias.name for alias in node.names), node.lineno))
-    return _AstImportIndex(tuple(imported_modules), frozenset(stems), tuple(dotted_parts))
-
-
-def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]]:
-    """(module, imported names, lineno) for every import at every scope.
-
-    `ast.walk` is used rather than iterating `tree.body` because a function-local
-    import is still an import: `src/commands/coding.py` imports `subprocess`
-    inside `cmd_coding_fanout_dispatch`, and a gate that only read module level
-    would have missed it.
-    """
-    return list(_ast_import_index(tree).imported_modules)
+    return _AstIndex(
+        source, filename, tuple(calls), tuple(argv), tuple(from_imports),
+        tuple(imported_modules), frozenset(stems), tuple(dotted_parts),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -807,8 +829,8 @@ PATH_MODULE_LOAD_ALLOWLIST: dict[str, str] = {
 }
 
 
-def _calls_to(tree: ast.Module, functions: frozenset[str]) -> list[tuple[str, int]]:
-    """(called name, lineno) for every call in `tree` whose callee is in `functions`.
+def _calls_to(index: _AstIndex, functions: frozenset[str]) -> list[tuple[str, int]]:
+    """(called name, lineno) for every indexed call whose callee is in `functions`.
 
     Both spellings count. `import_module(...)` after `from importlib import
     import_module` is an `ast.Name`; `importlib.util.spec_from_file_location(...)`
@@ -816,20 +838,7 @@ def _calls_to(tree: ast.Module, functions: frozenset[str]) -> list[tuple[str, in
     bare-name dynamic imports sit in `src/` under a gate that claimed to forbid
     them (#1637).
     """
-    found: list[tuple[str, int]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Name):
-            name = func.id
-        elif isinstance(func, ast.Attribute):
-            name = func.attr
-        else:
-            continue
-        if name in functions:
-            found.append((name, node.lineno))
-    return found
+    return [(name, line) for name, line, _ in index.calls if name in functions]
 
 
 class PersistentMessengerBoundary(unittest.TestCase):
@@ -892,7 +901,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             },
         }
         for module, allowed in owners.items():
-            actual = {path for path, tree in _source_modules() if _imports_module_named(tree, module)}
+            actual = {path for path, index in _source_modules() if module in index.all_stems}
             self.assertEqual(actual, allowed, module)
 
     def test_core_never_imports_the_exact_optional_companion_process_owners(self) -> None:
@@ -903,7 +912,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             "film_measure.py", "sound_cues.py",
         )}
         self.assertEqual({p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)}, owners)
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path.startswith(companion):
                 continue
             # `preflight` is left out: core already imports unrelated `preflight` names
@@ -913,11 +922,11 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             for stem in ("mix", "motion_check", "qa_check", "contact_sheet", "finish", "music_tools",
                          "prep_images", "timeline", "eleven", "narrate", "film_measure", "sound_cues",
                          "show_reel_toolkit"):
-                self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
+                self.assertFalse(stem in index.all_stems, (relative_path, stem))
             # The stem check reads only the last dotted part, so a path through the kit
             # (`from omh.skills.show_reel_toolkit.scripts import preflight`, relative or
             # absolute) is caught here instead, `preflight` included.
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            for parts, dotted, lineno in index.all_dotted_parts:
                 self.assertNotIn("show_reel_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_verification_gate_toolkit(self) -> None:
@@ -926,11 +935,11 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)},
             {companion + "scripts/witness.py"},
         )
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path.startswith(companion):
                 continue
-            self.assertFalse(_imports_module_named(tree, "witness"), relative_path)
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            self.assertFalse("witness" in index.all_stems, relative_path)
+            for parts, dotted, lineno in index.all_dotted_parts:
                 self.assertNotIn("verification_gate_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_pr_watch_toolkit(self) -> None:
@@ -940,12 +949,12 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)},
             {companion + "scripts/pr_watch.py", companion + "scripts/verify_landed.py"},
         )
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path.startswith(companion):
                 continue
             for stem in ("pr_watch", "pr_event_guard", "verify_landed", "pr_watch_toolkit"):
-                self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertFalse(stem in index.all_stems, (relative_path, stem))
+            for parts, dotted, lineno in index.all_dotted_parts:
                 self.assertNotIn("pr_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_monitor_watch_toolkit(self) -> None:
@@ -955,12 +964,12 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)}, {companion + "scripts/google_watch.py"}
         )
         self.assertEqual({p for p in NETWORK_CLIENT_BRIDGES if p.startswith(companion)}, {companion + "scripts/api_watch.py"})
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path.startswith(companion):
                 continue
             for stem in ("api_watch", "google_watch", "vault_watch", "monitor_watch_toolkit"):
-                self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertFalse(stem in index.all_stems, (relative_path, stem))
+            for parts, dotted, lineno in index.all_dotted_parts:
                 self.assertNotIn("monitor_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_the_monitor_watch_scripts_are_stdlib_only_and_write_nothing(self) -> None:
@@ -973,7 +982,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
         `mkdir`, rename, replace, unlink, chmod or link, no `shutil` or `tempfile`.
         """
         companion = "src/skills/monitor_watch_toolkit/scripts/"
-        trees = {path: tree for path, tree in _source_modules() if path.startswith(companion)}
+        trees = {path: index for path, index in _source_modules() if path.startswith(companion)}
         self.assertEqual(set(trees), {companion + name for name in ("api_watch.py", "google_watch.py", "vault_watch.py")})
         allowed_extra = {
             companion + "api_watch.py": {"urllib"},
@@ -984,12 +993,12 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                      "chmod", "chown", "symlink", "link", "truncate", "open", "write", "system", "popen"}
         path_writes = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rmdir", "rename", "chmod",
                        "symlink_to", "hardlink_to"}
-        for path, tree in trees.items():
-            tops = {module.split(".")[0] for module, _names, _lineno in _imported_modules(tree) if module}
+        for path, index in trees.items():
+            tops = {module.split(".")[0] for module, _names, _lineno in index.imported_modules if module}
             self.assertLessEqual(tops - {"__future__"}, set(sys.stdlib_module_names), path)
             self.assertEqual(tops & {"shutil", "tempfile", "socket", "http", "ssl", "asyncio"}, set(), path)
             self.assertEqual(tops & {"urllib", "subprocess"}, allowed_extra[path], path)
-            for node in ast.walk(tree):
+            for node in ast.walk(index.tree):
                 if not isinstance(node, ast.Call):
                     continue
                 func = node.func
@@ -1005,8 +1014,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                     self.fail(f"{path} line {node.lineno} calls open(); the monitor scripts read with read_text only")
 
     def test_only_allowlisted_modules_import_subprocess(self) -> None:
-        for relative_path, tree in _source_modules():
-            for module, _names, lineno in _imported_modules(tree):
+        for relative_path, index in _source_modules():
+            for module, _names, lineno in index.imported_modules:
                 if module != "subprocess" and not module.startswith("subprocess."):
                     continue
                 self.assertIn(
@@ -1024,8 +1033,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
         """A stale allowlist is a silently widened allowlist."""
         importing = {
             relative_path
-            for relative_path, tree in _source_modules()
-            for module, _names, _lineno in _imported_modules(tree)
+            for relative_path, index in _source_modules()
+            for module, _names, _lineno in index.imported_modules
             if module == "subprocess" or module.startswith("subprocess.")
         }
         stale = sorted(set(PROCESS_SPAWN_ALLOWLIST) - importing)
@@ -1039,26 +1048,21 @@ class NoHiddenProcessSpawn(unittest.TestCase):
         )
 
     def test_no_module_spawns_through_the_os_module(self) -> None:
-        for relative_path, tree in _source_modules():
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                if not isinstance(func, ast.Attribute) or func.attr not in OS_SPAWN_FUNCTIONS:
-                    continue
-                if not isinstance(func.value, ast.Name) or func.value.id != "os":
+        for relative_path, index in _source_modules():
+            for name, line, is_os in index.calls:
+                if not is_os or name not in OS_SPAWN_FUNCTIONS:
                     continue
                 self.fail(
-                    f"INVARIANT 1 (no hidden process spawn): {relative_path} line {node.lineno} calls "
-                    f"`os.{func.attr}`, which starts a process without importing `subprocess` and so "
+                    f"INVARIANT 1 (no hidden process spawn): {relative_path} line {line} calls "
+                    f"`os.{name}`, which starts a process without importing `subprocess` and so "
                     f"walks around the allowlist entirely. There is no allowlist entry to add for this: "
                     f"route the call through an allowlisted bridge module using `subprocess`, or remove it.",
                 )
 
     def test_only_allowlisted_modules_load_a_module_by_name(self) -> None:
         """`__import__("subprocess")` would satisfy no static import check."""
-        for relative_path, tree in _source_modules():
-            for name, lineno in _calls_to(tree, DYNAMIC_NAME_IMPORT_FUNCTIONS):
+        for relative_path, index in _source_modules():
+            for name, lineno in _calls_to(index, DYNAMIC_NAME_IMPORT_FUNCTIONS):
                 self.assertIn(
                     relative_path,
                     DYNAMIC_NAME_IMPORT_ALLOWLIST,
@@ -1073,8 +1077,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
 
     def test_only_allowlisted_modules_load_a_module_by_path(self) -> None:
         """A path load executes a file `_source_modules()` never parses."""
-        for relative_path, tree in _source_modules():
-            for name, lineno in _calls_to(tree, PATH_MODULE_LOAD_FUNCTIONS):
+        for relative_path, index in _source_modules():
+            for name, lineno in _calls_to(index, PATH_MODULE_LOAD_FUNCTIONS):
                 self.assertIn(
                     relative_path,
                     PATH_MODULE_LOAD_ALLOWLIST,
@@ -1102,8 +1106,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             with self.subTest(allowlist=label):
                 loading = {
                     relative_path
-                    for relative_path, tree in _source_modules()
-                    if _calls_to(tree, functions)
+                    for relative_path, index in _source_modules()
+                    if _calls_to(index, functions)
                 }
                 stale = sorted(set(allowlist) - loading)
                 self.assertEqual(
@@ -1714,11 +1718,6 @@ def _module_stem(relative_path: str) -> str:
     return relative_path.rsplit("/", 1)[-1].removesuffix(".py")
 
 
-def _imports_module_named(tree: ast.Module, stem: str) -> bool:
-    """Whether a tree imports a module whose last dotted part is *stem*, at any scope and level."""
-    return stem in _ast_import_index(tree).all_stems
-
-
 class NoNetworkClientInSource(unittest.TestCase):
     """INVARIANT 2 (GENUINE NEW COVERAGE): core omh cannot open a connection.
 
@@ -1736,8 +1735,8 @@ class NoNetworkClientInSource(unittest.TestCase):
     """
 
     def test_no_module_imports_a_network_client(self) -> None:
-        for relative_path, tree in _source_modules():
-            for module, _names, lineno in _imported_modules(tree):
+        for relative_path, index in _source_modules():
+            for module, _names, lineno in index.imported_modules:
                 if not module:
                     continue
                 top = module.split(".")[0]
@@ -1760,11 +1759,11 @@ class NoNetworkClientInSource(unittest.TestCase):
     def test_local_proofreader_import_surface_and_owner(self) -> None:
         modules = dict(_source_modules())
         path = "src/tui/proofread.py"
-        imports = {module for module, _names, _lineno in _imported_modules(modules[path])
+        imports = {module for module, _names, _lineno in modules[path].imported_modules
                    if module and module.split(".")[0] in NETWORK_CLIENT_MODULES}
         self.assertEqual(imports, {"http.client", "socket"})
-        self.assertEqual({p for p, tree in modules.items()
-                          if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
+        self.assertEqual({p for p, index in modules.items()
+                          if p != path and _module_stem(path) in index.all_stems}, {"src/tui/app.py"})
 
     def test_next_prompt_suggestion_is_stdlib_only_and_never_submits(self) -> None:
         """The opt-in next-prompt suggestion (`docs/IMPLEMENTATION-BOUNDARIES.md`): its contract opens no
@@ -1772,9 +1771,9 @@ class NoNetworkClientInSource(unittest.TestCase):
         only; sending it stays the person's Enter."""
         modules = dict(_source_modules())
         path = "src/plugin_bundle/omh/next_prompt.py"
-        imports = {module for module, _names, _lineno in _imported_modules(modules[path]) if module}
+        imports = {module for module, _names, _lineno in modules[path].imported_modules if module}
         self.assertEqual(imports, {"__future__", "collections.abc", "json", "pathlib", "unicodedata"})
-        app = modules["src/tui/app.py"]
+        app = modules["src/tui/app.py"].tree
         fill = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef)
                     and node.name == "_fill_suggestion")
         called = {node.func.attr for node in ast.walk(fill)
@@ -1787,11 +1786,11 @@ class NoNetworkClientInSource(unittest.TestCase):
                      for node in ast.walk(function) if isinstance(node, ast.Call)}
             self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
         # Only `llm_hooks` takes the instruction, and its one reader gates it on the saved mode, never a terminal's env.
-        takers = {p for p, tree in modules.items() for node in ast.walk(tree)
-                  if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "next_prompt"
+        takers = {p for p, index in modules.items() for node in index.from_imports
+                  if (node.module or "").split(".")[-1] == "next_prompt"
                   and any(alias.name == "INSTRUCTION" for alias in node.names)}
         self.assertEqual(takers, {"src/plugin_bundle/omh/hooks/llm_hooks.py"})
-        hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"]
+        hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"].tree
         readers = {node.name for node in ast.walk(hooks) if isinstance(node, ast.FunctionDef)
                    and any(isinstance(n, ast.Name) and n.id == "INSTRUCTION" for n in ast.walk(node))}
         self.assertEqual(readers, {"_next_prompt_instruction"})
@@ -1814,23 +1813,23 @@ class NoNetworkClientInSource(unittest.TestCase):
         """
         modules = dict(_source_modules())
         path = "src/plugin_bundle/omh/desktop_events.py"
-        callers = {(p, names) for p, tree in modules.items()
-                   for module, names, _lineno in _imported_modules(tree) if module == "hermes_cli.plugin_events"}
+        callers = {(p, names) for p, index in modules.items()
+                   for module, names, _lineno in index.imported_modules if module == "hermes_cli.plugin_events"}
         self.assertEqual(callers, {(path, ("broadcast_plugin_event",))})
         # `sys` is read for `sys.modules` alone: the call is made only where Hermes' gateway server is loaded.
-        self.assertEqual({module for module, _names, _lineno in _imported_modules(modules[path])},
+        self.assertEqual({module for module, _names, _lineno in modules[path].imported_modules},
                          {"__future__", "logging", "sys", "hermes_cli.plugin_events"})
         owner = "src/plugin_bundle/omh/tools/dag_tool.py"
-        self.assertEqual({p for p, tree in modules.items()
-                          if p != path and _imports_module_named(tree, _module_stem(path))},
+        self.assertEqual({p for p, index in modules.items()
+                          if p != path and _module_stem(path) in index.all_stems},
                          {owner})
-        sends = [call for call in ast.walk(modules[owner]) if isinstance(call, ast.Call)
+        sends = [call for call in ast.walk(modules[owner].tree) if isinstance(call, ast.Call)
                  and isinstance(call.func, ast.Name) and call.func.id == "send_dag_changed"]
         self.assertEqual(len(sends), 1, "the tool sends from one place: after the call that wrote the record")
 
     def test_urllib_request_is_imported_only_for_path_parsing(self) -> None:
-        for relative_path, tree in _source_modules():
-            for module, names, lineno in _imported_modules(tree):
+        for relative_path, index in _source_modules():
+            for module, names, lineno in index.imported_modules:
                 if module != "urllib.request" and not module.startswith("urllib.request."):
                     continue
                 if relative_path in NETWORK_CLIENT_BRIDGES:
@@ -1871,8 +1870,8 @@ class NoNetworkClientInSource(unittest.TestCase):
     def test_the_parsing_only_exception_list_is_not_stale(self) -> None:
         importing = {
             relative_path
-            for relative_path, tree in _source_modules()
-            for module, _names, _lineno in _imported_modules(tree)
+            for relative_path, index in _source_modules()
+            for module, _names, _lineno in index.imported_modules
             if module == "urllib.request" or module.startswith("urllib.request.")
         }
         stale = sorted(set(PARSING_ONLY_URLLIB_REQUEST_FILES) - importing)
@@ -1888,8 +1887,8 @@ class NoNetworkClientInSource(unittest.TestCase):
     def test_the_network_client_bridge_list_is_not_stale(self) -> None:
         importing = {
             relative_path
-            for relative_path, tree in _source_modules()
-            for module, _names, _lineno in _imported_modules(tree)
+            for relative_path, index in _source_modules()
+            for module, _names, _lineno in index.imported_modules
             if module == "urllib.request"
         }
         stale = sorted(set(NETWORK_CLIENT_BRIDGES) - importing)
@@ -1906,8 +1905,8 @@ class NoNetworkClientInSource(unittest.TestCase):
             stem = _module_stem(bridge)
             importers = {
                 relative_path
-                for relative_path, tree in _source_modules()
-                if relative_path != bridge and _imports_module_named(tree, stem)
+                for relative_path, index in _source_modules()
+                if relative_path != bridge and stem in index.all_stems
             }
             self.assertEqual(
                 importers,
@@ -1917,10 +1916,10 @@ class NoNetworkClientInSource(unittest.TestCase):
             )
 
     def test_the_bridge_imports_no_lower_level_client(self) -> None:
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path not in NETWORK_CLIENT_BRIDGES:
                 continue
-            tops = {module.split(".")[0] for module, _names, _lineno in _imported_modules(tree) if module}
+            tops = {module.split(".")[0] for module, _names, _lineno in index.imported_modules if module}
             self.assertEqual(tops & {"http", "socket", "ssl"}, set(), relative_path)
 
     def test_a_hermes_interpreter_script_is_imported_by_nothing_in_src(self) -> None:
@@ -1929,8 +1928,8 @@ class NoNetworkClientInSource(unittest.TestCase):
             stem = _module_stem(script)
             importers = sorted(
                 relative_path
-                for relative_path, tree in _source_modules()
-                if relative_path != script and _imports_module_named(tree, stem)
+                for relative_path, index in _source_modules()
+                if relative_path != script and stem in index.all_stems
             )
             self.assertEqual(
                 importers,
@@ -1944,7 +1943,7 @@ class NoNetworkClientInSource(unittest.TestCase):
         for script, policy in HERMES_INTERPRETER_SCRIPTS.items():
             self.assertIn(script, trees, f"{script} is listed in HERMES_INTERPRETER_SCRIPTS but is not in src/")
             self.assertEqual(
-                _hermes_script_violations(trees[script], policy),
+                _hermes_script_violations(trees[script].tree, policy),
                 [],
                 f"INVARIANT 2: {script} may import and reach only what its HERMES_INTERPRETER_SCRIPTS entry in "
                 f"{THIS_TEST} lists (owner approval: asyncio + websockets only, loopback to the person's own "
@@ -1958,7 +1957,7 @@ class NoNetworkClientInSource(unittest.TestCase):
 
         trees = dict(_source_modules())
         for script, policy in HERMES_INTERPRETER_SCRIPTS.items():
-            tree = trees[script]
+            tree = trees[script].tree
             used = {(node.value.id, node.attr) for node in ast.walk(tree) if isinstance(node, ast.Attribute)
                     and isinstance(node.value, ast.Name) and node.value.id in policy.modules}
             imported = {
@@ -2696,6 +2695,7 @@ GH_INVOCATION_EXCEPTIONS: dict[tuple[str, tuple[str, ...]], str] = {
 }
 
 
+@lru_cache(maxsize=1)
 def _argv_literals() -> list[tuple[str, int, list[str | None]]]:
     """Every list/tuple literal in `src/` that starts with a literal program name.
 
@@ -2703,20 +2703,7 @@ def _argv_literals() -> list[tuple[str, int, list[str | None]]]:
     a dynamic expression. Only literals whose *first* element is a constant
     string are returned, because that is the shape of a hand-built argv.
     """
-    found: list[tuple[str, int, list[str | None]]] = []
-    for relative_path, tree in _source_modules():
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
-                continue
-            first = node.elts[0]
-            if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
-                continue
-            elements: list[str | None] = [
-                element.value if isinstance(element, ast.Constant) and isinstance(element.value, str) else None
-                for element in node.elts
-            ]
-            found.append((relative_path, node.lineno, elements))
-    return found
+    return [(path, line, elements) for path, index in _source_modules() for line, elements in index.argv]
 
 
 def _leading_words(elements: list[str | None]) -> tuple[str, ...]:
@@ -2914,9 +2901,9 @@ class WindowsJunctionCommandBoundary(unittest.TestCase):
     """
 
     def _platform_tree(self) -> ast.Module:
-        for relative_path, tree in _source_modules():
+        for relative_path, index in _source_modules():
             if relative_path == WINDOWS_JUNCTION_PLATFORM:
-                return tree
+                return index.tree
         self.fail(
             f"{WINDOWS_JUNCTION_PLATFORM} is not in the src/ sweep, so the junction command "
             f"boundary cannot be checked. This gate only runs against the live tree."
@@ -3450,10 +3437,7 @@ class NoRawPromptPersistedUnderOmhHome(unittest.TestCase):
         omh_home = root / ".omh"
         status, stdout, stderr = run_cli(
             [
-                "--omh-home",
-                str(omh_home),
-                "--hermes-home",
-                str(root / ".hermes"),
+                *cli_homes(omh_home, root / ".hermes"),
                 "coding",
                 "delegate",
                 "--record",

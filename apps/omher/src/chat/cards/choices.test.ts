@@ -49,9 +49,7 @@ describe("choiceIndexForKey", () => {
     expect(choiceIndexForKey(key("3"), 3)).toBe(2);
   });
   it("ignores digits past the last row, 0, and non-digits", () => {
-    expect(choiceIndexForKey(key("4"), 3)).toBe(-1);
-    expect(choiceIndexForKey(key("0"), 3)).toBe(-1);
-    expect(choiceIndexForKey(key("a"), 3)).toBe(-1);
+    for (const digit of ["4", "0", "a"]) expect(choiceIndexForKey(key(digit), 3)).toBe(-1);
     expect(choiceIndexForKey(key("10"), 12)).toBe(-1);
   });
   it("ignores keys with a modifier", () => {

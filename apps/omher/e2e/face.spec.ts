@@ -4,6 +4,8 @@
 // before paint), so a commit with no face fails even if the next one puts it back. The same in a SESSIONS chat,
 // where the agent's mark is the face.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockReply, manualKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,23 +16,7 @@ const TAG = process.env.FACE_TAG || "after";
 const STATUS = "◫ OMH — recalled 2 memories";
 const STATUS_TEXT = "OMH — recalled 2 memories";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "f1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "f1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "f1", "checked-result");
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
 type Face = { left: number; top: number; ok: boolean; ring: boolean };
@@ -108,22 +94,16 @@ async function settled(page: Page) {
   await page.waitForTimeout(260); // the activity ticker's slide (220 ms)
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 test("a bot's face stays put from send to answer: typing, a recalled-memories status, a tool, streaming, done", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const tl = page.getByTestId("timeline");
   // the column every finished answer's face sits in
   const column = (await tl.getByTestId("bubble-bot").first().locator("img.msg-face").boundingBox())!.x;
   await watchFaces(page);
 
-  await page.getByTestId("composer").fill("why do the 502s come back?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "why do the 502s come back?");
   await expect(tl.getByTestId("typing")).toBeVisible();
 
   await emit({ event: "status", bot: "kami", text: STATUS });
@@ -180,16 +160,11 @@ test.skip("a SESSIONS chat keeps the agent's mark in the face column the same wa
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/work/api";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omh").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await openKami(page);
+  await draftSession(page, "omh");
   const chat = page.getByTestId("session-chat");
   const tl = chat.getByTestId("timeline");
-  await page.getByTestId("composer").fill("what is here?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "what is here?");
   await expect(tl.getByTestId("typing")).toBeVisible();
   await watchFaces(page);
   const calls: { op: string; params: { session?: string } }[] = (await mock("mock.calls")).calls;
@@ -220,8 +195,7 @@ test.describe("screenshots", () => {
     test(`screenshot face-blink-${theme}: typing, status line, streaming`, async ({ page }) => {
       mkdirSync(SHOTS, { recursive: true });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto("/");
-      await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+      await openKami(page);
       const tl = page.getByTestId("timeline");
       await expect(tl.getByTestId("bubble-user").first()).toBeVisible();
       const shot = async (name: string) => {
@@ -242,8 +216,7 @@ test.describe("screenshots", () => {
         });
         await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
       };
-      await page.getByTestId("composer").fill("why do the 502s come back?");
-      await page.keyboard.press("Enter");
+      await sendWithKeyboard(page, "why do the 502s come back?");
       await expect(tl.getByTestId("typing")).toBeVisible();
       await shot("1-typing");
       await emit({ event: "status", bot: "kami", text: STATUS });
@@ -266,8 +239,7 @@ test("work poses follow unfinished tools only, with a single live face and stati
   const bot = page.getByTestId("bot-kami");
   const tl = page.getByTestId("timeline");
   await expect(bot).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("Compare the build logs");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Compare the build logs");
   await expect(tl.getByTestId("typing")).toBeVisible();
   const start = (name: string) => ({ event: "tool.start", bot: "kami", tool_id: name, name, detail: "demo" });
   const end = (name: string) => ({ event: "tool.end", bot: "kami", tool_id: name, name, ok: true });
@@ -298,8 +270,7 @@ test("a pose change cross-fades, the end settles, and an answer mid-turn keeps t
   await expect(bot).toHaveAttribute("aria-current", "true");
   // time moves only when the test says so: the 160 ms fade must not run out between two checks
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-  await page.getByTestId("composer").fill("Check the docs build");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Check the docs build");
   const rowFace = bot.locator(".ui-ring-w");
   await emit({ event: "tool.start", bot: "kami", tool_id: "a", name: "terminal", detail: "demo" });
   await page.clock.runFor(1000);
@@ -341,8 +312,7 @@ test("a pose change cross-fades, the end settles, and an answer mid-turn keeps t
 test("incomplete lines keep the live face awake without refreshing the transcript", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
-  await page.getByTestId("composer").fill("Review the output");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Review the output");
   const face = page.getByTestId("timeline").locator("[data-pose]");
   await expect(face).toHaveCount(1);
   await page.clock.fastForward(120_000);

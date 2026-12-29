@@ -26,9 +26,7 @@ PYTHON = "tools/python-3.14.9/bin/python3"
 
 class HermesAppInstallTest(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory(prefix="omh-hermes-app-")
-        self.addCleanup(tmp.cleanup)
-        root = Path(os.path.realpath(tmp.name))
+        root = Path(os.path.realpath(self.enterContext(TemporaryDirectory(prefix="omh-hermes-app-"))))
         self.user = root / "user"
         self.home = self.user / ".hermes"
         self.checkout = self.home / "hermes-agent"

@@ -25,8 +25,7 @@ class RestartState(BridgeCase):
 
     async def made(self, store: HermesStore) -> str:
         """A thread with a saved message, made by an earlier bridge on the same Hermes."""
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="clean up build/"))
         return tid
@@ -34,8 +33,7 @@ class RestartState(BridgeCase):
     async def test_a_thread_waiting_on_an_approval_lists_as_needing_the_person_and_opens_with_the_ask(self):
         store = HermesStore()
         tid = await self.made(store)
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             c = env.clients["kami"]
             c.active = [{"id": "rt-other", "session_key": tid, "status": "waiting"},
                         {"id": "rt-x", "session_key": "someone-else", "status": "working"}]
@@ -53,8 +51,7 @@ class RestartState(BridgeCase):
     async def test_a_running_thread_lists_as_running_and_an_idle_one_as_idle(self):
         store = HermesStore()
         tid = await self.made(store)
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             c = env.clients["kami"]
             c.active = [{"id": "rt-other", "session_key": tid, "status": "working"}]
             row = ok(await s.req("thread.list", bot="kami"))["threads"][0]
@@ -66,15 +63,13 @@ class RestartState(BridgeCase):
     async def test_a_gateway_without_active_list_still_lists_the_threads(self):
         store = HermesStore()
         tid = await self.made(store)
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             env.clients["kami"].answers["session.active_list"] = GatewayRPCError("unknown_method")
             row = ok(await s.req("thread.list", bot="kami"))["threads"][0]
             self.assertEqual((row["thread"], row["running"], row["needs"]), (tid, False, False))
 
     async def test_an_attached_thread_is_never_read_from_active_list(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             ok(await s.req("thread.create", bot="kami"))
             c = env.clients["kami"]
             ok(await s.req("thread.list", bot="kami"))

@@ -5,6 +5,7 @@ import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 import { Refresh } from "./PanelTabs";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 type Checkpoint = OpMap["rollback.list"]["result"]["checkpoints"][number];
 
@@ -137,28 +138,17 @@ export function RollbackTab({ bot }: { bot: Bot }) {
                   </button>
                   {confirmHash === cp.hash ? (
                     <>
-                      <button
-                        type="button"
-                        className="pn-btn pn-btn-danger"
-                        disabled={busyHash === cp.hash}
-                        onClick={() => void restore(cp.hash)}
-                        data-testid={`checkpoint-confirm-${cp.hash}`}
-                      >
-                        {t("rb.confirmRestore")}
-                      </button>
+                      {guardedButton(
+                        "pn-btn pn-btn-danger", busyHash === cp.hash,
+                        () => void restore(cp.hash),
+                        `checkpoint-confirm-${cp.hash}`, t("rb.confirmRestore"),
+                      )}
                       <button type="button" className="pn-btn" onClick={() => setConfirmHash(null)}>
                         {t("rb.cancel")}
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className="pn-btn"
-                      onClick={() => setConfirmHash(cp.hash)}
-                      data-testid={`checkpoint-restore-${cp.hash}`}
-                    >
-                      {t("rb.restore")}
-                    </button>
+                    actionButton("pn-btn", () => setConfirmHash(cp.hash), `checkpoint-restore-${cp.hash}`, t("rb.restore"))
                   )}
                 </div>
                 {diffHash === cp.hash && (

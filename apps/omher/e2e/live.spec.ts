@@ -3,46 +3,21 @@
 // the row preview with typing dots, the amber needs-you dot taking over while an ask is open, a typing bubble
 // with the ringed face in the chat until the first delta, the same ring on a working away session's mark, and
 // a still ring and still dots under reduced motion.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { sendWithKeyboard, openWithOtherChats as open } from "./chat-actions";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (LIVE_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.LIVE_SHOTS || "test-results/live-shots";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "l1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "l1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
-async function open(page: Page, theme: "dark" | "light" = "dark") {
-  await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-  await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar: turn.start rings the face, the live step slides into the preview, turn.end clears it", async ({ page }) => {
   await open(page);
@@ -246,8 +221,7 @@ test("needs you overrides the ring: an open ask shows the amber dot, answering i
     ev("friren", "approval.request", { request_id: "ap-live", title: "Run shell command", command: "rm -rf build/", choices: ["once", "deny"] }),
   );
   await expect(row.getByTestId("needs")).toBeVisible();
-  await expect(row.getByTestId("live-ring")).toHaveCount(0);
-  await expect(row.getByTestId("bot-typing")).toHaveCount(0);
+  for (const id of ["live-ring", "bot-typing"]) await expect(row.getByTestId(id)).toHaveCount(0);
   await expect(row.getByTestId("bot-sub")).toHaveText("Allow rm -rf build/?");
 
   await emit(ev("friren", "prompt.expired", { request_id: "ap-live", reason: "timeout" }));
@@ -298,8 +272,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   const line = tl.locator("[data-testid=activity][data-state=live]");
   await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
   await expect(line.getByTestId("activity-now")).toHaveCount(0);
-  await expect(tl.getByTestId("typing")).toHaveCount(0);
-  await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
+  for (const id of ["typing", "typing-ring"]) await expect(tl.getByTestId(id)).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
   await expect(ring).toHaveCount(1);
   const inPlace = async () => {
@@ -377,8 +350,7 @@ test("chat: a pending approval has one sidebar attention mark and stops the face
   await expect(act.getByTestId("activity-waiting")).toHaveCount(0);
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await expect(act.locator(".act-scan")).toHaveCount(0);
-  await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
-  await expect(act.getByTestId("activity-now")).toHaveCount(0);
+  for (const id of ["activity-elapsed", "activity-now"]) await expect(act.getByTestId(id)).toHaveCount(0);
   await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(0);
   // The sidebar carries the attention dot. The chat presents the request itself.
@@ -466,14 +438,12 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   await open(page);
   const tl = page.getByTestId("timeline");
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("first question");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "first question");
   await emit(ev("kami", "turn.start"), ev("kami", "delta", { text: "Line one.\nline tw" }));
   const writing = tl.getByTestId("bubble-streaming");
   await expect(writing).toContainText("Line one.");
   const before = (await writing.boundingBox())!.y;
-  await page.getByTestId("composer").fill("sent mid-answer");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "sent mid-answer");
   const sent = tl.getByTestId("bubble-user").filter({ hasText: "sent mid-answer" });
   await expect(sent).toBeVisible();
   // steered into the running turn (messenger style): the bot's live answer now reads under it
@@ -499,11 +469,9 @@ test("chat: an answer to several messages quotes each one's first line; a click 
   await mock("mock.manual", { bot: "kami" });
   // the first message starts a turn; the second, typed while it runs, is steered into that same turn at once, so one
   // answer replies to both
-  await page.getByTestId("composer").fill("the spinner looks stuck\nalso count seconds");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "the spinner looks stuck\nalso count seconds");
   await expect(page.getByTestId("stop")).toBeVisible();
-  await page.getByTestId("composer").fill("and too many bubbles per answer");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "and too many bubbles per answer");
   const steered = tl.getByTestId("bubble-user").filter({ hasText: "and too many bubbles per answer" });
   await expect(steered.getByTestId("bubble-read")).toBeVisible();
   await emit(ev("kami", "message", { id: "q-a1", text: "Fixed both." }), ev("kami", "turn.end", { outcome: "done" }));
@@ -522,8 +490,7 @@ test("chat: an answer to several messages quotes each one's first line; a click 
   await expect(tl.locator(".row-user.lit")).toContainText("the spinner looks stuck");
 
   // one message, one answer right under it: plain, no quote
-  await page.getByTestId("composer").fill("thanks");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "thanks");
   await emit(ev("kami", "turn.start"), ev("kami", "message", { id: "q-a2", text: "Sure." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-bot").last()).toHaveText("Sure.");
   await expect(tl.getByTestId("bubble-quote")).toHaveCount(1);
@@ -535,8 +502,7 @@ test("chat: one message, then a card, then the answer: no quote header", async (
   await emit(ev("kami", "message", { id: "qc-a0", text: "Will do." }));
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("Will do.");
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("di");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "di");
   await expect(page.getByTestId("stop")).toBeVisible();
   await emit(ev("kami", "clarify.request", { request_id: "qc-ask", question: "Which environment?", choices: ["staging", "production"] }));
   await expect(tl.getByTestId("card-clarify")).toBeVisible();

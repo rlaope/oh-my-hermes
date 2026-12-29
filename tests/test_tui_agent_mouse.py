@@ -33,7 +33,7 @@ from _tui_gateway_replay import Scenario
 from test_tui_agent_list import INTERRUPTED_PROMPT, REFUSED_VIEW, delegating_scenario, focused, info_left, more_agents, under_the_frame
 from test_tui_agent_view import STARTS, agent_app, relay
 from test_tui_app import LIVE_ID, NO_TERMIOS, AppTestCase, FakePoller, ScriptedTerminal, Step, info_index
-from test_tui_modes import SID, RecordingClient, composer_index, drawn, make_app, type_text
+from test_tui_modes import SID, RecordingClient, composer_index, drawn, make_app, timed_app, type_text
 from test_tui_subagents import FIRST, FRAMES, SECOND, main_row
 from omh.commands.theme_picker import KEY_DOWN, KEY_NONE, KEY_QUIT
 from omh.tui import keys as keys_module
@@ -143,8 +143,7 @@ SECOND_ROW = "read the diff for risks"  # the second agent's row in the list
 
 class MouseStateTests(unittest.TestCase):
     def test_reports_are_on_only_while_the_agent_list_or_a_pager_is_open(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._open_agent = app._open_agent_log  # type: ignore[method-assign]  # Enter opens the log, the session view's fallback
         settled(app)
         steps: list[tuple[str, bool]] = []
@@ -770,8 +769,7 @@ class SplitReportLoopTests(unittest.TestCase):
         self.assertEqual(self.app.composer.text, "n")
 
     def test_with_reports_off_esc_interrupts_at_the_first_silence(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         settled(app)
         self.assertFalse(reporting(app))
         step_through(app, now, [(0.0, b"\x1b"), (READ_TIMEOUT_SECONDS, b"")])

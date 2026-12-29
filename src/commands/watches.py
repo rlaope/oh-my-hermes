@@ -16,7 +16,7 @@ from ..workflows.watch_remediation import (
     format_watch_remediation_text,
     remediate_watch,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag
 
 
 def cmd_watches(args: argparse.Namespace) -> int:
@@ -103,10 +103,7 @@ def cmd_watch_action(args: argparse.Namespace) -> int:
 
 
 def _add_watches_commands(sub) -> None:
-    watches = sub.add_parser(
-        "watches",
-        help="Show 4-state watch and cron health across Hermes profiles (read-only).",
-    )
+    watches = add_command(sub, "watches", cmd_watches, "Show 4-state watch and cron health across Hermes profiles (read-only).")
     watches.add_argument(
         "--profile",
         default=None,
@@ -118,19 +115,11 @@ def _add_watches_commands(sub) -> None:
         default=None,
         help="Filter watches to one consumer health state (or never_ran / unreadable).",
     )
-    watches.add_argument(
-        "--detail",
-        action="store_true",
-        default=False,
-        help="Show execution, delivery, and incident details for each job.",
-    )
-    watches.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Print machine-readable JSON output.",
-    )
-    watches.set_defaults(func=cmd_watches)
+    for option, description in (
+        ("--detail", "Show execution, delivery, and incident details for each job."),
+        ("--json", "Print machine-readable JSON output."),
+    ):
+        watches.add_argument(option, action="store_true", default=False, help=description)
     actions = watches.add_subparsers(dest="watch_action", metavar="ACTION")
     for verb, target_help in (
         ("pause", "[PROFILE:]JOB_ID"), ("resume", "[PROFILE:]JOB_ID"),
@@ -142,12 +131,12 @@ def _add_watches_commands(sub) -> None:
         command.add_argument("--profile", default=argparse.SUPPRESS, help="Profile for an unqualified ID.")
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if verb == "run":
-            command.add_argument("--foreground", action="store_true", help="Wait for Hermes in this terminal.")
+            add_flag(command, "--foreground", "Wait for Hermes in this terminal.")
         command.set_defaults(func=cmd_watch_action)
 
-    remediate = actions.add_parser(
-        "remediate",
-        help="Prepare watch remediation locally and optionally create a Kanban worktree triage ticket.",
+    remediate = add_command(
+        actions, "remediate", cmd_watches_remediate,
+        "Prepare watch remediation locally and optionally create a Kanban worktree triage ticket.",
     )
     remediate.add_argument(
         "target",
@@ -158,33 +147,20 @@ def _add_watches_commands(sub) -> None:
         default="default",
         help="Kanban board slug (default: default).",
     )
-    remediate.add_argument(
-        "--assignee",
-        default=None,
-        help="Optional Hermes profile to assign on the triage ticket.",
-    )
-    remediate.add_argument(
-        "--project",
-        default=None,
-        help="Optional Hermes project ID or slug (validated against projects.db).",
-    )
+    for option, description in (
+        ("--assignee", "Optional Hermes profile to assign on the triage ticket."),
+        ("--project", "Optional Hermes project ID or slug (validated against projects.db)."),
+    ):
+        remediate.add_argument(option, default=None, help=description)
     mode_group = remediate.add_mutually_exclusive_group()
-    mode_group.add_argument(
-        "--create-ticket",
-        action="store_true",
-        default=False,
-        help="Explicitly invoke Hermes Kanban CLI to create/deduplicate the worktree triage ticket.",
-    )
-    mode_group.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="Prepare the remediation packet locally without spawning Hermes (default).",
-    )
+    for option, description in (
+        ("--create-ticket", "Explicitly invoke Hermes Kanban CLI to create/deduplicate the worktree triage ticket."),
+        ("--dry-run", "Prepare the remediation packet locally without spawning Hermes (default)."),
+    ):
+        mode_group.add_argument(option, action="store_true", default=False, help=description)
     remediate.add_argument(
         "--json",
         action="store_true",
         default=False,
         help="Print machine-readable JSON output.",
     )
-    remediate.set_defaults(func=cmd_watches_remediate)

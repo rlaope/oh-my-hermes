@@ -1,31 +1,18 @@
 // Shots for what a SESSIONS chat shows of the agent's work: a file edit's diff, the todo list, the thinking text
 // and the copy control, in a Claude Code chat on the mock host. Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const shot = (page: Page, what: string, theme: string) =>
   page.screenshot({ path: join(SHOTS, `sessions-transcript-${what}-${TAG}-${theme}.png`), animations: "disabled" });
@@ -42,20 +29,15 @@ for (const theme of ["dark", "light"] as const) {
       (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/calc";
     }, theme);
     await page.goto("/");
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-claude").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await draftSession(page, "claude");
     // the todo list mid-turn (before: no list; the mock answers with an echo)
-    await page.getByTestId("composer").fill("/work hold");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "/work hold");
     await page.waitForTimeout(900);
     await page.mouse.move(900, 790);
     await shot(page, "todo", theme);
     if (await page.getByTestId("stop").isVisible()) await page.getByTestId("stop").click();
     await expect(page.getByTestId("activity").last()).not.toHaveAttribute("data-state", "live");
-    await page.getByTestId("composer").fill("/work");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "/work");
     await expect(page.getByTestId("activity")).toHaveCount(2);
     await expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
     await page.waitForTimeout(300);

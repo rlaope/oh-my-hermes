@@ -9,23 +9,12 @@
 // the login shell, as before. The mock's Claude Code keeps what it wrote in this page's storage
 // (`__omherMockClaudeConvs`) and refuses `--resume` of a conversation it never wrote, as the real one does.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; sessionId?: string; account?: string };
 type Saved = { id: string; agent: string; agentSession?: string; running?: boolean; failed?: boolean; resumeFailed?: boolean; used?: boolean; account?: string };
@@ -78,16 +67,14 @@ async function open(page: Page) {
       if (saved) localStorage.setItem("omher.resume", JSON.stringify(saved));
     }
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Pick `agent` from the TERMINALS + menu in FOLDER; its session id. */
 async function pick(page: Page, agent: string): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   return (await page.getByTestId("terminal").getAttribute("data-session"))!;
@@ -120,9 +107,7 @@ async function openRow(page: Page, id: string) {
   await expect(page.getByTestId("session-ended")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code terminal whose conversation cannot be continued after a restart stays Claude Code, ended, and Restart continues it", async ({ page }) => {
   await open(page);

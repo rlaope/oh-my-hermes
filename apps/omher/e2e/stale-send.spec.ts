@@ -2,6 +2,8 @@
 // flaps again). The bot's chat was left unread (stale) and held every message typed after it: Enter and Send did
 // nothing that went out. A message typed there now reads the chat again itself and goes out.
 import { expect, test } from "@playwright/test";
+import { mockResetHook } from "./bridge-client";
+import { openKami, sendComposer } from "./chat-actions";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -21,9 +23,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 const sends = async () =>
   (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send" && c.params.bot === "kami").map((c: any) => c.params.text);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("after a wake whose re-read was lost, Enter sends the typed message", async ({ page }) => {
   let drop: (() => void) | null = null;
@@ -41,8 +41,7 @@ test("after a wake whose re-read was lost, Enter sends the typed message", async
     });
     drop = () => ws.close({ code: 1011, reason: "bridge went away" });
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("composer")).toBeEnabled();
 
   loseBots = true;
@@ -51,8 +50,7 @@ test("after a wake whose re-read was lost, Enter sends the typed message", async
   await expect.poll(() => loseBots, { timeout: 10_000 }).toBe(false);
   await expect(page.getByTestId("composer")).toBeEnabled();
 
-  await page.getByTestId("composer").fill("are you there");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "are you there");
   await expect.poll(sends, { timeout: 5_000 }).toEqual(["are you there"]);
   await expect(page.getByTestId("composer")).toHaveValue("");
   await expect(page.getByTestId("timeline").locator('[data-held="true"]')).toHaveCount(0);

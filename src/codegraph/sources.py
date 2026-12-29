@@ -27,7 +27,9 @@ def read_source_bytes(path: Path) -> bytes:
     # The scanner starts at a canonical root. Refuse even an in-tree link,
     # including a redirected directory or a Windows junction.
     try:
-        if path.resolve(strict=True) != path or not stat.S_ISREG(path.lstat().st_mode):
+        # Most directories have no .gitignore or go.mod. Check the leaf first
+        # so a missing manifest costs one lookup, not a full parent walk.
+        if not stat.S_ISREG(path.lstat().st_mode) or path.resolve(strict=True) != path:
             raise OSError("not a regular repository file")
     except RuntimeError as exc:
         raise OSError("unresolvable source") from exc

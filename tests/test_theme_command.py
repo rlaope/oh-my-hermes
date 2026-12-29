@@ -17,7 +17,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
 
@@ -52,8 +53,7 @@ class ThemeCommandTests(unittest.TestCase):
             self.assertEqual(status, 0)
             payload = json.loads(out)
             self.assertEqual(payload["schema_version"], "omh_theme_list/v2")
-            self.assertEqual(payload["active_theme"], "sky")
-            self.assertEqual(payload["active_source"], "default")
+            assert_fields(self, payload, active_theme="sky", active_source="default")
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertEqual([theme["name"] for theme in payload["themes"]], list(theme_names()))
             run_cli([*homes, "theme", "use", "amber"])
@@ -77,8 +77,7 @@ class ThemeCommandTests(unittest.TestCase):
             status, out, _ = run_cli([*homes, "theme", "use", "crimson"])
             self.assertEqual(status, 0)
             payload = json.loads(out)
-            self.assertEqual(payload["schema_version"], "omh_theme_change/v2")
-            self.assertEqual(payload["theme"], "crimson")
+            assert_fields(self, payload, schema_version="omh_theme_change/v2", theme="crimson")
             self.assertTrue(payload["changed"])
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertEqual(
@@ -94,23 +93,20 @@ class ThemeCommandTests(unittest.TestCase):
             self.assertEqual(json.loads(run_cli([*homes, "theme", "use", "omh-mono"])[1])["theme"], "mono")
             payload = json.loads(run_cli([*homes, "theme", "use", "default"])[1])
             self.assertEqual(payload["theme"], "sky")
-            self.assertEqual(payload["previous_theme"], "mono")
-            self.assertEqual(payload["reverse_command"], "omh theme use mono")
+            assert_fields(self, payload, previous_theme="mono", reverse_command="omh theme use mono")
 
     def test_reselecting_the_active_theme_reports_no_change(self) -> None:
         with TemporaryDirectory() as tmp:
             homes = self._homes(tmp)
             run_cli([*homes, "theme", "use", "amber"])
             payload = json.loads(run_cli([*homes, "theme", "use", "amber"])[1])
-            self.assertTrue(payload["already_active"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, already_active=TRUTHY, changed=FALSY)
 
     def test_dry_run_saves_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             homes = self._homes(tmp)
             payload = json.loads(run_cli([*homes, "theme", "use", "crimson", "--dry-run"])[1])
-            self.assertTrue(payload["dry_run"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, dry_run=TRUTHY, changed=FALSY)
             self.assertFalse(self._store(tmp).exists())
             self.assertEqual(self._hermes_home_entries(tmp), [])
 
@@ -202,14 +198,12 @@ class ThemeCommandTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             status, out, _ = run_cli([*self._homes(tmp), "theme", "wallpaper"], output_json=False)
             self.assertEqual(status, 0)
-            self.assertIn("OMH TUI living wallpaper: on", out)
-            self.assertIn("Nothing saved; on by default", out)
+            assert_contains(self, out, "OMH TUI living wallpaper: on", "Nothing saved; on by default")
             self.assertIn("puts the terminal's own back when it exits", out)
 
     def test_wallpaper_takes_only_on_or_off(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _out, _err = run_cli([*self._homes(tmp), "theme", "wallpaper", "maybe"])
-            self.assertNotEqual(status, 0)
+            assert_cli_error(self, run_cli([*self._homes(tmp), "theme", "wallpaper", "maybe"]))
             self.assertFalse(self._store(tmp).exists())
 
     def test_repair_is_retired_and_still_exits_zero(self) -> None:
@@ -223,9 +217,7 @@ class ThemeCommandTests(unittest.TestCase):
             status, out, _err = run_cli([*homes, "theme", "repair", "--json"])
             self.assertEqual(status, 0)
             payload = json.loads(out)
-            self.assertEqual(payload["schema_version"], "omh_theme_repair/v2")
-            self.assertTrue(payload["retired"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, schema_version="omh_theme_repair/v2", retired=TRUTHY, changed=FALSY)
             self.assertEqual(self._hermes_home_entries(tmp), [])
 
     def test_an_invalid_name_fails_and_names_the_valid_ones(self) -> None:
@@ -243,8 +235,7 @@ class ThemeCommandTests(unittest.TestCase):
             run_cli([*homes, "theme", "use", "amber"])
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
             self.assertEqual(payload["schema_version"], "omh_theme_status/v2")
-            self.assertEqual(payload["active_theme"], "amber")
-            self.assertEqual(payload["active_source"], "saved")
+            assert_fields(self, payload, active_theme="amber", active_source="saved")
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertIn("`omh`", payload["restart_note"])
             _, out, _ = run_cli([*homes, "theme", "status"], output_json=False)
@@ -257,8 +248,7 @@ class ThemeCommandTests(unittest.TestCase):
             homes = self._homes(tmp)
             (Path(tmp) / "hermes" / "config.yaml").write_text("display:\n  skin: omh-crimson\n", encoding="utf-8")
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
-            self.assertEqual(payload["active_theme"], "crimson")
-            self.assertEqual(payload["active_source"], "hermes_skin")
+            assert_fields(self, payload, active_theme="crimson", active_source="hermes_skin")
             _, out, _ = run_cli([*homes, "theme", "status"], output_json=False)
             self.assertIn("no theme saved; Hermes' display.skin names omh-crimson", out)
 
@@ -268,8 +258,7 @@ class ThemeCommandTests(unittest.TestCase):
             config = Path(tmp) / "hermes" / "config.yaml"
             config.write_text("display:\n  skin: ares\n", encoding="utf-8")
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
-            self.assertEqual(payload["active_theme"], "sky")
-            self.assertEqual(payload["active_source"], "default")
+            assert_fields(self, payload, active_theme="sky", active_source="default")
             run_cli([*homes, "theme", "use", "mono"])
             self.assertEqual(config.read_text(encoding="utf-8"), "display:\n  skin: ares\n")
 

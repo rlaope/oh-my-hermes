@@ -3,10 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.demo import build_orchestration_demo
 
@@ -32,8 +30,7 @@ class OrchestrationDemoTests(unittest.TestCase):
     def test_default_demo_requires_executor_choice_without_codex_run_id(self) -> None:
         demo = build_orchestration_demo()
 
-        self.assertEqual(demo["schema_version"], "orchestration_demo/v1")
-        self.assertEqual(demo["executor_target"], "choose")
+        assert_fields(self, demo, schema_version="orchestration_demo/v1", executor_target="choose")
         self.assertIn("executor choice", demo["summary"])
 
         handoff_step = _payload(_step(demo, "handoff"))
@@ -46,8 +43,7 @@ class OrchestrationDemoTests(unittest.TestCase):
         status_step = _payload(_step(demo, "status_card"))
         status = status_step["status"]
         self.assertIsInstance(status, dict)
-        self.assertEqual(status["run_id"], "demo-prepared-executor-choice")
-        self.assertEqual(status["next_action"], "choose_executor")
+        assert_fields(self, status, run_id="demo-prepared-executor-choice", next_action="choose_executor")
         self.assertEqual(status["prepared"]["executor_target"], "choose")
         self.assertTrue(status["prepared"]["choice_required"])
         self.assertFalse(status["prepared"]["handoff_available"])
@@ -62,8 +58,7 @@ class OrchestrationDemoTests(unittest.TestCase):
         status = status_step["status"]
         self.assertIsInstance(status, dict)
         self.assertEqual(demo["executor_target"], "codex")
-        self.assertEqual(status["run_id"], "demo-prepared-codex-handoff")
-        self.assertEqual(status["next_action"], "dispatch_to_executor")
+        assert_fields(self, status, run_id="demo-prepared-codex-handoff", next_action="dispatch_to_executor")
         self.assertEqual(status["prepared"]["executor_target"], "codex")
         self.assertEqual(status["prepared"]["handoff_schema_version"], "coding_executor_handoff/v1")
         self.assertTrue(status["prepared"]["handoff_available"])

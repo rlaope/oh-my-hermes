@@ -8,7 +8,8 @@ and dated snapshots), the documented no-thinking capability, the strict
 
 from __future__ import annotations
 
-import json
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_root
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -29,28 +30,20 @@ from omh.plugin_bundle.omh.model_chain_picker import (
 def _write_efforts(root: Path, models: dict[str, object]) -> Path:
     path = root / "routing" / "model-efforts.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"schema_version": MODEL_EFFORT_OPTIONS_SCHEMA_VERSION, "models": models}),
-        encoding="utf-8",
-    )
+    write_json_fixture(path, {"schema_version": MODEL_EFFORT_OPTIONS_SCHEMA_VERSION, "models": models})
     return path
 
 
 def _write_routes(root: Path, models: dict[str, tuple[str, str]]) -> Path:
     path = root / "routing" / "model-providers.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
-                "models": {
-                    alias: {"provider": provider, "model": model}
-                    for alias, (provider, model) in models.items()
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(path, {
+        "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
+        "models": {
+            alias: {"provider": provider, "model": model}
+            for alias, (provider, model) in models.items()
+        },
+    })
     return path
 
 
@@ -153,8 +146,7 @@ class ContractEffortOptionTests(unittest.TestCase):
 
 class EffortDocumentTests(unittest.TestCase):
     def test_absent_and_valid_documents(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             overrides, status = load_model_effort_options(root)
             self.assertEqual((overrides, status), ({}, "absent"))
             _write_efforts(root, {"claude-haiku-5-5": {"efforts": ["high", "none", "low"]}})
@@ -209,8 +201,7 @@ class EffortDocumentTests(unittest.TestCase):
         self.assertIn("write 'none'", parse_model_effort_options(document)[1])
 
     def test_duplicate_json_keys_and_unreadable_text_are_invalid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = root / "routing" / "model-efforts.json"
             path.parent.mkdir(parents=True)
             path.write_text('{"schema_version": "' + MODEL_EFFORT_OPTIONS_SCHEMA_VERSION + '", "models": {}}', encoding="utf-8")
@@ -249,21 +240,18 @@ class EffortResolverTests(unittest.TestCase):
         return resolve(alias)
 
     def test_user_entry_replaces_the_built_in_ladder(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_efforts(root, {"claude-haiku-5-5": {"efforts": ["low", "high"]}})
             self.assertEqual(self._option(root, "claude-haiku-5-5"), {"efforts": ("low", "high"), "source": "user"})
 
     def test_a_custom_model_and_an_empty_entry_are_both_known(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_efforts(root, {"my-custom": {"efforts": ["none", "max"]}, "other": {"efforts": []}})
             self.assertEqual(self._option(root, "my-custom"), {"efforts": ("none", "max"), "source": "user"})
             self.assertEqual(self._option(root, "other"), {"efforts": (), "source": "user"})
 
     def test_a_key_matches_whatever_its_case(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_efforts(root, {"My-Custom": {"efforts": ["low"]}})
             self.assertEqual(self._option(root, "my-custom"), {"efforts": ("low",), "source": "user"})
             self.assertEqual(self._option(root, "MY-CUSTOM"), {"efforts": ("low",), "source": "user"})
@@ -275,36 +263,31 @@ class EffortResolverTests(unittest.TestCase):
                     self.assertIsNone(self._option(Path(tmp), alias))
 
     def test_exact_wire_id_is_checked_before_the_alias(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_routes(root, {"work": ("openrouter", "claude-haiku-5-5")})
             _write_efforts(root, {"work": {"efforts": ["low"]}, "claude-haiku-5-5": {"efforts": ["high"]}})
             # The wire model is what actually runs, so its entry wins.
             self.assertEqual(self._option(root, "work")["efforts"], ("high",))
 
     def test_alias_entry_applies_when_the_wire_model_has_none(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_routes(root, {"work": ("openrouter", "claude-haiku-5-5")})
             _write_efforts(root, {"work": {"efforts": ["low", "high"]}})
             self.assertEqual(self._option(root, "work")["efforts"], ("low", "high"))
 
     def test_a_user_entry_at_either_key_beats_any_contract(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_routes(root, {"claude-opus-5-5": ("openrouter", "my-wire")})
             _write_efforts(root, {"my-wire": {"efforts": ["low"]}})
             self.assertEqual(self._option(root, "claude-opus-5-5"), {"efforts": ("low",), "source": "user"})
 
     def test_a_route_uses_the_wire_models_built_in_ladder(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_routes(root, {"work": ("openrouter", "claude-haiku-5-5")})
             self.assertEqual(self._option(root, "work"), contract_effort_option("claude-haiku-5-5"))
 
     def test_a_provider_qualified_wire_id_is_not_merged_with_a_bare_entry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_routes(root, {"work": ("openrouter", "openrouter/claude-haiku-5-5")})
             _write_efforts(root, {"claude-haiku-5-5": {"efforts": ["low", "max"]}})
             # A different exact key, so the contract applies instead of the entry.
@@ -313,16 +296,14 @@ class EffortResolverTests(unittest.TestCase):
     def test_an_entry_under_a_pointers_target_does_not_reach_the_pointer(self) -> None:
         # The key is the chain alias or wire id, not the contract id. The docs
         # say so, because the status reads `applied` while the row is untouched.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_efforts(root, {"deepseek-v4.1-flash": {"efforts": ["low"]}})
             resolve, status = effort_option_resolver(root, contract_effort_option)
             self.assertEqual(status, "applied")
             self.assertEqual(resolve("deepseek-flash"), contract_effort_option("deepseek-flash"))
 
     def test_an_invalid_document_is_reported_and_built_in_ladders_keep_applying(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = root / "routing" / "model-efforts.json"
             path.parent.mkdir(parents=True)
             path.write_text("[]", encoding="utf-8")

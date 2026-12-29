@@ -34,6 +34,7 @@ mod peers;
 mod ports;
 mod power;
 mod preview;
+mod process_output;
 mod process_tree;
 mod program_resume;
 #[cfg(all(test, unix))]
@@ -90,6 +91,14 @@ use setup::InstallEvent;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
+// Await a Tauri blocking task and convert only the join error. The command
+// still decides how to handle the task's own result and any cleanup.
+macro_rules! spawn_blocking_and_wait {
+    ($work:expr) => {
+        tauri::async_runtime::spawn_blocking($work).await.map_err(|e| e.to_string())
+    };
+}
+
 struct Shell {
     bridge: Arc<Bridge>,
     peers: Arc<peers::Peers>,
@@ -108,7 +117,7 @@ struct Shell {
 #[tauri::command]
 async fn bridge_url(shell: State<'_, Shell>) -> Result<String, String> {
     let (bridge, remote) = (Arc::clone(&shell.bridge), Arc::clone(&shell.remote));
-    tauri::async_runtime::spawn_blocking(move || remote::bridge_url(&remote, &bridge, Duration::from_secs(2))).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || remote::bridge_url(&remote, &bridge, Duration::from_secs(2)))?
 }
 
 /// `{state: "ready" | "starting" | "failed", error?, missing?, mode: "local" | "remote", host?}`.
@@ -297,13 +306,11 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
     let installing = Arc::clone(&shell.installing);
     // the installer may replace Hermes under a running bridge: one that stops meanwhile waits for it to end
     shell.bridge.hold();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = spawn_blocking_and_wait!(move || {
         setup::run_install(setup::install_command(Os::current()), |e| {
             let _ = on_event.send(e);
         })
-    })
-    .await
-    .map_err(|e| e.to_string());
+    });
     installing.store(false, Ordering::SeqCst);
     let outcome = result.and_then(|r| r).and_then(|code| {
         // An installer can exit 0 without leaving Hermes where omher looks; say so instead of showing the
@@ -345,7 +352,7 @@ async fn account_env(cli: String, id: String) -> Result<Vec<(String, String)>, S
 /// Which coding CLIs are on this computer (PATH and the install folders a Dock-started app does not see).
 #[tauri::command]
 async fn account_clis() -> Result<Vec<(&'static str, bool)>, String> {
-    tauri::async_runtime::spawn_blocking(accounts::clis_on_this_computer).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(accounts::clis_on_this_computer)
 }
 
 /// The CLI's own login status for account `id`, through its fixed status command (Claude Code, Codex). Only
@@ -353,7 +360,7 @@ async fn account_clis() -> Result<Vec<(&'static str, bool)>, String> {
 #[tauri::command]
 async fn account_status(cli: String, id: String) -> Result<Option<accounts::LoginStatus>, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || accounts::status(&home, &cli, &id)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || accounts::status(&home, &cli, &id))?
 }
 
 /// The CLI's version through its fixed `--version` (Claude Code, Codex); only the version token comes back,
@@ -361,7 +368,7 @@ async fn account_status(cli: String, id: String) -> Result<Option<accounts::Logi
 #[tauri::command]
 async fn account_version(cli: String) -> Result<Option<String>, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || accounts::version(&home, &cli)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || accounts::version(&home, &cli))?
 }
 
 /// Start the CLI's own sign-in (`claude auth login`, `codex login`) with omher account `id` as its home. The
@@ -399,21 +406,19 @@ enum AnyAgent {
 #[tauri::command]
 async fn sessions_agents(shell: State<'_, Shell>) -> Result<Vec<AnyAgent>, String> {
     let local_hermes = refuse_local_hermes_in_remote(&shell.remote).is_ok();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let mut all: Vec<AnyAgent> = sessions::agents_on_this_machine(local_hermes).into_iter().map(AnyAgent::Listed).collect();
         // then the person's own agents, each checked as the file is read now (a broken entry is not listed here)
         all.extend(custom_agents::list_here().agents.into_iter().map(AnyAgent::Custom));
         all
     })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Settings › Agents: the person's own agents (where each program is now) and the entries of the file that are
 /// broken (skipped, never run). Reads omher's own file only.
 #[tauri::command]
 async fn custom_agents_list() -> Result<custom_agents::CustomList, String> {
-    tauri::async_runtime::spawn_blocking(custom_agents::list_here).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(custom_agents::list_here)
 }
 
 /// The confirm card for the Add agent form: the entry the four fields make, checked, and the exact command omher
@@ -421,20 +426,16 @@ async fn custom_agents_list() -> Result<custom_agents::CustomList, String> {
 /// `why:<code>`.
 #[tauri::command]
 async fn custom_agent_preview(label: String, program: String, args: String, install: String) -> Result<custom_agents::Preview, String> {
-    tauri::async_runtime::spawn_blocking(move || custom_agents::preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || custom_agents::preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))?
 }
 
 /// The card's Add, the only way an entry is written: `entry` is checked again and added to omher's own file.
 #[tauri::command]
 async fn custom_agent_confirm(entry: custom_agents::CustomAgent) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = custom_agents::home().ok_or("no home folder")?;
         custom_agents::confirm_add(&home, &entry, Os::current(), sessions::is_program_file).map_err(|w| format!("why:{}", w.code()))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// The confirm card for a bot's draft (an `omher-agent` block in its reply, read by the UI): the same check as the
@@ -442,27 +443,34 @@ async fn custom_agent_confirm(entry: custom_agents::CustomAgent) -> Result<(), S
 /// Writes nothing; only the card's Add (`custom_agent_confirm`) does. A refusal is `why:<code>`.
 #[tauri::command]
 async fn custom_agent_bot_preview(label: String, program: String, args: Vec<String>, install: String) -> Result<custom_agents::Preview, String> {
-    tauri::async_runtime::spawn_blocking(move || custom_agents::bot_preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || custom_agents::bot_preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))?
 }
 
 /// Settings › Agents' ACP registry browser (BOUNDARY rule 94): whether each bare program name is on the search path
 /// now. Reads file metadata only; runs nothing, writes nothing.
 #[tauri::command]
 async fn custom_agents_found(programs: Vec<String>) -> Result<Vec<bool>, String> {
-    tauri::async_runtime::spawn_blocking(move || custom_agents::found_here(&programs)).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || custom_agents::found_here(&programs))
 }
 
 /// The remove confirm: agent `id` leaves omher's own file (a broken entry too).
 #[tauri::command]
 async fn custom_agent_remove(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = custom_agents::home().ok_or("no home folder")?;
         custom_agents::confirm_remove(&home, &id).map_err(|w| format!("why:{}", w.code()))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
+}
+
+fn terminal_output(on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> impl Fn(Output) {
+    move |ev| match ev {
+        Output::Data(b) => {
+            let _ = on_data.send(InvokeResponseBody::Raw(b));
+        }
+        Output::Exit(code) => {
+            let _ = on_exit.send(code);
+        }
+    }
 }
 
 /// Start allow-listed agent `agent` in folder `cwd` in a new pseudo-terminal (its own terminal UI). Only an
@@ -493,23 +501,14 @@ async fn session_start(
         refuse_local_hermes_in_remote(&shell.remote)?;
     }
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         // The account Settings › Accounts picked for new sessions of this agent's CLI (or, for a session started
         // again after a restart, the one it ran with): its home variable, or nothing ("This computer").
         // chat_start passes the same.
         let account_env = user_home().map(|h| accounts::session_env_for(&h, &agent, account.as_deref())).unwrap_or_default();
-        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })
+        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, terminal_output(on_data, on_exit))
         .inspect(|id| watch_foreground(&sessions, &app, *id))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
@@ -534,7 +533,7 @@ async fn shell_start(
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         // Program Resume (OSC 7577) for a TERMINALS Shell row with its link id, or a bottom-panel pane with its key,
         // while Settings › Terminal allows it (`resume` set; `true`: bring back the record that row or pane kept, once)
@@ -542,20 +541,11 @@ async fn shell_start(
             (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
             _ => None,
         };
-        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })?;
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, terminal_output(on_data, on_exit))?;
         let id = started.id;
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: started.cwd.to_string_lossy().into_owned(), missing: started.missing, resume_line: started.resume_line, resume_program: started.resume_label })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// A TERMINALS row on another computer (rule 68): the person's own `ssh` in a pseudo-terminal, with rterm.rs's fixed
@@ -578,7 +568,7 @@ async fn rterm_start(
 ) -> Result<u32, String> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         // one `ssh`, by its absolute path, for the look and the start (rterm::ssh_here)
         let ssh = rterm::ssh_here()?.into_os_string();
@@ -588,17 +578,8 @@ async fn rterm_start(
             None => rterm::prepare_with(&ssh, &home, remote_active, &on, &link, agent.as_deref(), cwd.as_deref(), rterm::LOOK_WAIT)?,
         };
         let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
-        sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        sessions.spawn(argv, &home, None, &[], cols, rows, terminal_output(on_data, on_exit))
+    })?
 }
 
 /// A row's moved conversation (rule 70): its Claude Code id and the folder it runs in there, both checked again by
@@ -646,7 +627,7 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
     // the stop, recorded as it begins: a task that panics after it still reports the row stopped (conv_move::joined)
     let stop_begun = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_seen = std::sync::Arc::clone(&stop_begun);
-    let got = tauri::async_runtime::spawn_blocking(move || {
+    let got = spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
         let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
@@ -667,9 +648,7 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
         // another terminal meanwhile refuses (before) or is named (after)
         let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);
         conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here).map_err(stopped)
-    })
-    .await
-    .map_err(|e| e.to_string());
+    });
     conv_move::joined(got, &stop_begun)
 }
 
@@ -679,27 +658,21 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
 #[tauri::command]
 async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<bool, String> {
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))?
 }
 
 /// Read-only probe of a saved remote computer (`on`): `$HOME`, OS/arch, `tmux`, and allow-listed agent binaries.
 #[tauri::command]
 async fn rterm_probe(shell: State<'_, Shell>, on: String) -> Result<rterm::RemoteProbe, String> {
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || rterm::probe(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, rterm::LOOK_WAIT, rterm::PROBE_WAIT))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || rterm::probe(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, rterm::LOOK_WAIT, rterm::PROBE_WAIT))?
 }
 
 /// Read-only probe of a checked SSH target during Connect over SSH when Hermes is not installed on that computer.
 #[tauri::command]
 async fn rterm_probe_host(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<rterm::RemoteProbe, String> {
     no_peer_links_in_remote_mode(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || rterm::probe_host(rterm::ssh_here()?.as_os_str(), &host, port, rterm::LOOK_WAIT, rterm::PROBE_WAIT))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || rterm::probe_host(rterm::ssh_here()?.as_os_str(), &host, port, rterm::LOOK_WAIT, rterm::PROBE_WAIT))?
 }
 
 /// The shells a TERMINALS Shell row may run (`sessions::shells_available`: fixed candidates whose files exist, the
@@ -707,7 +680,7 @@ async fn rterm_probe_host(shell: State<'_, Shell>, host: String, port: Option<u1
 #[tauri::command]
 async fn shells_available(shell: State<'_, Shell>) -> Result<Vec<sessions::ShellEntry>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.shells()).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || sessions.shells())
 }
 
 /// Whether a terminal's folder is missing because its drive is not mounted (`sessions::unmounted_volume`): the page looks
@@ -787,25 +760,16 @@ async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remo
         let started = u64::try_from(taken.row.start / 1000).ok().filter(|ms| *ms > 0);
         let store = taken.row.resume.as_ref().and_then(|_| user_home().ok()).map(|h| resume_store(&h));
         let sessions = shell.sessions.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        spawn_blocking_and_wait!(move || {
             sessions
-                .adopt(taken, store, move |ev| match ev {
-                    Output::Data(b) => {
-                        let _ = on_data.send(InvokeResponseBody::Raw(b));
-                    }
-                    Output::Exit(code) => {
-                        let _ = on_exit.send(code);
-                    }
-                })
+                .adopt(taken, store, terminal_output(on_data, on_exit))
                 .inspect(|id| {
                     if remote != Some(true) {
                         watch_foreground(&sessions, &app, *id)
                     }
                 })
                 .map(|id| KeptStarted { id, cols, rows, started })
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        })?
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -827,15 +791,13 @@ fn resume_store(home: &std::path::Path) -> Arc<program_resume::Store> {
 /// Nothing on Windows or as root.
 #[tauri::command]
 async fn program_resume_records(keep: Vec<String>) -> Result<Vec<(String, String)>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         if !program_resume::supported() {
             return Ok(Vec::new());
         }
         let keep: Vec<String> = keep.into_iter().filter(|k| term_link::is_link_id(k) || program_resume::is_panel_key(k)).collect();
         Ok(resume_store(&user_home()?).restore(&keep))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// This computer's name (empty when the system gives none), asked once when the page starts: the page uses it only to
@@ -879,7 +841,7 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 #[tauri::command]
 async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || sessions.close_all())
 }
 
 /// Start allow-listed agent `agent` in folder `cwd` as a chat: its structured mode (the fixed arguments in
@@ -890,7 +852,7 @@ async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer").
         let account_env = user_home().map(|h| accounts::session_env_for(&h, &agent, account.as_deref())).unwrap_or_default();
         // Claude Code: the session's attachment folder (`s<digits>` under ~/.omher/session-files), made now so its
@@ -905,9 +867,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
             });
         })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// What the person did in chat `id`: `{kind:"send", text, images, id}`, `{kind:"interrupt"}`,
@@ -916,14 +876,12 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
 #[tauri::command]
 async fn chat_input(shell: State<'_, Shell>, id: u32, input: agent_chat::Input) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let mut input = input;
         // attached pictures: only files omher saved under its own session folder are read
         input.resolve(&user_home()?)?;
         chats.input(id, input)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Save one file the person attached in SESSIONS chat (or dropped on its terminal) `x-session` as
@@ -936,9 +894,7 @@ async fn session_file_save(request: tauri::ipc::Request<'_>) -> Result<String, S
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("expected the file's bytes".into()) };
     let data = data.clone();
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || session_files::save(&home, &session, &name, &data).map(|p| p.to_string_lossy().into_owned()))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || session_files::save(&home, &session, &name, &data).map(|p| p.to_string_lossy().into_owned()))?
 }
 
 /// The bytes of a file saved by `session_file_save` (a sent bubble's picture after omher restarted). Any other
@@ -947,7 +903,7 @@ async fn session_file_save(request: tauri::ipc::Request<'_>) -> Result<String, S
 async fn session_file_read(path: String) -> Result<tauri::ipc::Response, String> {
     let home = user_home()?;
     let real = session_files::check(&home, &path)?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(real)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let bytes = spawn_blocking_and_wait!(move || std::fs::read(real))?.map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -957,7 +913,7 @@ async fn session_file_read(path: String) -> Result<tauri::ipc::Response, String>
 async fn tasks_status(tasks: State<'_, Arc<tasks::Tasks>>, source: String, fresh: Option<bool>) -> Result<tasks::Status, String> {
     let src = tasks::Source::parse(&source)?;
     let t = Arc::clone(&tasks);
-    tauri::async_runtime::spawn_blocking(move || t.status(src, fresh.unwrap_or(false))).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || t.status(src, fresh.unwrap_or(false)))
 }
 
 /// Tasks: one page of open issues or pull / merge requests of `repo`, through the person's own CLI with a fixed,
@@ -977,12 +933,10 @@ async fn tasks_list(
 ) -> Result<tasks::Page, String> {
     let (src, kind, filter) = (tasks::Source::parse(&source)?, tasks::Kind::parse(&kind)?, tasks::Filter::parse(&filter)?);
     let (t, m) = (Arc::clone(&tasks), Arc::clone(&me));
-    tauri::async_runtime::spawn_blocking(move || match account.filter(|_| src == tasks::Source::Github) {
+    spawn_blocking_and_wait!(move || match account.filter(|_| src == tasks::Source::Github) {
         Some(acc) => m.repo_list(&t, kind, &repo, filter, page, &acc),
         None => t.list(src, kind, &repo, filter, page),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Tasks: one item's description, comments and checks, read-only (rule 33). `account`: a chosen account, on any
@@ -999,12 +953,10 @@ async fn tasks_view(
 ) -> Result<tasks::Detail, String> {
     let (src, kind) = (tasks::Source::parse(&source)?, tasks::Kind::parse(&kind)?);
     let (t, m) = (Arc::clone(&tasks), Arc::clone(&me));
-    tauri::async_runtime::spawn_blocking(move || match account.filter(|_| src == tasks::Source::Github) {
+    spawn_blocking_and_wait!(move || match account.filter(|_| src == tasks::Source::Github) {
         Some(acc) => m.view(&t, kind, &repo, number, &acc),
         None => t.view(src, kind, &repo, number),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Settings › Accounts › GitHub and Tasks › 나: the GitHub accounts gh is signed in to, from `gh auth status --json
@@ -1012,7 +964,7 @@ async fn tasks_view(
 #[tauri::command]
 async fn gh_accounts(me: State<'_, Arc<gh_me::Me>>, fresh: Option<bool>) -> Result<gh_me::GhAccounts, String> {
     let m = Arc::clone(&me);
-    tauri::async_runtime::spawn_blocking(move || m.accounts(fresh.unwrap_or(false))).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || m.accounts(fresh.unwrap_or(false)))
 }
 
 /// Tasks › 나: one page of `section` (`review`, `authored`, `assigned`, `mentions`) across every repository, as GitHub
@@ -1045,22 +997,13 @@ async fn gh_login_start(
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         let args = gh_me::login_argv(host.as_deref())?;
         let gh = tasks::find("gh").ok_or("gh is not installed")?;
-        let id = sessions.start_gh_login(&gh, args, &home, cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })?;
+        let id = sessions.start_gh_login(&gh, args, &home, cols, rows, terminal_output(on_data, on_exit))?;
         Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None, resume_line: None, resume_program: None })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Tasks: the GitHub / GitLab repository folder `cwd` is in, from its `.git/config` (no program runs); null when none.
@@ -1093,14 +1036,14 @@ async fn session_files_prune(keep: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 async fn term_history_save(key: String, text: String, since: f64) -> Result<(), String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || term_history::save(&home, &key, &text, since)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || term_history::save(&home, &key, &text, since))?
 }
 
 /// What terminal `key` showed before omher restarted, and when it was kept (seconds); null when nothing was.
 #[tauri::command]
 async fn term_history_read(key: String) -> Result<Option<(String, f64)>, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || term_history::read(&home, &key)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || term_history::read(&home, &key))?
 }
 
 /// Remove terminal `key`'s kept text (it was closed).
@@ -1132,7 +1075,7 @@ async fn term_import_list() -> Result<Vec<&'static str>, String> {
 async fn term_import_read(app: String) -> Result<Vec<term_import::Profile>, String> {
     let app = term_import::App::parse(&app).ok_or("unknown app")?;
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || term_import::read(&home, app)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || term_import::read(&home, app))?
 }
 
 /// A TERMINALS session's status file for bots holding its link (`~/.omher/terminals/<link>.json`, owner-only) and its
@@ -1140,7 +1083,7 @@ async fn term_import_read(app: String) -> Result<Vec<term_import::Profile>, Stri
 #[tauri::command]
 async fn term_share_write(link: String, status: term_share::Status) -> Result<(), String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || term_share::write(&home, &link, &status)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || term_share::write(&home, &link, &status))?
 }
 
 /// Remove session `link`'s status file and inbox (it was closed).
@@ -1160,7 +1103,7 @@ async fn term_share_prune(keep: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 async fn term_share_take(links: Vec<String>) -> Result<Vec<term_share::Request>, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || term_share::take(&home, &links).0).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || term_share::take(&home, &links).0)
 }
 
 /// Stop the chat's program and forget the session.
@@ -1174,7 +1117,7 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 #[tauri::command]
 async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.close_all()).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || chats.close_all())
 }
 
 /// Open a file the bot sent, with the system's default app, or show it in Finder / Explorer
@@ -1215,7 +1158,7 @@ pub(crate) fn media_target<S: Fn(&str) -> bool>(path: &str, served: S) -> Result
 #[tauri::command]
 async fn open_hermes_auth(shell: State<'_, Shell>, provider: String, bot: Option<String>) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::ApiKey, &provider, bot.as_deref())).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || hermes_auth::open(hermes_auth::Form::ApiKey, &provider, bot.as_deref()))?
 }
 
 /// The chat's connect block: open the person's own system terminal running exactly `hermes [-p <bot>] auth add <id>` (rule
@@ -1224,7 +1167,7 @@ async fn open_hermes_auth(shell: State<'_, Shell>, provider: String, bot: Option
 #[tauri::command]
 async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String, bot: Option<String>) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::SignIn, &provider, bot.as_deref())).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || hermes_auth::open(hermes_auth::Form::SignIn, &provider, bot.as_deref()))?
 }
 
 /// New bot's Connect (Slack, Discord or Telegram): open the person's own system terminal running exactly
@@ -1233,21 +1176,21 @@ async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String, bot: Opt
 #[tauri::command]
 async fn open_hermes_gateway_setup(shell: State<'_, Shell>, bot: String) -> Result<(), String> {
     refuse_local_hermes_in_remote(&shell.remote)?;
-    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot, None)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot, None))?
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
 async fn session_reveal(cwd: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || folder_open::reveal(&cwd)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || folder_open::reveal(&cwd))?
 }
 
 /// A SESSIONS row's "Open in Terminal": the person's own system terminal, in the session's folder, running their
 /// shell with nothing typed into it (rule 30).
 #[tauri::command]
 async fn session_open_terminal(cwd: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || folder_open::open_terminal(&cwd)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || folder_open::open_terminal(&cwd))?
 }
 
 /// The home a session of `agent` reads its conversations from: the account it ran with (`account`), else the account
@@ -1277,9 +1220,7 @@ fn past_home_in(home: &std::path::Path, agent: &str, account: Option<&str>, var:
 #[tauri::command]
 async fn codex_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<String>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || Ok(sessions.codex_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(sessions.codex_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))?
 }
 
 /// The conversation the Antigravity CLI in the foreground of TERMINALS session `id` holds open (a TERMINALS `agy` row
@@ -1289,9 +1230,7 @@ async fn codex_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<S
 #[tauri::command]
 async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<String>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || Ok(sessions.agy_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(sessions.agy_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))?
 }
 
 /// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look, [`sessions::Sessions::shell_in_front`]):
@@ -1300,7 +1239,7 @@ async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<Str
 #[tauri::command]
 async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Option<bool>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || sessions.shell_in_front(id))
 }
 
 /// Whether path `path`, as terminal session `id` printed it with its shell in folder `cwd`, is a file link now, and
@@ -1310,7 +1249,7 @@ async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Opti
 async fn term_path_probe(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
     let sessions = shell.sessions.clone();
     let phone = remote_web::is_phone_webview(webview.label());
-    tauri::async_runtime::spawn_blocking(move || file_links::probe_for(&sessions, id, &path, cwd.as_deref(), phone)).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || file_links::probe_for(&sessions, id, &path, cwd.as_deref(), phone))
 }
 
 /// The person's Cmd/Ctrl+click on a file link (rule 60): every check again, then a regular file opens with its default
@@ -1318,7 +1257,7 @@ async fn term_path_probe(webview: tauri::Webview, shell: State<'_, Shell>, id: u
 #[tauri::command]
 async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_links::Act, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || file_links::open_link(&sessions, id, &path, cwd.as_deref()))?
 }
 
 /// Remote web mode terminal file download: reads an allow-listed regular file printed in terminal session `id`,
@@ -1326,9 +1265,7 @@ async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Opt
 #[tauri::command]
 async fn term_path_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_download::DownloadedFile, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || file_download::read_link(&sessions, id, &path, cwd.as_deref()))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || file_download::read_link(&sessions, id, &path, cwd.as_deref()))?
 }
 
 /// Save downloaded attachment bytes through the system Save dialog under a sanitized filename (BOUNDARY rule 87).
@@ -1358,16 +1295,14 @@ async fn save_download(window: tauri::Window, request: tauri::ipc::Request<'_>) 
     if let Some(dir) = window.app_handle().path().download_dir().ok().filter(|p| p.is_dir()) {
         dialog = dialog.set_directory(dir);
     }
-    tauri::async_runtime::spawn_blocking(move || match dialog.blocking_save_file() {
+    spawn_blocking_and_wait!(move || match dialog.blocking_save_file() {
         None => Ok(false),
         Some(file) => {
             let dest = file.into_path().map_err(|_| "unsupported save destination".to_string())?;
             file_download::save_bytes_to_path(&dest, &data)?;
             Ok(true)
         }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Read an allow-listed local media file (image, animated GIF, or video) referenced in terminal session `id`, after
@@ -1376,9 +1311,7 @@ async fn save_download(window: tauri::Window, request: tauri::ipc::Request<'_>) 
 async fn term_media_read(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<tauri::ipc::Response, String> {
     let sessions = shell.sessions.clone();
     let phone = remote_web::is_phone_webview(webview.label());
-    let bytes = tauri::async_runtime::spawn_blocking(move || term_media::read_for_terminal_mode(&sessions, id, &path, cwd.as_deref(), phone))
-        .await
-        .map_err(|e| e.to_string())??;
+    let bytes = spawn_blocking_and_wait!(move || term_media::read_for_terminal_mode(&sessions, id, &path, cwd.as_deref(), phone))??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -1388,9 +1321,7 @@ async fn term_media_read(webview: tauri::Webview, shell: State<'_, Shell>, id: u
 #[tauri::command]
 async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<String>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || Ok(sessions.claude_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(sessions.claude_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))?
 }
 
 /// What the Claude Code or Codex in front of each asked TERMINALS row is doing, from the CLI's own words (rule 58):
@@ -1402,42 +1333,36 @@ async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<
 #[tauri::command]
 async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         let mut out = agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home));
         for f in &mut out {
             agent_state::apply_osc7501(f, sessions.osc7501_state(f.pty));
         }
         Ok(out)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Local persistent PTY daemon status (`~/.omher/daemon.sock`, opt-in state, session count).
 #[tauri::command]
 async fn daemon_status() -> Result<daemon::DaemonStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(daemon::status(&user_home()?, None)))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(daemon::status(&user_home()?, None)))?
 }
 
 /// List surviving sessions held by the local persistent PTY daemon (empty if the daemon is not running).
 #[tauri::command]
 async fn daemon_list() -> Result<Vec<daemon::DaemonSessionInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let sock = daemon::default_socket_path(&user_home()?);
         Ok(daemon::list(&sock).unwrap_or_default())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Ensure the local persistent PTY daemon is running (detached) and return its status.
 /// Refuses unless opt-in is enabled in `~/.omher/agent-cli.json`.
 #[tauri::command]
 async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         if !daemon::is_agent_cli_enabled_in_file(&home) {
             return Err("local PTY daemon is disabled (opt-in off)".into());
@@ -1445,24 +1370,20 @@ async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
         let sock = daemon::default_socket_path(&home);
         daemon::ensure_running(&sock, Some(&home))?;
         Ok(daemon::status(&home, Some(&sock)))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Read the opt-in state of the local persistent PTY daemon (`~/.omher/agent-cli.json`, default OFF).
 #[tauri::command]
 async fn get_agent_cli_enabled() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(daemon::is_agent_cli_enabled_in_file(&user_home()?)))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(daemon::is_agent_cli_enabled_in_file(&user_home()?)))?
 }
 
 /// Write the opt-in toggle (`~/.omher/agent-cli.json`, mode 0600) from Settings › Terminal.
 /// When disabled, also shuts down any running local daemon (best-effort).
 #[tauri::command]
 async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let home = user_home()?;
         let res = daemon::set_agent_cli_enabled(&home, enabled)?;
         if !enabled {
@@ -1470,9 +1391,7 @@ async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
             let _ = daemon::shutdown(&sock);
         }
         Ok(res)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 61): the page sends only the pty
@@ -1482,9 +1401,7 @@ async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
 #[tauri::command]
 async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || Ok(ports::rows(&ptys, &|p| sessions.program_pid(p).map(fg::session_tree))))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || Ok(ports::rows(&ptys, &|p| sessions.program_pid(p).map(fg::session_tree))))?
 }
 
 /// Stop the program of TERMINALS row `pty` that holds `port` under the name `name`, after the person confirmed it
@@ -1493,9 +1410,7 @@ async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports
 #[tauri::command]
 async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::walked_tree)))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::walked_tree)))?
 }
 
 /// Safely create a linked Git worktree for `repo_root` on a new `branch` inside sibling folder `folder_name`.
@@ -1504,9 +1419,7 @@ async fn worktree_create(shell: State<'_, Shell>, repo_root: String, branch: Str
     if shell.remote.active() {
         return Err("worktree is on another computer".into());
     }
-    tauri::async_runtime::spawn_blocking(move || worktrees::create(std::path::Path::new(&repo_root), &branch, &folder_name))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || worktrees::create(std::path::Path::new(&repo_root), &branch, &folder_name))?
 }
 
 /// Safely remove a linked Git worktree after confirmation, refusing dirty trees, the main repo root, symlinks,
@@ -1518,16 +1431,14 @@ async fn worktree_remove(shell: State<'_, Shell>, repo_root: String, worktree_pa
     if remote.active() {
         return Err("worktree is on another computer".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         worktrees::remove(std::path::Path::new(&repo_root), std::path::Path::new(&worktree_path), confirm, (&branch, &head), &|| {
             if remote.active() {
                 return Err("worktree is on another computer".into());
             }
             sessions.active_roots_and_cwds()
         })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
@@ -1536,7 +1447,7 @@ async fn worktree_remove(shell: State<'_, Shell>, repo_root: String, worktree_pa
 /// `unknown`: the conversation is out of reach, not known to be missing.
 #[tauri::command]
 async fn conversation_state(agent: String, id: String, account: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         if !past_chats::lists(&agent) {
             return Err(format!("{agent} conversations are not listed"));
         }
@@ -1544,9 +1455,7 @@ async fn conversation_state(agent: String, id: String, account: Option<String>) 
             Ok(home) => past_chats::conversation_state(&home, &agent, &id).map(str::to_string),
             Err(_) => Ok("unknown".to_string()),
         }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// How many asks wait on the person, on the Dock icon (macOS) or the launcher entry (Linux desktops that show
@@ -1652,15 +1561,13 @@ fn no_peer_links_in_remote_mode(remote: &remote::Remote) -> Result<(), String> {
 #[tauri::command]
 async fn peers_hosts() -> Result<Vec<String>, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let config = peers::read_ssh_config(&home);
         let tailscale = tailscale::status_json()
             .map(|text| tailscale::online_peer_hosts(&text))
             .unwrap_or_default();
         peers::host_suggestions(&config, &tailscale)
     })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Check a host for the confirm card: the fixed `ssh` link comes up, and the card reads the remote's bots through
@@ -1678,7 +1585,7 @@ async fn peers_check(shell: State<'_, Shell>, host: String, port: Option<u16>, b
 #[tauri::command]
 async fn peers_check_close(shell: State<'_, Shell>, check: String) -> Result<(), String> {
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.check_close(&check)).await.map_err(|e| e.to_string())
+    spawn_blocking_and_wait!(move || p.check_close(&check))
 }
 
 /// The confirm card's Connect: the one call that adds a row to `~/.omher/peers.json`.
@@ -1686,14 +1593,14 @@ async fn peers_check_close(shell: State<'_, Shell>, check: String) -> Result<(),
 async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, mode: Option<peers::PeerMode>, bootstrap: Option<peers::Bootstrap>) -> Result<peers::PeerStatus, String> {
     no_peer_links_in_remote_mode(&shell.remote)?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default(), bootstrap.unwrap_or_default())).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default(), bootstrap.unwrap_or_default()))?
 }
 
 /// Settings › Remote machines' Remove: the row leaves peers.json and the link stops.
 #[tauri::command]
 async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String> {
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.remove(&id)).await.map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || p.remove(&id))?
 }
 
 /// A link in a peer bot's chat to a server on that computer's loopback, opened through a forward of one port after the
@@ -1703,16 +1610,14 @@ async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String>
 async fn forward_open(shell: State<'_, Shell>, peer: String, url: String) -> Result<String, String> {
     no_peer_links_in_remote_mode(&shell.remote)?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let to = p.forward_open(&peer, &url)?;
         if !web_link(&to) {
             return Err("not a web link".into());
         }
         system_open_url(&to)?;
         Ok(to)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// The open forwards, for Settings › Remote machines.
@@ -1725,11 +1630,9 @@ async fn forward_list(shell: State<'_, Shell>) -> Result<Vec<forward::ForwardInf
 #[tauri::command]
 async fn forward_stop(shell: State<'_, Shell>, peer: String, port: u16) -> Result<(), String> {
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         p.forwards.stop(&peer, port);
     })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Try a failed link again now.
@@ -1764,14 +1667,12 @@ async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>, 
 #[tauri::command]
 async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, bootstrap: Option<peers::Bootstrap>) -> Result<remote::RemoteStatus, String> {
     let (bridge, peers, link) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote));
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking_and_wait!(move || {
         let mut mode = remote::RemoteMode::new(&label, &host, port)?;
         mode.bootstrap = bootstrap.unwrap_or_default();
         let home = user_home()?;
         remote::use_remote(&home, &link, &bridge, &peers, mode, check.as_deref())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    })?
 }
 
 /// Disconnect / Use this computer: deletes the mode file, stops the link, and starts the local bridge again (the
@@ -1779,9 +1680,7 @@ async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: 
 #[tauri::command]
 async fn remote_leave(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, String> {
     let (bridge, peers, link, resource_dir) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote), shell.resource_dir.clone());
-    tauri::async_runtime::spawn_blocking(move || remote::leave_remote(&user_home()?, &link, &bridge, &peers, resource_dir))
-        .await
-        .map_err(|e| e.to_string())?
+    spawn_blocking_and_wait!(move || remote::leave_remote(&user_home()?, &link, &bridge, &peers, resource_dir))?
 }
 
 /// `{mode: "local"}` or `{mode: "remote", host, port?, label, state, kind?, reason?, attempt?}`.

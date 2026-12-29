@@ -120,6 +120,7 @@ _RESTORE_VALUE_FLAGS: Final = frozenset({
 _RESET_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
 _RM_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
 _HELP_FLAGS: Final = frozenset({"-h", "--help"})
+_DRY_RUN_FLAGS: Final = _HELP_FLAGS | {"-n", "--dry-run"}
 # These follow a commit, tree, mailbox or patch, not the paths a node may touch, so nothing confines them to a scope.
 # Each maps to the options that make it only report, the options that change nothing about that, and those of the latter
 # that take a value. Any other option may write or take the next word: `--apply`, `--build-fake-ancestor`, a negation
@@ -145,7 +146,7 @@ _GIT_WHOLE_TREE: Final[Mapping[str, tuple[tuple[str, ...], frozenset[str], froze
 }
 
 _DYNAMIC_OR_BROAD: Final = ("$", "`")
-_GLOB_CHARS: Final = frozenset("*?[")
+_GLOB_START: Final = re.compile(r"[*?\[]")
 _WHOLE_DOT_SPECS: Final = frozenset({".", "./", ".\\", "/", "\\"})
 
 
@@ -748,22 +749,14 @@ def _pathspec_allowed(
         return False
     if any(ch in stripped for ch in _DYNAMIC_OR_BROAD):
         return False
-    if any(ch in stripped for ch in _GLOB_CHARS):
+    if wildcard := _GLOB_START.search(stripped):
         # Allow a wildcard only when its static parent prefix is already inside a scoped directory.
-        static_prefix = os.path.dirname(re.split(r"[*?\[]", stripped, maxsplit=1)[0])
-        if not static_prefix:
+        stripped = os.path.dirname(stripped[:wildcard.start()])
+        if not stripped:
             return False
-        prefix_target = _comparable(os.path.join(effective_cwd, os.path.expanduser(static_prefix)))
-        if not _inside(prefix_target, base) or prefix_target == base:
-            return False
-        if own_scope:
-            return _covered(prefix_target, own_scope, base)
-        return not _meets_scope(static_prefix, effective_cwd=effective_cwd, scopes=sibling_scopes, base=base)
     target = _comparable(os.path.join(effective_cwd, os.path.expanduser(stripped)))
-    if not _inside(target, base):
-        # Relative `..` escaping above workspace root is unsafe in git commands on this repo.
-        return False
-    if target == base:
+    # Relative `..` escaping above workspace root is unsafe in git commands on this repo.
+    if not _inside(target, base) or target == base:
         return False
     if own_scope:
         return _covered(target, own_scope, base)
@@ -847,7 +840,7 @@ def _inspect_git(
 
     if subcmd == "stash":
         flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_STASH_VALUE_FLAGS)
-        if flags & {"-h", "--help"}:
+        if flags & _HELP_FLAGS:
             return None
         first = sub_args[0].lower() if sub_args else ""
         if first in _STASH_READ_ONLY:
@@ -857,7 +850,7 @@ def _inspect_git(
 
     if subcmd == "reset":
         flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_RESET_VALUE_FLAGS)
-        if flags & {"-h", "--help"}:
+        if flags & _HELP_FLAGS:
             return None
         if flags & {"--hard", "--merge", "--keep"}:
             return "`git reset --hard` (or `--merge`/`--keep`) discards working-tree changes across the shared checkout"
@@ -868,47 +861,28 @@ def _inspect_git(
         specs = after_dd
         if not saw_dd and own_scope:
             specs = _implicit_pathspecs(before_dd, effective_cwd)
-        if specs:
-            bad = [
-                spec for spec in specs
-                if not _pathspec_allowed(
-                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                    sibling_scopes=sibling_scopes, read_only=read_only,
-                )
-            ]
-            if bad:
-                return f"`git reset` touches paths outside your scope ({', '.join(bad[:4])})"
-            return None
-        return "`git reset` without own-scope pathspecs alters the shared index or HEAD"
+        if not specs:
+            return "`git reset` without own-scope pathspecs alters the shared index or HEAD"
 
-    if subcmd == "clean":
+    elif subcmd == "clean":
         flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
-        if flags & {"-h", "--help", "-n", "--dry-run"}:
+        if flags & _DRY_RUN_FLAGS:
             return None
-        if flags & {"-f", "--force", "-i", "--interactive"}:
-            specs = [*before_dd, *after_dd]
-            if read_only or not own_scope or not specs or flags & {"-i", "--interactive"}:
-                return "`git clean -f` removes untracked files across the shared checkout"
-            bad = [
-                spec for spec in specs
-                if not _pathspec_allowed(
-                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                    sibling_scopes=sibling_scopes, read_only=read_only,
-                )
-            ]
-            if bad:
-                return f"`git clean -f` touches paths outside your scope ({', '.join(bad[:4])})"
-        return None
+        if not flags & {"-f", "--force", "-i", "--interactive"}:
+            return None
+        specs = [*before_dd, *after_dd]
+        if read_only or not own_scope or not specs or flags & {"-i", "--interactive"}:
+            return "`git clean -f` removes untracked files across the shared checkout"
 
-    if subcmd == "switch":
+    elif subcmd == "switch":
         flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args)
-        if flags & {"-h", "--help"}:
+        if flags & _HELP_FLAGS:
             return None
         return "`git switch` switches branches across the shared checkout"
 
-    if subcmd == "checkout":
+    elif subcmd == "checkout":
         flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_CHECKOUT_VALUE_FLAGS)
-        if flags & {"-h", "--help"}:
+        if flags & _HELP_FLAGS:
             return None
         if read_only:
             return "`git checkout` mutates the shared checkout from a read-only node"
@@ -917,20 +891,10 @@ def _inspect_git(
         specs = after_dd if saw_dd else _implicit_pathspecs(before_dd, effective_cwd)
         if not specs:
             return "`git checkout` without own-scope pathspecs affects the shared checkout"
-        bad = [
-            spec for spec in specs
-            if not _pathspec_allowed(
-                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                sibling_scopes=sibling_scopes, read_only=read_only,
-            )
-        ]
-        if bad:
-            return f"`git checkout` touches paths outside your scope ({', '.join(bad[:4])})"
-        return None
 
-    if subcmd == "restore":
+    elif subcmd == "restore":
         flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_RESTORE_VALUE_FLAGS)
-        if flags & {"-h", "--help"}:
+        if flags & _HELP_FLAGS:
             return None
         if read_only:
             return "`git restore` mutates the shared checkout from a read-only node"
@@ -939,20 +903,10 @@ def _inspect_git(
         specs = [*before_dd, *after_dd]
         if not specs:
             return "`git restore` with no own-scope pathspecs affects the shared checkout"
-        bad = [
-            spec for spec in specs
-            if not _pathspec_allowed(
-                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                sibling_scopes=sibling_scopes, read_only=read_only,
-            )
-        ]
-        if bad:
-            return f"`git restore` touches paths outside your scope ({', '.join(bad[:4])})"
-        return None
 
-    if subcmd == "add":
+    elif subcmd == "add":
         flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_ADD_VALUE_FLAGS)
-        if flags & {"-h", "--help", "-n", "--dry-run"}:
+        if flags & _DRY_RUN_FLAGS:
             return None
         if read_only:
             return "`git add` mutates the shared index from a read-only node"
@@ -963,18 +917,8 @@ def _inspect_git(
             return "`git add -A`/`-u` stages changes across the whole shared checkout"
         if not specs:
             return "`git add` without own-scope pathspecs stages outside your scope"
-        bad = [
-            spec for spec in specs
-            if not _pathspec_allowed(
-                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                sibling_scopes=sibling_scopes, read_only=read_only,
-            )
-        ]
-        if bad:
-            return f"`git add` stages paths outside your scope ({', '.join(bad[:4])})"
-        return None
 
-    if subcmd == "commit":
+    elif subcmd == "commit":
         flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(
             sub_args, valued=_COMMIT_VALUE_FLAGS, optional_valued=_COMMIT_OPTIONAL_VALUE_FLAGS,
         )
@@ -987,56 +931,50 @@ def _inspect_git(
         if flags & {"-i", "--include", "--interactive", "-p", "--patch", "--pathspec-from-file"}:
             return "`git commit` with `--include`/interactive/file-sourced pathspecs can commit outside your scope"
         specs = [*before_dd, *after_dd]
-        if specs:
-            bad = [
-                spec for spec in specs
-                if not _pathspec_allowed(
-                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                    sibling_scopes=sibling_scopes, read_only=read_only,
-                )
-            ]
-            if bad:
-                return f"`git commit` names paths outside your scope ({', '.join(bad[:4])})"
+        if not specs:
+            # Plain `git commit` commits whatever is currently staged in the shared index.
+            outside_staged = _staged_outside_scope(
+                effective_cwd=effective_cwd,
+                base=base,
+                own_scope=own_scope,
+                sibling_scopes=sibling_scopes,
+                read_only=read_only,
+                remote_backend=remote_backend,
+                run_command=run_command,
+            )
+            if outside_staged:
+                shown = ", ".join(outside_staged[:4])
+                more = f" (+{len(outside_staged) - 4} more)" if len(outside_staged) > 4 else ""
+                return f"`git commit` would commit staged paths outside your scope ({shown}{more})"
             return None
-        # Plain `git commit` commits whatever is currently staged in the shared index.
-        outside_staged = _staged_outside_scope(
-            effective_cwd=effective_cwd,
-            base=base,
-            own_scope=own_scope,
-            sibling_scopes=sibling_scopes,
-            read_only=read_only,
-            remote_backend=remote_backend,
-            run_command=run_command,
-        )
-        if outside_staged:
-            shown = ", ".join(outside_staged[:4])
-            more = f" (+{len(outside_staged) - 4} more)" if len(outside_staged) > 4 else ""
-            return f"`git commit` would commit staged paths outside your scope ({shown}{more})"
-        return None
 
-    if subcmd in ("rm", "mv"):
+    elif subcmd in ("rm", "mv"):
         flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(
             sub_args, valued=_RM_VALUE_FLAGS if subcmd == "rm" else frozenset(),
         )
-        if flags & {"-h", "--help", "-n", "--dry-run"}:
+        if flags & _DRY_RUN_FLAGS:
             return None
         if read_only:
             return f"`git {subcmd}` mutates the shared checkout from a read-only node"
         specs = [*before_dd, *after_dd]
         if not specs:
             return f"`git {subcmd}` without own-scope pathspecs affects the shared checkout"
-        bad = [
-            spec for spec in specs
-            if not _pathspec_allowed(
-                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                sibling_scopes=sibling_scopes, read_only=read_only,
-            )
-        ]
-        if bad:
-            return f"`git {subcmd}` touches paths outside your scope ({', '.join(bad[:4])})"
+
+    else:
         return None
 
-    return None
+    bad = [
+        spec for spec in specs
+        if not _pathspec_allowed(
+            spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+            sibling_scopes=sibling_scopes, read_only=read_only,
+        )
+    ]
+    if not bad:
+        return None
+    command = "clean -f" if subcmd == "clean" else subcmd
+    verb = {"add": "stages", "commit": "names"}.get(subcmd, "touches")
+    return f"`git {command}` {verb} paths outside your scope ({', '.join(bad[:4])})"
 
 
 def _refusal_message(

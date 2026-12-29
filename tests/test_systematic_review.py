@@ -29,10 +29,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands.research_screening import _screening_merge_exit_code  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
@@ -229,8 +227,7 @@ class MergeTests(_ScreeningDir):
         self.assertEqual(decisions["r03"], ("exclude", "E3"))
         self.assertEqual(decisions["r04"], ("conflict", ""))  # INCLUDE vs EXCLUDE
         self.assertEqual(decisions["r05"], ("conflict", ""))  # UNSURE vs INCLUDE
-        self.assertEqual(payload["code_disagreements"], ["r02"])
-        self.assertEqual(payload["conflict_ids"], ["r04", "r05"])
+        assert_fields(self, payload, code_disagreements=["r02"], conflict_ids=["r04", "r05"])
         pending = {row["id"]: row["reviewers"] for row in payload["pending"]}
         self.assertEqual(
             pending,
@@ -267,8 +264,7 @@ class MergeTests(_ScreeningDir):
         empty = self.write("empty.md", "no answers here\n")
         status, payload, _stderr = self.merge(empty, FIXTURES / "answers_b")
         self.assertEqual(status, 1)
-        self.assertEqual(payload["counts"]["pending"], 8)
-        self.assertEqual(payload["counts"]["excluded"], 0)
+        assert_fields(self, payload, "counts", pending=8, excluded=0)
         self.assertTrue(all(row["reviewers"] == {"A": "missing"} for row in payload["pending"]))
         self.assertEqual(payload["agreement"]["kappa_undefined_reason"], "no_observations")
         self.assertIsNone(payload["agreement"]["observed_agreement"]["percent"])
@@ -289,8 +285,7 @@ class MergeTests(_ScreeningDir):
         adjudication = self.write("adj.md", "RECORD r04: INCLUDE\nrecord r08: exclude E3\n")
         status, payload, _stderr = self.merge(answers_a, answers_b, "--adjudication", str(adjudication))
         self.assertEqual(status, 0)
-        self.assertEqual(payload["conflict_ids"], [])
-        self.assertEqual(payload["adjudicated_ids"], ["r04", "r08"])
+        assert_fields(self, payload, conflict_ids=[], adjudicated_ids=["r04", "r08"])
         counts = payload["counts"]
         self.assertEqual((counts["included"], counts["excluded"], counts["adjudicated"]), (4, 4, 2))
         self.assertEqual(counts["excluded_by_code"], {"E1": 0, "E2": 3, "E3": 1})
@@ -316,16 +311,14 @@ class MergeTests(_ScreeningDir):
 
     def test_reviewer_independence_labels(self) -> None:
         _status, payload, _stderr = self.fixture_merge()
-        self.assertEqual(payload["reviewer_independence"], "not_observed")
-        self.assertEqual(payload["warnings"], [])
+        assert_fields(self, payload, reviewer_independence="not_observed", warnings=[])
 
         _status, payload, _stderr = self.fixture_merge("--reviewer-models", "A=claude-opus,B=claude-opus")
         self.assertEqual(payload["reviewer_independence"], "same_model")
         self.assertIn("broken_independence", payload["warnings"])
 
         _status, payload, _stderr = self.fixture_merge("--reviewer-models", "A=claude-opus,B=gpt-5")
-        self.assertEqual(payload["reviewer_independence"], "different_models")
-        self.assertEqual(payload["warnings"], [])
+        assert_fields(self, payload, reviewer_independence="different_models", warnings=[])
 
     def test_observed_agreement_names_unsure_and_pending_records_it_left_out(self) -> None:
         answers_a = self.write("a.md", "".join(f"RECORD {rid}: INCLUDE\n" for rid in RECORD_IDS))
@@ -412,8 +405,7 @@ class MergeTests(_ScreeningDir):
         )
         self.assertEqual(status, 1)
         self.assertNotIn(ABSTRACT_SENTINEL, text)
-        self.assertIn("screening incomplete", text)
-        self.assertIn("pending r06: A missing", text)
+        assert_contains(self, text, "screening incomplete", "pending r06: A missing")
 
 
 class ExitCodeMapperTests(unittest.TestCase):

@@ -4,7 +4,9 @@
 // limited) and auto-switch is on, the next signed-in account with room becomes the one new sessions use, with one
 // quiet line in the bot chat; when none has room, that is said once per episode instead. Codex switches at most once
 // every CODEX_SWITCH_EVERY_S, also across a reload. Running sessions are never touched.
-import { useEffect, useSyncExternalStore } from "react";
+import { saveLocalJson } from "../../lib/localPrefs";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 import type { AccountCli, AccountGroup } from "../../lib/protocol";
 import { getStore, notifyEnabled, useStore } from "../../state/store";
 import { showNote } from "../../lib/notify";
@@ -227,11 +229,7 @@ async function autoSwitch(groups: AccountGroup[]): Promise<void> {
     setLastSwitch(g.cli, now);
     tell(g.cli, text);
   }
-  try {
-    localStorage.setItem(ROOM_KEY, JSON.stringify(episodes));
-  } catch {
-    /* no storage */
-  }
+  saveLocalJson(ROOM_KEY, episodes);
 }
 
 /** The auto-switch's one quiet line in the bot chat, and the toast on Settings › Accounts. */
@@ -287,14 +285,7 @@ export const accountStatuses = (): Snap["status"] => snap.status;
 export const accountGroups = (): AccountGroup[] | null => snap.groups;
 
 export function useAccounts(): Snap {
-  return useSyncExternalStore(
-    (f) => {
-      fns.add(f);
-      return () => fns.delete(f);
-    },
-    () => snap,
-    () => snap,
-  );
+  return useListenerSnapshot(fns, () => snap);
 }
 
 /** Mounted once in the sidebar: keeps the copy fresh and runs the auto-switch. Renders nothing. */

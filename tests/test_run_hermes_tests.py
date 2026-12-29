@@ -9,9 +9,7 @@ import tempfile
 import unittest
 import zipfile
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / "tools" / "run_hermes_tests.py"

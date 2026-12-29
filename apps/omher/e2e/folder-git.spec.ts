@@ -9,6 +9,7 @@
 //    nothing more and falls back to the HEAD branch; a hidden window asks nothing;
 // in both themes. Shots: e2e/__shots__/ (git-ignored), or OMHER_SHOTS=<dir>: folder-git-{dark,light}.png.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,19 +26,7 @@ const OID = "3e3f4c1";
 
 const state = (o: Record<string, unknown>) => ({ branch: "main", commit: OID, upstream: null, ahead: null, behind: null, changed: 0, more: false, ...o });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => res(JSON.parse(String(m.data)));
-    ws.send(JSON.stringify({ id: "fg1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "fg1", "first-result");
 
 const gitCalls = async () => ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op.startsWith("term.git_"));
 
@@ -74,9 +63,7 @@ async function seed() {
   });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each folder header shows its repository's git state, and nothing for a folder outside one", async ({ page }) => {
   await seed();

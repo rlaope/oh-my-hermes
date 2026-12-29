@@ -210,17 +210,20 @@ class PlacesReader:
         with self._lock:
             return None if self._closed else self._active_view
 
+    def _fence_locked(self, view: PlaceName) -> ReaderFence:
+        return ReaderFence(
+            self._profile,
+            self._principal,
+            self._connection_epoch,
+            self._generation,
+            view,
+        )
+
     def current_fence(self) -> ReaderFence | None:
         with self._lock:
             if self._closed or self._active_view is None:
                 return None
-            return ReaderFence(
-                profile=self._profile,
-                principal=self._principal,
-                connection_epoch=self._connection_epoch,
-                generation=self._generation,
-                view=self._active_view,
-            )
+            return self._fence_locked(self._active_view)
 
     def is_in_flight(self, view: PlaceName) -> bool:
         with self._lock:
@@ -236,13 +239,7 @@ class PlacesReader:
             if self._closed or self._active_view is None:
                 return None
             view = self._active_view
-            fence = ReaderFence(
-                profile=self._profile,
-                principal=self._principal,
-                connection_epoch=self._connection_epoch,
-                generation=self._generation,
-                view=view,
-            )
+            fence = self._fence_locked(view)
             prior = self._latest.get(view)
             if prior is not None and prior.status == "source_unavailable":
                 return prior  # a hold never hides a failed source
@@ -299,13 +296,7 @@ class PlacesReader:
                     self._local_signals = None
                     self._plugin.clear()
             self._pending_refresh.discard(view)
-            fence = ReaderFence(
-                profile=self._profile,
-                principal=self._principal,
-                connection_epoch=self._connection_epoch,
-                generation=self._generation,
-                view=view,
-            )
+            fence = self._fence_locked(view)
             already_running = view in self._in_flight
             if already_running:
                 self._pending_refresh.add(view)
@@ -371,13 +362,7 @@ class PlacesReader:
             if target in self._in_flight:
                 self._pending_refresh.add(target)
                 return False
-            fence = ReaderFence(
-                profile=self._profile,
-                principal=self._principal,
-                connection_epoch=self._connection_epoch,
-                generation=self._generation,
-                view=target,
-            )
+            fence = self._fence_locked(target)
             self._in_flight[target] = fence.generation
         self._dispatch_fetch(fence)
         return True
@@ -492,13 +477,7 @@ class PlacesReader:
         if self._closed or view not in self._pending_refresh or view in self._in_flight:
             return None
         self._pending_refresh.discard(view)
-        fence = ReaderFence(
-            profile=self._profile,
-            principal=self._principal,
-            connection_epoch=self._connection_epoch,
-            generation=self._generation,
-            view=view,
-        )
+        fence = self._fence_locked(view)
         self._in_flight[view] = fence.generation
         return fence
 

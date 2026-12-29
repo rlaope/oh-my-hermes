@@ -220,9 +220,7 @@ def tearDownModule() -> None:  # noqa: N802 - unittest hook name
 @unittest.skipIf(os.name == "nt", "the recorded package site is exercised on the POSIX lanes")
 class RecordedPackageSiteTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.bundle = self.root / "hermes" / "plugins" / "omh"
         shutil.copytree(bundle_dir(), self.bundle, ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "hermes" / ".omh").mkdir(parents=True)

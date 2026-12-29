@@ -7,51 +7,33 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 from typing import Any
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from test_decision_prototypes import _proposal
 from test_product_discovery_validation import _ledger, _prepared_artifacts
 from test_sales_pipeline_review import review_input
 
-load_local_package()
+
+def _workflow_artifact_args(workflow: str, operation: str, source: str, *options: str) -> list[str]:
+    return ["runtime", "workflow-artifact", workflow, operation, "--input", source, *options]
 
 
 class WorkflowArtifactCommandTests(unittest.TestCase):
     def _run(self, home: Path, workflow: str, operation: str, payload) -> tuple[int, str, str]:
         return run_cli(
-            [
-                "--omh-home",
-                str(home / ".omh"),
-                "--hermes-home",
-                str(home / ".hermes"),
-                "runtime",
-                "workflow-artifact",
-                workflow,
-                operation,
-                "--input",
-                "-",
-            ],
+            [*cli_homes(home / ".omh", home / ".hermes"), *_workflow_artifact_args(workflow, operation, "-")],
             stdin_text=json.dumps(payload),
         )
 
     def _run_example(self, home: Path, workflow: str, operation: str, example_name: str) -> tuple[int, str, str]:
         return run_cli(
-            [
-                "--omh-home",
-                str(home / ".omh"),
-                "--hermes-home",
-                str(home / ".hermes"),
-                "runtime",
-                "workflow-artifact",
-                workflow,
-                operation,
-                "--input",
+            [*cli_homes(home / ".omh", home / ".hermes"), *_workflow_artifact_args(
+                workflow, operation,
                 str(Path(__file__).resolve().parents[1] / "examples" / "workflow-artifacts" / example_name),
-            ]
+            )],
         )
 
     def _semantic_example(self, name: str) -> dict[str, Any]:
@@ -59,8 +41,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_build_lifecycle_growth_when_semantic_input_changes_returns_valid_changed_artifacts(self) -> None:
         # Given: a semantic lifecycle declaration with no caller-authored artifact metadata.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             semantic = self._semantic_example("lifecycle-growth-build-semantic.json")
 
             # When: the closed build operation derives the artifacts and a bounded field changes.
@@ -85,8 +66,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_build_product_discovery_when_semantic_input_changes_derives_a_valid_new_hash(self) -> None:
         # Given: a synthetic pre-decision declaration with no caller-authored artifact identity.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             semantic = self._semantic_example("product-discovery-validation-build-semantic.json")
 
             # When: the closed build operation derives a package before and after a semantic field changes.
@@ -123,8 +103,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
             ("product-discovery-validation", "channel-feedback", "product-discovery-validation-channel-feedback.json", "disposition.proposed_followup", "gtm_pivot"),
             ("sales-pipeline-review", "prepare", "sales-pipeline-review-prepare-ready.json", "status", "READY"),
         )
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
 
             # When: each exact committed file is supplied to the registered runtime CLI.
             results = [
@@ -143,8 +122,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_persist_decision_prototype_when_explicitly_requested_uses_the_existing_store(self) -> None:
         # Given: one prepared example artifact and an isolated active OMH home.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             proposal = json.loads(
                 (Path(__file__).resolve().parents[1] / "examples" / "workflow-artifacts" / "decision-prototype-prepare.json").read_text()
             )
@@ -161,8 +139,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_append_product_discovery_artifact_when_explicitly_requested_uses_the_existing_store(self) -> None:
         # Given: one valid pre-decision artifact from the synthetic inconclusive example.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             semantic = self._semantic_example("product-discovery-validation-build-semantic.json")
             build_status, build_stdout, build_stderr = self._run(home, "product-discovery-validation", "build", semantic)
             self.assertEqual((build_status, build_stderr), (0, ""))
@@ -178,8 +155,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_audience_gate_blocks_build_outputs_when_the_framed_segment_is_unknown(self) -> None:
         # Given: the committed semantic example with its audience relabelled unknown.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             semantic = self._semantic_example("product-discovery-validation-build-semantic.json")
             semantic["frame"]["segment_definition_state"] = "unknown"
             build_status, build_stdout, build_stderr = self._run(home, "product-discovery-validation", "build", semantic)
@@ -202,8 +178,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_prepare_decision_prototype_when_read_from_stdin_returns_metadata_without_persisting(self) -> None:
         # Given: one bounded prototype declaration at the CLI stdin boundary.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
 
             # When: an operator prepares it through the runtime command.
             status, stdout, stderr = self._run(home, "decision-prototype", "prepare", _proposal())
@@ -214,22 +189,21 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
             self.assertEqual(payload["result"]["execution"]["status"], "available_not_observed")
             self.assertFalse((home / ".omh" / "runtime" / "decision-prototypes" / "cache-backend.json").exists())
 
-    def test_reject_decision_prototype_when_input_is_not_an_object(self) -> None:
-        # Given: an array instead of a bounded JSON operation object.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
-
-            # When: an operator submits it to the decision-prototype command.
-            status, _stdout, stderr = self._run(home, "decision-prototype", "prepare", [])
-
-            # Then: the boundary refuses it before a producer receives it.
+    def _assert_array_rejected(self, command: str) -> None:
+        with temporary_root() as home:
+            status, _stdout, stderr = self._run(home, command, "prepare", [])
             self.assertEqual(status, 2)
             self.assertIn("workflow artifact input must be a JSON object", stderr)
 
+    def test_reject_decision_prototype_when_input_is_not_an_object(self) -> None:
+        # Given: an array instead of a bounded JSON operation object.
+        # When: an operator submits it to the decision-prototype command.
+        # Then: the boundary refuses it before a producer receives it.
+        self._assert_array_rejected("decision-prototype")
+
     def test_hold_lifecycle_growth_when_unknown_consent_artifact_is_structurally_valid(self) -> None:
         # Given: otherwise valid launch artifacts whose consent state is explicitly unknown.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             from test_lifecycle_growth_contracts import LifecycleGrowthContractTests
 
             artifacts = LifecycleGrowthContractTests()._launch_artifacts()
@@ -244,20 +218,13 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_lifecycle_growth_when_input_is_malformed(self) -> None:
         # Given: malformed lifecycle input.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
-
-            # When: it reaches the bounded runtime boundary.
-            status, _stdout, stderr = self._run(home, "lifecycle-growth", "prepare", [])
-
-            # Then: it is refused without a readiness result.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it reaches the bounded runtime boundary.
+        # Then: it is refused without a readiness result.
+        self._assert_array_rejected("lifecycle-growth")
 
     def test_prepare_product_discovery_when_external_evidence_is_reentered_returns_a_package(self) -> None:
         # Given: a complete product-discovery package with reentered external evidence.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             artifacts = _prepared_artifacts()
             package = {**artifacts, "ledger": _ledger()}
 
@@ -269,8 +236,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["result"]["frame"]["status"], "prepared_not_observed")
 
     def test_channel_feedback_example_entries_retain_discovery_identity(self) -> None:
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             example = self._semantic_example("product-discovery-validation-channel-feedback.json")
             status, stdout, stderr = self._run_example(
                 home, "product-discovery-validation", "channel-feedback",
@@ -291,8 +257,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
             self.assertEqual(json.loads(output)["result"], ledger)
 
     def test_channel_aware_handoff_accepts_receipt_and_disposition_without_promoting(self) -> None:
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             semantic = self._semantic_example("product-discovery-validation-build-semantic.json")
             semantic["ledger"]["entries"] = _ledger()["entries"]
             code, output, error = self._run(home, "product-discovery-validation", "build", semantic)
@@ -328,8 +293,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
         receipt = _discovery_receipt()
         disposition = build_channel_feedback_disposition(**disposition_fields())
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             for payload in ({"receipt": receipt}, {"disposition": disposition},
                             {"receipt": receipt, "disposition": disposition, "extra": True},
                             {"receipt": [], "disposition": disposition},
@@ -360,8 +324,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
     def test_channel_feedback_returns_companion_artifacts_and_stable_holds(self) -> None:
         from test_product_discovery_channel_feedback import NOW, feedback_entry, feedback_inputs, feedback_semantic
 
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             payload = {**feedback_inputs(), "feedback_ledger": feedback_semantic(), "now": NOW}
             status, stdout, stderr = self._run(home, "product-discovery-validation", "channel-feedback", payload)
             self.assertEqual((status, stderr), (0, ""))
@@ -393,8 +356,7 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
     def test_channel_feedback_malformed_and_unsafe_inputs_are_errors(self) -> None:
         from test_product_discovery_channel_feedback import NOW, feedback_entry, feedback_inputs, feedback_semantic
 
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             cases = ({}, [], {**feedback_inputs(), "feedback_ledger": feedback_semantic([feedback_entry(source_ref="https://private.example")]), "now": NOW},
                      {**feedback_inputs(), "feedback_ledger": feedback_semantic([{**feedback_entry(), "raw_transcript": "private"}]), "now": NOW})
             for payload in cases:
@@ -406,20 +368,13 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_product_discovery_when_input_is_malformed(self) -> None:
         # Given: malformed product-discovery input.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
-
-            # When: it is submitted through the runtime command.
-            status, _stdout, stderr = self._run(home, "product-discovery-validation", "prepare", [])
-
-            # Then: the shared boundary rejects it before package preparation.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it is submitted through the runtime command.
+        # Then: the shared boundary rejects it before package preparation.
+        self._assert_array_rejected("product-discovery-validation")
 
     def test_prepare_sales_pipeline_review_when_snapshot_is_bounded_returns_scope(self) -> None:
         # Given: a bounded typed sales snapshot represented as JSON.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
 
             # When: the CLI adapts it into the known sales input models.
             status, stdout, stderr = self._run(home, "sales-pipeline-review", "prepare", asdict(review_input()))
@@ -431,20 +386,13 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_sales_pipeline_review_when_input_is_malformed(self) -> None:
         # Given: malformed sales review input.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
-
-            # When: it reaches the typed sales adapter.
-            status, _stdout, stderr = self._run(home, "sales-pipeline-review", "prepare", [])
-
-            # Then: no sales calculation is attempted.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it reaches the typed sales adapter.
+        # Then: no sales calculation is attempted.
+        self._assert_array_rejected("sales-pipeline-review")
 
     def test_refuse_decision_prototype_when_stdin_is_not_utf8_bytes(self) -> None:
         # Given: invalid UTF-8 bytes at the real process stdin boundary.
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             root = Path(__file__).resolve().parents[1]
             environment = {**os.environ, "PYTHONPATH": str(root / "src")}
 

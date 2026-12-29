@@ -140,6 +140,25 @@ class MixedGraphTests(unittest.TestCase):
         self.assertEqual(build_codegraph(self.root)["warnings"], [])
         self.assertEqual(list(json.loads(cache_file.read_bytes())["entries"]), ["fn4.go"])
 
+    def test_warm_edit_does_not_resolve_missing_manifests(self):
+        self.write("nested/lib.go", "package lib")
+        self.write("entry.py", "def before(): pass")
+        build_codegraph(self.root)
+        self.write("entry.py", "def after(): pass")
+        resolve = Path.resolve
+        checked = []
+
+        def track(path, *args, **kwargs):
+            if path.name in {".gitignore", "go.mod"}:
+                checked.append(path)
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", track):
+            graph = build_codegraph(self.root)
+        self.assertEqual(graph["warnings"], [])
+        self.assertEqual(graph["files"][0]["defines"], ["entry.after"])
+        self.assertEqual(checked, [])
+
     def test_nested_ignores_binary_secrets_and_size_limit(self):
         self.write(".gitignore", "/out/\n**/scratch/*.js\n*.local.py\n!keep.local.py\n")
         self.write("sub/.gitignore", "ignored.rs\n")

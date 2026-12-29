@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import json
 import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import unit_result_path, write_fanout_contract  # noqa: E402
@@ -89,17 +87,21 @@ class _SilentEngine:
         return self.wave
 
 
+def _review_green_integration(engine, *, workspace_revision):
+    return run_final_review_after_integration(
+        engine,
+        integrated_revision=_REVISION,
+        integration_green=True,
+        producer_evidence=True,
+        workspace_revision=workspace_revision,
+    )
+
+
 class FanoutFinalReviewCallerTests(unittest.TestCase):
     def test_runs_one_complete_same_revision_wave_and_attaches_only_review_metadata(self) -> None:
         engine = _Engine(_wave())
 
-        result = run_final_review_after_integration(
-            engine,
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: _REVISION,
-        )
+        result = _review_green_integration(engine, workspace_revision=lambda: _REVISION)
 
         self.assertEqual(engine.calls, [ImmutableRevision(_REVISION)])
         self.assertEqual(result["final_review_status"], "PASS")
@@ -170,23 +172,18 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
                 sidecar = Path(match[1])
                 self.assertNotEqual(sidecar, legacy_sidecar)
                 sidecar.parent.mkdir(parents=True, exist_ok=True)
-                sidecar.write_text(
-                    json.dumps(
-                        {
-                            "schema_version": "fanout_unit_result/v1",
-                            "unit_id": "core",
-                            "run_id": contract["units"][0]["run_ref"],
-                            "fanout_id": contract["fanout_id"],
-                            "base_sha": sha,
-                            "head_sha": sha,
-                            "process_status": "process_succeeded",
-                            "changed_paths": [],
-                            "checks": [],
-                            "findings": [],
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                write_json_fixture(sidecar, {
+                    "schema_version": "fanout_unit_result/v1",
+                    "unit_id": "core",
+                    "run_id": contract["units"][0]["run_ref"],
+                    "fanout_id": contract["fanout_id"],
+                    "base_sha": sha,
+                    "head_sha": sha,
+                    "process_status": "process_succeeded",
+                    "changed_paths": [],
+                    "checks": [],
+                    "findings": [],
+                })
                 return Completed()
 
             engine = _Engine(_wave(revision=revision))
@@ -223,12 +220,8 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
                 self.assertEqual(result["final_review_aggregate"]["verdict"], expected)
 
     def test_missing_lens_blocks_without_promoting_integration_readiness(self) -> None:
-        result = run_final_review_after_integration(
-            _Engine(_wave(blocked=ReviewLens.SAFETY)),
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: _REVISION,
+        result = _review_green_integration(
+            _Engine(_wave(blocked=ReviewLens.SAFETY)), workspace_revision=lambda: _REVISION,
         )
 
         self.assertEqual(result["final_review_status"], "BLOCK")
@@ -240,12 +233,8 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
         self.assertNotIn("integration_ready", result)
 
     def test_inherited_lens_blocks_and_the_aggregate_names_the_refused_field(self) -> None:
-        result = run_final_review_after_integration(
-            _Engine(_wave(inherited=ReviewLens.QUALITY)),
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: _REVISION,
+        result = _review_green_integration(
+            _Engine(_wave(inherited=ReviewLens.QUALITY)), workspace_revision=lambda: _REVISION,
         )
 
         self.assertEqual(result["final_review_status"], "BLOCK")
@@ -267,12 +256,8 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
                     observe(LaneObservation(lane.lens, lane.state, lane.observed_revision, ContextProvenance.FRESH_FROM_DIFF))
                 return self.wave
 
-        result = run_final_review_after_integration(
-            _RelabelingEngine(_wave(inherited=ReviewLens.SAFETY)),
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: _REVISION,
+        result = _review_green_integration(
+            _RelabelingEngine(_wave(inherited=ReviewLens.SAFETY)), workspace_revision=lambda: _REVISION,
         )
 
         self.assertEqual(result["final_review_status"], "BLOCK")
@@ -282,26 +267,14 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
         revisions = iter((_REVISION, None))
         engine = _Engine(_wave())
 
-        result = run_final_review_after_integration(
-            engine,
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: next(revisions),
-        )
+        result = _review_green_integration(engine, workspace_revision=lambda: next(revisions))
 
         self.assertEqual(engine.calls, [ImmutableRevision(_REVISION)])
         self.assertEqual(result["final_review_status"], "BLOCK")
         self.assertNotIn("final_review_records", result)
 
     def test_complete_wave_without_observed_lane_receipts_blocks(self) -> None:
-        result = run_final_review_after_integration(
-            _SilentEngine(_wave()),
-            integrated_revision=_REVISION,
-            integration_green=True,
-            producer_evidence=True,
-            workspace_revision=lambda: _REVISION,
-        )
+        result = _review_green_integration(_SilentEngine(_wave()), workspace_revision=lambda: _REVISION)
 
         self.assertEqual(result["final_review_status"], "BLOCK")
         self.assertNotIn("final_review_records", result)

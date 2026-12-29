@@ -12,6 +12,7 @@ import {
   type RoomMemoryApi,
 } from "../../settings/memory/client";
 import { errorLine } from "../kit";
+import { guardedButton } from "../../ui/actionButton";
 
 export interface RoomMemoryCardProps {
   /** Lead or host profile whose OMH memory store governs this room. */
@@ -83,12 +84,14 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
   const totalRules = records.length + noteLines.length;
   const pendingCount = candidates.length;
 
-  const onApprove = async (candidate: MemoryRuleItem) => {
+  const changeRule = async (item: MemoryRuleItem, action: "approve" | "dismiss" | "togglePin") => {
     if (!bot || busyId) return;
-    setBusyId(candidate.id);
+    setBusyId(item.id);
     setErr(null);
     try {
-      await api.approve(candidate.id, bot);
+      if (action === "approve") await api.approve(item.id, bot);
+      else if (action === "dismiss") await api.reject(item.id, "dismissed in room", bot);
+      else await api.pin(item.id, !item.pinned, bot);
       await load();
     } catch (e) {
       if (alive.current) setErr(errorLine(e, "OMH"));
@@ -97,33 +100,20 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
     }
   };
 
-  const onDismiss = async (candidate: MemoryRuleItem) => {
-    if (!bot || busyId) return;
-    setBusyId(candidate.id);
-    setErr(null);
-    try {
-      await api.reject(candidate.id, "dismissed in room", bot);
-      await load();
-    } catch (e) {
-      if (alive.current) setErr(errorLine(e, "OMH"));
-    } finally {
-      if (alive.current) setBusyId(null);
-    }
-  };
-
-  const onTogglePin = async (rec: MemoryRuleItem) => {
-    if (!bot || busyId) return;
-    setBusyId(rec.id);
-    setErr(null);
-    try {
-      await api.pin(rec.id, !rec.pinned, bot);
-      await load();
-    } catch (e) {
-      if (alive.current) setErr(errorLine(e, "OMH"));
-    } finally {
-      if (alive.current) setBusyId(null);
-    }
-  };
+  const candidateActions = (cand: MemoryRuleItem) => (
+    <span className="rmm-inline-acts">
+      {guardedButton(
+        "rmm-act ok", busyId !== null,
+        () => void changeRule(cand, "approve"),
+        `room-mem-approve-${cand.id}`, t("rmw.memoryApprove"),
+      )}
+      {guardedButton(
+        "rmm-act", busyId !== null,
+        () => void changeRule(cand, "dismiss"),
+        `room-mem-dismiss-${cand.id}`, t("rmw.memoryDismiss"),
+      )}
+    </span>
+  );
 
   const openLineage = async (rec: MemoryRuleItem) => {
     if (!bot) return;
@@ -190,26 +180,7 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
             <div key={cand.id} className="rmm-row cand" data-testid={`room-mem-cand-${cand.id}`}>
               <span className="rmm-mark new" aria-hidden="true">!</span>
               <span className="rmm-text" title={cand.summary}>{cand.summary}</span>
-              <span className="rmm-inline-acts">
-                <button
-                  type="button"
-                  className="rmm-act ok"
-                  disabled={busyId !== null}
-                  onClick={() => void onApprove(cand)}
-                  data-testid={`room-mem-approve-${cand.id}`}
-                >
-                  {t("rmw.memoryApprove")}
-                </button>
-                <button
-                  type="button"
-                  className="rmm-act"
-                  disabled={busyId !== null}
-                  onClick={() => void onDismiss(cand)}
-                  data-testid={`room-mem-dismiss-${cand.id}`}
-                >
-                  {t("rmw.memoryDismiss")}
-                </button>
-              </span>
+              {candidateActions(cand)}
             </div>
           ))}
           {previewRecords.map((rec) => (
@@ -252,26 +223,7 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
                 <div key={cand.id} className="rmm-row cand" data-testid={`room-mem-cand-${cand.id}`}>
                   <span className="rmm-mark new" aria-hidden="true">!</span>
                   <span className="rmm-text">{cand.summary}</span>
-                  <span className="rmm-inline-acts">
-                    <button
-                      type="button"
-                      className="rmm-act ok"
-                      disabled={busyId !== null}
-                      onClick={() => void onApprove(cand)}
-                      data-testid={`room-mem-approve-${cand.id}`}
-                    >
-                      {t("rmw.memoryApprove")}
-                    </button>
-                    <button
-                      type="button"
-                      className="rmm-act"
-                      disabled={busyId !== null}
-                      onClick={() => void onDismiss(cand)}
-                      data-testid={`room-mem-dismiss-${cand.id}`}
-                    >
-                      {t("rmw.memoryDismiss")}
-                    </button>
-                  </span>
+                  {candidateActions(cand)}
                 </div>
               ))}
             </div>
@@ -304,7 +256,7 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
                         disabled={busyId !== null}
                         aria-label={rec.pinned ? t("rmw.memoryUnpin") : t("rmw.memoryPin")}
                         title={rec.pinned ? t("rmw.memoryUnpin") : t("rmw.memoryPin")}
-                        onClick={() => void onTogglePin(rec)}
+                        onClick={() => void changeRule(rec, "togglePin")}
                         data-testid={`room-mem-pin-${rec.id}`}
                       >
                         {rec.pinned ? "★" : "☆"}

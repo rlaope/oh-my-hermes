@@ -7,6 +7,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from _tui_clocks import FrameClock as Clock
 from omh import skin_pack
 from omh.tui import app as app_module, style, theme
 from omh.tui.app import MIN_FRAME_SECONDS
@@ -23,14 +24,6 @@ CACHED = (
     (theme, "_mix"),
     (style, "_colour_parameter"),
 )
-
-
-class Clock:
-    def __init__(self, at: float) -> None:
-        self.at = at
-
-    def __call__(self) -> float:
-        return self.at
 
 
 def frames(look: str, background: str) -> str:

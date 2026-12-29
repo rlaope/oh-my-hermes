@@ -1,4 +1,4 @@
-"""Single bounded read of a local, pre-rendered navigation hint. No scanner."""
+"""Shared cache formats and bounded overview reader. No scanner or message routing."""
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +10,10 @@ import stat
 import time
 
 from . import runtime_paths
-from .codegraph_hint import file_stamp
+
+IMPACT_INDEX = "impact.jsonl"
+IMPACT_SCHEMA = "omh_codegraph_impact/v1"
+BUCKET_COUNT = 256
 
 CODEGRAPH_CONTEXT_CHAR_LIMIT = 900
 SUMMARY_NAME = "summary.json"
@@ -20,6 +23,17 @@ MAX_AGE = 24 * 60 * 60
 MAX_BYTES = 8192
 HEADER = "Codegraph (static_analysis_hint; navigation only, not execution, review or test evidence): "
 _PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|[jt]sx?|[mc]js|rs|go)")
+
+
+def impact_bucket(path: str) -> int:
+    return hashlib.sha256(path.encode("utf-8")).digest()[0]
+
+
+def file_stamp(path: Path) -> list[int]:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("not a regular file")
+    return [info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
 def safe_module(path: str) -> bool:

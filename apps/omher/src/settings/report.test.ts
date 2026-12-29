@@ -47,9 +47,7 @@ describe("the report's lines", () => {
     expect(versionNumbers("v1.2.4")).toBe("1.2.4");
     expect(versionNumbers("15.6 (24G84)")).toBe("15.6");
     expect(versionNumbers("1.2.3.4.5")).toBe("1.2.3.4");
-    expect(versionNumbers("1234567")).toBeNull();
-    expect(versionNumbers("alice 1.2")).toBeNull();
-    expect(versionNumbers(42)).toBeNull();
+    for (const version of ["1234567", "alice 1.2", 42]) expect(versionNumbers(version)).toBeNull();
   });
 
   it("a source full of private values gives none of them back, whatever field holds them", () => {

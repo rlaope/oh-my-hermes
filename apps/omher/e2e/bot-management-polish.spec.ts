@@ -6,50 +6,25 @@
 //    key (no pointer position) opens it under the row, not at the window's top-left;
 // 5. the handover card opened from a Worktrees row gives the keyboard back to that row when it closes.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "g6") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "g6", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const mock = mockReply(mockPort(), "g6", "checked-result");
 
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? document.activeElement?.tagName);
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Remove from list on the open bot keeps Settings open", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-head")).toBeVisible();
   await page.getByTestId("bot-kami").click({ button: "right" });
   await page.getByTestId("row-remove").click();
   await expect(page.getByTestId("bot-kami")).toHaveCount(0);
-  await expect(page.getByTestId("settings-nav-bot-kami")).toBeVisible();
-  await expect(page.getByTestId("bot-head")).toBeVisible();
+  for (const id of ["settings-nav-bot-kami", "bot-head"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("a renamed bot's threads show the new name in Needs you", async ({ page }) => {
@@ -65,9 +40,7 @@ test("a renamed bot's threads show the new name in Needs you", async ({ page }) 
     ],
   });
   await expect(page.getByTestId("needs-strip")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
-  await page.getByTestId("rename").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami", "rename"]) await page.getByTestId(id).click();
   await page.getByTestId("rename-input").fill("Renamed Helper");
   await page.getByTestId("rename-save").click();
   await expect(page.getByTestId("bot-name")).toHaveText("Renamed Helper");
@@ -78,9 +51,7 @@ test("a renamed bot's threads show the new name in Needs you", async ({ page }) 
 
 test("rename Cancel clears the error", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
-  await page.getByTestId("rename").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami", "rename"]) await page.getByTestId(id).click();
   await page.getByTestId("rename-input").evaluate((el: HTMLInputElement) => el.removeAttribute("maxlength"));
   await page.getByTestId("rename-input").fill("x".repeat(70));
   await page.getByTestId("rename-save").click();

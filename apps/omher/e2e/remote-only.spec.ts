@@ -8,6 +8,8 @@
 // peers_hosts); its mode lives in localStorage so a reload keeps it, as the mode file does. The "server" is the mock
 // bridge itself: Check returns its URL, and after Connect the page dials it as it would the forwarded port.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock } from "./term-find-helpers";
@@ -189,8 +191,7 @@ test("start offers local installation and SSH without running either one", async
 test("Check lists the server's bots before anything is saved; Connect lands in the app with them", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await page.getByTestId("remote-host").fill("demo@vps");
   await page.getByTestId("remote-port").fill("2222");
   await expect(page.getByTestId("remote-label")).toHaveValue("vps");
@@ -198,8 +199,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
   await page.getByTestId("remote-check").click();
   const found = page.getByTestId("remote-found");
   await expect(found).toBeVisible();
-  await expect(page.getByTestId("remote-bots")).toContainText("Kami");
-  await expect(page.getByTestId("remote-bots")).toContainText("Friren");
+  for (const text of ["Kami", "Friren"]) await expect(page.getByTestId("remote-bots")).toContainText(text);
   await expect(page.getByTestId("remote-command")).toContainText("demo@vps");
   await expect(page.getByTestId("remote-hermes")).toContainText("Python 3.12.9");
   expect(await calls(page)).toEqual([["remote_check", "demo@vps", 2222]]);
@@ -217,8 +217,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
 test("a key the server refuses names ssh-copy-id; an unknown host says so with ssh's line", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await page.getByTestId("remote-host").fill("demo@denied");
   await page.getByTestId("remote-check").click();
   const fail = page.getByTestId("remote-fail");
@@ -253,8 +252,7 @@ test("a key the server refuses names ssh-copy-id; an unknown host says so with s
 
 test("on a server: Settings shows the Server block; Use this computer goes back to the first screen", async ({ page }) => {
   await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await page.getByTestId("settings-nav-general").click();
   const block = page.getByTestId("server-block");
@@ -268,16 +266,14 @@ test("on a server: Settings shows the Server block; Use this computer goes back 
   await page.getByTestId("remote-cancel").click();
   await expect(page.getByTestId("change-server")).toHaveCount(0);
   await page.getByTestId("server-leave").click();
-  await expect(page.getByTestId("setup-details-toggle")).toBeVisible();
-  await expect(page.getByTestId("setup-install")).toBeVisible();
+  for (const id of ["setup-details-toggle", "setup-install"]) await expect(page.getByTestId(id)).toBeVisible();
   expect(await calls(page)).toEqual([]); // a fresh page after the reload; the leave was asked before it
   expect(await page.evaluate(() => localStorage.getItem("e2e.remoteMode"))).toBeNull();
 });
 
 test("a link lost after the app was up is said in the bar, not the install screen", async ({ page }) => {
   await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.evaluate(() => (window as unknown as { __loseLink: (v: boolean) => void }).__loseLink(true));
   const bar = page.getByTestId("bridge-bar");
   await expect(bar).toContainText("Connection to VPS lost, reconnecting", { timeout: 5000 });
@@ -305,14 +301,12 @@ test("on a server a terminal row offers no Hand to <bot>", async ({ page }) => {
     w.__omherPickFolder = "/w/here";
     w.__omherMockAgents = ["claude", "codex", "omh"];
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   // no Hermes chat in a folder of this computer either
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
   await expect(page.getByTestId("session-agent-omh")).toHaveCount(0);
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   const id = (await page.getByTestId("terminal").getAttribute("data-session"))!;
@@ -327,8 +321,7 @@ test("the update button shows on the gate, so a person stuck there can update in
   await page.goto("/");
   const upd = page.getByTestId("gate-update").getByTestId("update-btn");
   await expect(upd).toHaveText("Update to 9.9.9");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await expect(upd).toBeVisible();
   await upd.click();
   await page.getByTestId("gate-update").getByTestId("update-download").click();
@@ -357,8 +350,7 @@ test("on a server a saved folder chat of this computer is not resumed, by itself
       }),
     );
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   // the saved chat opens as it was left: paused, saying why, never attached
   const paused = page.getByTestId("session-paused");
   await expect(paused).toContainText("omher uses a server");
@@ -386,8 +378,7 @@ test("on a server a chat takes no file from this computer: no +, drop or paste, 
     return d;
   });
   const pane = page.locator(".pane");
-  await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-  await pane.dispatchEvent("dragover", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveCount(0);
   await pane.dispatchEvent("drop", { dataTransfer: dt });
   await page.getByTestId("composer").dispatchEvent("paste", { clipboardData: dt });
@@ -407,12 +398,10 @@ test("on a server no oh-my-hermes install is offered and the installer is never 
     w.__omherMockAgents = ["claude", "codex"];
     w.__omherMockNoOmh = true;
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
-  await expect(page.getByTestId("session-add-omh")).toHaveCount(0);
-  await expect(page.getByTestId("omh-notice")).toHaveCount(0);
+  for (const id of ["session-add-omh", "omh-notice"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect((await calls(page)).filter((c) => (c as string[])[0] === "install_engine")).toEqual([]);
 });
 
@@ -420,11 +409,9 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
   await stub(page, { mode: "local", checkMs: 600 });
   const ops = sentOps(page);
   await page.goto("/");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await page.getByTestId("remote-host").fill("demo@vps");
-  await page.getByTestId("remote-check").click();
-  await page.getByTestId("gate-choice-install").click();
+  for (const id of ["remote-check", "gate-choice-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("setup-install")).toBeVisible();
   await expect.poll(() => calls(page)).toEqual([
     ["remote_check", "demo@vps", null],
@@ -438,11 +425,8 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
 
 /** The ops the page sent to the (server's) mock bridge whose name is `op`, with their params. */
 async function mockCalls(op: string): Promise<{ op: string; params: Record<string, unknown> }[]> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ result: { calls: { op: string; params: Record<string, unknown> }[] } }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "mc1", op: "mock.calls" }));
@@ -453,11 +437,8 @@ async function mockCalls(op: string): Promise<{ op: string; params: Record<strin
 
 /** A control op to the mock bridge on its own socket (not the page's). */
 async function mockOp(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   await new Promise<void>((res) => {
     ws.onmessage = () => res();
     ws.send(JSON.stringify({ id: "m1", op, ...params }));
@@ -501,12 +482,10 @@ test("on a server a saved local terminal's Plans panel reads nothing: no runs.cl
     ["claude", "codex"],
   );
   await page.goto("/");
-  await expect(page.getByTestId("session-s83")).toBeVisible();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  for (const id of ["session-s83", "terminal"]) await expect(page.getByTestId(id)).toBeVisible();
   await page.waitForTimeout(1_500);
   // no Plans panel or its button for a session of this computer
-  await expect(page.getByTestId("details-panel")).toHaveCount(0);
-  await expect(page.getByTestId("panel-button")).toHaveCount(0);
+  for (const id of ["details-panel", "panel-button"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(ops.filter((o) => o.op === "runs.cli" || o.op === "cli.title")).toEqual([]);
   expect(JSON.stringify(ops)).not.toContain("/fixture/local/private-worktree");
   // the page was talking to the server all along
@@ -517,13 +496,11 @@ test("on a server a bot's picture is not changed from this computer: no picker, 
   await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
   const ops = sentOps(page);
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-head")).toBeVisible();
   // verify.md finding 2: Change picture, the clickable/droppable picture and its file input are all gone
   await expect(page.getByTestId("avatar-view")).toBeVisible();
-  await expect(page.getByTestId("avatar-change")).toHaveCount(0);
-  await expect(page.getByTestId("avatar-edit")).toHaveCount(0);
+  for (const id of ["avatar-change", "avatar-edit"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("avatar-file")).toHaveCount(0);
   const dt = await page.evaluateHandle(() => {
     const d = new DataTransfer();
@@ -555,11 +532,9 @@ test("on a server provider sign-in is the server's: no Add key or Nous button, t
     const block = page.getByTestId("connect-block");
     await expect(block).toBeVisible();
     await expect(block.getByTestId("connect-on-server")).toContainText("hermes -p friren auth add nous");
-    await expect(block.getByTestId("connect-nous")).toHaveCount(0);
-    await expect(block.getByTestId("connect-openai-codex")).toHaveCount(0);
+    for (const id of ["connect-nous", "connect-openai-codex"]) await expect(block.getByTestId(id)).toHaveCount(0);
     // Settings › Providers: the line says where to sign in; there is no Add key anywhere
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-providers").click();
+    for (const id of ["nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("providers-on-server")).toContainText("hermes auth add <provider>");
     await expect(page.getByTestId("providers-add-key")).toHaveCount(0);
     await expect(page.locator('[data-testid^="provider-key-"]')).toHaveCount(0);
@@ -574,13 +549,10 @@ test("on a server Settings › Computer sets nothing up: it says why and sends n
   const ops = sentOps(page);
   await mockOp("mock.reset");
   try {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toBeVisible();
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-computer").click();
+    await openBotList(page);
+    for (const id of ["nav-settings", "settings-nav-computer"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("computer-remote")).toContainText("computer use would act on the server’s screen");
-    await expect(page.getByTestId("computer-bots")).toHaveCount(0);
-    await expect(page.getByTestId("computer-install")).toHaveCount(0);
+    for (const id of ["computer-bots", "computer-install"]) await expect(page.getByTestId(id)).toHaveCount(0);
     expect(ops.filter((o) => o.op.startsWith("computer."))).toEqual([]);
   } finally {
     await mockOp("mock.reset");
@@ -593,16 +565,14 @@ test("on a server voice is off: the microphone and read aloud say why and no voi
   await mockOp("mock.reset");
   try {
     await mockOp("mock.answer", { bot: "kami", text: "The server's nightly job finished." });
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toBeVisible();
+    await openBotList(page);
     await page.getByTestId("bot-kami").click();
     const mic = page.getByTestId("mic");
     await expect(mic).toHaveAttribute("aria-disabled", "true");
     await expect(mic).toHaveAttribute("title", /omher uses a server: voice works only with a Hermes on this computer/);
     await mic.click({ force: true });
     await expect(page.getByTestId("mic-error")).toContainText("omher uses a server");
-    await page.getByTestId("composer").fill("nightly job?");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "nightly job?");
     const said = page.getByTestId("bubble-bot").filter({ hasText: "nightly job finished" }).last();
     await expect(said).toBeVisible();
     await said.hover();
@@ -665,8 +635,7 @@ test("on a server, the Activity & proof drawer reads the server's own proof (rul
 test("Windows OpenSSH closes the old Check and keeps the new choice on Connect", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await page.getByTestId("remote-host").fill("demo@vps");
   const windows = page.getByRole("checkbox", { name: /Windows OpenSSH/ });
   await expect(windows).toBeVisible();
@@ -706,8 +675,7 @@ test("Windows OpenSSH closes the old Check and keeps the new choice on Connect",
 test("Cancel while the old port is closing does not launch a new Check", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
-  await page.getByTestId("setup-details-toggle").click();
-  await page.getByTestId("gate-choice-remote").click();
+  for (const id of ["setup-details-toggle", "gate-choice-remote"]) await page.getByTestId(id).click();
   await page.getByTestId("remote-host").fill("demo@vps");
   await page.getByTestId("remote-check").click();
   await expect(page.getByTestId("remote-found")).toBeVisible();
@@ -723,8 +691,7 @@ test("Cancel while the old port is closing does not launch a new Check", async (
   await page.getByTestId("remote-port").fill("2222");
   const expected = [["remote_check", "demo@vps", null], ["peers_check_close", "c1"]];
   expect(await calls(page)).toEqual(expected);
-  await page.getByTestId("remote-check").click();
-  await page.getByTestId("gate-choice-install").click();
+  for (const id of ["remote-check", "gate-choice-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("remote-connect")).toHaveCount(0);
   await page.evaluate(() => (window as any).finishClose());
   expect(await calls(page)).toEqual(expected);

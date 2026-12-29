@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..core.record_values import _dict_rows as _stage_list, list_strings as _string_list
 from ..playbooks import inspect_playbook, list_playbooks
 from ..plugin_bundle.omh.awareness import awareness_primer_payload
 from .schema import PLAYBOOK_CAPABILITY_SCHEMA_VERSION, PREPARED_NOT_OBSERVED
@@ -79,12 +80,6 @@ def _playbook_details(playbook_id: str) -> dict[str, object]:
     return playbook if isinstance(playbook, dict) else {}
 
 
-def _stage_list(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [stage for stage in value if isinstance(stage, dict)]
-
-
 def _primary_owner(stages: list[dict[str, object]]) -> str:
     for stage in stages:
         owner = str(stage.get("owner") or "")
@@ -128,9 +123,3 @@ def _first_stage(stages: list[dict[str, object]]) -> dict[str, object]:
         "contract": str(stage.get("contract") or ""),
         "wrapper_actions": _string_list(stage.get("wrapper_actions")),
     }
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]

@@ -34,11 +34,10 @@ from pathlib import Path
 from unittest import mock
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+from _assertions import assert_contains, assert_fields
+from _fixture_files import write_json_fixture
+from _cli_harness import assert_cli_ok, run_cli
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
-
-load_local_package()
 from omh.plugin_bundle.omh.code_mode_guidance import CODE_MODE_GUIDANCE_TOOL
 from omh.plugin_bundle.omh.engagement_nudges import (
     DELEGATION_TOOLS,
@@ -167,14 +166,11 @@ class UnarmedWaitTests(RemoteWaitTestCase):
 
     def test_a_push_with_nothing_armed_gets_the_directive(self) -> None:
         text = self.directive("git push origin HEAD")
-        self.assertIn("[OMH unarmed wait]", text)
-        self.assertIn("git push", text)
+        assert_contains(self, text, "[OMH unarmed wait]", "git push")
         # The fact the model cannot look up.
         self.assertIn("A session resumes only when a person writes to it", text)
         # Both exits, each with something to do, and neither forced.
-        self.assertIn("notify=true", text)
-        self.assertIn("gh pr checks", text)
-        self.assertIn("say plainly that the session has stopped", text)
+        assert_contains(self, text, "notify=true", "gh pr checks", "say plainly that the session has stopped")
         self.assertIn("Do not poll in the foreground", text)
 
     def test_the_claim_is_narrowed_to_background_processes(self) -> None:
@@ -203,8 +199,7 @@ class UnarmedWaitTests(RemoteWaitTestCase):
         carried = self.fire("git push")
         payload = json.loads(str(carried))
         # The host result must keep parsing, and keep every field it had.
-        self.assertEqual(payload["status"], "ok")
-        self.assertEqual(payload["exit_code"], 0)
+        assert_fields(self, payload, status="ok", exit_code=0)
         self.assertIn(REMOTE_WAIT_NUDGE_KEY, payload)
 
     def test_a_watcher_armed_by_this_session_suppresses_it(self) -> None:
@@ -424,6 +419,13 @@ class CheckpointWriteOrderTests(RemoteWaitTestCase):
         self.assertEqual(observed_spawns("s1"), {})
 
 
+def _terminal_result(command, result, *, session_id, turn_id, hermes_home, **details):
+    return transform_tool_result(
+        tool_name="terminal", args={"command": command}, result=result,
+        session_id=session_id, turn_id=turn_id, hermes_home=hermes_home, **details,
+    )
+
+
 class DelegatedChildTests(RemoteWaitTestCase):
     """A subagent gets nothing, through the predicate that already exists.
 
@@ -457,13 +459,8 @@ class DelegatedChildTests(RemoteWaitTestCase):
         self.assertIsNone(self.fire("git push", session="child-1", omh_home=str(profile_a)))
         self.assertEqual(remote_wait_declines().get("delegated_session"), 1)
         self.assertIsNone(
-            transform_tool_result(
-                tool_name="terminal",
-                args={"command": "git push"},
-                result=OK_RESULT,
-                session_id="child-1",
-                turn_id="t2",
-                hermes_home=str(self.home),
+            _terminal_result(
+                "git push", OK_RESULT, session_id="child-1", turn_id="t2", hermes_home=str(self.home),
                 omh_home=str(profile_a),
             )
         )
@@ -842,8 +839,7 @@ class ApprovalGateTests(RemoteWaitTestCase):
     def test_a_command_held_at_the_approval_gate_says_so(self) -> None:
         text = self.directive("uv run python -m unittest", result=APPROVAL_RESULT)
         self.assertIn("[OMH approval gate]", text)
-        self.assertIn("This command did not run", text)
-        self.assertIn("say that as your last words", text)
+        assert_contains(self, text, "This command did not run", "say that as your last words")
 
     def test_it_reads_the_hosts_field_not_the_command(self) -> None:
         # The trigger is the result the host built, so a command with no
@@ -934,30 +930,18 @@ class SeamCompositionTests(RemoteWaitTestCase):
     """The pass reaches the registered `transform_tool_result` entry."""
 
     def test_the_composed_seam_delivers_the_directive(self) -> None:
-        carried = transform_tool_result(
-            tool_name="terminal",
-            args={"command": "git push"},
-            result=OK_RESULT,
-            session_id="s1",
-            turn_id="t1",
-            hermes_home=str(self.home),
-            duration_ms=12,
-            status="ok",
+        carried = _terminal_result(
+            "git push", OK_RESULT, session_id="s1", turn_id="t1", hermes_home=str(self.home),
+            duration_ms=12, status="ok",
         )
         self.assertIsInstance(carried, str)
         self.assertIn("[OMH unarmed wait]", json.loads(str(carried))[REMOTE_WAIT_NUDGE_KEY])
 
     def test_the_composed_seam_leaves_an_ordinary_result_alone(self) -> None:
         self.assertIsNone(
-            transform_tool_result(
-                tool_name="terminal",
-                args={"command": "git status"},
-                result=OK_RESULT,
-                session_id="s1",
-                turn_id="t1",
-                hermes_home=str(self.home),
-                duration_ms=12,
-                status="ok",
+            _terminal_result(
+                "git status", OK_RESULT, session_id="s1", turn_id="t1", hermes_home=str(self.home),
+                duration_ms=12, status="ok",
             )
         )
 
@@ -983,13 +967,12 @@ class InstalledPluginTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             omh_home, hermes_home = root / ".omh", root / ".hermes"
-            status, _stdout, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 [
                     "--omh-home", str(omh_home), "--hermes-home", str(hermes_home),
                     "setup", "--with-plugin", "--no-interactive",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
             module = load_installed_plugin(hermes_home / "plugins" / "omh")
             ctx = FakeHermesContext()
@@ -1017,17 +1000,12 @@ class InstalledPluginTests(unittest.TestCase):
             )
             self.assertIsNone(ended)
 
-            (hermes_home / PROCESS_RECORD_FILENAME).write_text(
-                json.dumps(
-                    [
-                        {
-                            "session_id": "proc_1", "pid": 1, "parent_session_id": "sess-1",
-                            "notify_on_complete": True, "watch_patterns": [],
-                        }
-                    ]
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(hermes_home / PROCESS_RECORD_FILENAME, [
+                {
+                    "session_id": "proc_1", "pid": 1, "parent_session_id": "sess-1",
+                    "notify_on_complete": True, "watch_patterns": [],
+                }
+            ])
             self.assertIsNone(
                 hook(
                     tool_name="terminal", args={"command": "git push"}, result=OK_RESULT,

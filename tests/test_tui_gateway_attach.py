@@ -102,6 +102,11 @@ class AdapterCase(unittest.TestCase):
                                                   "subscription_id": "sub-1", "execution_generation": generation,
                                                   "revision": 7, "messages": [], **extra}))
 
+    def open_session(self) -> Adapter:
+        adapter = self.adapter()
+        self.opened(adapter)
+        return adapter
+
     def own_call(self, actions: list, method: str) -> dict:
         [(target, frame)] = actions
         self.assertEqual((target, frame["method"]), (TO_OWNER, method))
@@ -260,8 +265,7 @@ class SessionTranslationTests(AdapterCase):
     def test_a_lazy_resume_is_refused_here_and_moves_nothing(self) -> None:
         # The owner refuses `lazy`, and a plain resume would mount the child read-only and move `current`: the
         # subagent session view's watch is answered with a refusal it falls back on to `session.transcript`.
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         actions = adapter.from_client(_call(8, "session.resume", {"session_id": "child-1", "lazy": True, "cols": 80}))
         self.assertEqual(actions, [(TO_CLIENT, {"jsonrpc": "2.0", "id": 8, "error": {
             "code": attach.REFUSED, "message": attach.LAZY_WATCH_UNSUPPORTED,
@@ -276,8 +280,7 @@ class SessionTranslationTests(AdapterCase):
         self.assertEqual(adapter.current, "local-other")
 
     def test_a_subagent_transcript_read_passes_through_as_sent(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         params = {"session_id": SID, "subagent_id": "sa-1", "order": "oldest", "limit": 200, "cursor": "c0"}
         call = _call(10, "session.transcript", params)
         self.assertEqual(adapter.from_client(call), [(TO_OWNER, call)])
@@ -290,8 +293,7 @@ class SessionTranslationTests(AdapterCase):
         self.assertIn("display_projection", resume["params"])
 
     def test_closing_a_watch_session_detaches_only_it(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         adapter.from_client(_call(2, "session.resume", {"session_id": "child-1"}))
         adapter.from_owner(_answer(2, {"session_id": "child-1", "messages": [], "subscription_id": "sub-c"}))
         adapter.current = SID  # the view reopened main; the child's view is still held here
@@ -310,8 +312,7 @@ class SessionTranslationTests(AdapterCase):
         # Detached, the owner sends this connection no `.settled` for that session: a prompt left open here would
         # wait behind the next session's, and a decline sent for it would stop that session's turn.
         prompt = {"prompt_id": "p1", "execution_generation": 3, "command": "rm -rf x", "choices": ["once", "deny"]}
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         adapter.from_owner(_event("approval.request", prompt))
         adapter.from_owner(_event("approval.request", {**prompt, "prompt_id": "q1"}, session_id="local-other"))
         adapter.from_client(_call(6, "session.close", {"session_id": SID}))
@@ -367,8 +368,7 @@ class SessionTranslationTests(AdapterCase):
         self.assertEqual(adapter.from_owner(usage), [(TO_CLIENT, usage)])
 
     def test_a_prompt_gets_an_input_id(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(_, submit)] = adapter.from_client(_call(7, "prompt.submit", {"session_id": SID, "text": "hi", "queued": True}))
         self.assertEqual(submit["params"], {"session_id": SID, "text": "hi", "queued": True, "input_id": "id-2"})
 
@@ -449,8 +449,7 @@ class SessionTranslationTests(AdapterCase):
         self.assertIn("not_found", refusal["error"]["message"])
 
     def test_shell_exec_runs_in_the_session_last_opened(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(_, shell)] = adapter.from_client(_call(10, "shell.exec", {"command": "ls"}))
         self.assertEqual(shell["params"], {"command": "ls", "session_id": SID})
 
@@ -492,8 +491,7 @@ class RewindTests(AdapterCase):
     """A rewind is the owner's revision-fenced `session.mutate`, at the revision read just before it."""
 
     def test_a_truncating_prompt_reads_the_revision_rewinds_and_then_submits(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         read = self.own_call(adapter.from_client(_call(13, "prompt.submit", {
             "session_id": SID, "text": "again", "truncate_before_row_id": 41, "confirm_truncate": True})),
             "session.resume")
@@ -513,8 +511,7 @@ class RewindTests(AdapterCase):
 
     def rewind_with_an_image(self) -> tuple[Adapter, dict]:
         """A session with one staged image, and a rewind sent: the revision read, the cut asked for."""
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         adapter.sessions[SID].images.append({"path": "/hermes/cache/images/upload_1.png", "mime": "image/png"})
         read = self.own_call(adapter.from_client(_call(15, "prompt.submit", {
             "session_id": SID, "text": "x", "truncate_before_row_id": 3, "confirm_truncate": True})), "session.resume")
@@ -541,8 +538,7 @@ class RewindTests(AdapterCase):
                          [{"path": "/hermes/cache/images/upload_1.png", "mime": "image/png"}])
 
     def test_a_refused_rewind_is_a_refusal_the_tui_keeps_its_session_through(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         read = self.own_call(adapter.from_client(_call(14, "prompt.submit", {
             "session_id": SID, "text": "x", "truncate_before_row_id": 3, "confirm_truncate": True})), "session.resume")
         mutate = self.own_call(adapter.from_owner(_answer(read["id"], {"revision": 1, "execution_generation": 1})),
@@ -559,8 +555,7 @@ class ModelSwitchTests(AdapterCase):
     stdio entry answers it."""
 
     def switch(self, value: str = "claude-opus-5-5 --provider claude-proxy --session") -> tuple[Adapter, dict]:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         read = self.own_call(adapter.from_client(_call(21, "config.set", {
             "key": "model", "value": value, "session_id": SID})), "session.resume")
         self.assertEqual(read["params"], {"session_id": SID})
@@ -626,8 +621,7 @@ class ModelSwitchTests(AdapterCase):
         self.assertEqual(refusal["error"]["data"]["reason"], "model_resolution_failed")
 
     def test_a_flag_the_owner_does_not_take_is_refused_before_anything_is_sent(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         for value in ("x --global", "x --once", "x --refresh", "--provider p", "x --provider"):
             with self.subTest(value=value):
                 [(target, refusal)] = adapter.from_client(_call(22, "config.set", {
@@ -731,8 +725,7 @@ class PickerEditTests(AdapterCase):
                 }))
 
     def test_confirmed_discard_settles_the_exact_turn_then_uses_a_fresh_delete_fence(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         read = self.discard_read(adapter)
         resolve = self.own_call(adapter.from_owner(_answer(read["id"], self.lost_snapshot())),
                                 "prompt.resolve_unknown")
@@ -749,8 +742,7 @@ class PickerEditTests(AdapterCase):
         self.assertFalse(adapter.waiting())
 
     def test_paused_queue_is_offered_and_cancelled_before_the_lost_turn_is_resolved(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         head = self.lost_receipt(status="unknown")
         first = self.queued_receipt("first", text="never forward this", automation=True)
         second = self.queued_receipt("second", text="never forward this")
@@ -864,8 +856,7 @@ class PickerEditTests(AdapterCase):
         self.assertIn("Lost turn settled", reply["error"]["message"])
 
     def test_a_session_this_connection_already_views_keeps_its_view(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         read = self.own_call(adapter.from_client(_call(32, "session.title", {"session_id": SID, "title": "Mine"})),
                              "session.resume")
         mutate = self.own_call(adapter.from_owner(_answer(read["id"], {
@@ -885,8 +876,7 @@ class PickerEditTests(AdapterCase):
             ("session.delete", {"session_id": self.STORED}, _error("", "stale_revision")),
         ):
             with self.subTest(method=method, refused="error" in answered):
-                adapter = self.adapter()
-                self.opened(adapter)
+                adapter = self.open_session()
                 read = self.read(adapter, method, params)
                 mutate = self.own_call(adapter.from_owner(_answer(read["id"], {
                     "session_id": self.STORED, "subscription_id": "sub-B", "revision": 4, "execution_generation": 2})),
@@ -934,8 +924,7 @@ class SharedPromptTests(AdapterCase):
                 "description": "recursive delete", "choices": ["once", "deny", "session", "always"]}
 
     def test_an_approval_event_is_a_request_and_its_answer_is_approval_respond(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(target, request)] = adapter.from_owner(_event("approval.request", self.APPROVAL, execution_generation=4))
         self.assertEqual(target, TO_CLIENT)
         self.assertEqual(request, {"jsonrpc": "2.0", "id": "omh-approval-p7", "method": "approval", "params": {
@@ -1056,8 +1045,7 @@ class ImageTests(AdapterCase):
         self.assertNotIn("attachments", submit["params"])
 
     def test_the_bytes_the_tui_keeps_are_staged_queued_and_detached_by_the_path_answered(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         sent = {"session_id": SID, "filename": "shot.png", "content_base64": base64.b64encode(PNG).decode("ascii")}
         answer = self.stage(adapter, adapter.from_client(_call(40, "image.attach_bytes", sent)))
         self.assertEqual(answer, _answer(40, {"attached": True, "path": "/hermes/cache/images/upload_1.png",
@@ -1074,8 +1062,7 @@ class ImageTests(AdapterCase):
         self.assertNotIn("attachments", submit["params"])
 
     def test_a_staged_path_with_no_mime_answered_is_typed_by_the_suffix_the_owner_gave_it(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         sent = {"session_id": SID, "filename": "photo.jpg", "content_base64": base64.b64encode(PNG).decode("ascii")}
         call = self.own_call(adapter.from_client(_call(48, "image.attach_bytes", sent)), "image.attach_bytes")
         adapter.from_owner(_answer(call["id"], {"attached": True, "path": "/hermes/cache/images/upload_3.jpg"}))
@@ -1084,8 +1071,7 @@ class ImageTests(AdapterCase):
                                                             "mime": "image/jpeg"}])
 
     def test_empty_bytes_are_refused_and_bytes_the_owner_refuses_say_why(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(target, refusal)] = adapter.from_client(_call(45, "image.attach_bytes", {
             "session_id": SID, "filename": "x.png", "content_base64": ""}))
         self.assertEqual((target, refusal["error"]["code"]), (TO_CLIENT, attach.NOT_FOUND))
@@ -1098,8 +1084,7 @@ class ImageTests(AdapterCase):
         self.assertNotIn("attachments", submit["params"])
 
     def test_an_image_not_found_is_refused_with_its_reason(self) -> None:
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(target, refusal)] = adapter.from_client(_call(26, "image.attach", {"session_id": SID, "path": "nope.png"}))
         self.assertEqual((target, refusal["error"]["code"]), (TO_CLIENT, attach.NOT_FOUND))
         self.assertIn("nope.png", refusal["error"]["message"])
@@ -1123,8 +1108,7 @@ class ImageTests(AdapterCase):
         self.assertEqual(answer["result"], {"attached": True, "path": str(saved[0]), "name": "clip_1.png", "count": 1})
         [(_, empty)] = self.adapter().from_client(_call(30, "clipboard.paste", {"session_id": SID}))
         self.assertIn("error", empty)  # no view of that session on this connection
-        adapter = self.adapter()
-        self.opened(adapter)
+        adapter = self.open_session()
         [(_, empty)] = adapter.from_client(_call(31, "clipboard.paste", {"session_id": SID}))
         self.assertEqual(empty["result"], {"attached": False, "message": "No image found in clipboard"})
 

@@ -8,10 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import cli_homes, run_cli
 from omh.workflows.memory_evaluation import (
     build_evaluation_corpus,
     corpus_digest,
@@ -89,10 +86,7 @@ class MemoryEvaluationTests(unittest.TestCase):
             output = root / "result.json"
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "memory",
                     "evaluate",
                     "--profile",

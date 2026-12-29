@@ -4,21 +4,18 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from ..installer import OmhError
 from ..workflows.permission_rehearsal import (
     PERMISSION_REHEARSAL_PLAN_SCHEMA_VERSION,
     read_planned_calls,
     rehearse_planned_calls,
 )
-from .common import _has_generic_failure_signal, _paths, _print_json
+from .common import _has_generic_failure_signal, _paths, _print_json, add_command, command_errors
 
 
 def cmd_ops_permission_rehearse(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    try:
+    with command_errors(ValueError):
         planned = read_planned_calls(Path(args.plan).expanduser())
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     payload = rehearse_planned_calls(
         planned,
         omh_home=paths.omh_home,
@@ -69,8 +66,8 @@ def _permission_rehearsal_exit_code(payload: Any) -> int:
 
 
 def add_ops_permission_rehearsal_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    rehearse = ops_sub.add_parser(
-        "permission-rehearse",
+    rehearse = add_command(
+        ops_sub, "permission-rehearse", cmd_ops_permission_rehearse,
         help=(
             "Run a planned batch of tool calls through the local toolcall rules without "
             "executing anything, so a cron entry or unattended run shows which calls are "
@@ -85,4 +82,3 @@ def add_ops_permission_rehearsal_command(ops_sub: argparse._SubParsersAction[arg
             "calls as objects with a `tool` name and optional `args`."
         ),
     )
-    rehearse.set_defaults(func=cmd_ops_permission_rehearse)

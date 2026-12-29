@@ -1,5 +1,5 @@
 // Model picker favorites: starred provider/model pairs persisted in localStorage on this computer.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 
 export const MODEL_FAVS_KEY = "omher.modelFavorites";
 
@@ -66,14 +66,7 @@ export function toggleModelFavorite(key: string): boolean {
 }
 
 export function useModelFavorites(): ReadonlySet<string> {
-  return useSyncExternalStore(
-    (fn) => {
-      subs.add(fn);
-      return () => subs.delete(fn);
-    },
-    () => set,
-    () => set,
-  );
+  return useListenerSnapshot(subs, () => set);
 }
 
 /** Tests: reset in-memory favorite set. */

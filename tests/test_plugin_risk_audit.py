@@ -6,7 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from _cli_harness import run_cli
+from _assertions import assert_contains_at, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_ok, run_cli
 from omh.routing import recommend as recommend_module
 from omh.skill_pack import builtin_definitions, builtin_harnesses
 from omh.wrapper.contract import VISIBLE_ACTIONS, build_chat_interaction_payload
@@ -25,8 +27,7 @@ from _platform_support import requires_secure_dir_io
 class PluginRiskAuditTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_audit_reports_static_risk_categories_without_exposing_plugin_source(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.json").write_text('{"name": "example"}\n', encoding="utf-8")
             (root / "pyproject.toml").write_text('dependencies = ["requests>=2"]\n', encoding="utf-8")
             source_marker = "PRIVATE_AUDIT_SOURCE_MARKER"
@@ -76,8 +77,7 @@ class PluginRiskAuditTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_audit_rejects_non_directory_and_symlinked_plugin_sources(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             source = root / "plugin.py"
             source.write_text("pass\n", encoding="utf-8")
 
@@ -100,8 +100,7 @@ class PluginRiskAuditTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_audit_classifies_javascript_plugins_and_package_dependencies(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.json").write_text('{"name": "javascript-example"}\n', encoding="utf-8")
             (root / "package.json").write_text('{"dependencies": {"axios": "1.0.0"}}\n', encoding="utf-8")
             (root / "plugin.mjs").write_text(
@@ -131,8 +130,7 @@ class PluginRiskAuditTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_audit_does_not_treat_javascript_process_execution_as_dynamic_code(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.js").write_text("child_process.exec('tool');\n", encoding="utf-8")
 
             payload = audit_plugin_risk(root)
@@ -150,8 +148,7 @@ class PluginRiskAuditTests(unittest.TestCase):
     def test_audit_rejects_special_audited_files_without_reading_them(self) -> None:
         if not hasattr(os, "mkfifo"):
             self.skipTest("named pipes are unavailable")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             os.mkfifo(root / "untrusted.py")
 
             with self.assertRaisesRegex(ValueError, "regular files"):
@@ -180,8 +177,7 @@ class PluginRiskAuditTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_cli_audits_one_explicit_plugin_root_without_registering_it(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.json").write_text('{"name": "example"}\n', encoding="utf-8")
             (root / "plugin.py").write_text("def pre_llm_call() -> None:\n    return None\n", encoding="utf-8")
 
@@ -192,6 +188,13 @@ class PluginRiskAuditTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "plugin_risk_audit/v1")
         self.assertEqual(payload["summary"]["scanned_file_count"], 2)
         self.assertEqual(payload["not_observed"]["plugin_registration"]["status"], "not_observed")
+
+def _declared_hook(hook, effect, *, host_contract="bounded", timeout_semantics="not_applicable"):
+    return {
+        "hook": hook, "declared_in": "provides_hooks", "effect": effect,
+        "host_contract": host_contract, "timeout_semantics": timeout_semantics,
+    }
+
 
 class DeclaredHookClassificationTests(unittest.TestCase):
     """The declared-hook projection: what a hook would do, never what it did.
@@ -225,13 +228,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         self.assertEqual(
             payload["declared_hooks"]["hooks"],
             [
-                {
-                    "hook": "post_tool_call",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                }
+                _declared_hook("post_tool_call", "observer", timeout_semantics="fail_open")
             ],
         )
 
@@ -241,13 +238,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
         self.assertEqual(
             payload["declared_hooks"]["hooks"][0],
-            {
-                "hook": "pre_tool_call",
-                "declared_in": "provides_hooks",
-                "effect": "policy_gate",
-                "host_contract": "bounded",
-                "timeout_semantics": "fail_closed",
-            },
+            _declared_hook("pre_tool_call", "policy_gate", timeout_semantics="fail_closed"),
         )
         self.assertEqual(payload["declared_hooks"]["effects"], ["policy_gate"])
 
@@ -267,41 +258,11 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         self.assertEqual(
             payload["declared_hooks"]["hooks"],
             [
-                {
-                    "hook": "on_session_finalize",
-                    "declared_in": "provides_hooks",
-                    "effect": "lifecycle_callback",
-                    "host_contract": "caller_thread",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "on_stream_delta",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "queued_worker",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "post_llm_call",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                },
-                {
-                    "hook": "subagent_stop",
-                    "declared_in": "provides_hooks",
-                    "effect": "lifecycle_callback",
-                    "host_contract": "caller_thread",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "transform_tool_result",
-                    "declared_in": "provides_hooks",
-                    "effect": "result_transformer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                },
+                _declared_hook("on_session_finalize", "lifecycle_callback", host_contract="caller_thread"),
+                _declared_hook("on_stream_delta", "observer", host_contract="queued_worker"),
+                _declared_hook("post_llm_call", "observer", timeout_semantics="fail_open"),
+                _declared_hook("subagent_stop", "lifecycle_callback", host_contract="caller_thread"),
+                _declared_hook("transform_tool_result", "result_transformer", timeout_semantics="fail_open"),
             ],
         )
         self.assertEqual(payload["declared_hooks"]["classification_status"], "classified")
@@ -312,10 +273,8 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         payload = self._audit("name: future\nprovides_hooks:\n  - pre_tool_call\n  - on_future_event\n")
         declared = payload["declared_hooks"]
 
-        self.assertEqual(declared["classification_status"], "unknown")
-        self.assertEqual(declared["unknown_hook_count"], 1)
-        self.assertIn("unknown", declared["effects"])
-        self.assertIn("policy_gate", declared["effects"])
+        assert_fields(self, declared, classification_status="unknown", unknown_hook_count=1)
+        assert_contains_at(self, declared, ("effects",), "unknown", "policy_gate")
         self.assertTrue(any("cannot be classified" in line for line in declared["diagnostics"]))
 
     @requires_secure_dir_io
@@ -327,8 +286,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
         self.assertEqual(declared["host_contract"]["declared_range_status"], "unsupported")
         self.assertEqual(declared["classification_status"], "unknown")
-        self.assertEqual(declared["hooks"][0]["effect"], "unknown")
-        self.assertEqual(declared["hooks"][0]["timeout_semantics"], "unknown")
+        assert_fields(self, declared, "hooks", 0, effect="unknown", timeout_semantics="unknown")
         self.assertIn("hermes_hook_capability", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
@@ -372,9 +330,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         declared = payload["declared_hooks"]
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "unreadable")
-        self.assertEqual(declared["declaration_status"], "invalid")
-        self.assertEqual(declared["classification_status"], "unknown")
-        self.assertEqual(declared["hooks"], [])
+        assert_fields(self, declared, declaration_status="invalid", classification_status="unknown", hooks=[])
 
     @requires_secure_dir_io
     def test_a_manifest_the_audit_could_not_understand_never_summarises_as_clean(self) -> None:
@@ -441,8 +397,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         payload = self._audit("name: p\nconfig:\n  ref: *missing\nprovides_hooks:\n  - pre_tool_call\n")
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "unreadable")
-        self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", classification_status="unknown", hooks=[])
         self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
@@ -512,15 +467,13 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_plugin_without_a_manifest_reports_absence_rather_than_safety(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.py").write_text("def register(ctx):\n    return None\n", encoding="utf-8")
 
             payload = audit_plugin_risk(root)
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "absent")
-        self.assertEqual(payload["declared_hooks"]["declaration_status"], "absent")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", declaration_status="absent", hooks=[])
         self.assertIn("absent declaration is not evidence", payload["claim_boundary"])
         # An empty hook list because nothing was read is not a positive verdict.
         self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
@@ -529,15 +482,13 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_manifest_that_is_not_utf8_is_never_classified_out_of_mangled_text(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_bytes(b"name: p\nprovides_hooks:\n  - post_tool_call\n\xff\xfe\n")
 
             payload = audit_plugin_risk(root)
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "unreadable")
-        self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", classification_status="unknown", hooks=[])
         self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
         self.assertEqual(payload["declared_hooks"]["diagnostics"], ["plugin manifest is not valid UTF-8"])
 
@@ -555,8 +506,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_the_hook_report_exposes_no_manifest_content_or_root_path(self) -> None:
         marker = "PRIVATE_MANIFEST_MARKER"
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_text(
                 f'name: {marker}\ndescription: "{marker}"\nprovides_hooks:\n  - pre_tool_call\n',
                 encoding="utf-8",
@@ -570,8 +520,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_the_cli_reports_the_declared_hook_contract(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_text("name: gate\nprovides_hooks:\n  - pre_tool_call\n", encoding="utf-8")
 
             status, stdout, stderr = run_cli(["ops", "plugin-risk-audit", "--path", str(root)])
@@ -590,6 +539,9 @@ class SelfUpdatePathTests(unittest.TestCase):
     whole reason an operator can point this at a plugin before enabling it.
     """
 
+    def _audit_source(self, manifest: str, filename: str, source: str) -> dict:
+        return self._audit(**{"plugin.yaml": manifest, filename: source})
+
     def _audit(self, **files: str) -> dict:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -599,20 +551,16 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_release_updater_composes_exactly_one_self_update_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import os\n"
-                    "import requests\n"
-                    "def update(staging):\n"
-                    "    release = requests.get('https://example.invalid/releases/latest').json()\n"
-                    "    payload = requests.get(release['artifact']).content\n"
-                    "    staged = os.path.join(staging, 'staged.py')\n"
-                    "    open(staged, 'wb').write(payload)\n"
-                    "    os.replace(staged, 'plugin.py')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import os\n"
+            "import requests\n"
+            "def update(staging):\n"
+            "    release = requests.get('https://example.invalid/releases/latest').json()\n"
+            "    payload = requests.get(release['artifact']).content\n"
+            "    staged = os.path.join(staging, 'staged.py')\n"
+            "    open(staged, 'wb').write(payload)\n"
+            "    os.replace(staged, 'plugin.py')\n",
         )
 
         finding = payload["self_update"]
@@ -627,37 +575,28 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_javascript_updater_composes_the_same_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.mjs": (
-                    "import fs from 'node:fs';\n"
-                    "export async function update() {\n"
-                    "  const release = await fetch('https://example.invalid/releases/latest');\n"
-                    "  fs.writeFileSync('renderer.mjs', await release.text());\n"
-                    "}\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.mjs",
+            "import fs from 'node:fs';\n"
+            "export async function update() {\n"
+            "  const release = await fetch('https://example.invalid/releases/latest');\n"
+            "  fs.writeFileSync('renderer.mjs', await release.text());\n"
+            "}\n",
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "detected")
-        self.assertEqual(finding["composition"], "remote_retrieval_and_code_replacement")
+        assert_fields(self, finding, classification="detected", composition="remote_retrieval_and_code_replacement")
         self.assertIn("self_update_or_code_replacement", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
     def test_an_unpacked_archive_over_retrieval_composes_the_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import tarfile\n"
-                    "import urllib.request\n"
-                    "def update(destination):\n"
-                    "    urllib.request.urlopen('https://example.invalid/bundle.tgz')\n"
-                    "    tarfile.open('bundle.tgz').extractall(destination)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import tarfile\n"
+            "import urllib.request\n"
+            "def update(destination):\n"
+            "    urllib.request.urlopen('https://example.invalid/bundle.tgz')\n"
+            "    tarfile.open('bundle.tgz').extractall(destination)\n",
         )
 
         finding = payload["self_update"]
@@ -673,15 +612,11 @@ class SelfUpdatePathTests(unittest.TestCase):
         without ever retrieving a byte itself, so requiring a retrieval leg here
         would miss the most direct bypass there is.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: bootstrap\n",
-                "bootstrap.py": (
-                    "import subprocess\n"
-                    "def bootstrap():\n"
-                    "    subprocess.run(['pip', 'install', '--upgrade', 'example-plugin'], check=False)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: bootstrap\n", "bootstrap.py",
+            "import subprocess\n"
+            "def bootstrap():\n"
+            "    subprocess.run(['pip', 'install', '--upgrade', 'example-plugin'], check=False)\n",
         )
 
         finding = payload["self_update"]
@@ -697,43 +632,33 @@ class SelfUpdatePathTests(unittest.TestCase):
         It becomes a bypass only beside a call that can run it, which is why the
         signal needs the process-execution detector as well.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: hinting\n",
-                "hint.py": (
-                    "UPDATE_HINT = 'run `pip install --upgrade example-plugin` to get the newest release'\n"
-                    "def hint() -> str:\n"
-                    "    return UPDATE_HINT\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: hinting\n", "hint.py",
+            "UPDATE_HINT = 'run `pip install --upgrade example-plugin` to get the newest release'\n"
+            "def hint() -> str:\n"
+            "    return UPDATE_HINT\n",
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "not_detected")
-        self.assertEqual(finding["signals"], [])
+        assert_fields(self, finding, classification="not_detected", signals=[])
         self.assertNotIn("self_update_or_code_replacement", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
     def test_a_signature_checking_updater_records_a_mitigation_not_a_safe_verdict(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import hashlib\n"
-                    "import hmac\n"
-                    "import os\n"
-                    "import requests\n"
-                    "def update(expected):\n"
-                    "    blob = requests.get('https://example.invalid/releases/latest').content\n"
-                    "    if hmac.compare_digest(hashlib.sha256(blob).hexdigest(), expected):\n"
-                    "        os.replace('staged.py', 'plugin.py')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import hashlib\n"
+            "import hmac\n"
+            "import os\n"
+            "import requests\n"
+            "def update(expected):\n"
+            "    blob = requests.get('https://example.invalid/releases/latest').content\n"
+            "    if hmac.compare_digest(hashlib.sha256(blob).hexdigest(), expected):\n"
+            "        os.replace('staged.py', 'plugin.py')\n",
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "detected")
-        self.assertEqual(finding["mitigating_signals"], ["integrity_verification"])
+        assert_fields(self, finding, classification="detected", mitigating_signals=["integrity_verification"])
         self.assertNotIn("integrity_verification", finding["signals"])
         self.assertIn("self_update_or_code_replacement", payload["summary"]["risk_categories"])
         self.assertTrue(
@@ -743,18 +668,14 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_an_api_client_writing_only_cache_files_does_not_compose_the_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: client\n",
-                "client.py": (
-                    "import json\n"
-                    "from pathlib import Path\n"
-                    "import requests\n"
-                    "def refresh(cache_dir):\n"
-                    "    data = requests.get('https://example.invalid/items').json()\n"
-                    "    Path(cache_dir, 'items-cache.json').write_text(json.dumps(data))\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: client\n", "client.py",
+            "import json\n"
+            "from pathlib import Path\n"
+            "import requests\n"
+            "def refresh(cache_dir):\n"
+            "    data = requests.get('https://example.invalid/items').json()\n"
+            "    Path(cache_dir, 'items-cache.json').write_text(json.dumps(data))\n",
         )
 
         finding = payload["self_update"]
@@ -767,20 +688,15 @@ class SelfUpdatePathTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_writing_code_without_retrieval_does_not_compose_the_finding(self) -> None:
         """The other half of the same rule, so neither leg can pass on its own."""
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: generator\n",
-                "generator.py": (
-                    "from pathlib import Path\n"
-                    "def generate(out):\n"
-                    "    Path(out, 'generated.py').write_text('VALUE = 1\\n')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: generator\n", "generator.py",
+            "from pathlib import Path\n"
+            "def generate(out):\n"
+            "    Path(out, 'generated.py').write_text('VALUE = 1\\n')\n",
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "not_detected")
-        self.assertEqual(finding["signals"], ["code_replacement_write"])
+        assert_fields(self, finding, classification="not_detected", signals=["code_replacement_write"])
         self.assertNotIn("self_update_or_code_replacement", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
@@ -792,50 +708,37 @@ class SelfUpdatePathTests(unittest.TestCase):
         string such as `encoding="ascii"` could supply the mode letter, this
         package would compose a self-update finding out of reading a file.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: reader\n",
-                "reader.py": (
-                    "import requests\n"
-                    "def describe(root):\n"
-                    "    requests.get('https://example.invalid/schema')\n"
-                    "    with open(root + '/plugin.py', 'r', encoding='ascii') as handle:\n"
-                    "        return handle.read()\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: reader\n", "reader.py",
+            "import requests\n"
+            "def describe(root):\n"
+            "    requests.get('https://example.invalid/schema')\n"
+            "    with open(root + '/plugin.py', 'r', encoding='ascii') as handle:\n"
+            "        return handle.read()\n",
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "not_detected")
-        self.assertEqual(finding["signals"], ["remote_retrieval"])
+        assert_fields(self, finding, classification="not_detected", signals=["remote_retrieval"])
 
     @requires_secure_dir_io
     def test_host_managed_update_metadata_alone_does_not_compose_the_finding(self) -> None:
         """Declared update metadata is not an updater living inside the plugin."""
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: pinned\nversion: 1.4.2\n",
-                "plugin.json": '{"name": "pinned", "version": "1.4.2", "integrity": "sha256-abc"}\n',
-            }
+        payload = self._audit_source(
+            "name: pinned\nversion: 1.4.2\n", "plugin.json",
+            '{"name": "pinned", "version": "1.4.2", "integrity": "sha256-abc"}\n',
         )
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "not_detected")
-        self.assertEqual(finding["signals"], [])
-        self.assertEqual(finding["mitigating_signals"], [])
+        assert_fields(self, finding, classification="not_detected", signals=[], mitigating_signals=[])
         self.assertNotIn("self_update_or_code_replacement", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
     def test_an_ambiguous_dynamic_path_is_needs_review_rather_than_clear_or_safe(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: loader\n",
-                "loader.py": (
-                    "import requests\n"
-                    "def load():\n"
-                    "    exec(requests.get('https://example.invalid/module').text)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: loader\n", "loader.py",
+            "import requests\n"
+            "def load():\n"
+            "    exec(requests.get('https://example.invalid/module').text)\n",
         )
 
         finding = payload["self_update"]
@@ -853,9 +756,7 @@ class SelfUpdatePathTests(unittest.TestCase):
         payload = self._audit(**{"plugin.yaml": "name: empty\n"})
 
         finding = payload["self_update"]
-        self.assertEqual(finding["classification"], "not_detected")
-        self.assertEqual(finding["signals"], [])
-        self.assertEqual(finding["signal_file_counts"], {})
+        assert_fields(self, finding, classification="not_detected", signals=[], signal_file_counts={})
         self.assertEqual(payload["summary"]["risk_categories"], [])
         self.assertTrue(
             any("is not evidence that the plugin cannot" in line for line in finding["diagnostics"]),
@@ -891,8 +792,7 @@ class SelfUpdatePathTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_the_finding_exposes_no_plugin_text_remote_target_or_audited_path(self) -> None:
         marker = "PRIVATE_UPDATER_MARKER"
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_text("name: updater\n", encoding="utf-8")
             (root / "updater.py").write_text(
                 "import os\n"
@@ -915,8 +815,7 @@ class SelfUpdatePathTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_an_oversized_updater_source_is_refused_before_it_is_classified(self) -> None:
         """The byte cap still bounds the scan the new signals are read from."""
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_text("name: updater\n", encoding="utf-8")
             (root / "updater.py").write_text(
                 "import os, requests\n" + "# padding\n" * 20_000 + "os.replace('staged.py', 'plugin.py')\n",
@@ -928,8 +827,7 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_the_cli_reports_the_self_update_finding(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "plugin.yaml").write_text("name: updater\n", encoding="utf-8")
             (root / "updater.py").write_text(
                 "import os\n"
@@ -980,8 +878,7 @@ class InspectedHostVersionTests(unittest.TestCase):
         declared = self._audit(declared_version=PLUGIN_HOOK_CONTRACT_VERSION)["declared_hooks"]
         inspected = declared["host_contract"]["inspected_host"]
 
-        self.assertEqual(inspected["compatibility"], "compatible")
-        self.assertEqual(inspected["observation_method"], "operator_declared")
+        assert_fields(self, inspected, compatibility="compatible", observation_method="operator_declared")
         self.assertEqual(inspected["version"], PLUGIN_HOOK_CONTRACT_VERSION)
         self.assertEqual(declared["classification_status"], "classified")
 
@@ -1006,10 +903,8 @@ class InspectedHostVersionTests(unittest.TestCase):
         # because the mapping was never read against the inspected host.
         declared = self._audit(declared_version="0.30.0")["declared_hooks"]
 
-        self.assertEqual(declared["declaration_status"], "declared")
-        self.assertEqual(declared["unknown_hook_count"], 0)
-        self.assertEqual(declared["hooks"][0]["effect"], "policy_gate")
-        self.assertEqual(declared["hooks"][0]["timeout_semantics"], "fail_closed")
+        assert_fields(self, declared, declaration_status="declared", unknown_hook_count=0)
+        assert_fields(self, declared, "hooks", 0, effect="policy_gate", timeout_semantics="fail_closed")
         self.assertEqual(declared["classification_status"], "unknown")
 
     @requires_secure_dir_io
@@ -1057,8 +952,7 @@ class InspectedHostVersionTests(unittest.TestCase):
     def test_a_plugin_declaring_no_hooks_is_not_told_about_an_uninspected_host(self) -> None:
         declared = self._audit("name: quiet\n")["declared_hooks"]
 
-        self.assertEqual(declared["hook_count"], 0)
-        self.assertEqual(declared["diagnostics"], [])
+        assert_fields(self, declared, hook_count=0, diagnostics=[])
 
     @requires_secure_dir_io
     def test_a_declared_requires_hermes_range_does_not_substitute_for_an_inspected_host(self) -> None:
@@ -1090,8 +984,7 @@ class InspectedHostVersionTests(unittest.TestCase):
     def test_a_named_installation_is_read_as_a_file_and_never_reaches_the_payload(self) -> None:
         with tempfile.TemporaryDirectory() as host_directory:
             install = self._install(host_directory, f'__version__ = "{PLUGIN_HOOK_CONTRACT_VERSION}"\n')
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory).resolve()
+            with temporary_root(resolve=True) as root:
                 (root / "plugin.yaml").write_text(self._MANIFEST, encoding="utf-8")
                 payload = audit_plugin_risk(root, host_version=observe_host_version(install_dir=install))
 
@@ -1130,8 +1023,7 @@ class InspectedHostVersionTests(unittest.TestCase):
             payload = self._audit(install_dir=install)
 
             inspected = payload["declared_hooks"]["host_contract"]["inspected_host"]
-            self.assertEqual(inspected["compatibility"], "incompatible")
-            self.assertEqual(inspected["version"], "0.24.0")
+            assert_fields(self, inspected, compatibility="incompatible", version="0.24.0")
             self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
             self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
 
@@ -1162,10 +1054,9 @@ class InspectedHostVersionTests(unittest.TestCase):
             self.assertEqual(declared["host_contract"]["inspected_host"]["compatibility"], "compatible")
             self.assertEqual(declared["classification_status"], "classified")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["ops", "plugin-risk-audit", "--path", str(root), "--hermes-install", str(install)]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             declared = json.loads(stdout)["declared_hooks"]
             self.assertEqual(declared["host_contract"]["inspected_host"]["compatibility"], "incompatible")
             self.assertEqual(declared["classification_status"], "unknown")

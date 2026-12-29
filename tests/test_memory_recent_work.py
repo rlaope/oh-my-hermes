@@ -24,9 +24,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_admission as admission  # noqa: E402
 from omh.plugin_bundle.omh.memory_provider import PACK_BUDGET_CHARS, OmhMemoryProvider, fit_prefetch_pack  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_settings import read_recent_work_setting, recent_work_enabled  # noqa: E402

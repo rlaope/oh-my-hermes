@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_omh_workspace
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -17,22 +16,11 @@ from omh.workflows import domain_intelligence_store as store
 @requires_domain_intelligence_store
 class DomainIntelligenceStoreOverflowTests(unittest.TestCase):
     def test_incomplete_identity_scan_exposes_no_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             directory = store.profiles_dir(paths)
-            (directory / "canonical.json").write_text(
-                json.dumps({"profile_id": "canonical"}),
-                encoding="utf-8",
-            )
-            (directory / "filler.json").write_text(
-                json.dumps({"profile_id": "filler"}),
-                encoding="utf-8",
-            )
-            (directory / "late-alias.json").write_text(
-                json.dumps({"profile_id": "canonical"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(directory / "canonical.json", {"profile_id": "canonical"})
+            write_json_fixture(directory / "filler.json", {"profile_id": "filler"})
+            write_json_fixture(directory / "late-alias.json", {"profile_id": "canonical"})
             diagnostics: list[dict[str, str]] = []
 
             with patch.object(store, "MAX_DOMAIN_ARTIFACT_FILES", 1):
@@ -45,9 +33,7 @@ class DomainIntelligenceStoreOverflowTests(unittest.TestCase):
             )
 
     def test_candidate_capacity_uses_bounded_path_scan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             directory = store.candidates_dir(paths)
             with patch.object(
                 store,

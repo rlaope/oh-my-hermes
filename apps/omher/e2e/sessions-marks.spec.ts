@@ -3,6 +3,8 @@
 // stopped on an error, green when it finished. On the mock host: its terminal takes `after <ms> bell|osc9|progress`
 // and `after <ms> exit [code]`.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -10,18 +12,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Note = { title: string; body: string };
 const notes = (page: Page) =>
@@ -48,20 +39,15 @@ async function open(page: Page) {
     }
     w.Notification = FakeNotification;
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const folder = (page: Page, path: string) => page.evaluate((v) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = v), path);
 
 /** A session of `agent` opened as its terminal, in the picker's folder. */
 async function terminal(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  await draftSession(page, agent);
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }
@@ -76,9 +62,7 @@ async function type(page: Page, line: string) {
 const row = (page: Page, name: string) => page.locator("[data-testid=session-list] .ss-row").filter({ hasText: name });
 const elsewhere = (page: Page) => page.getByTestId("bot-kami").click();
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a terminal that rings while you are elsewhere says waiting with a warning sign and notifies once; opening it clears that", async ({ page }) => {
   await open(page);
@@ -182,12 +166,8 @@ test("a terminal session that ends while you are elsewhere: done after a clean e
 
 test("a chat session: an answer you did not watch says done, a failed turn error, an open ask waiting", async ({ page }) => {
   await open(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "hello");
   await elsewhere(page);
   const r = page.locator("[data-testid=session-list] .ss-row").first();
   await expect(r).toHaveAttribute("data-mark", "done", { timeout: 8000 });
@@ -200,27 +180,23 @@ test("a chat session: an answer you did not watch says done, a failed turn error
   await expect(r.getByTestId("bot-time")).not.toHaveText("done");
 
   // watched to the end: no dot
-  await page.getByTestId("composer").fill("hello again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello again");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(r).not.toHaveAttribute("data-mark", /.+/);
 
   // a turn that fails leaves the row red until the next turn, watched or not
-  await page.getByTestId("composer").fill("/signedout");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/signedout");
   await expect(r).toHaveAttribute("data-mark", "error", { timeout: 8000 });
   await expect(r.getByTestId("bot-time")).toHaveText("error");
 
   // an open ask is amber, as before, and outranks the red
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   await expect(r).toHaveAttribute("data-mark", "needs", { timeout: 8000 });
   await expect(r.getByTestId("needs")).toBeVisible();
   await expect(r.getByTestId("session-mark")).toHaveCount(0);
   // the pointer on the row brings its close button; the state stays in view, left of it
   await r.hover();
-  await expect(r.getByTestId("session-close")).toBeVisible();
-  await expect(r.getByTestId("needs")).toBeVisible();
+  for (const id of ["session-close", "needs"]) await expect(r.getByTestId(id)).toBeVisible();
   const clear = await r.evaluate((el) => {
     const s = el.querySelector("[data-testid=bot-time]")!.getBoundingClientRect();
     const x = el.querySelector("[data-testid=session-close]")!.getBoundingClientRect();

@@ -24,6 +24,10 @@ from paired_run_support import paired_evaluation_binding, write_observed_receipt
 from test_paired_run_decision_contract import _INPUT_DIGEST, _receipt
 
 
+def _unobserved_result(task_id, arm):
+    return RunResultInput(task_id, arm, InfrastructureStatus.NOT_OBSERVED, BehaviorVerdict.NOT_OBSERVED, None)
+
+
 class PairedRunBudgetTests(unittest.TestCase):
     def test_budget_counts_only_attempted_rows_across_full_matrix(self) -> None:
         with TemporaryDirectory(prefix="omh-budget-") as raw:
@@ -49,13 +53,7 @@ class PairedRunBudgetTests(unittest.TestCase):
                 TaskSpec("task-a", "criteria-a", "c" * 64),
             )
             rows = (
-                RunResultInput(
-                    "task-b",
-                    ArmRole.VARIANT,
-                    InfrastructureStatus.NOT_OBSERVED,
-                    BehaviorVerdict.NOT_OBSERVED,
-                    None,
-                ),
+                _unobserved_result("task-b", ArmRole.VARIANT),
                 RunResultInput(
                     "task-a",
                     ArmRole.BASELINE,
@@ -63,20 +61,8 @@ class PairedRunBudgetTests(unittest.TestCase):
                     BehaviorVerdict.NOT_OBSERVED,
                     failed,
                 ),
-                RunResultInput(
-                    "task-b",
-                    ArmRole.BASELINE,
-                    InfrastructureStatus.NOT_OBSERVED,
-                    BehaviorVerdict.NOT_OBSERVED,
-                    None,
-                ),
-                RunResultInput(
-                    "task-a",
-                    ArmRole.VARIANT,
-                    InfrastructureStatus.NOT_OBSERVED,
-                    BehaviorVerdict.NOT_OBSERVED,
-                    None,
-                ),
+                _unobserved_result("task-b", ArmRole.BASELINE),
+                _unobserved_result("task-a", ArmRole.VARIANT),
             )
             request = PairedRunRequest(
                 "budget-1",

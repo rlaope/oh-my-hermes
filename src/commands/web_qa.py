@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from omh.installer import OmhError
 from omh.web_visual_qa import (
     WebVisualQaCaptureFileImport,
     build_web_visual_qa_channel_delivery_card,
@@ -29,12 +28,12 @@ from omh.workflows.web_visual_qa_contracts import (
 
 from .browser_skill_promotion import add_browser_skill_promotion_commands
 from .browser_workflow_learning import add_browser_trace_commands
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 from .web_qa_observations import add_web_qa_observation_commands
 
 
 def cmd_web_qa_package(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         package = build_web_visual_qa_package(
             package_id=args.package_id,
             target=args.target,
@@ -72,14 +71,12 @@ def cmd_web_qa_package(args: argparse.Namespace) -> int:
             verdict=args.verdict,
         )
         written = write_web_visual_qa_package(_paths(args), package)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_or_summarize(args, written)
     return 0
 
 
 def cmd_web_qa_observe_capture(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         current = read_web_visual_qa_package(_paths(args), args.package_id)
         observed_at = now()
         updated = _rebuild(
@@ -109,14 +106,12 @@ def cmd_web_qa_observe_capture(args: argparse.Namespace) -> int:
             updated_at=observed_at,
         )
         saved = save_web_visual_qa_package(_paths(args), updated)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_or_summarize(args, saved)
     return 0
 
 
 def cmd_web_qa_capture_file(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         request = WebVisualQaCaptureFileImport(
             package_id=args.package_id,
             capture_id=args.capture_id,
@@ -140,14 +135,12 @@ def cmd_web_qa_capture_file(args: argparse.Namespace) -> int:
             source_revision=args.source_revision,
         )
         saved = import_web_visual_qa_capture_file(_paths(args), request)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_or_summarize(args, saved)
     return 0
 
 
 def cmd_web_qa_record_verdict(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         current = read_web_visual_qa_package(_paths(args), args.package_id)
         updated = _rebuild(
             current,
@@ -158,14 +151,12 @@ def cmd_web_qa_record_verdict(args: argparse.Namespace) -> int:
             verdict=args.verdict,
         )
         saved = save_web_visual_qa_package(_paths(args), updated)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_or_summarize(args, saved)
     return 0
 
 
 def cmd_web_qa_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         current = read_web_visual_qa_package(_paths(args), args.package_id)
         package_errors = validate_web_visual_qa_package(current)
         if package_errors:
@@ -177,8 +168,6 @@ def cmd_web_qa_show(args: argparse.Namespace) -> int:
             errors = validate_web_visual_qa_message_card(card)
             if errors:
                 raise ValueError("; ".join(errors))
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_card_or_summarize(args, card)
     return 0
 
@@ -342,13 +331,9 @@ def _print_card_or_summarize(args: argparse.Namespace, card: JsonObject) -> None
 
 
 def _add_web_qa_commands(sub) -> None:
-    web_qa = sub.add_parser(
-        "web-qa",
-        help="Prepare and record screenshot-backed web visual QA evidence packages.",
-    )
-    web_qa_sub = web_qa.add_subparsers(dest="web_qa_command", required=True)
+    web_qa_sub = add_group(sub, "web-qa", help="Prepare and record screenshot-backed web visual QA evidence packages.")
 
-    package = web_qa_sub.add_parser("package", help="Create a web_visual_qa_package/v2 from supplied metadata.")
+    package = add_command(web_qa_sub, "package", cmd_web_qa_package, "Create a web_visual_qa_package/v2 from supplied metadata.")
     package.add_argument("--package-id", default="")
     package.add_argument("--target", required=True)
     package.add_argument("--target-repository", default="")
@@ -366,12 +351,11 @@ def _add_web_qa_commands(sub) -> None:
     package.add_argument("--criteria-result", action="append", metavar="CRITERION:STATUS:REFS:CHECKED_BY:SUMMARY:BLOCKING")
     package.add_argument("--multimodal-review", action="append", metavar="ID:STATUS:REVIEWER:COST:CONFIDENCE:REFS:SUMMARY")
     package.add_argument("--verdict", choices=("pass", "hold", "fail", "not_observed"), default="not_observed")
-    package.add_argument("--json", action="store_true")
-    package.set_defaults(func=cmd_web_qa_package)
+    add_flag(package, "--json")
 
-    capture_file = web_qa_sub.add_parser(
-        "capture-file",
-        help="Copy a local screenshot/image into OMH capture storage and attach it to a package.",
+    capture_file = add_command(
+        web_qa_sub, "capture-file", cmd_web_qa_capture_file,
+        "Copy a local screenshot/image into OMH capture storage and attach it to a package.",
     )
     capture_file.add_argument("--package-id", required=True)
     capture_file.add_argument("--capture-id", required=True)
@@ -385,10 +369,9 @@ def _add_web_qa_commands(sub) -> None:
     capture_file.add_argument("--observer", default="wrapper_or_user")
     capture_file.add_argument("--redaction-status", default="unknown")
     capture_file.add_argument("--attachment", default="eligible")
-    capture_file.add_argument("--json", action="store_true")
-    capture_file.set_defaults(func=cmd_web_qa_capture_file)
+    add_flag(capture_file, "--json")
 
-    observe = web_qa_sub.add_parser("observe-capture", help="Add supplied screenshot/capture metadata to a package.")
+    observe = add_command(web_qa_sub, "observe-capture", cmd_web_qa_observe_capture, "Add supplied screenshot/capture metadata to a package.")
     observe.add_argument("--package-id", required=True)
     observe.add_argument("--capture-id", required=True)
     observe.add_argument("--role", default="current")
@@ -401,22 +384,19 @@ def _add_web_qa_commands(sub) -> None:
     observe.add_argument("--observer", default="wrapper_or_user")
     observe.add_argument("--redaction-status", default="unknown")
     observe.add_argument("--attachment", default="eligible")
-    observe.add_argument("--json", action="store_true")
-    observe.set_defaults(func=cmd_web_qa_observe_capture)
+    add_flag(observe, "--json")
 
-    verdict = web_qa_sub.add_parser("record-verdict", help="Record criteria results and a web visual QA verdict.")
+    verdict = add_command(web_qa_sub, "record-verdict", cmd_web_qa_record_verdict, "Record criteria results and a web visual QA verdict.")
     verdict.add_argument("--package-id", required=True)
     verdict.add_argument("--criteria-result", action="append", required=True, metavar="CRITERION:STATUS:REFS:CHECKED_BY:SUMMARY:BLOCKING")
     verdict.add_argument("--multimodal-review", action="append", metavar="ID:STATUS:REVIEWER:COST:CONFIDENCE:REFS:SUMMARY")
     verdict.add_argument("--verdict", choices=("pass", "hold", "fail", "not_observed"), required=True)
-    verdict.add_argument("--json", action="store_true")
-    verdict.set_defaults(func=cmd_web_qa_record_verdict)
+    add_flag(verdict, "--json")
 
-    show = web_qa_sub.add_parser("show", help="Show a message-card projection for a recorded package.")
+    show = add_command(web_qa_sub, "show", cmd_web_qa_show, "Show a message-card projection for a recorded package.")
     show.add_argument("--package-id", required=True)
     show.add_argument("--renderer-target", choices=("discord", "slack", "telegram"))
-    show.add_argument("--json", action="store_true")
-    show.set_defaults(func=cmd_web_qa_show)
+    add_flag(show, "--json")
     add_browser_trace_commands(web_qa_sub)
     add_web_qa_observation_commands(web_qa_sub)
     add_browser_skill_promotion_commands(web_qa_sub)

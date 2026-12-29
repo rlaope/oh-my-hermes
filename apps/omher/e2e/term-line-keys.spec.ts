@@ -3,7 +3,7 @@
 // Option+Right move a word (ESC b / ESC f), and Cmd+K clears the screen and scrollback without moving the keyboard to
 // the bot search. Off macOS none of these is taken: Ctrl+arrows reach the program as xterm encodes them.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 
 const PROJECT = "/home/you/code/web-app";
 const pane = (page: Page) => page.locator('[data-testid="termpanel-layout"]:not([hidden]) [data-testid="termpanel-terminal"]').first();
@@ -22,9 +22,7 @@ async function openPanel(page: Page) {
   await pane(page).locator(".xterm-helper-textarea").focus();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("line and word keys send what readline knows (macOS); off macOS Ctrl+arrows stay xterm's", async ({ page }) => {
   await openPanel(page);

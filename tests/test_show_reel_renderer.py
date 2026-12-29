@@ -23,6 +23,8 @@ import unicodedata
 import unittest
 import zlib
 
+from _assertions import assert_contains, assert_excludes_at, assert_fields
+from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,12 +75,10 @@ const ok=api.snapshotAssets(root,names,120,500);
 const refuse=(...a)=>{try{api.snapshotAssets(root,names,...a);return null;}catch(e){return e.message;}};
 console.log(JSON.stringify({inputs:ok.inputs,held:Object.keys(ok.buffers),videos:Object.keys(ok.videos),files:refuse(119,500),video:refuse(120,499)}));""", str(root))
         self.assertEqual(got["inputs"]["c.mp4"], hashlib.sha256(b"c" * 500).hexdigest())
-        self.assertEqual(got["held"], ["a.bin", "b.bin"])
-        self.assertEqual(got["videos"], ["c.mp4"])
+        assert_fields(self, got, held=["a.bin", "b.bin"], videos=["c.mp4"])
         for message, name in ((got["files"], "b.bin"), (got["video"], "c.mp4")):
             self.assertIn(name, message)
-            self.assertIn("4096 render_files", message)
-            self.assertIn("1024 MiB", message)
+            assert_contains(self, message, "4096 render_files", "1024 MiB")
 
     def test_texture_names_with_spaces_and_hangul_resolve_and_escapes_do_not(self):
         with tempfile.TemporaryDirectory() as td:
@@ -105,8 +105,7 @@ console.log(JSON.stringify([good.map(refused),bad.map(refused)]));""", str(root)
         self.assertEqual(script[1], script[0], "the browser hashes the map after CRLF becomes LF")
         self.assertEqual(script[2], "'self' 'wasm-unsafe-eval'")
         self.assertIn("default-src 'none'", got[0])
-        self.assertNotIn("http", got[0])
-        self.assertNotIn("'unsafe-eval'", got[0])
+        assert_excludes_at(self, got, (0,), "http", "'unsafe-eval'")
 
     def test_only_a_real_import_map_is_admitted_as_inline_script(self):
         body = '{"imports":{"kit":"./kit.js"}}'
@@ -192,10 +191,9 @@ console.log(JSON.stringify({
  refused:[refuse({},'../assets/none.mp4'),refuse({in:2,out:1}),refuse({in:9}),refuse({out:9}),refuse({time:()=>NaN})]}));"""
         got = self.node(script, str(KIT / "assets/engine/engine.js"))
         # 24 fps source: in 0.5 s = frame 12, out 1.5 s excludes frame 36; it holds outside the window.
-        self.assertEqual(got["offset"], [12, 12, 13, 24, 35, 35, 35])
-        self.assertEqual(got["half"], [0, 12, 24])
-        self.assertEqual(got["back"], [47, 36, 24, 24])
-        self.assertEqual(got["ramp"], [0, 24, 54])
+        assert_fields(self, got,
+            offset=[12, 12, 13, 24, 35, 35, 35], half=[0, 12, 24], back=[47, 36, 24, 24], ramp=[0, 24, 54],
+        )
         self.assertEqual(got["ms"], list(range(60)), "millisecond container timestamps slip a frame")
         self.assertEqual(got["sub"], [30], "sub-frame samples must share the output frame's footage")
         self.assertTrue(got["awaited"])
@@ -287,8 +285,7 @@ class ScaffoldTests(unittest.TestCase):
         return out
 
     def test_channel_and_ratio_set_the_canvas_and_conflicts_refuse(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             font = root / "Face.ttf"
             font.write_bytes(b"font-fixture")
             cases = {("--channel", "shorts"): (1080, 1920), ("--channel", "youtube"): (1920, 1080), ("--channel", "feed"): (1080, 1350),
@@ -308,8 +305,7 @@ class ScaffoldTests(unittest.TestCase):
                 self.assertFalse(dest.exists())
 
     def test_font_names_with_spaces_and_hangul_become_safe_copies(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             fonts = []
             for i, name in enumerate(("My Display Bold.ttf", "본고딕.otf", "명조.otf", "Plain-Name.ttf")):
                 path = root / name
@@ -346,8 +342,7 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_the_mono_token_puts_supplied_monospaced_fonts_first(self):
         cases = {"Sans": (0, (2, 11, 6, 4)), "Fixed": (1, (0, 0, 0, 0)), "Panose": (0, (2, 11, 6, 9)), "Symbol": (0, (5, 0, 0, 9))}
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             fonts = []
             for family, (pitch, panose) in cases.items():
                 path = root / f"{family}.ttf"
@@ -358,8 +353,7 @@ class ScaffoldTests(unittest.TestCase):
         self.assertIn('--display: "Sans", "Fixed", "Panose", "Symbol", sans-serif;', css)
 
     def test_unsafe_asset_names_and_colours_leave_no_project(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             texture = root / "Base Color.png"
             texture.write_bytes(b"x")
             percent = root / "a%2fb.png"

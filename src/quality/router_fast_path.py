@@ -9,6 +9,7 @@ from typing import Mapping, Sequence
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
 from ..routing.chat import route_chat_message
+from ._report_values import _mapping_rows, _nested, _string_items
 
 
 ROUTER_FAST_PATH_SCHEMA_VERSION = "router_fast_path/v1"
@@ -282,20 +283,3 @@ def _evaluate_case(case: RouterFastPathCase, *, source: str) -> dict[str, object
 
 def _message_sha256(message: str) -> str:
     return hashlib.sha256(message.encode("utf-8")).hexdigest()
-
-
-def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def _mapping_rows(value: object) -> list[Mapping[str, object]]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [row for row in value if isinstance(row, Mapping)]
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [str(item) for item in value if str(item)]

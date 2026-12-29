@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_admission, memory_governance
 from omh.memory import (
     approve_project_memory_candidate,
@@ -22,7 +20,7 @@ from omh.memory import (
     set_memory_pin,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import memory_paths as resolve_paths, temporary_memory_paths
 from omh.profiles.setup import write_setup_profile
 from omh.runtime.records import _compact_memory_recall_pack
 
@@ -47,8 +45,7 @@ def _rewrite_record(paths, record_id, **fields):
 
 class MemoryPinTests(unittest.TestCase):
     def test_pin_requires_existing_record_and_unpin_cleans_stale_entries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "anchor fact")
 
             with self.assertRaisesRegex(ValueError, "not found"):
@@ -64,8 +61,7 @@ class MemoryPinTests(unittest.TestCase):
             set_memory_pin(paths, "mem_00000000000000ee", pinned=False)
 
     def test_pinned_record_leads_the_pack_and_skips_only_the_overlap_cut(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             anchor = _approve_capture(paths, "Always run the byte gates before commit")
             match = _approve_capture(paths, "Deploy checklist for staging", tags=["deploy"])
             set_memory_pin(paths, anchor["record_id"], pinned=True)
@@ -80,8 +76,7 @@ class MemoryPinTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
 
     def test_pin_never_overrides_expiry_eligibility(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             volatile = _approve_capture(paths, "volatile anchor", retention_class="volatile", ttl_days=1)
             set_memory_pin(paths, volatile["record_id"], pinned=True)
 
@@ -96,8 +91,7 @@ class MemoryPinTests(unittest.TestCase):
             self.assertTrue(row["pinned"], "retirement annotates the pin instead of blocking on it")
 
     def test_pin_cap_is_enforced(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             records = [_approve_capture(paths, f"anchor {index}") for index in range(13)]
             for record in records[:12]:
                 set_memory_pin(paths, record["record_id"], pinned=True)
@@ -105,8 +99,7 @@ class MemoryPinTests(unittest.TestCase):
                 set_memory_pin(paths, records[12]["record_id"], pinned=True)
 
     def test_pins_reserve_a_slot_for_query_driven_recall(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for index in range(6):
                 pinned = _approve_capture(paths, f"unrelated anchor number {index}")
                 set_memory_pin(paths, pinned["record_id"], pinned=True)
@@ -120,8 +113,7 @@ class MemoryPinTests(unittest.TestCase):
             self.assertTrue(all(item["ranking"]["pinned"] for item in pack["included_records"][:4]))
 
     def test_pinned_record_respects_the_perspective_lens(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             scoped = _approve_capture(paths, "codex-only anchor", observed="codex")
             set_memory_pin(paths, scoped["record_id"], pinned=True)
 
@@ -130,8 +122,7 @@ class MemoryPinTests(unittest.TestCase):
             self.assertEqual(pack["included_records"], [], "a pin never overrides the perspective lens")
 
     def test_corrupt_pins_store_reads_as_empty_and_heals_on_next_pin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "healing anchor")
             (paths.memory_dir / "pins.json").write_text("{broken", encoding="utf-8")
 
@@ -145,8 +136,7 @@ class MemoryPinTests(unittest.TestCase):
 
 class AgeTierTests(unittest.TestCase):
     def test_age_tier_degrades_old_records_within_equal_relevance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             young = _approve_capture(paths, "young architecture note")
             old = _approve_capture(paths, "old architecture note")
             now = datetime.now(timezone.utc)
@@ -182,8 +172,7 @@ class AgeTierTests(unittest.TestCase):
         self.assertEqual(_age_tier("", now=now), 0)
 
     def test_compacted_ranking_keeps_age_tier_and_pin_flag(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "compaction anchor")
             set_memory_pin(paths, record["record_id"], pinned=True)
 
@@ -197,8 +186,7 @@ class AgeTierTests(unittest.TestCase):
 
 class DuplicateDetectionTests(unittest.TestCase):
     def test_exact_normalized_duplicate_is_flagged_and_never_auto_approved(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             original = _approve_capture(paths, "Deploys go through staging first")
 
             write_setup_profile(paths, memory_mode="auto-safe")
@@ -216,15 +204,13 @@ class DuplicateDetectionTests(unittest.TestCase):
             self.assertEqual(card["duplicate_of"], original["record_id"])
 
     def test_distinct_summaries_are_not_flagged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Deploys go through staging first")
             captured = capture_project_memory_candidate(paths, "Deploys go through staging first, then canary")
             self.assertNotIn("duplicate_of", captured["candidate"])
 
     def test_long_summaries_dedupe_at_the_stored_truncation_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             write_setup_profile(paths, memory_mode="auto-safe")
             long_summary = "release pipeline detail " * 30
             first = capture_project_memory_candidate(paths, long_summary)
@@ -236,8 +222,7 @@ class DuplicateDetectionTests(unittest.TestCase):
             self.assertFalse(second["auto_approved"], "truncated stored summaries must still dedupe verbatim re-captures")
 
     def test_expired_record_does_not_block_the_ttl_refresh_recapture(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             stale = _approve_capture(paths, "volatile fact to refresh", retention_class="volatile", ttl_days=1)
             past = (datetime.now(timezone.utc) - timedelta(days=8)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
             _rewrite_record(
@@ -251,8 +236,7 @@ class DuplicateDetectionTests(unittest.TestCase):
             self.assertNotIn("duplicate_of", refreshed["candidate"], "an expired predecessor must not deny its own refresh")
 
     def test_approved_record_never_carries_duplicate_of(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             original = _approve_capture(paths, "Deploys go through staging first")
             duplicate = capture_project_memory_candidate(paths, "Deploys go through staging first")
             self.assertEqual(duplicate["candidate"]["duplicate_of"], original["record_id"])

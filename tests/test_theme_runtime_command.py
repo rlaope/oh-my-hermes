@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains
 from _cli_harness import run_cli
 from omh.skin_pack import (
     RUNTIME_DEFAULT,
@@ -67,13 +68,11 @@ class ThemeRuntimeCommandTests(unittest.TestCase):
             homes = self._homes(tmp)
             code, out, _ = run_cli([*homes, "theme", "runtime"], output_json=False)
             self.assertEqual(code, 0, out)
-            self.assertIn("OMH TUI runtime: own", out)
-            self.assertIn("own by default", out)
+            assert_contains(self, out, "OMH TUI runtime: own", "own by default")
             self.assertIn(str(Path("profiles") / TUI_PROFILE), out)  # the OS separator, as the text prints the path
             self.assertIn("omh theme runtime shared", out)
             code, out, _ = run_cli([*homes, "theme", "runtime", "shared"], output_json=False)
-            self.assertIn("Saved shared", out)
-            self.assertIn("omh theme runtime own", out)
+            assert_contains(self, out, "Saved shared", "omh theme runtime own")
             code, out, _ = run_cli([*homes, "theme", "runtime"], output_json=False)
             self.assertIn("Saved in", out)
 
@@ -84,8 +83,7 @@ class ThemeRuntimeCommandTests(unittest.TestCase):
                 code, out, _ = run_cli([*self._homes(tmp), "theme", "runtime", "sometimes"], output_json=False)
             self.assertEqual(code, 2)
             said = out + stdout.getvalue()
-            self.assertIn("omh theme runtime own", said)
-            self.assertIn("omh theme runtime shared", said)
+            assert_contains(self, said, "omh theme runtime own", "omh theme runtime shared")
             self.assertIsNone(read_runtime_choice((Path(tmp) / "omh").resolve()))
 
     def test_the_store_refuses_a_value_it_does_not_know(self) -> None:

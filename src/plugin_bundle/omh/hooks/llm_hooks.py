@@ -673,9 +673,7 @@ def _last_assistant_text(conversation_history: object) -> str:
     if not isinstance(conversation_history, (list, tuple)):
         return ""
     for message in reversed(conversation_history):
-        if not isinstance(message, dict):
-            continue
-        if str(message.get("role", "")) != "assistant":
+        if not isinstance(message, dict) or str(message.get("role", "")) != "assistant":
             continue
         content = message.get("content")
         return content[-_MAX_ASSISTANT_CLAIM_CHARS:] if isinstance(content, str) else ""

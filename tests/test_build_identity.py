@@ -20,10 +20,10 @@ import tomllib
 import unittest
 import zipfile
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import IS_NONE, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 
 from omh.maintenance.build_identity import (  # noqa: E402
     ARCHIVE_COMMIT_FILE_NAME,
@@ -131,19 +131,16 @@ def _probe(package_root: Path, **overrides):
 class SourceCheckoutIdentityTests(unittest.TestCase):
     @NEEDS_GIT
     def test_clean_source_checkout_reports_its_commit_and_clean_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
 
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "git_command")
+            assert_fields(self, identity, identity_status="verified", identity_source="git_command")
             self.assertEqual(identity["commit_sha"], _head_sha(root))
             self.assertIs(identity["dirty"], False)
-            self.assertEqual(identity["dirty_status"], "clean")
-            self.assertEqual(identity["reason"], "")
+            assert_fields(self, identity, dirty_status="clean", reason="")
             self.assertEqual(
                 identity["summary"],
                 f"omh {__version__} (source {_head_sha(root)[:8]}, clean)",
@@ -151,8 +148,7 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
 
     @NEEDS_GIT
     def test_dirty_checkout_reports_dirty_without_naming_changed_files(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
             (root / "src" / "omh" / "__init__.py").write_text("# edited\n", encoding="utf-8")
             (root / "operator_private_note.txt").write_text(
@@ -165,14 +161,12 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
             self.assertIs(identity["dirty"], True)
             self.assertEqual(identity["dirty_status"], "dirty")
             self.assertIn("dirty", identity["summary"])
-            self.assertNotIn("operator_private_note", serialized)
-            self.assertNotIn("unpublished local secret", serialized)
+            assert_excludes(self, serialized, "operator_private_note", "unpublished local secret")
             self.assertNotIn("# edited", serialized)
 
     @NEEDS_GIT
     def test_two_same_version_checkouts_at_different_commits_differ(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             first_root = root / "first"
             second_root = root / "second"
             first_root.mkdir()
@@ -192,8 +186,7 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
 
     @NEEDS_GIT
     def test_detached_head_still_reports_the_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
             head = _head_sha(root)
             _git(root, "checkout", "-q", "--detach", head)
@@ -206,21 +199,18 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
 
     @NEEDS_GIT
     def test_editable_install_of_the_checkout_is_labelled_editable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
 
             identity = _probe(package_root, distributions=_editable_distributions(root))
 
-            self.assertEqual(identity["install_kind"], "editable_install")
-            self.assertEqual(identity["identity_status"], "verified")
+            assert_fields(self, identity, install_kind="editable_install", identity_status="verified")
             self.assertEqual(identity["commit_sha"], _head_sha(root))
             self.assertTrue(identity["summary"].startswith(f"omh {__version__} (editable "))
 
     @NEEDS_GIT
     def test_an_editable_install_of_another_checkout_does_not_relabel_this_one(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
             elsewhere = root.parent / f"{root.name}-elsewhere"
 
@@ -230,8 +220,7 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
 
     @NEEDS_GIT
     def test_identity_follows_the_package_source_not_the_caller_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_repo = root / "package-repo"
             caller_repo = root / "caller-repo"
             package_repo.mkdir()
@@ -263,12 +252,9 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["identity_source"], "none")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertIsNone(identity["dirty"])
-            self.assertEqual(identity["dirty_status"], "unknown")
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_fields(self, identity, identity_status="unavailable", identity_source="none")
+            assert_each_field(self.assertIsNone, identity, "commit_sha", "dirty")
+            assert_fields(self, identity, dirty_status="unknown", reason="no_stamped_identity")
             self.assertEqual(
                 identity["summary"],
                 f"omh {__version__} (build identity unavailable: installed package, no stamped identity)",
@@ -277,22 +263,16 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
     def test_installed_package_with_a_stamp_reports_the_stamped_revision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             package_root = self._site_packages(Path(tmp).resolve())
-            (package_root / STAMP_FILE_NAME).write_text(
-                json.dumps(
-                    {
-                        "schema_version": BUILD_IDENTITY_STAMP_SCHEMA,
-                        "commit_sha": _SHA_A,
-                        "dirty": False,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(package_root / STAMP_FILE_NAME, {
+                "schema_version": BUILD_IDENTITY_STAMP_SCHEMA,
+                "commit_sha": _SHA_A,
+                "dirty": False,
+            })
 
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "stamped_artifact")
+            assert_fields(self, identity, identity_status="verified", identity_source="stamped_artifact")
             self.assertEqual(identity["commit_sha"], _SHA_A)
             self.assertEqual(identity["dirty_status"], "clean")
             self.assertEqual(
@@ -316,8 +296,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
                 identity = _probe(package_root)
 
                 self.assertEqual(identity["identity_status"], "unavailable")
-                self.assertIsNone(identity["commit_sha"])
-                self.assertEqual(identity["reason"], "malformed_stamped_identity")
+                assert_field_checks(self, identity, commit_sha=IS_NONE, reason="malformed_stamped_identity")
 
     def _archive_build(self, root: Path, *, commit: str, url: str) -> Path:
         """What pip leaves after installing one of this repository's GitHub archives."""
@@ -325,7 +304,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
         (package_root / ARCHIVE_COMMIT_FILE_NAME).write_text(f"{commit}\n", encoding="utf-8")
         dist_info = package_root.parent / f"oh_my_hermes-{__version__}.dist-info"
         dist_info.mkdir()
-        (dist_info / "direct_url.json").write_text(json.dumps({"url": url, "archive_info": {}}), encoding="utf-8")
+        write_json_fixture(dist_info / "direct_url.json", {"url": url, "archive_info": {}})
         return package_root
 
     def test_a_main_archive_build_names_main_and_the_archived_commit(self) -> None:
@@ -334,11 +313,9 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
 
             identity = _probe(package_root)
 
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "stamped_artifact")
+            assert_fields(self, identity, identity_status="verified", identity_source="stamped_artifact")
             self.assertEqual(identity["commit_sha"], _SHA_A)
-            self.assertEqual(identity["ref"], "main")
-            self.assertEqual(identity["dirty_status"], "clean")
+            assert_fields(self, identity, ref="main", dirty_status="clean")
             self.assertEqual(identity["summary"], f"omh {__version__} (main@{_SHA_A[:8]})")
 
     def test_an_archive_ref_comes_only_from_this_repository_s_archive_urls(self) -> None:
@@ -363,15 +340,14 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["ref"])
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_field_checks(self, identity, ref=IS_NONE, reason="no_stamped_identity")
 
     def test_a_packager_stamp_wins_over_the_archive_commit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             package_root = self._archive_build(Path(tmp).resolve(), commit=_SHA_A, url=f"{_ARCHIVE_ROOT}/heads/main.zip")
-            (package_root / STAMP_FILE_NAME).write_text(
-                json.dumps({"schema_version": BUILD_IDENTITY_STAMP_SCHEMA, "commit_sha": _SHA_B, "dirty": False}),
-                encoding="utf-8",
+            write_json_fixture(
+                package_root / STAMP_FILE_NAME,
+                {"schema_version": BUILD_IDENTITY_STAMP_SCHEMA, "commit_sha": _SHA_B, "dirty": False},
             )
 
             identity = _probe(package_root)
@@ -388,8 +364,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
 
             identity = _probe(package_root)
 
-            self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_fields(self, identity, install_kind="installed_package", reason="no_stamped_identity")
 
     def test_a_frozen_standalone_artifact_reports_its_own_install_kind(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -399,8 +374,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root, frozen=True)
 
             self.assertEqual(identity["install_kind"], "standalone_artifact")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_fields(self, identity, identity_status="unavailable", reason="no_stamped_identity")
             self.assertIn("standalone artifact", identity["summary"])
 
     def test_a_source_archive_without_git_metadata_is_unavailable(self) -> None:
@@ -410,10 +384,8 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
 
             identity = _probe(package_root)
 
-            self.assertEqual(identity["install_kind"], "unknown")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "no_source_identity")
+            assert_fields(self, identity, install_kind="unknown", identity_status="unavailable")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="no_source_identity")
             self.assertIn("unknown install", identity["summary"])
 
     @NEEDS_GIT
@@ -427,8 +399,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
 
             identity = _probe(package_root)
 
-            self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["identity_status"], "unavailable")
+            assert_fields(self, identity, install_kind="installed_package", identity_status="unavailable")
             self.assertIsNone(identity["commit_sha"])
             self.assertNotEqual(identity["reason"], "")
 
@@ -442,27 +413,23 @@ class GitUnavailableIdentityTests(unittest.TestCase):
         return package_root
 
     def test_missing_git_binary_falls_back_to_refs_with_unknown_dirty_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = self._hand_written_repo(root, head="ref: refs/heads/main\n")
             (root / ".git" / "refs" / "heads" / "main").write_text(f"{_SHA_A}\n", encoding="utf-8")
 
             identity = _probe(package_root, which=lambda name: None)
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "git_refs")
+            assert_fields(self, identity, identity_status="verified", identity_source="git_refs")
             self.assertEqual(identity["commit_sha"], _SHA_A)
-            self.assertIsNone(identity["dirty"])
-            self.assertEqual(identity["dirty_status"], "unknown")
+            assert_field_checks(self, identity, dirty=IS_NONE, dirty_status="unknown")
             self.assertEqual(
                 identity["summary"],
                 f"omh {__version__} (source {_SHA_A[:8]}, dirty state unknown)",
             )
 
     def test_missing_git_binary_reads_a_packed_ref(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = self._hand_written_repo(root, head="ref: refs/heads/main\n")
             (root / ".git" / "packed-refs").write_text(
                 "# pack-refs with: peeled fully-peeled sorted \n"
@@ -477,8 +444,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             self.assertEqual(identity["identity_source"], "git_refs")
 
     def test_missing_git_binary_reads_a_detached_head_directly(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = self._hand_written_repo(root, head=f"{_SHA_A}\n")
 
             identity = _probe(package_root, which=lambda name: None)
@@ -486,25 +452,21 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             self.assertEqual(identity["commit_sha"], _SHA_A)
 
     def test_missing_git_binary_and_unreadable_refs_stay_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _write_project(root)
             (root / ".git").mkdir()
 
             identity = _probe(package_root, which=lambda name: None)
 
-            self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "git_unavailable")
+            assert_fields(self, identity, install_kind="source_checkout", identity_status="unavailable")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="git_unavailable")
             self.assertIn("git not available", identity["summary"])
 
     def test_a_git_timeout_never_becomes_a_revision(self) -> None:
         def timing_out_runner(command, **keywords):
             raise subprocess.TimeoutExpired(command, 15)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _write_project(root)
             (root / ".git").mkdir()
 
@@ -515,12 +477,10 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             )
 
             self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "git_probe_failed")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="git_probe_failed")
 
     def test_a_confirmed_work_tree_with_an_unreadable_head_stays_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _write_project(root)
 
             def partial_runner(command, **keywords):
@@ -535,8 +495,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             )
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["reason"], "git_probe_failed")
+            assert_fields(self, identity, identity_status="unavailable", reason="git_probe_failed")
 
 
 class CommandPathIdentityTests(unittest.TestCase):
@@ -557,8 +516,7 @@ class CommandPathIdentityTests(unittest.TestCase):
         self.assertEqual(kept, [], "take `which=None` and read `shutil.which` inside the function")
 
     def test_an_absolute_argv0_wins_over_the_path_lookup(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             first = root / "first" / "omh"
             second = root / "second" / "omh"
             for command in (first, second):
@@ -581,8 +539,7 @@ class CommandPathIdentityTests(unittest.TestCase):
             self.assertEqual(resolved, str(command))
 
     def test_a_bare_name_never_resolves_to_a_directory_in_the_working_dir(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "omh").mkdir()
             installed = root / "bin" / "omh"
             installed.parent.mkdir()
@@ -608,8 +565,7 @@ class CommandPathIdentityTests(unittest.TestCase):
 
     @NEEDS_GIT
     def test_the_identity_carries_the_command_that_ran(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             package_root = _init_repo(root)
             command = root / "bin" / "omh"
             command.parent.mkdir()
@@ -696,8 +652,7 @@ class ArchiveCommitSourceTests(unittest.TestCase):
     @NEEDS_GIT
     def test_git_archive_writes_the_commit_into_the_marked_file(self) -> None:
         # GitHub builds its archives with `git archive`, which applies export-subst.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             (repo / ARCHIVE_COMMIT_FILE_NAME).write_text("$Format:%H$\n", encoding="utf-8")
             (repo / ".gitattributes").write_text(f"{ARCHIVE_COMMIT_FILE_NAME} export-subst\n", encoding="utf-8")
             _git(repo, "init", "-q")
@@ -722,14 +677,10 @@ class BuildIdentityCliTests(unittest.TestCase):
         self.assertEqual(len(line.splitlines()), 1)
 
     def test_doctor_json_carries_the_schema_versioned_identity_block(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(root / "omh"),
-                    "--hermes-home",
-                    str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "doctor",
                     "--json",
                 ]
@@ -741,19 +692,14 @@ class BuildIdentityCliTests(unittest.TestCase):
             self.assertEqual(identity["schema_version"], BUILD_IDENTITY_SCHEMA)
             self.assertIn(identity["install_kind"], INSTALL_KINDS)
             self.assertIn(identity["identity_status"], IDENTITY_STATUSES)
-            self.assertIn("command_path", identity)
-            self.assertIn("dirty_status", identity)
+            assert_contains(self, identity, "command_path", "dirty_status")
             self.assertEqual(identity["claim_boundary"], BUILD_IDENTITY_CLAIM_BOUNDARY)
 
     def test_doctor_human_output_carries_one_build_identity_line(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(root / "omh"),
-                    "--hermes-home",
-                    str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "doctor",
                 ],
                 output_json=False,
@@ -765,13 +711,9 @@ class BuildIdentityCliTests(unittest.TestCase):
             self.assertIn(f"omh {__version__}", lines[0])
 
     def test_an_unavailable_identity_does_not_change_the_doctor_verdict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             arguments = [
-                "--omh-home",
-                str(root / "omh"),
-                "--hermes-home",
-                str(root / "hermes"),
+                *cli_homes(root / "omh", root / "hermes"),
                 "doctor",
                 "--json",
             ]

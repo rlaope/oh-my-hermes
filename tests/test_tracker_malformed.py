@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.system.tracker_content import normalize_tracker_content
 
@@ -30,8 +29,7 @@ class TrackerMalformedTests(unittest.TestCase):
                 result = normalize_tracker_content(
                     {**_event(), "event_type": value}, host_context=_HOST
                 )
-                self.assertEqual(result["state"], "blocked")
-                self.assertEqual(result["event_type"], "")
+                assert_fields(self, result, state="blocked", event_type="")
 
     def test_ignored_provider_arrays_are_not_counted_as_content_parts(self) -> None:
         event = _event()
@@ -48,24 +46,21 @@ class TrackerMalformedTests(unittest.TestCase):
 
         result = normalize_tracker_content(event, host_context=_HOST)
 
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["block_reason"], "malformed")
+        assert_fields(self, result, state="blocked", block_reason="malformed")
 
     def test_aggregate_metadata_size_is_bounded(self) -> None:
         event = {**_event(), "extra": ["x" * 1024] * 1024}
 
         result = normalize_tracker_content(event, host_context=_HOST)
 
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["block_reason"], "oversized")
+        assert_fields(self, result, state="blocked", block_reason="oversized")
 
     def test_unsupported_event_text_is_not_reflected(self) -> None:
         result = normalize_tracker_content(
             {**_event(), "event_type": "private caller content"}, host_context=_HOST
         )
 
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["event_type"], "")
+        assert_fields(self, result, state="blocked", event_type="")
 
 
 if __name__ == "__main__":

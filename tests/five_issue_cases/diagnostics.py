@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -25,7 +24,7 @@ from omh.system.paths import OmhPaths
 from _fanout_host_fence import host_cannot_fence_fanout
 from _verification_python import verification_python_path
 
-from . import CaseResult, JsonValue
+from . import CaseResult, JsonValue, seed_repository
 
 
 def exercise_dispatch(*, stdout: bytes = b'', stderr: bytes = b'', exit_code: int = 3,
@@ -40,19 +39,7 @@ def exercise_dispatch(*, stdout: bytes = b'', stderr: bytes = b'', exit_code: in
     observations: dict[str, JsonValue] = {}
     with TemporaryDirectory(prefix='five-issue-dispatch-') as directory:
         root = Path(directory)
-        repo = root / 'repo'
-        repo.mkdir()
-        def git(*args: str) -> str:
-            command = ['git', *args]
-            commands.append(command)
-            return subprocess.run(command, cwd=repo, capture_output=True,
-                                  text=True, check=True).stdout.strip()
-        _ = git('init', '-q')
-        _ = (repo / 'seed').write_text('seed\n')
-        _ = git('add', 'seed')
-        _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
-                'commit', '-qm', 'fixture')
-        base = git('rev-parse', 'HEAD')
+        repo, base, _ = seed_repository(root, commands)
         paths = OmhPaths(omh_home=root / 'omh', hermes_home=root / 'hermes')
         goal = 'bounded diagnostic fixture'
         unit: dict[str, object] = {'unit_id': 'core', 'title': 'Core', 'owner': 'codex',

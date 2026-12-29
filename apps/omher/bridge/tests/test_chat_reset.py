@@ -10,8 +10,21 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
-from test_bridge import BridgeCase, Env, GatewayRPCError, MAIN_RUNTIME, MAIN_STORED  # noqa: E402
+from test_bridge import BridgeCase, Env, GatewayRPCError, MAIN_RUNTIME, MAIN_STORED, rewind_answers  # noqa: E402
 from test_thread_split import HermesStore, ThreadEnv, ok  # noqa: E402
+
+
+def _reset_answers(target: str) -> dict:
+    return {
+        "session.mutate": {
+            "session_id": MAIN_RUNTIME,
+            "operation": "reset",
+            "revision": 8,
+            "execution_generation": 4,
+            "target_session_id": target,
+            "previous_target_session_id": MAIN_STORED,
+        },
+    }
 
 
 class ChatResetAndSlashConfirmTests(BridgeCase):
@@ -19,19 +32,8 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
         for cmd in ("/new", "  /NEW  ", "/reset", "/clear", "/new fresh start"):
             with self.subTest(cmd=cmd):
                 target = f"child-{abs(hash(cmd)) % 10000}"
-                answers = {
-                    "session.mutate": {
-                        "session_id": MAIN_RUNTIME,
-                        "operation": "reset",
-                        "revision": 8,
-                        "execution_generation": 4,
-                        "target_session_id": target,
-                        "previous_target_session_id": MAIN_STORED,
-                    },
-                }
-                async with Env(answers=answers) as env:
-                    s = await self.open(env)
-                    await s.req("chat.open", bot="kami")
+                answers = _reset_answers(target)
+                async with self.kami_chat(Env(answers=answers)) as (env, s):
                     c = env.clients["kami"]
                     r = await s.req("chat.send", bot="kami", text=cmd)
                     self.assertTrue(r["ok"], r)
@@ -58,18 +60,8 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                     self.assertEqual(conn.generation, 4)
 
     async def test_session_updated_dedupes_own_reset_and_propagates_external_reset(self):
-        answers = {
-            "session.mutate": {
-                "session_id": MAIN_RUNTIME,
-                "operation": "reset",
-                "revision": 8,
-                "execution_generation": 4,
-                "target_session_id": "child-own-1",
-                "previous_target_session_id": MAIN_STORED,
-            },
-        }
-        async with ThreadEnv(HermesStore(), answers=answers) as env:
-            s = await self.open(env)
+        answers = _reset_answers("child-own-1")
+        async with self.connected(ThreadEnv(HermesStore(), answers=answers)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
@@ -126,8 +118,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                 "previous_target_session_id": MAIN_STORED,
             }
 
-        async with ThreadEnv(HermesStore(), answers={"session.mutate": mutate_answer}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore(), answers={"session.mutate": mutate_answer})) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             r = ok(await s.req("chat.reset", bot="kami"))
             self.assertEqual(r["session_id"], MAIN_RUNTIME)
@@ -146,9 +137,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             await s.until(lambda ev: any(e["event"] == "chat.reset" and e.get("session") == tid for e in ev))
 
     async def test_chat_reset_refuses_her_and_handles_legacy_gateway(self):
-        async with Env(legacy=True) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(legacy=True)) as (env, s):
             r = await s.req("chat.reset", bot="kami")
             self.assertFalse(r["ok"])
             self.assertEqual(r["error"]["code"], "unsupported")
@@ -157,9 +146,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertTrue(r2["ok"], r2)
             self.assertEqual([p["text"] for p in env.clients["kami"].find("prompt.submit")], ["/new"])
 
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             conn = env.bridge.conns["kami"]
             conn.folders["her-1"] = ob.FolderChat("her-1", "", "rt-her-1", "stored-her-1", kind="her")
             r = await s.req("chat.reset", bot="kami", session="her-1")
@@ -167,34 +154,18 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertEqual(r["error"]["code"], "bad_request")
 
     async def test_undo_uses_canonical_rewind_never_prompt_submit(self):
-        answers = {
-            "session.resume": {
-                "session_id": MAIN_RUNTIME,
-                "stored_session_id": MAIN_STORED,
-                "running": False,
-                "messages": [
-                    {"role": "user", "text": "first", "timestamp": 100.0, "row_id": 10},
-                    {"role": "assistant", "text": "a1", "timestamp": 101.0, "row_id": 11},
-                    {"role": "user", "text": "second", "timestamp": 102.0, "row_id": 12},
-                    {"role": "assistant", "text": "a2", "timestamp": 103.0, "row_id": 13},
-                    {"role": "user", "text": "hidden", "display_kind": "hidden", "row_id": 14},
-                ],
-                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
-                "revision": 7,
-                "execution_generation": 3,
-                "prompts": [],
-            },
-            "session.mutate": {
-                "session_id": MAIN_RUNTIME,
-                "operation": "rewind",
-                "revision": 8,
-                "execution_generation": 4,
-                "rewound_count": 4,
-            },
-        }
-        async with Env(answers=answers) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        answers = rewind_answers(
+            MAIN_RUNTIME, MAIN_STORED,
+            [
+                {"role": "user", "text": "first", "timestamp": 100.0, "row_id": 10},
+                {"role": "assistant", "text": "a1", "timestamp": 101.0, "row_id": 11},
+                {"role": "user", "text": "second", "timestamp": 102.0, "row_id": 12},
+                {"role": "assistant", "text": "a2", "timestamp": 103.0, "row_id": 13},
+                {"role": "user", "text": "hidden", "display_kind": "hidden", "row_id": 14},
+            ],
+            rewound_count=4,
+        )
+        async with self.kami_chat(Env(answers=answers)) as (env, s):
             c = env.clients["kami"]
 
             r = await s.req("chat.send", bot="kami", text="/undo 2")
@@ -217,34 +188,18 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             await s.until(lambda ev: sum(1 for e in ev if e["event"] == "message" and "Usage: /undo [N]" in e["text"]) >= 3)
 
     async def test_undo_skips_compaction_handoffs_and_watch_rows(self):
-        answers = {
-            "session.resume": {
-                "session_id": MAIN_RUNTIME,
-                "stored_session_id": MAIN_STORED,
-                "running": False,
-                "messages": [
-                    {"role": "user", "text": "[CONTEXT COMPACTION]: prior summary", "timestamp": 90.0, "row_id": 5},
-                    {"role": "user", "text": "human turn", "timestamp": 100.0, "row_id": 10},
-                    {"role": "assistant", "text": "a1", "timestamp": 101.0, "row_id": 11},
-                    {"role": "user", "text": '[Cronjob "slack-watch" output — scheduled job, not the user.]\nmsg', "timestamp": 102.0, "row_id": 12},
-                    {"role": "assistant", "text": "watch reply", "timestamp": 103.0, "row_id": 13},
-                ],
-                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
-                "revision": 7,
-                "execution_generation": 3,
-                "prompts": [],
-            },
-            "session.mutate": {
-                "session_id": MAIN_RUNTIME,
-                "operation": "rewind",
-                "revision": 8,
-                "execution_generation": 4,
-                "rewound_count": 4,
-            },
-        }
-        async with Env(answers=answers) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        answers = rewind_answers(
+            MAIN_RUNTIME, MAIN_STORED,
+            [
+                {"role": "user", "text": "[CONTEXT COMPACTION]: prior summary", "timestamp": 90.0, "row_id": 5},
+                {"role": "user", "text": "human turn", "timestamp": 100.0, "row_id": 10},
+                {"role": "assistant", "text": "a1", "timestamp": 101.0, "row_id": 11},
+                {"role": "user", "text": '[Cronjob "slack-watch" output — scheduled job, not the user.]\nmsg', "timestamp": 102.0, "row_id": 12},
+                {"role": "assistant", "text": "watch reply", "timestamp": 103.0, "row_id": 13},
+            ],
+            rewound_count=4,
+        )
+        async with self.kami_chat(Env(answers=answers)) as (env, s):
             env.bridge.conns["kami"].watch_names = {"slack-watch"}
             c = env.clients["kami"]
 
@@ -256,8 +211,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertEqual(mut["payload"], {"target_message_id": 10})
 
     async def test_slash_confirm_keywords_never_receive_open_threads_hint(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from ..awareness import awareness_lane_examples, awareness_primer_payload
+from .. import metadata as _metadata
 from ..metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
 
 
@@ -96,8 +97,8 @@ def standalone_playbook_capability_items() -> list[dict[str, object]]:
 
 
 def _standalone_capability_summary() -> dict[str, object]:
-    awareness = awareness_primer_payload()
     sections = _standalone_sections()
+    awareness = sections["omh_awareness"]
     skills = {str(item.get("id")): item for item in _standalone_items(sections["skills"])}
     playbooks = {str(item.get("id")): item for item in _standalone_items(sections["playbooks"])}
     lanes = [
@@ -223,20 +224,7 @@ def _standalone_default_family_for_source_lane(lane_id: str) -> str:
     return ""
 
 
-def _standalone_compact_playbook(playbook: dict[str, object]) -> dict[str, object]:
-    first_stage = playbook.get("first_stage")
-    return {
-        "id": str(playbook.get("id") or ""),
-        "display_name": str(playbook.get("display_name") or playbook.get("id") or ""),
-        "summary": str(playbook.get("summary") or ""),
-        "owner_role": str(playbook.get("primary_owner_role") or "guide"),
-        "first_stage": first_stage if isinstance(first_stage, dict) else {},
-        "available_wrapper_actions": [
-            str(action)
-            for action in playbook.get("available_wrapper_actions", [])
-            if str(action)
-        ][:8],
-    }
+_standalone_compact_playbook = _metadata.compact_playbook
 
 
 def _standalone_capability_snapshot(section: str | None = None) -> dict[str, object]:
@@ -328,117 +316,75 @@ def _standalone_normalize_section(section: str | None) -> str | None:
 
 
 def _standalone_sections() -> dict[str, object]:
+    def role(
+        role_id: str, display_name: str, legacy_ids: list[str], *,
+        owns: list[str], does_not_own: list[str],
+    ) -> dict[str, object]:
+        return {
+            "schema_version": "agent_role_capability/v1",
+            "id": role_id,
+            "display_name": display_name,
+            "legacy_ids": legacy_ids,
+            "runtime_claim": "descriptor_not_runtime_agent",
+            "owns": owns,
+            "does_not_own": does_not_own,
+        }
+
+    awareness = awareness_primer_payload()
     return {
-        "omh_awareness": awareness_primer_payload(),
+        "omh_awareness": awareness,
         "agent_roles": [
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "guide",
-                "display_name": "Guide",
-                "legacy_ids": ["hybrid-guidance", "retained-router"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["plain request routing", "workflow recommendation"],
-                "does_not_own": ["plan acceptance", "dispatch", "execution", "review", "CI", "merge"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "researcher",
-                "display_name": "Researcher",
-                "legacy_ids": ["research-lead"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["source-backed research guidance"],
-                "does_not_own": ["implementation evidence", "review", "CI", "merge"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "planner",
-                "display_name": "Planner",
-                "legacy_ids": ["planning-lead"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["plan shaping", "acceptance criteria", "verification strategy"],
-                "does_not_own": ["executor dispatch", "implementation evidence"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "operator",
-                "display_name": "Operator",
-                "legacy_ids": ["retained-operator"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["business and product workflow guidance", "materials and operations cards"],
-                "does_not_own": ["external delivery", "file export", "deploy", "platform evidence"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "memory-keeper",
-                "display_name": "Memory Keeper",
-                "legacy_ids": ["retained-knowledge"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["memory and wiki context review"],
-                "does_not_own": ["unobserved memory mutation"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "handoff-guide",
-                "display_name": "Handoff Guide",
-                "legacy_ids": ["coding-handoff", "runtime-handoff-guidance", "codex-handoff-guidance"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["executor-neutral handoff guidance", "prepared-vs-observed status narration"],
-                "does_not_own": ["hidden coding execution", "review", "CI", "merge"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "builder",
-                "display_name": "Builder",
-                "legacy_ids": ["implementation-owner"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["prepared playbook implementation step", "selected executor/runtime ownership narration"],
-                "does_not_own": ["hidden runtime execution", "unobserved worker dispatch", "review", "CI", "merge"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "tracker",
-                "display_name": "Tracker",
-                "legacy_ids": ["hybrid-measurement"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["runtime status", "tool readiness", "observability narration"],
-                "does_not_own": ["unobserved runtime or platform action"],
-            },
-            {
-                "schema_version": "agent_role_capability/v1",
-                "id": "reviewer",
-                "display_name": "Reviewer",
-                "legacy_ids": ["review-gate", "hybrid-review", "hybrid-verification"],
-                "runtime_claim": "descriptor_not_runtime_agent",
-                "owns": ["review evidence interpretation"],
-                "does_not_own": ["unobserved review claims"],
-            },
+            role(
+                "guide", "Guide", ["hybrid-guidance", "retained-router"],
+                owns=["plain request routing", "workflow recommendation"],
+                does_not_own=["plan acceptance", "dispatch", "execution", "review", "CI", "merge"],
+            ),
+            role(
+                "researcher", "Researcher", ["research-lead"],
+                owns=["source-backed research guidance"],
+                does_not_own=["implementation evidence", "review", "CI", "merge"],
+            ),
+            role(
+                "planner", "Planner", ["planning-lead"],
+                owns=["plan shaping", "acceptance criteria", "verification strategy"],
+                does_not_own=["executor dispatch", "implementation evidence"],
+            ),
+            role(
+                "operator", "Operator", ["retained-operator"],
+                owns=["business and product workflow guidance", "materials and operations cards"],
+                does_not_own=["external delivery", "file export", "deploy", "platform evidence"],
+            ),
+            role(
+                "memory-keeper", "Memory Keeper", ["retained-knowledge"],
+                owns=["memory and wiki context review"],
+                does_not_own=["unobserved memory mutation"],
+            ),
+            role(
+                "handoff-guide", "Handoff Guide", ["coding-handoff", "runtime-handoff-guidance", "codex-handoff-guidance"],
+                owns=["executor-neutral handoff guidance", "prepared-vs-observed status narration"],
+                does_not_own=["hidden coding execution", "review", "CI", "merge"],
+            ),
+            role(
+                "builder", "Builder", ["implementation-owner"],
+                owns=["prepared playbook implementation step", "selected executor/runtime ownership narration"],
+                does_not_own=["hidden runtime execution", "unobserved worker dispatch", "review", "CI", "merge"],
+            ),
+            role(
+                "tracker", "Tracker", ["hybrid-measurement"],
+                owns=["runtime status", "tool readiness", "observability narration"],
+                does_not_own=["unobserved runtime or platform action"],
+            ),
+            role(
+                "reviewer", "Reviewer", ["review-gate", "hybrid-review", "hybrid-verification"],
+                owns=["review evidence interpretation"],
+                does_not_own=["unobserved review claims"],
+            ),
         ],
-        "skills": _standalone_skill_capabilities(),
+        "skills": _skills_from_awareness(awareness),
         "hooks": {
             "schema_version": "omh_hook_manifest/v1",
-            "plugin_tools": [
-                {
-                    "name": name,
-                    "supported_by_plugin_bundle": True,
-                    # The same sets as `omh.capabilities.hooks.hook_manifest`; F7 retired the
-                    # other tools these sets used to name.
-                    "supported_by_wrapper_contract": name in {"omh_status"},
-                    "supported_by_cli_backend": name in {"omh_loop"},
-                    "cli_backend_surface": _cli_backend_surface(name),
-                    "observed_in_this_environment": False,
-                }
-                for name in PROVIDED_TOOLS
-            ],
-            "plugin_hooks": [
-                {
-                    "name": name,
-                    "supported_by_plugin_bundle": True,
-                    "payload_fields": _standalone_hook_payload_fields(name),
-                    "claim_boundary": "Hook availability is not proof that Hermes loaded or invoked the plugin.",
-                    "observed_in_this_environment": False,
-                }
-                for name in PROVIDED_HOOKS
-            ],
+            "plugin_tools": _metadata.tool_records(PROVIDED_TOOLS),
+            "plugin_hooks": _metadata.hook_records(PROVIDED_HOOKS),
         },
         "keywords": {
             "schema_version": "keyword_detector_manifest/v1",
@@ -483,7 +429,7 @@ def _standalone_sections() -> dict[str, object]:
                 "prepared_is_not": _standalone_evidence_boundaries()["prepared_is_not"],
             },
         ],
-        "playbooks": _standalone_playbook_capabilities(),
+        "playbooks": _playbooks_from_awareness(awareness),
         "tool_requirements": _standalone_tool_requirements(),
         "achievement_evidence": _standalone_achievement_evidence(),
         "evidence_boundaries": _standalone_evidence_boundaries(),
@@ -560,37 +506,8 @@ def _standalone_matches(wanted: str, item: dict[str, object]) -> bool:
     return wanted in values
 
 
-def _standalone_hook_payload_fields(name: str) -> list[str]:
-    if name == "pre_llm_call":
-        return [
-            "omh_awareness_primer",
-            "omh_context_brief",
-            "omh_route_hint",
-            "omh_degradation",
-            "omh_active_workflow",
-            "omh_context_budget",
-            "bounded_status_context",
-            "redacted",
-        ]
-    if name == "pre_tool_call":
-        return ["context", "action", "message"]
-    if name == "post_tool_call":
-        # A pure observer: it closes the in-flight ledger entry for the HUD
-        # liveness signal and never returns a directive to the host.
-        return []
-    if name == "on_session_end":
-        return ["session_summary", "metadata_only"]
-    if name == "pre_verify":
-        return ["coding", "attempt", "changed_path_count", "changed_path_categories", "action", "message", "redacted"]
-    return []
-
-
-def _cli_backend_surface(name: str) -> str:
-    if name == "omh_loop":
-        return "omh loop"
-    if name == "omh_todo":
-        return "omh runtime todo"
-    return ""
+_standalone_hook_payload_fields = _metadata.hook_payload_fields
+_cli_backend_surface = _metadata.cli_backend_surface
 
 
 def _standalone_item_id(item: dict[str, object], fallback: str) -> str:
@@ -598,9 +515,12 @@ def _standalone_item_id(item: dict[str, object], fallback: str) -> str:
 
 
 def _standalone_skill_capabilities() -> list[dict[str, object]]:
+    return _skills_from_awareness(awareness_primer_payload())
+
+
+def _skills_from_awareness(awareness: dict[str, object]) -> list[dict[str, object]]:
     capabilities: list[dict[str, object]] = []
     seen: set[str] = set()
-    awareness = awareness_primer_payload()
     chat_rule = str(awareness.get("chat_rule") or "")
     context_rule = str(awareness.get("all_skill_context_rule") or "")
     evidence_boundary = (
@@ -649,7 +569,10 @@ def _standalone_skill_lane_examples(lane_id: str, skill_id: str) -> list[str]:
 
 
 def _standalone_playbook_capabilities() -> list[dict[str, object]]:
-    awareness = awareness_primer_payload()
+    return _playbooks_from_awareness(awareness_primer_payload())
+
+
+def _playbooks_from_awareness(awareness: dict[str, object]) -> list[dict[str, object]]:
     chat_rule = str(awareness.get("chat_rule") or "")
     fallback_rule = str(awareness.get("fallback_rule") or "")
     evidence_boundary = str(awareness.get("evidence_boundary") or "")
@@ -659,119 +582,89 @@ def _standalone_playbook_capabilities() -> list[dict[str, object]]:
     )
     return [
         _standalone_playbook(
-            "request-to-handoff",
-            "Request to handoff",
-            "Turn a plain Hermes request into a role-owned next action with an explicit evidence boundary.",
+            playbook_id, display_name, summary, use_when, pipeline, owner_role,
+            context_rule, chat_rule, fallback_rule, evidence_boundary,
+        )
+        for playbook_id, display_name, summary, use_when, pipeline, owner_role in (
             (
-                "Use when the user asks naturally and Hermes must decide whether to clarify, research, plan, "
-                "review, or prepare a coding handoff."
+                "request-to-handoff",
+                "Request to handoff",
+                "Turn a plain Hermes request into a role-owned next action with an explicit evidence boundary.",
+                (
+                    "Use when the user asks naturally and Hermes must decide whether to clarify, research, plan, "
+                    "review, or prepare a coding handoff."
+                ),
+                ("route_request", "select_role", "plan_or_prepare", "handoff_or_retain", "status_card"),
+                "guide",
             ),
-            ("route_request", "select_role", "plan_or_prepare", "handoff_or_retain", "status_card"),
-            "guide",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "safe-feature-change",
-            "Safe feature change",
-            "Shape a risky or meaningful feature request into scope, tests, review, and executor-ready work.",
-            "Use when a repo change should be safer than direct implementation.",
-            ("clarify_scope", "risk_plan", "prepare_executor_handoff", "verification_status"),
-            "planner",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "source-backed-research",
-            "Source-backed research",
-            "Keep research requests grounded in sources, caveats, synthesis, and decision-ready output.",
-            "Use when Hermes should research before recommending or planning.",
-            ("question", "source_gathering", "synthesis", "brief", "status_card"),
-            "researcher",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "source-finder",
-            "Source finder",
-            "Prepare typed source candidates, acquisition status, provenance, and downstream workflow choice.",
-            "Use when Hermes should find or classify papers, links, datasets, repos, presentations, docs, or specs before downstream work.",
-            ("source_scope", "candidate_set", "acquisition_status", "downstream_choice"),
-            "researcher",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "feedback-triage",
-            "Feedback triage",
-            "Convert product feedback, bugs, and user signals into investigation, repro, priority, and next action.",
-            "Use when customers report issues such as payment failures, confusing UX, or recurring bugs.",
-            ("capture_signal", "triage", "investigation_plan", "handoff_or_record"),
-            "operator",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "scheduled-ops-blueprint",
-            "Scheduled ops blueprint",
-            "Prepare recurring work as a schedule, delivery policy, silence rule, and status-card boundary.",
-            "Use when the user asks Hermes to check something periodically or deliver recurring summaries.",
-            ("scope_schedule", "select_sources", "delivery_policy", "confirmation_card"),
-            "tracker",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "research-department",
-            "Research department",
-            "Map collection, synthesis, and briefing into a Scout -> Analyst -> Briefer style workflow pack.",
-            "Use when the user wants ongoing research operations without hand-building profiles, vaults, or cron first.",
-            ("topic_scope", "source_inbox", "analysis_brief", "delivery_status"),
-            "researcher",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "materials-processing",
-            "Materials processing",
-            "Shape decks, PDFs, spreadsheets, documents, Markdown, and upload-ready packages with observed-only export claims.",
-            "Use when the user asks Hermes to turn source material into a document, slide, report, or file package.",
-            ("source_inventory", "package_plan", "render_or_handoff", "qa_status"),
-            "operator",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
-        _standalone_playbook(
-            "idea-to-deploy",
-            "Idea to deploy",
             (
-                "Turn a product idea into scoped implementation, executor selection, verification, review, "
-                "and release-readiness tracking."
+                "safe-feature-change",
+                "Safe feature change",
+                "Shape a risky or meaningful feature request into scope, tests, review, and executor-ready work.",
+                "Use when a repo change should be safer than direct implementation.",
+                ("clarify_scope", "risk_plan", "prepare_executor_handoff", "verification_status"),
+                "planner",
             ),
-            "Use when the user wants an idea prepared for a real coding or delivery path.",
-            ("shape_idea", "acceptance_criteria", "executor_selection", "verification_review_release"),
-            "handoff-guide",
-            context_rule,
-            chat_rule,
-            fallback_rule,
-            evidence_boundary,
-        ),
+            (
+                "source-backed-research",
+                "Source-backed research",
+                "Keep research requests grounded in sources, caveats, synthesis, and decision-ready output.",
+                "Use when Hermes should research before recommending or planning.",
+                ("question", "source_gathering", "synthesis", "brief", "status_card"),
+                "researcher",
+            ),
+            (
+                "source-finder",
+                "Source finder",
+                "Prepare typed source candidates, acquisition status, provenance, and downstream workflow choice.",
+                "Use when Hermes should find or classify papers, links, datasets, repos, presentations, docs, or specs before downstream work.",
+                ("source_scope", "candidate_set", "acquisition_status", "downstream_choice"),
+                "researcher",
+            ),
+            (
+                "feedback-triage",
+                "Feedback triage",
+                "Convert product feedback, bugs, and user signals into investigation, repro, priority, and next action.",
+                "Use when customers report issues such as payment failures, confusing UX, or recurring bugs.",
+                ("capture_signal", "triage", "investigation_plan", "handoff_or_record"),
+                "operator",
+            ),
+            (
+                "scheduled-ops-blueprint",
+                "Scheduled ops blueprint",
+                "Prepare recurring work as a schedule, delivery policy, silence rule, and status-card boundary.",
+                "Use when the user asks Hermes to check something periodically or deliver recurring summaries.",
+                ("scope_schedule", "select_sources", "delivery_policy", "confirmation_card"),
+                "tracker",
+            ),
+            (
+                "research-department",
+                "Research department",
+                "Map collection, synthesis, and briefing into a Scout -> Analyst -> Briefer style workflow pack.",
+                "Use when the user wants ongoing research operations without hand-building profiles, vaults, or cron first.",
+                ("topic_scope", "source_inbox", "analysis_brief", "delivery_status"),
+                "researcher",
+            ),
+            (
+                "materials-processing",
+                "Materials processing",
+                "Shape decks, PDFs, spreadsheets, documents, Markdown, and upload-ready packages with observed-only export claims.",
+                "Use when the user asks Hermes to turn source material into a document, slide, report, or file package.",
+                ("source_inventory", "package_plan", "render_or_handoff", "qa_status"),
+                "operator",
+            ),
+            (
+                "idea-to-deploy",
+                "Idea to deploy",
+                (
+                    "Turn a product idea into scoped implementation, executor selection, verification, review, "
+                    "and release-readiness tracking."
+                ),
+                "Use when the user wants an idea prepared for a real coding or delivery path.",
+                ("shape_idea", "acceptance_criteria", "executor_selection", "verification_review_release"),
+                "handoff-guide",
+            ),
+        )
     ]
 
 

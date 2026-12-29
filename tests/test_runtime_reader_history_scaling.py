@@ -7,9 +7,8 @@ from typing import Any
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import runtime_reader
 
@@ -18,15 +17,19 @@ def _write_runs(home: Path, run_ids: list[str]) -> None:
     for run_id in run_ids:
         run_dir = home / "runtime" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "run.json").write_text(
-            json.dumps({"run_id": run_id, "phase": "planned"}),
-            encoding="utf-8",
-        )
+        write_json_fixture(run_dir / "run.json", {"run_id": run_id, "phase": "planned"})
 
 
 def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(f"{json.dumps(row, separators=(',', ':'))}\n" for row in rows), encoding="utf-8")
+
+
+def _observation(run_id, event_id, event, status, **details):
+    return {
+        "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION, "run_id": run_id,
+        "event_id": event_id, "event": event, "status": status, **details,
+    }
 
 
 class RuntimeReaderHistoryScalingTests(unittest.TestCase):
@@ -149,10 +152,7 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
             home = Path(tmp) / ".omh"
             _write_runs(home, selected)
             for run_id in selected:
-                (home / "runtime" / "runs" / run_id / "ci.json").write_text(
-                    json.dumps({"observed": True, "status": "passed"}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(home / "runtime" / "runs" / run_id / "ci.json", {"observed": True, "status": "passed"})
             receipt_path = (
                 home / "runtime" / "journal" / runtime_reader.EXTERNAL_EFFECT_RECEIPT_STORE_NAME
             ).resolve()
@@ -176,31 +176,11 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
     def test_grouped_history_matches_full_scan_for_mixed_and_malformed_fixture(self) -> None:
         selected = ["run-a", "run-b"]
         events = [
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "run-a",
-                "event_id": "event-a1",
-                "event": "runtime_start",
-                "status": "observed",
-                "summary": "started",
-            },
+            _observation("run-a", "event-a1", "runtime_start", "observed", summary="started"),
             {"schema_version": "other/v1", "run_id": "run-a", "event": "merge"},
             {"schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION, "run_id": ""},
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "run-b",
-                "event_id": "event-b1",
-                "event": "verification",
-                "status": "failed",
-                "summary": "failed verification",
-            },
-            {
-                "schema_version": runtime_reader.OBSERVATION_EVENT_SCHEMA_VERSION,
-                "run_id": "unselected",
-                "event_id": "historical",
-                "event": "merge",
-                "status": "observed",
-            },
+            _observation("run-b", "event-b1", "verification", "failed", summary="failed verification"),
+            _observation("unselected", "historical", "merge", "observed"),
         ]
         receipts = [
             {

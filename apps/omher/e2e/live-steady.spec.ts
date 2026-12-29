@@ -2,25 +2,10 @@
 // message is steered in, it moves (or stays) but is never made again. Made again, its face picture, ring and dots
 // were drawn anew, which read as the picture blinking and the dots jumping (owner, 2026-12-02).
 import { expect, test, type Page } from "@playwright/test";
+import { sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<{ ok: boolean; result: unknown }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "s1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "s1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply<unknown>(mockPort(), "s1", "checked-result");
 const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
@@ -39,23 +24,19 @@ const watch = (page: Page) =>
 const typingMark = (page: Page) => page.locator("[data-testid=timeline] [data-kind=typing]").getAttribute("data-mark");
 const removed = (page: Page) => page.evaluate(() => (window as unknown as { __removed: string[] }).__removed);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the typing bubble stays one element through the first status line and a steered message", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   await mock("mock.manual", { bot: "kami" });
   const tl = page.getByTestId("timeline");
-  await page.getByTestId("composer").fill("first");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "first");
   await emit(ev("turn.start"));
   await expect(tl.locator("[data-kind=typing]")).toHaveCount(1);
   await watch(page);
   // a message steered in before any status: the dots move under it, as the same element
-  await page.getByTestId("composer").fill("steered in");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "steered in");
   const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-2).map((r) => r.getAttribute("data-kind")));
   await expect.poll(kinds).toEqual(["user", "typing"]);
   expect(await typingMark(page)).toBe("first");

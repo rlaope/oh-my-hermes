@@ -18,10 +18,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.coding.category_maestro import (
     CATEGORY_MAESTRO_PROFILES,
@@ -66,8 +65,7 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
         self.assertEqual(CATEGORY_MAESTRO_PROFILES, tuple(sorted(BUILTIN_CATEGORY_MODELS)))
 
     def test_missing_and_malformed_documents_read_as_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self.assertIsNone(read_category_maestro_config(home))
             path = category_maestro_path(home)
             path.parent.mkdir(parents=True)
@@ -77,8 +75,7 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
             self.assertIsNone(read_category_maestro_config(home))
 
     def test_valid_config_reads_with_fingerprint_and_alias_normalization(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             # `brain` is the ulw alias for ultrabrain; the stored table must
             # come back canonical so the resolver's lookup hits it.
             _write_config(
@@ -97,8 +94,7 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
             self.assertEqual(config["rejected"], [])
 
     def test_invalid_pieces_are_dropped_and_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 {
@@ -116,10 +112,7 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
             self.assertEqual(list(config["profiles"]), ["codex"])
             self.assertEqual(list(config["profiles"]["codex"]), ["ultrabrain"])
             rejected_text = "\n".join(config["rejected"])
-            self.assertIn("no-such-category", rejected_text)
-            self.assertIn("not-a-profile", rejected_text)
-            self.assertIn("'quick'", rejected_text)
-            self.assertIn("'deep'", rejected_text)
+            assert_contains(self, rejected_text, "no-such-category", "not-a-profile", "'quick'", "'deep'")
 
     def test_a_non_generative_model_is_rejected_by_name_on_both_paths(self) -> None:
         # The entry is well formed and names a real model, so only the class
@@ -143,8 +136,7 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
             assert config is not None
             self.assertEqual(list(config["profiles"]["codex"]), ["ultrabrain"])
             rejected_text = "\n".join(config["rejected"])
-            self.assertIn("non_generative", rejected_text)
-            self.assertIn("jev-1.13.0", rejected_text)
+            assert_contains(self, rejected_text, "non_generative", "jev-1.13.0")
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
             with self.assertRaises(ValueError) as caught:
@@ -153,16 +145,14 @@ class CategoryMaestroLoaderTests(unittest.TestCase):
             self.assertFalse(category_maestro_path(home).exists())
 
     def test_config_that_validates_to_nothing_reads_as_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(home, {"codex": {"quick": []}})
             self.assertIsNone(read_category_maestro_config(home))
 
 
 class CategoryMaestroWriterTests(unittest.TestCase):
     def test_set_then_read_round_trips_and_clear_restores_builtin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             result = set_category_maestro_chain(
                 home,
                 "codex",
@@ -181,8 +171,7 @@ class CategoryMaestroWriterTests(unittest.TestCase):
             self.assertFalse(again["removed"])
 
     def test_set_rejects_bad_profile_category_and_entries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             with self.assertRaises(ValueError):
                 set_category_maestro_chain(home, "hermes", "quick", [{"model_id": "x"}])
             with self.assertRaises(ValueError):
@@ -207,8 +196,7 @@ class CategoryMaestroWriterTests(unittest.TestCase):
                 )
 
     def test_writers_refuse_an_unrecognized_existing_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = category_maestro_path(home)
             path.parent.mkdir(parents=True)
             original = json.dumps(
@@ -226,8 +214,7 @@ class CategoryMaestroWriterTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), original)
 
     def test_clear_validates_profile_and_a_noop_creates_no_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             with self.assertRaises(ValueError):
                 clear_category_maestro_chain(home, "no-such-profile", "quick")
             result = clear_category_maestro_chain(home, "codex", "quick")
@@ -237,8 +224,7 @@ class CategoryMaestroWriterTests(unittest.TestCase):
             self.assertFalse(category_maestro_path(home).exists())
 
     def test_pathologically_nested_json_reads_as_absent_not_a_crash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = category_maestro_path(home)
             path.parent.mkdir(parents=True)
             path.write_text("[" * 60000 + "]" * 60000, encoding="utf-8")
@@ -251,10 +237,8 @@ class CategoryMaestroResolverTests(unittest.TestCase):
 
     def test_explicit_category_selects_operator_chain_and_records_basis(self) -> None:
         route = resolve_model_route("codex", requested_category="ultrabrain", category_config=_CONFIG)
-        self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["provenance"], "category_chain_head")
-        self.assertEqual(route["catalog_kind"], "operator_category_config")
+        assert_fields(self, route, selected_model="gpt-5.6-sol", selected_reasoning_effort="xhigh")
+        assert_fields(self, route, provenance="category_chain_head", catalog_kind="operator_category_config")
         self.assertEqual(route["catalog_fingerprint"]["digest"], "feedfacefeedface")
         stages = [entry["stage"] for entry in route["attempted"]]
         self.assertIn("category_config", stages)
@@ -265,8 +249,7 @@ class CategoryMaestroResolverTests(unittest.TestCase):
         # dropped as a repeat; the tail is not overridden.
         route = resolve_model_route("codex", role="brain", category_config=_CONFIG)
         self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["provenance"], "role_chain_head")
+        assert_fields(self, route, selected_reasoning_effort="xhigh", provenance="role_chain_head")
         chain_models = [entry["model_id"] for entry in route["chain"]]
         # The overridden head, then the built-in unspecified-low tail.
         self.assertEqual(chain_models, ["gpt-5.6-sol", "gpt-6.2-sol"])
@@ -275,13 +258,11 @@ class CategoryMaestroResolverTests(unittest.TestCase):
         deep = resolve_model_route(
             "codex", role="research", requested_depth="deep", category_config=_CONFIG
         )
-        self.assertEqual(deep["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(deep["selected_reasoning_effort"], "xhigh")
+        assert_fields(self, deep, selected_model="gpt-5.6-sol", selected_reasoning_effort="xhigh")
         small = resolve_model_route(
             "codex", role="implementation", requested_scale="small", category_config=_CONFIG
         )
-        self.assertEqual(small["selected_model"], "gpt-5.6-luna")
-        self.assertEqual(small["selected_reasoning_effort"], "low")
+        assert_fields(self, small, selected_model="gpt-5.6-luna", selected_reasoning_effort="low")
 
     def test_requested_model_still_wins_over_the_operator_chain(self) -> None:
         route = resolve_model_route(
@@ -290,14 +271,12 @@ class CategoryMaestroResolverTests(unittest.TestCase):
             requested_category="ultrabrain",
             category_config=_CONFIG,
         )
-        self.assertEqual(route["selected_model"], "explicit-model")
-        self.assertEqual(route["provenance"], "request_named_model")
+        assert_fields(self, route, selected_model="explicit-model", provenance="request_named_model")
 
     def test_unconfigured_profile_keeps_the_builtin_basis(self) -> None:
         route = resolve_model_route("claude-code", role="brain", category_config=_CONFIG)
         # The built-in Claude chain heads on the pinned Opus 5.6 id.
-        self.assertEqual(route["selected_model"], "claude-opus-5-6")
-        self.assertEqual(route["catalog_kind"], "built_in_defaults")
+        assert_fields(self, route, selected_model="claude-opus-5-6", catalog_kind="built_in_defaults")
         self.assertNotIn("catalog_fingerprint", route)
 
     def test_absent_config_is_byte_identical_to_todays_resolution(self) -> None:
@@ -321,8 +300,7 @@ class CategoryMaestroResolverTests(unittest.TestCase):
     def test_tests_only_chains_injection_wins_over_operator_config(self) -> None:
         chains = {"codex": {"brain": ({"model_id": "injected", "reasoning_effort": ""},)}}
         route = resolve_model_route("codex", role="brain", chains=chains, category_config=_CONFIG)
-        self.assertEqual(route["selected_model"], "injected")
-        self.assertEqual(route["catalog_kind"], "built_in_defaults")
+        assert_fields(self, route, selected_model="injected", catalog_kind="built_in_defaults")
 
 
 class CategoryMaestroFanoutTests(unittest.TestCase):
@@ -344,8 +322,7 @@ class CategoryMaestroFanoutTests(unittest.TestCase):
         )
         route = contract["units"][0]["handoff"]["model_route"]
         self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["catalog_kind"], "operator_category_config")
+        assert_fields(self, route, selected_reasoning_effort="xhigh", catalog_kind="operator_category_config")
 
     def test_unit_category_routes_the_builtin_chain_without_config(self) -> None:
         contract = build_fanout_contract(
@@ -402,8 +379,7 @@ class CategoryMaestroCliTests(unittest.TestCase):
             )
             self.assertEqual((status, stderr), (0, ""))
             route = json.loads(stdout)
-            self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-            self.assertEqual(route["catalog_kind"], "operator_category_config")
+            assert_fields(self, route, selected_model="gpt-5.6-sol", catalog_kind="operator_category_config")
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "category-maestro", "clear", "codex", "ultrabrain"],
@@ -464,11 +440,10 @@ class CategoryMaestroCliTests(unittest.TestCase):
     def test_set_rejects_unknown_vocabulary_with_a_named_error(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh")]
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["coding", "category-maestro", "set", "codex", "no-such", "model-x"],
                 output_json=False,
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("no-such", stderr)
 
     def test_show_names_where_catalogless_profiles_route_categories(self) -> None:
@@ -488,18 +463,15 @@ class CategoryMaestroCliTests(unittest.TestCase):
             )
             self.assertEqual((status, stderr), (0, ""))
             note = json.loads(stdout)["catalogless_note"]
-            self.assertIn("pi-family-runtime", note)
-            self.assertIn("pi-family runtime config", note)
+            assert_contains(self, note, "pi-family-runtime", "pi-family runtime config")
 
     def test_interview_refuses_without_a_terminal_and_names_the_scriptable_path(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh")]
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["coding", "category-maestro", "interview"], output_json=False
-            )
-            self.assertEqual(status, 2)
-            self.assertIn("category-maestro set", stderr)
-            self.assertIn("category-maestro show", stderr)
+            ), expected_status=2)
+            assert_contains(self, stderr, "category-maestro set", "category-maestro show")
 
     def test_interview_applies_clear_custom_and_keep_choices(self) -> None:
         from unittest.mock import patch

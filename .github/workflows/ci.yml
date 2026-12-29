@@ -35,13 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The PR scope step diffs against the base branch's merge base.
+          # Keep the merge base for PR scope. Discovery reads test sources only.
           fetch-depth: 0
+          sparse-checkout: |
+            tests
+            tools/test_sharding
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: Install package
-        run: python -m pip install -e .
       - name: Prepare committed timing fallback
         run: |
           mkdir -p timings-history
@@ -65,36 +66,27 @@ jobs:
       # tests whose source reads those paths, ~6% of the suite; any other change
       # and every main push plans the whole inventory, and main re-runs
       # everything on the merged tree (tools/test_sharding/scope.py).
-      - name: PR scope
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed-paths.txt
-            echo "SCOPE_ARGS=--changed-paths changed-paths.txt" >> "$GITHUB_ENV"
-            wc -l < changed-paths.txt
-          fi
+      # Discover once. Windows takes more than twice as long per test, so
+      # it gets six shards over the same inventory as Linux's three.
       - name: Plan test shards
         id: plan-linux
         run: |
+          set --
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git diff --name-only "origin/$GITHUB_BASE_REF...HEAD" > changed-paths.txt
+            wc -l < changed-paths.txt
+            set -- --changed-paths changed-paths.txt
+          fi
           out="$(python tools/test_sharding/plan.py --shards 3 --shard0-offset 25 \
             --durations timings-history/timings.json \
+            --primary-durations timings-history/linux.json \
             --quarantine tools/test_sharding/quarantine.json \
-            --out shard-plan/plan.json $SCOPE_ARGS)"
+            --out shard-plan/plan.json --workers 4 \
+            --additional-plan 6 90 shard-plan/plan-windows.json "$@")"
           printf '%s\n' "$out"
           scope="$(printf '%s\n' "$out" | sed -n 's/.*scope=\([a-z]*\)$/\1/p' | tail -n 1)"
           [ -n "$scope" ] || { echo "could not parse shard plan scope" >&2; exit 1; }
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
-      # Windows runs the same suite more than twice as slowly as Linux, so its lane
-      # gets its own 6-shard plan over the same inventory and quarantine; the
-      # Linux lanes run 3. At 2 and 4 every shard took 26-29 min of unit tests
-      # (PR #3215's run); 3 and 6 put both lanes near 17 min of measured test
-      # time per shard, and the longest single Windows test (12.6 min) still fits. The aggregate validates each lane against the plan
-      # that lane actually ran.
-      - name: Plan Windows test shards
-        run: >-
-          python tools/test_sharding/plan.py --shards 6 --shard0-offset 90
-          --durations timings-history/timings.json
-          --quarantine tools/test_sharding/quarantine.json
-          --out shard-plan/plan-windows.json $SCOPE_ARGS
       - name: Upload shard plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -126,7 +118,11 @@ jobs:
           # `git diff --check` with no range compares the working tree to the
           # index -- always empty after checkout, so it would always pass.
           fetch-depth: 0
+          # Keep all base blobs for the PR diff. Other shards need the full
+          # tree and the pinned locale sources (currently under 180 KiB).
+          filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=256k' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        id: interpreter
         with:
           python-version: ${{ matrix.python-version }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -138,7 +134,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install package
-        run: python -m pip install -e .
+        # Keep setuptools' default editable finder. Local uv settings enable strict links.
+        run: uv pip install --no-config --python "${{ steps.interpreter.outputs.python-path }}" -e .
       - name: Download shard plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -287,7 +284,9 @@ jobs:
         with:
           # Locale review tests authenticate source blobs pinned to earlier commits.
           fetch-depth: 0
+          filter: blob:limit=256k
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        id: interpreter
         with:
           python-version: "3.12"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -299,7 +298,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install package
-        run: python -m pip install -e .
+        # Keep setuptools' default editable finder. Local uv settings enable strict links.
+        run: uv pip install --no-config --python "${{ steps.interpreter.outputs.python-path }}" -e .
       - name: Download shard plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -356,7 +356,7 @@ jobs:
       - name: Windows installer syntax (PowerShell 7)
         if: matrix.shard == 0
         shell: pwsh
-        run: |
+        run: &parse-installer |
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path ./install.ps1).ProviderPath, [ref]$null, [ref]$errors) | Out-Null
@@ -370,17 +370,7 @@ jobs:
       - name: Windows installer syntax (Windows PowerShell 5.1)
         if: matrix.shard == 0
         shell: powershell
-        run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path ./install.ps1).ProviderPath, [ref]$null, [ref]$errors) | Out-Null
-          if ($errors) {
-            $errors | ForEach-Object {
-              Write-Error "install.ps1($($_.Extent.StartLineNumber),$($_.Extent.StartColumnNumber)): $($_.Message)"
-            }
-            exit 1
-          }
-          Write-Host "install.ps1 parsed clean on $($PSVersionTable.PSVersion)"
+        run: *parse-installer
       - name: Windows installer redirect headers (PowerShell 7)
         if: matrix.shard == 0
         shell: pwsh
@@ -576,6 +566,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Plans and results come from artifacts, the quarantine from Git.
+          sparse-checkout: tools/test_sharding
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
@@ -614,15 +607,9 @@ jobs:
           --results-dir results
           --event ${{ github.event_name }}
           --lane-plan windows-3.12=shard-plan/plan-windows.json
-          --timings-out timings-merged/timings.json
-      # Timing history is performance data only. Successful main runs save a
-      # bounded immutable cache entry; the next plan restores it over the
-      # committed empty-or-reviewed fallback without writing repository state.
-      - name: Stage bounded timing history
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p timings-history
-          cp timings-merged/timings.json timings-history/timings.json
+          --timings-out timings-history/timings.json
+          --primary-timings-out timings-history/linux.json
+      # Save both bounded histories together only after a successful main run.
       - name: Save bounded timing history
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

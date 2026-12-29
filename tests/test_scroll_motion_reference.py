@@ -11,6 +11,7 @@ that drops one of them should fail here rather than ship.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -84,8 +85,7 @@ class LenisSourceRecordTests(unittest.TestCase):
         content = _reference()
         self.assertIn("https://github.com/darkroomengineering/lenis", content)
         self.assertIn(LENIS_COMMIT, content)
-        self.assertIn("v1.3.26", content)
-        self.assertIn("MIT", content)
+        assert_contains(self, content, "v1.3.26", "MIT")
 
     def test_a_reviewed_record_is_not_permission_to_add_a_dependency(self) -> None:
         content = _unwrapped(_reference())
@@ -136,8 +136,7 @@ class IntegrationContractTests(unittest.TestCase):
 class ReducedMotionTests(unittest.TestCase):
     def test_the_option_is_described_by_what_it_actually_does(self) -> None:
         content = _unwrapped(_reference())
-        self.assertIn("`respectReducedMotion` defaults to `true`", content)
-        self.assertIn("`lerp` is forced to `1`", content)
+        assert_contains(self, content, "`respectReducedMotion` defaults to `true`", "`lerp` is forced to `1`")
         self.assertIn("programmatic scrolls, including anchor links, jump instantly", content)
 
     def test_the_option_is_not_mistaken_for_covering_the_projects_animations(self) -> None:
@@ -145,8 +144,7 @@ class ReducedMotionTests(unittest.TestCase):
         # library honest and leaves every hand-written reveal untouched.
         content = _unwrapped(_reference())
         self.assertIn("What it does not do is touch the animations *you* wrote", content)
-        self.assertIn("lenis.prefersReducedMotion", content)
-        self.assertIn("never a default the implementation picks", content)
+        assert_contains(self, content, "lenis.prefersReducedMotion", "never a default the implementation picks")
 
 
 class LimitationsAndCostTests(unittest.TestCase):
@@ -166,8 +164,7 @@ class LimitationsAndCostTests(unittest.TestCase):
     def test_the_metric_is_named_and_the_budget_comes_first(self) -> None:
         content = _unwrapped(_reference())
         self.assertIn("INP is the metric it moves", content)
-        self.assertIn("references/web-vitals-budgets.md", content)
-        self.assertIn("before the change, not after", content)
+        assert_contains(self, content, "references/web-vitals-budgets.md", "before the change, not after")
 
     def test_the_behavioral_bill_names_the_states_someone_will_hit(self) -> None:
         content = _reference()
@@ -184,12 +181,9 @@ class LimitationsAndCostTests(unittest.TestCase):
 
     def test_verification_is_rendered_states_and_the_boundary_holds(self) -> None:
         content = _unwrapped(_reference())
-        self.assertIn("captured, not reasoned about", content)
-        self.assertIn("an anchor deep link on cold load", content)
-        self.assertIn("prepared_not_observed", content)
-        self.assertIn(
+        assert_contains(self, content,
+            "captured, not reasoned about", "an anchor deep link on cold load", "prepared_not_observed",
             "not an installed dependency, a rendered frame, a motion proof, an accessibility PASS",
-            content,
         )
 
 
@@ -203,8 +197,7 @@ class FrontendSkillHookTests(unittest.TestCase):
     def test_the_body_carries_the_pointer_and_the_native_first_order(self) -> None:
         body = _body("frontend")
         self.assertIn("references/scroll-motion-libraries.md", body)
-        self.assertIn("Lenis is the reviewed", body)
-        self.assertIn("scroll-driven animations", body)
+        assert_contains(self, body, "Lenis is the reviewed", "scroll-driven animations")
 
     def test_the_safety_rule_blocks_a_handoff_with_no_reduced_motion_branch(self) -> None:
         rules = _unwrapped(" ".join(self._definition().safety_rules))

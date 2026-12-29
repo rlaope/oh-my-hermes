@@ -32,9 +32,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import todo_store
 from omh.plugin_bundle.omh.todo_store import (
@@ -96,6 +95,12 @@ class _TodoHomeTest(unittest.TestCase):
         return advance_todo_item(self.home, **payload)
 
 
+def _advance_session_item(home, index, text, state):
+    return advance_todo_item(
+        home, item=index, item_text=text, state=state, source="omh_todo", session_ref=SESSION,
+    )
+
+
 class ByteEqualityTest(_TodoHomeTest):
     """The acceptance: the two routes reach one record.
 
@@ -135,23 +140,9 @@ class ByteEqualityTest(_TodoHomeTest):
             build_todo_record("plan", self.ITEMS, source="omh_todo", session_ref=SESSION),
         )
         for index, item in enumerate(self.ITEMS, start=1):
-            _ = advance_todo_item(
-                home,
-                item=index,
-                item_text=item["text"],
-                state="done",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _ = _advance_session_item(home, index, item["text"], "done")
             if index < len(self.ITEMS):
-                _ = advance_todo_item(
-                    home,
-                    item=index + 1,
-                    item_text=self.ITEMS[index]["text"],
-                    state="active",
-                    source="omh_todo",
-                    session_ref=SESSION,
-                )
+                _ = _advance_session_item(home, index + 1, self.ITEMS[index]["text"], "active")
         return todo_path(home, SESSION).read_bytes()
 
     def test_a_plan_walked_through_advance_is_byte_equal_to_one_walked_through_set(self):
@@ -176,10 +167,13 @@ class ByteEqualityTest(_TodoHomeTest):
         _ = self.advance(item=3, item_text="watch CI", state="active")
 
         third = self.stored()["items"][2]
-        self.assertEqual(third["phase"], "II. Evidence")
-        self.assertEqual(third["depth"], 1)
-        self.assertEqual(third["text"], "watch CI")
-        self.assertEqual(third["state"], "active")
+        assert_fields(self, third, phase="II. Evidence", depth=1, text="watch CI", state="active")
+
+
+def _two_step_plan(case, fix_state, pr_state):
+    return case.write_plan(
+        [{"text": "land the fix", "state": fix_state}, {"text": "open the PR", "state": pr_state}]
+    )
 
 
 class RefusalTest(_TodoHomeTest):
@@ -187,12 +181,7 @@ class RefusalTest(_TodoHomeTest):
 
     def setUp(self) -> None:
         super().setUp()
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ]
-        )
+        _ = _two_step_plan(self, "done", "active")
 
     def _refusal(self, **kwargs) -> str:
         with self.assertRaises(TodoValidationError) as caught:
@@ -203,8 +192,7 @@ class RefusalTest(_TodoHomeTest):
         for reference in (0, 3, 99, -1):
             with self.subTest(item=reference):
                 message = self._refusal(item=reference, item_text="open the PR", state="done")
-                self.assertIn("item", message)
-                self.assertIn("2 items", message)
+                assert_contains(self, message, "item", "2 items")
 
     def test_a_non_integer_reference_names_the_field(self):
         # `True` is `1` to Python and would otherwise tick the first item.
@@ -216,15 +204,12 @@ class RefusalTest(_TodoHomeTest):
     def test_a_missing_guard_names_the_field_and_says_what_it_is_for(self):
         message = self._refusal(item=2, item_text="", state="done")
 
-        self.assertIn("item_text", message)
-        self.assertIn("stale index", message)
+        assert_contains(self, message, "item_text", "stale index")
 
     def test_a_guard_that_no_longer_matches_names_the_field_and_the_item(self):
         message = self._refusal(item=2, item_text="land the fix", state="done")
 
-        self.assertIn("item_text", message)
-        self.assertIn("open the PR", message)
-        self.assertIn("action=show", message)
+        assert_contains(self, message, "item_text", "open the PR", "action=show")
 
     def test_a_state_outside_the_enum_names_the_field(self):
         for state in ("", "blocked", "DONE", None, 3):
@@ -233,22 +218,18 @@ class RefusalTest(_TodoHomeTest):
                 self.assertIn("state must be one of", message)
 
     def test_a_finished_plan_is_refused_and_names_the_action_that_reopens_it(self):
-        _ = self.write_plan(
-            [{"text": "land the fix", "state": "done"}, {"text": "open the PR", "state": "done"}]
-        )
+        _ = _two_step_plan(self, "done", "done")
 
         message = self._refusal(item=1, item_text="land the fix", state="active")
 
-        self.assertIn("finished", message)
-        self.assertIn("action=set", message)
+        assert_contains(self, message, "finished", "action=set")
 
     def test_an_absent_record_is_refused_rather_than_declaring_one(self):
         message = self._refusal(
             item=1, item_text="land the fix", state="done", session_ref="no-such-session"
         )
 
-        self.assertIn("no todo record", message)
-        self.assertIn("action=set", message)
+        assert_contains(self, message, "no todo record", "action=set")
         self.assertFalse(todo_path(self.home, "no-such-session").exists())
 
     def test_a_home_with_no_session_directory_reports_an_absent_record(self):
@@ -258,14 +239,7 @@ class RefusalTest(_TodoHomeTest):
         empty = Path(self._tmp.name) / "never-used"
 
         with self.assertRaises(TodoValidationError) as caught:
-            _ = advance_todo_item(
-                empty,
-                item=1,
-                item_text="land the fix",
-                state="done",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _ = _advance_session_item(empty, 1, "land the fix", "done")
 
         self.assertIn("no todo record", str(caught.exception))
         self.assertFalse(empty.exists())
@@ -343,9 +317,7 @@ class SharedValidatorTest(_TodoHomeTest):
         # Everything keyed on "the plan changed" reads `updated_at`: the
         # reconciliation turn budget, the HUD's unchanged duration, the
         # turn-end nudge budget. A single-item write is a write.
-        _ = self.write_plan(
-            [{"text": "land the fix", "state": "active"}, {"text": "open the PR", "state": "pending"}]
-        )
+        _ = _two_step_plan(self, "active", "pending")
         before = self.stored()["updated_at"]
 
         _ = self.advance(item=1, item_text="land the fix", state="done")
@@ -359,12 +331,7 @@ class BlockedReasonTest(_TodoHomeTest):
 
     def setUp(self) -> None:
         super().setUp()
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ]
-        )
+        _ = _two_step_plan(self, "done", "active")
 
     def test_a_reason_sent_with_the_state_is_recorded_on_that_item(self):
         _ = self.advance(
@@ -409,8 +376,7 @@ class DeferralTest(_TodoHomeTest):
         _ = self.advance(item=2, item_text="open the PR", state="done")
 
         record = self.stored()
-        self.assertNotIn("deferred_reason", record)
-        self.assertNotIn("deferred_items_digest", record)
+        assert_excludes(self, record, "deferred_reason", "deferred_items_digest")
 
     def test_re_sending_the_reason_declares_it_against_the_new_item_list(self):
         _ = self.advance(
@@ -519,12 +485,7 @@ class ContentionRefusalTest(_TodoHomeTest):
         self._env_patch = patch.dict(os.environ, {"OMH_HOME": str(self.home)})
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
     def _held(self):
         """Hold the record's own lock, the way another process would."""
@@ -542,8 +503,7 @@ class ContentionRefusalTest(_TodoHomeTest):
             )
 
         self.assertEqual(result["status"], "contended")
-        self.assertIn("was not written", result["error"])
-        self.assertIn("send the same call again", result["error"])
+        assert_contains_at(self, result, ("error",), "was not written", "send the same call again")
         # And the record is exactly what it was: the refusal is not a partial
         # write that happened to report a failure.
         self.assertEqual(
@@ -595,8 +555,7 @@ class SharedLockTest(_TodoHomeTest):
     def test_the_store_calls_no_lock_backend_of_its_own(self):
         source = Path(todo_store.__file__).read_text(encoding="utf-8")
 
-        self.assertNotIn("fcntl.flock", source)
-        self.assertNotIn("msvcrt.locking", source)
+        assert_excludes(self, source, "fcntl.flock", "msvcrt.locking")
         self.assertIn("from .awareness_delivery import _awareness_delivery_lock", source)
 
     def test_the_shared_lock_file_is_the_one_the_prune_knows(self):
@@ -816,12 +775,7 @@ class ReadersSeeItTest(_TodoHomeTest):
         self.addCleanup(nudge_budget.reset_nudge_budget)
         hermes = Path(self._tmp.name) / "hermes"
         hermes.mkdir(parents=True, exist_ok=True)
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
         def context() -> str:
             payload = pre_llm_call(
@@ -843,19 +797,13 @@ class ReadersSeeItTest(_TodoHomeTest):
     def test_the_hud_projection_reads_the_advanced_record(self):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_todo
 
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
         _ = self.advance(item=1, item_text="land the fix", state="done")
         _ = self.advance(item=2, item_text="open the PR", state="active")
 
         todo = read_omh_todo(str(self.home), session_ref=SESSION)
-        self.assertEqual(todo["counts"]["done"], 1)
-        self.assertEqual(todo["counts"]["active"], 1)
+        assert_fields(self, todo, "counts", done=1, active=1)
         self.assertEqual(todo["status"], "established")
 
 

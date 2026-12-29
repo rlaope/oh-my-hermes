@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh codegraph` now indexes JavaScript, Rust and Go alongside Python and
+  TypeScript.** A large drop in symbols keeps the previous cache unless you
+  pass `--force`. Enable `plugins.entries.omh.settings.codegraph_context` to
+  give local chat a cached list of production paths when the turn has room.
+  The option is off by default. (#4185)
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

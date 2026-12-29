@@ -21,7 +21,7 @@ from ..maintenance.update_check import (
     update_check_cache_path,
     write_update_check_policy,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def _status_payload(paths) -> dict[str, object]:
@@ -81,8 +81,7 @@ def cmd_update_check_set(args: argparse.Namespace) -> int:
         print(f"omh: {exc}", file=sys.stderr)
         return 2
     if _wants_json(args):
-        _print_json({"schema_version": "omh_update_check_status/v1", "policy": policy})
-        return 0
+        return _json_ok({"schema_version": "omh_update_check_status/v1", "policy": policy})
     print(f"Update-check mode: {policy['mode']}")
     print(f"Interval: every {policy['interval_hours']} hour(s)")
     if policy["mode"] == "off":
@@ -109,7 +108,7 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
     cache = accept_update_check_gap(paths)
     gap = cache.get("gap") if isinstance(cache, dict) else None
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": "omh_update_check_status/v1",
                 "accepted": was_open,
@@ -117,7 +116,6 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
                 "cache_path": str(update_check_cache_path(paths)),
             }
         )
-        return 0
     if was_open:
         print("Coverage gap accepted; the next `omh update` may re-anchor the recorded cursor.")
     else:
@@ -126,17 +124,15 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
 
 
 def _add_update_check_commands(sub) -> None:
-    group = sub.add_parser(
-        "update-check",
+    group_sub = add_group(
+        sub, "update-check",
         help="Configure the opt-in startup check against the main branch of rlaope/oh-my-hermes.",
     )
-    group_sub = group.add_subparsers(dest="update_check_command", required=True)
 
-    status = group_sub.add_parser("status", help="Show the update-check mode, interval, and last known outcome.")
-    status.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    status.set_defaults(func=cmd_update_check_status)
+    status = add_command(group_sub, "status", cmd_update_check_status, "Show the update-check mode, interval, and last known outcome.")
+    add_flag(status, "--json", "Print the machine-readable status payload.")
 
-    set_cmd = group_sub.add_parser("set", help="Change the update-check mode and/or interval.")
+    set_cmd = add_command(group_sub, "set", cmd_update_check_set, "Change the update-check mode and/or interval.")
     set_cmd.add_argument("--mode", choices=UPDATE_CHECK_MODES, default=None, help="off (shipped default), notify, or auto.")
     set_cmd.add_argument(
         "--interval-hours",
@@ -144,12 +140,10 @@ def _add_update_check_commands(sub) -> None:
         default=None,
         help="Minimum hours between network checks (default 24).",
     )
-    set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    set_cmd.set_defaults(func=cmd_update_check_set)
+    add_flag(set_cmd, "--json", "Print the machine-readable status payload.")
 
-    accept_gap = group_sub.add_parser(
-        "accept-gap",
-        help="Accept an open coverage gap after reviewing rewritten upstream history.",
+    accept_gap = add_command(
+        group_sub, "accept-gap", cmd_update_check_accept_gap,
+        "Accept an open coverage gap after reviewing rewritten upstream history.",
     )
-    accept_gap.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    accept_gap.set_defaults(func=cmd_update_check_accept_gap)
+    add_flag(accept_gap, "--json", "Print the machine-readable status payload.")

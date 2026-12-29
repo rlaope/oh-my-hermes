@@ -260,50 +260,28 @@ def _ensure_codex_toml_server(
             f"enabled_tools = {_toml_array(tools)}",
         ]
     )
-    lines = config_text.splitlines()
     output: list[str] = []
     current_table: tuple[str, ...] = ()
     multiline_delim: str | None = None
     bracket_depth = 0
-    skipping_table = False
-    index = 0
+    skipping = False
     removed = False
-    while index < len(lines):
-        line = lines[index]
+    for line in config_text.splitlines():
+        # A multiline value inherits its first line's decision, even when
+        # a continuation looks like a new key or table header.
         if multiline_delim is None and bracket_depth == 0:
             header_path = _toml_header_path(line)
             if header_path is not None:
                 current_table = header_path
-                skipping_table = header_path[:2] == ("mcp_servers", "omh")
-                if skipping_table:
-                    removed = True
-                    multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
-                    index += 1
-                    continue
-            elif skipping_table:
-                multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
-                index += 1
-                continue
-            elif current_table in ((), ("mcp_servers",)):
+            skipping = current_table[:2] == ("mcp_servers", "omh")
+            if header_path is None and current_table in ((), ("mcp_servers",)):
                 key_path = _toml_key_path(line)
-                if key_path is not None and (current_table + key_path)[:2] == ("mcp_servers", "omh"):
-                    removed = True
-                    multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
-                    index += 1
-                    while index < len(lines) and (multiline_delim is not None or bracket_depth > 0):
-                        multiline_delim, bracket_depth = _scan_toml_line_state(
-                            lines[index], multiline_delim, bracket_depth
-                        )
-                        index += 1
-                    continue
-        elif skipping_table:
-            multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
-            index += 1
-            continue
-
-        output.append(line)
+                skipping = key_path is not None and (current_table + key_path)[:2] == ("mcp_servers", "omh")
+            if skipping:
+                removed = True
+        if not skipping:
+            output.append(line)
         multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
-        index += 1
     prefix = "\n".join(output).rstrip()
     separator = "\n\n" if prefix else ""
     suffix = "\n" if removed or config_text.endswith("\n") or prefix else ""
@@ -326,6 +304,21 @@ def _json_server_present(server: object, *, command_as_list: bool) -> bool:
     command = server.get("command")
     args = server.get("args")
     return isinstance(command, str) and bool(command.strip()) and isinstance(args, list) and args[-2:] == ["mcp", "serve"]
+
+
+def _after_toml_quote(line: str, start: int) -> int:
+    """Skip one single-line string. Only basic strings allow escaped quotes."""
+    quote = line[start]
+    end = line.find(quote, start + 1)
+    if quote == '"':
+        while end >= 0 and line[end - 1] == "\\":
+            slash = end - 1
+            while line[slash - 1] == "\\":
+                slash -= 1
+            if (end - slash) % 2 == 0:
+                break
+            end = line.find(quote, end + 1)
+    return len(line) if end < 0 else end + 1
 
 
 def _scan_toml_line_state(
@@ -355,32 +348,12 @@ def _scan_toml_line_state(
         ch = line[index]
         if ch == "#":
             break
-        if line.startswith('"""', index):
-            multiline_delim = '"""'
-            index += 3
-            continue
-        if line.startswith("'''", index):
-            multiline_delim = "'''"
-            index += 3
-            continue
-        if ch == '"':
-            index += 1
-            while index < length:
-                if line[index] == "\\":
-                    index += 2
-                    continue
-                if line[index] == '"':
-                    index += 1
-                    break
-                index += 1
-            continue
-        if ch == "'":
-            index += 1
-            while index < length:
-                if line[index] == "'":
-                    index += 1
-                    break
-                index += 1
+        if ch in "\"'":
+            if line.startswith(ch * 3, index):
+                multiline_delim = ch * 3
+                index += 3
+            else:
+                index = _after_toml_quote(line, index)
             continue
         if ch in "[{":
             bracket_depth += 1
@@ -395,32 +368,14 @@ def _toml_key_lhs(line: str) -> str | None:
     length = len(line)
     while index < length:
         ch = line[index]
-        if ch == "#":
+        if ch in "#[{":
             return None
         if ch == "=":
             return line[:index]
-        if ch in "[{":
-            return None
-        if ch == '"':
+        if ch in "\"'":
+            index = _after_toml_quote(line, index)
+        else:
             index += 1
-            while index < length:
-                if line[index] == "\\":
-                    index += 2
-                    continue
-                if line[index] == '"':
-                    index += 1
-                    break
-                index += 1
-            continue
-        if ch == "'":
-            index += 1
-            while index < length:
-                if line[index] == "'":
-                    index += 1
-                    break
-                index += 1
-            continue
-        index += 1
     return None
 
 

@@ -34,7 +34,8 @@
   resize: none;
   line-height: 1.4;
 }
-.term-ime-expand {
+.term-ime-expand,
+.term-ime-mic {
   position: relative;
   flex: none;
   width: var(--ctl-md);
@@ -45,6 +46,8 @@
   color: var(--body);
   display: grid;
   place-items: center;
+}
+.term-ime-expand {
   font-size: var(--fs-sm);
 }
 .term-ime-expand::before,
@@ -58,18 +61,6 @@
   margin-inline-end: 8px;
   min-height: 0;
   min-width: 0;
-}
-.term-ime-mic {
-  position: relative;
-  flex: none;
-  width: var(--ctl-md);
-  height: var(--ctl-md);
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--body);
-  display: grid;
-  place-items: center;
 }
 .term-ime-review {
   display: flex;
@@ -273,24 +264,22 @@
   justify-content: center;
   padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
 }
+.term-sheet,
+.kbe-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .term-sheet {
   width: min(520px, 100%);
   max-height: 82dvh;
   overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
   padding: 14px;
   border-radius: var(--r-4);
   border: 1px solid var(--line);
   background: var(--pop);
   color: var(--ink);
   box-shadow: var(--shadow-modal, var(--shadow-pop));
-}
-.kbe-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 .kbe-head {
   display: flex;
@@ -343,13 +332,17 @@
   align-items: center;
   gap: 4px;
 }
-.kbe-mini {
-  min-width: 34px;
-  min-height: 34px;
+.kbe-mini,
+.kbe-preset,
+.kbe-btn {
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   background: transparent;
   color: var(--ink);
+}
+.kbe-mini {
+  min-width: 34px;
+  min-height: 34px;
 }
 .kbe-presets {
   display: flex;
@@ -359,10 +352,6 @@
 .kbe-preset {
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--ink);
   font-family: var(--mono);
   font-size: var(--fs-sm);
 }
@@ -395,10 +384,6 @@
 .kbe-btn {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--ink);
   font-size: var(--fs-sm);
 }
 .kbe-primary {

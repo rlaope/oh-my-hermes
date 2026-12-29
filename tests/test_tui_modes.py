@@ -22,6 +22,7 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_contains
 from _tui_gateway_replay import Scenario, spans
 from _tui_lines import composer_text, INFO_INSET, line_text, lines_text, rule_edges, RULE_ROW, without_badge
 from test_tui_app import (
@@ -142,9 +143,26 @@ def make_app(*, busy: bool = False, rows: int = 24, cols: int = 80, **options: o
     return app, client
 
 
+def timed_app(*, busy: bool = False) -> tuple[App, RecordingClient, list[float]]:
+    """A fresh app with a clock the test can advance between input events."""
+    now = [100.0]
+    app, client = make_app(busy=busy, clock=lambda: now[0])
+    return app, client, now
+
+
 def type_text(app: App, text: str) -> None:
     for char in text:
         app._on_input(Key(CHAR, char))
+
+
+def submit_text(app: App, text: str) -> None:
+    type_text(app, text)
+    app._on_input(Key(ENTER))
+
+
+def submit_with_ctrl_enter(app: App, text: str) -> None:
+    type_text(app, text)
+    app._on_input(CTRL_ENTER)
 
 
 def answer(app: App, client: RecordingClient, result: dict | None = None, error: dict | None = None) -> None:
@@ -200,8 +218,7 @@ def steers(app: App) -> list[str]:
 class SteerTests(unittest.TestCase):
     def test_ctrl_enter_during_a_turn_steers_with_the_typed_text(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "use the other file")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "use the other file")
         self.assertEqual(client.calls, [("session.redirect", {"session_id": SID, "text": "use the other file"})])
         self.assertEqual(app.composer.text, "")
         self.assertEqual(steers(app), [])  # nothing is claimed before Hermes answers
@@ -215,8 +232,7 @@ class SteerTests(unittest.TestCase):
         app, client = make_app(busy=True)
         type_text(app, "first line")
         app._on_input(Key(ENTER, shift=True))
-        type_text(app, "second line")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "second line")
         self.assertEqual(client.named("session.redirect"), [{"session_id": SID, "text": "first line\nsecond line"}])
         answer(app, client, {"status": "queued", "text": "first line\nsecond line"})
         self.assertEqual(steers(app), ["┃ ❯ first line", "┃   second line"])  # every line, as the prompt it is
@@ -234,8 +250,7 @@ class SteerTests(unittest.TestCase):
     def test_a_rejected_steer_goes_as_a_normal_prompt(self) -> None:
         # The turn ended before the text arrived: idle by the time the answer is read, so it is sent now.
         app, client = make_app(busy=True)
-        type_text(app, "too late")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "too late")
         app.turn_pending = False
         answer(app, client, {"status": "rejected", "text": "too late"})
         self.assertEqual(client.calls[1:], [("prompt.submit", {"session_id": SID, "text": "too late"})])
@@ -243,8 +258,7 @@ class SteerTests(unittest.TestCase):
 
     def test_a_rejected_steer_while_the_tui_still_waits_on_a_turn_joins_the_queue(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "too early")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "too early")
         answer(app, client, {"status": "rejected", "text": "too early"})
         self.assertEqual([text for text, *_ in app.queued], ["too early"])
         self.assertEqual(client.named("prompt.submit"), [])
@@ -252,8 +266,7 @@ class SteerTests(unittest.TestCase):
     def test_a_steer_hermes_cannot_take_is_not_lost(self) -> None:
         # 4010 twice: the agent takes neither a redirect nor a steer.
         app, client = make_app(busy=True)
-        type_text(app, "keep this")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "keep this")
         answer(app, client, error=NO_REDIRECT)
         answer(app, client, error={"code": 4010, "message": "agent does not support steer"})
         self.assertEqual([text for text, *_ in app.queued], ["keep this"])
@@ -267,8 +280,7 @@ class SteerTests(unittest.TestCase):
         for name, frame in refusals.items():
             with self.subTest(refusal=name):
                 app, client = make_app(busy=True)
-                type_text(app, "and the docs")
-                app._on_input(CTRL_ENTER)
+                submit_with_ctrl_enter(app, "and the docs")
                 if name == "4010":
                     answer(app, client, error=NO_REDIRECT)
                 answer(app, client, frame.get("result"), frame.get("error"))
@@ -281,8 +293,7 @@ class SteerTests(unittest.TestCase):
 
     def test_a_steer_refused_once_the_session_is_idle_goes_as_a_prompt_at_once(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "too late")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "too late")
         app.turn_pending = False
         answer(app, client, error=NO_REDIRECT)
         answer(app, client, error={"code": 4010, "message": "agent does not support steer"})
@@ -292,8 +303,7 @@ class SteerTests(unittest.TestCase):
     def test_in_plan_mode_the_refused_steer_waits_as_the_plan_command(self) -> None:
         app, client = make_app(busy=True)
         show_mode(app, MODE_PLAN)
-        type_text(app, "fix the flaky test")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "fix the flaky test")
         answer(app, client, {"status": "rejected", "text": "fix the flaky test"})
         self.assertEqual(client.named("slash.exec"), [])  # /plan waits for the turn's end, as any command does
         self.assertEqual([text for text, *_ in app.queued], ["fix the flaky test"])
@@ -306,8 +316,7 @@ class SteerTests(unittest.TestCase):
         # Hermes 6c61c3e27d answers {"status": "queued", "text": ...} when the turn takes the steer
         # (_apply_correction) and when it queues the text as the next prompt during compression.
         app, client = make_app(busy=True)
-        type_text(app, "check the tests too")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "check the tests too")
         answer(app, client, {"status": "queued", "text": "check the tests too"})
         (row,) = steers(app)
         self.assertEqual(row, "┃ ❯ check the tests too")
@@ -316,53 +325,44 @@ class SteerTests(unittest.TestCase):
     def test_ctrl_enter_with_nothing_typed_sends_nothing(self) -> None:
         app, client = make_app(busy=True)
         app._on_input(CTRL_ENTER)
-        type_text(app, "   ")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "   ")
         self.assertEqual(client.calls, [])
 
     def test_ctrl_enter_on_a_slash_command_runs_the_command(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "/queue")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "/queue")
         self.assertEqual(client.calls, [])
         self.assertEqual(notices(app), ["Nothing is queued."])
 
     def test_ctrl_enter_answers_an_open_question_instead_of_steering(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(ServerRequest("srq-1", "vault.code", {}))
         now[0] += SLOT_ARM_SECONDS
-        type_text(app, "123456")
-        app._on_input(CTRL_ENTER)
-        self.assertEqual(client.answers, [("srq-1", {"result": {"value": "123456"}})])
-        self.assertEqual(client.calls, [])
+        submit_with_ctrl_enter(app, "123456")
+        assert_attributes(self, client, answers=[("srq-1", {"result": {"value": "123456"}})], calls=[])
 
     def test_the_steer_command_steers_a_running_turn_and_sends_a_prompt_when_idle(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "/steer check the tests too")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/steer check the tests too")
         self.assertEqual(client.calls, [("session.steer", {"session_id": SID, "text": "check the tests too"})])
         answer(app, client, {"status": "queued", "text": "check the tests too"})
         self.assertEqual(steers(app), ["┃ ❯ check the tests too"])
 
         app, client = make_app()
-        type_text(app, "/steer check the tests too")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/steer check the tests too")
         self.assertEqual(client.calls, [("prompt.submit", {"session_id": SID, "text": "check the tests too"})])
 
     def test_the_steer_command_without_text_says_how_and_sends_nothing(self) -> None:
         for busy in (True, False):
             with self.subTest(busy=busy):
                 app, client = make_app(busy=busy)
-                type_text(app, "/steer")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/steer")
                 self.assertEqual(client.calls, [])
                 self.assertEqual(notices(app, NOTICE_WARN), ["Usage: /steer <text to add to the running turn>"])
 
     def test_a_queued_prompt_is_sent_as_a_prompt_never_as_a_steer(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "wait for the turn")
-        app._on_input(Key(ENTER))
+        submit_text(app, "wait for the turn")
         self.assertEqual(client.calls, [])
         app.turn_pending = False
         app._drain_queue()
@@ -380,8 +380,7 @@ class SteerTests(unittest.TestCase):
             for leave in ("new", "switch"):
                 with self.subTest(answer=name, leave=leave):
                     app, client = make_app(busy=True)
-                    type_text(app, "keep this")
-                    app._on_input(CTRL_ENTER)
+                    submit_with_ctrl_enter(app, "keep this")
                     steer = len(client.calls)
                     if leave == "new":
                         app._on_new_session({"session_id": "live-2", "stored_session_id": "stored-2"})
@@ -402,8 +401,7 @@ class SteerTests(unittest.TestCase):
             with self.subTest(leave=leave):
                 now = [100.0]
                 app, client = make_app(busy=True, clock=lambda: now[0])
-                type_text(app, "keep this")
-                app._on_input(CTRL_ENTER)
+                submit_with_ctrl_enter(app, "keep this")
                 steer = len(client.calls)
                 if leave == "new":
                     app._on_new_session({"session_id": "live-2", "stored_session_id": "stored-2"})
@@ -420,10 +418,8 @@ class SteerTests(unittest.TestCase):
                 self.assertIn(said, notices(app, NOTICE_WARN))  # said in the session now live
 
     def test_a_steer_that_comes_back_never_lands_in_an_answer_or_over_a_draft(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
-        type_text(app, "keep this")
-        app._on_input(CTRL_ENTER)
+        app, client, now = timed_app(busy=True)
+        submit_with_ctrl_enter(app, "keep this")
         steer = len(client.calls)
         app._on_new_session({"session_id": "live-2", "stored_session_id": "stored-2"})
         type_text(app, "a draft")
@@ -436,8 +432,7 @@ class SteerTests(unittest.TestCase):
         self.assertEqual(app.composer.text, "a draft\nkeep this")
 
         app, client = make_app(busy=True)  # no question open: the text goes after the draft being typed
-        type_text(app, "keep this")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "keep this")
         steer = len(client.calls)
         app._on_new_session({"session_id": "live-2", "stored_session_id": "stored-2"})
         type_text(app, "a draft")
@@ -570,8 +565,7 @@ class SteerTests(unittest.TestCase):
             with self.subTest(typed=typed):
                 app, client = make_app(busy=True)
                 queue(app, *queued)
-                type_text(app, typed)
-                app._on_input(CTRL_ENTER)
+                submit_with_ctrl_enter(app, typed)
                 self.assertEqual(client.calls, [("session.redirect", {"session_id": SID, "text": typed or queued[0]})])
 
     def test_a_redirected_send_now_is_taken_at_once_and_a_stop_does_not_give_it_back(self) -> None:
@@ -631,8 +625,7 @@ class SteerTests(unittest.TestCase):
 
     def test_a_held_queue_goes_on_when_hermes_queued_turn_never_starts(self) -> None:
         # A drain Hermes cancels says nothing: after HERMES_NEXT_TURN_SECONDS without a `message.start` the queue goes.
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         queue(app, "first queued", "second queued")
         app._on_input(CTRL_ENTER)
         answer(app, client, {"status": "queued", "text": "first queued"})
@@ -696,8 +689,7 @@ class SteerTests(unittest.TestCase):
         app._on_event(Event("message.start", SID, {}))
         if how == "typed":
             queue(app, *lines)
-            type_text(app, "/steer use the other file")
-            app._on_input(Key(ENTER))
+            submit_text(app, "/steer use the other file")
             answer(app, client, {"status": "queued", "text": "use the other file"})
         else:
             queue(app, "first queued", *lines)
@@ -732,8 +724,7 @@ class SteerTests(unittest.TestCase):
             with self.subTest(end=name):
                 app, client, _now = self.steer_left_unread("typed", "later line")
                 if stop:
-                    type_text(app, "/stop")
-                    app._on_input(Key(ENTER))
+                    submit_text(app, "/stop")
                     self.assertEqual((app.stop_asked, app.interrupting), (True, False))
                 app._on_event(Event("message.complete", SID, payload))
                 self.assertEqual(client.named("prompt.submit"), [{"session_id": SID, "text": "later line", "queued": True}])
@@ -747,8 +738,7 @@ class SteerTests(unittest.TestCase):
             with self.subTest(goes_after=how):
                 app, client, now = self.steer_left_unread("typed", "older queued line")
                 app._on_event(Event("message.complete", SID, {"text": "done"}))
-                type_text(app, "new line")
-                app._on_input(Key(ENTER))
+                submit_text(app, "new line")
                 self.assertEqual(sent(client), [])
                 self.assertEqual([line.text for line in app.queued], ["older queued line", "new line"])
                 if how == "the wait running out":
@@ -766,8 +756,7 @@ class SteerTests(unittest.TestCase):
     def test_a_line_sent_during_the_wait_with_nothing_queued_goes_when_the_wait_runs_out(self) -> None:
         app, client, now = self.steer_left_unread("typed")
         app._on_event(Event("message.complete", SID, {"text": "done"}))
-        type_text(app, "new line")
-        app._on_input(Key(ENTER))
+        submit_text(app, "new line")
         self.assertEqual(client.named("prompt.submit"), [])
         now[0] += app_module.HERMES_NEXT_TURN_SECONDS
         app._drain_when_hermes_next_missed()
@@ -780,8 +769,7 @@ class SteerTests(unittest.TestCase):
         app.queue_held = True
         app._on_event(Event("message.complete", SID, {"text": "done"}))
         self.assertIsNotNone(app.hermes_next_due)
-        type_text(app, "new line")
-        app._on_input(Key(ENTER))
+        submit_text(app, "new line")
         self.assertEqual(client.named("prompt.submit"), [{"session_id": SID, "text": "new line"}])
         self.assertEqual([line.text for line in app.queued], ["held line"])
         self.assertFalse(app.queue_held)
@@ -789,8 +777,7 @@ class SteerTests(unittest.TestCase):
     def test_a_shell_line_sent_during_the_wait_stays_behind_the_older_queued_lines(self) -> None:
         app, client, now = self.steer_left_unread("typed", "older queued line")
         app._on_event(Event("message.complete", SID, {"text": "done"}))
-        type_text(app, "!make clean")
-        app._on_input(Key(ENTER))
+        submit_text(app, "!make clean")
         self.assertEqual((client.named("shell.exec"), client.named("prompt.submit")), ([], []))
         self.assertEqual([line.text for line in app.queued], ["older queued line", "!make clean"])
         now[0] += app_module.HERMES_NEXT_TURN_SECONDS
@@ -808,8 +795,7 @@ class SteerTests(unittest.TestCase):
                 app.queue_held = held
                 app._on_event(Event("message.complete", SID, {"text": "done"}))
                 self.assertIsNotNone(app.hermes_next_due)
-                type_text(app, "!make clean")
-                app._on_input(Key(ENTER))
+                submit_text(app, "!make clean")
                 self.assertEqual([params["command"] for params in client.named("shell.exec")], ["make clean"])
 
     def test_a_steer_the_last_model_call_read_starts_no_turn_so_the_queue_waits_out_the_backstop(self) -> None:
@@ -927,8 +913,7 @@ class SteerTests(unittest.TestCase):
                 self.assertEqual([sent.line.text for sent in app.sent_now], held)
                 self.assertEqual(len(app.queued), 2 - len(held))
         app, client = make_app(busy=True)  # idle by the answer: the turn it was meant for ended, nothing to steer
-        type_text(app, "too late")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "too late")
         app.turn_pending = False
         answer(app, client, {"status": "rejected", "text": "too late"})
         self.assertEqual(client.calls[1:], [("prompt.submit", {"session_id": SID, "text": "too late"})])
@@ -953,8 +938,7 @@ class SteerTests(unittest.TestCase):
         app, client = make_app(busy=True)
         app._on_event(Event("message.start", SID, {}))
         app._on_event(Event("message.delta", SID, {"text": "partial"}))
-        type_text(app, "use the other file")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "use the other file")
         answer(app, client, {"status": "redirected", "text": "use the other file"})
         app._on_event(Event("message.delta", SID, {"text": "retried"}))
         app._on_event(Event("message.complete", SID, {"text": "retried"}))
@@ -970,8 +954,7 @@ class SteerTests(unittest.TestCase):
         app.transcript._clock = lambda: now[0]
         app._on_event(Event("message.start", SID, {}))
         app._on_event(Event("reasoning.delta", SID, {"text": "thinking about it"}))
-        type_text(app, "use the other file")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "use the other file")
         now[0] = 14.0
         answer(app, client, {"status": "redirected", "text": "use the other file"})
         (cut,) = [block for block in app.transcript.blocks if isinstance(block, ThinkingBlock)]
@@ -1021,8 +1004,7 @@ class SteerTests(unittest.TestCase):
 
     def test_a_steer_answered_after_its_turn_ended_never_waits_on_an_idle_screen(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "use the other file")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "use the other file")
         app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
         answer(app, client, {"status": "queued", "text": "use the other file"})
         self.assertEqual(steers(app), ["┃ ❯ use the other file"])
@@ -1133,8 +1115,7 @@ class SteerTests(unittest.TestCase):
         self.assertEqual((app.composer.text, client.calls), ("first\n", []))
 
     def test_ctrl_j_steers_nothing_while_a_question_or_a_picked_agent_steer_takes_what_is_sent(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(ServerRequest("srq-1", "vault.code", {}))
         now[0] += SLOT_ARM_SECONDS
         type_text(app, "12")
@@ -1195,8 +1176,7 @@ class BusyQueueTests(unittest.TestCase):
         for mode in ("queue", "steer", "interrupt", None):
             with self.subTest(busy_input_mode=mode):
                 app, client = self.settings(mode)
-                type_text(app, "and the docs")
-                app._on_input(Key(ENTER))
+                submit_text(app, "and the docs")
                 self.assertEqual(self.turn_calls(client), [])  # no interrupt, redirect, steer or submit
                 self.assertFalse(app.stop_asked)
                 self.assertEqual([line.text for line in app.queued], ["and the docs"])
@@ -1217,8 +1197,7 @@ class BusyQueueTests(unittest.TestCase):
         for mode in ("queue", "steer", "interrupt", None):
             with self.subTest(busy_input_mode=mode):
                 app, client = self.started(mode)
-                type_text(app, "and the docs")
-                app._on_input(Key(ENTER))
+                submit_text(app, "and the docs")
                 self.assertEqual(self.turn_calls(client),
                                  [("session.redirect", {"session_id": SID, "text": "and the docs"})])
                 self.assertFalse(app.stop_asked)
@@ -1238,8 +1217,7 @@ class BusyQueueTests(unittest.TestCase):
                 app, client = self.started()
                 app.plan_mode = plan
                 queue(app, *ahead)
-                type_text(app, text)
-                app._on_input(Key(ENTER))
+                submit_text(app, text)
                 self.assertEqual(client.named("session.redirect"), [])
                 self.assertEqual(client.named("session.steer"), [])
                 self.assertEqual(len(app.queued), len(ahead) + 1)
@@ -1254,10 +1232,8 @@ class BusyQueueTests(unittest.TestCase):
         for mode in ("queue", "interrupt"):
             with self.subTest(busy_input_mode=mode):
                 app, client = self.settings(mode)
-                type_text(app, "/compress")
-                app._on_input(Key(ENTER))
-                type_text(app, "and then this")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/compress")
+                submit_text(app, "and then this")
                 self.assertEqual(client.named("slash.exec"), [])
                 self.assertEqual([line.shown or line.text for line in app.queued], ["/compress", "and then this"])
                 # the oldest is a command: the send-now key stops the turn for it (Claude Code's ctrl+x ctrl+s)
@@ -1278,8 +1254,7 @@ class BusyQueueTests(unittest.TestCase):
         """[/compress, B] queued; the turn ended, so /compress went and is still out."""
         app, client = make_app(busy=True)
         for text in ("/compress", "B"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         self.end_turn(app)
         self.assertEqual(client.calls[-1], ("slash.exec", {"command": "compress", "session_id": SID}))
         return app, client
@@ -1294,8 +1269,7 @@ class BusyQueueTests(unittest.TestCase):
 
     def test_what_is_sent_while_a_queued_command_is_out_goes_behind_the_queue(self) -> None:
         app, client = self.compress_out_with_b_queued()
-        type_text(app, "C")
-        app._on_input(Key(ENTER))
+        submit_text(app, "C")
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertEqual([line.text for line in app.queued], ["B", "C"])
         answer(app, client, {"output": "Compressed."})
@@ -1319,8 +1293,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_a_command_with_nothing_out_lets_the_next_line_go_at_once(self) -> None:
         app, client = make_app(busy=True)
         for text in ("/details", "/frobnicate", "next"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         self.assertEqual([line.text for line in app.queued], ["/frobnicate", "next"])  # /details ran at once
         self.end_turn(app)
         self.assertEqual(client.named("slash.exec"), [{"command": "frobnicate", "session_id": SID}])
@@ -1345,8 +1318,7 @@ class BusyQueueTests(unittest.TestCase):
                 app, client = make_app(busy=True)
                 with patch.object(App, "_route_slash") as ran:
                     # Only the viewers are immediate. A named task must wait for its own turn.
-                    type_text(app, f"/{name}" if name in ("dag", "agents") else f"/{name} x")
-                    app._on_input(Key(ENTER))
+                    submit_text(app, f"/{name}" if name in ("dag", "agents") else f"/{name} x")
                 self.assertEqual(app.queued, deque())
                 (call,) = ran.call_args_list
                 self.assertEqual(call.args[0].name, name)
@@ -1356,8 +1328,7 @@ class BusyQueueTests(unittest.TestCase):
             with self.subTest(name=name):
                 app, client = make_app(busy=True)
                 line = f"/{name} Fix the parser"
-                type_text(app, line)
-                app._on_input(Key(ENTER))
+                submit_text(app, line)
                 self.assertFalse(client.named("slash.exec"))
                 self.assertEqual([item.text for item in app.queued], [line])
                 self.end_turn(app)
@@ -1370,8 +1341,7 @@ class BusyQueueTests(unittest.TestCase):
             for busy in (True, False):
                 with self.subTest(typed=typed, busy=busy):
                     app, client = make_app(busy=busy)
-                    type_text(app, typed)
-                    app._on_input(Key(ENTER))
+                    submit_text(app, typed)
                     self.assertEqual(app.queued, deque())
                     self.assertEqual(client.calls, [call])
                     self.assertEqual(self.turn_calls(client), [])
@@ -1388,8 +1358,7 @@ class BusyQueueTests(unittest.TestCase):
         for typed in ("/reasoning", "/reasoning hide", "/reasoning show", "/reasoning high --global"):
             with self.subTest(typed=typed):
                 app, client = make_app(busy=True)
-                type_text(app, typed)
-                app._on_input(Key(ENTER))
+                submit_text(app, typed)
                 self.assertEqual([line.text for line in app.queued], [typed])
                 self.assertEqual(client.calls, [])
                 self.end_turn(app)
@@ -1399,8 +1368,7 @@ class BusyQueueTests(unittest.TestCase):
         for typed in ("/stop", "/btw what was that file", "/bg write the changelog"):
             with self.subTest(typed=typed):
                 app, client = make_app(busy=True)
-                type_text(app, typed)
-                app._on_input(Key(ENTER))
+                submit_text(app, typed)
                 self.assertEqual(client.named("slash.exec"), [{"command": typed[1:], "session_id": SID}])
                 self.assertEqual(app.queued, deque())
                 self.assertEqual(app.stop_asked, typed == "/stop")
@@ -1415,8 +1383,7 @@ class BusyQueueTests(unittest.TestCase):
             with self.subTest(text=text):
                 app, client = make_app(busy=True)
                 with patch.object(App, "_route_slash") as ran:
-                    type_text(app, text)
-                    app._on_input(Key(ENTER))
+                    submit_text(app, text)
                     self.assertEqual(ran.call_args_list, [])
                     self.assertEqual([(line.text, line.command is not None) for line in app.queued], [(text, True)])
                     self.assertEqual(self.turn_calls(client), [])
@@ -1433,8 +1400,7 @@ class BusyQueueTests(unittest.TestCase):
             with self.subTest(data=data):
                 app, client = make_app(busy=True)
                 for text in ("/compress", "a prompt"):
-                    type_text(app, text)
-                    app._on_input(Key(ENTER))
+                    submit_text(app, text)
                 self.assertEqual(send_now_row(app), "  ⎿  Queued · ctrl+j to send now · ↑ to edit")
                 for event in app.decoder.feed(data):
                     app._on_input(event)
@@ -1454,8 +1420,7 @@ class BusyQueueTests(unittest.TestCase):
             with self.subTest(stop=stop):
                 app, client = make_app(busy=True)
                 for text in ("/compress", "a prompt"):
-                    type_text(app, text)
-                    app._on_input(Key(ENTER))
+                    submit_text(app, text)
                 app._on_input(CTRL_ENTER)
                 self.assertTrue(app.command_cut_in)
                 if stop == "esc":
@@ -1471,8 +1436,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_a_command_cut_in_runs_ahead_of_an_unread_sent_now_steer(self) -> None:
         app, client = make_app(busy=True)
         for text in ("first", "/compress", "second"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         app._on_input(CTRL_ENTER)
         answer(app, client, {"status": "queued", "text": "first"})
         app._on_input(CTRL_ENTER)
@@ -1491,8 +1455,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_up_after_the_send_now_key_cancels_the_command_cut_in(self) -> None:
         app, client = make_app(busy=True)
         for text in ("/compress", "/context"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         app._on_input(CTRL_ENTER)
         self.assertTrue(app.command_cut_in)
         app._on_input(Key(UP))
@@ -1506,8 +1469,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_the_send_now_key_leaves_a_plan_mode_command_waiting(self) -> None:
         app, client = make_app(busy=True)
         show_mode(app, MODE_PLAN)
-        type_text(app, "fix the flaky test")
-        app._on_input(Key(ENTER))
+        submit_text(app, "fix the flaky test")
         self.assertFalse(app._queue_head_sends_now())
         app._on_input(CTRL_ENTER)
         self.assertEqual(self.turn_calls(client), [])
@@ -1515,8 +1477,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_a_plan_mode_prompt_during_a_turn_waits_as_its_plan_command(self) -> None:
         app, client = make_app(busy=True)
         show_mode(app, MODE_PLAN)
-        type_text(app, "fix the flaky test")
-        app._on_input(Key(ENTER))
+        submit_text(app, "fix the flaky test")
         self.assertEqual(client.calls, [])
         self.assertEqual([line.text for line in app.queued], ["fix the flaky test"])
         self.assertFalse(app._queue_head_steers())  # a plan request never lands in a turn that can edit
@@ -1528,8 +1489,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_up_takes_a_queued_command_back_on_its_own(self) -> None:
         app, _client = make_app(busy=True)
         for text in ("/compress", "first", "second", "/context", "third"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         app._on_input(Key(UP))
         self.assertEqual(app.composer.text, "/compress")  # never joined: joined, the prompts would be its argument
         app.composer.replace(0, len(app.composer.text), "")
@@ -1540,8 +1500,7 @@ class BusyQueueTests(unittest.TestCase):
     def test_lines_queued_after_a_new_session_command_go_into_the_session_it_opens(self) -> None:
         app, client = make_app(busy=True)
         for text in ("/new", "hello there"):
-            type_text(app, text)
-            app._on_input(Key(ENTER))
+            submit_text(app, text)
         self.end_turn(app)
         self.assertEqual(client.calls[-1][0], "session.create")
         self.assertEqual(app.queued, deque())
@@ -1551,8 +1510,7 @@ class BusyQueueTests(unittest.TestCase):
 
     def test_idle_a_command_runs_at_once(self) -> None:
         app, client = make_app()
-        type_text(app, "/compress")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/compress")
         self.assertEqual(client.named("slash.exec"), [{"command": "compress", "session_id": SID}])
         self.assertEqual(app.queued, deque())
 
@@ -1624,8 +1582,7 @@ class SteerReplayTests(AppTestCase):
             Step(b"first prompt\rsecond prompt" + CTRL_ENTER_BYTES, when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: "┃ ❯ second prompt" in terminal.history() and terminal.idle(), label="steered"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (steer,) = run.calls("session.redirect")
         self.assertEqual(steer["params"], {"session_id": LIVE_ID, "text": "second prompt"})
         self.assertEqual(len(run.calls("prompt.submit")), 1)
@@ -1639,8 +1596,7 @@ class SteerReplayTests(AppTestCase):
             Step(TYPED_AHEAD + b"first prompt\rsecond prompt\r\n", when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: "┃ ❯ second prompt" in terminal.history() and terminal.idle(), label="steered"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (steer,) = run.calls("session.redirect")
         self.assertEqual(steer["params"], {"session_id": LIVE_ID, "text": "second prompt"})
         self.assertEqual(len(run.calls("prompt.submit")), 1)
@@ -1652,8 +1608,7 @@ class SteerReplayTests(AppTestCase):
             Step(b"first prompt\rsecond prompt" + CTRL_ENTER_BYTES, when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: "cleanly)." in terminal.history() and terminal.idle(), label="turn 2"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         first, second = run.calls("prompt.submit")
         self.assertEqual(first["params"], {"session_id": LIVE_ID, "text": "first prompt"})
         self.assertEqual(second["params"], {"session_id": LIVE_ID, "text": "second prompt"})
@@ -1666,13 +1621,18 @@ def session_info(app: App, **payload: object) -> None:
 
 def confirm_yolo(app: App, *, arg: str = "on", allow: bool = True, clock: object | None = None) -> None:
     """Invoke `/yolo [arg]` and answer the local confirmation dialog."""
-    type_text(app, f"/yolo {arg}".rstrip())
-    app._on_input(Key(ENTER))
+    submit_text(app, f"/yolo {arg}".rstrip())
     if clock is not None and hasattr(clock, "__getitem__"):
         clock[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1  # type: ignore[index]
     if allow:
         app._on_input(Key(DOWN))
     app._on_input(Key(ENTER))
+
+
+def request_yolo() -> tuple[App, RecordingClient, list[float]]:
+    app, client, now = timed_app()
+    confirm_yolo(app, arg="on", allow=True, clock=now)
+    return app, client, now
 
 
 def in_accept(**options: object) -> tuple[App, RecordingClient]:
@@ -1787,9 +1747,7 @@ class ModeCycleTests(unittest.TestCase):
 
     def test_a_failed_on_returns_to_normal_even_after_a_session_info_said_on(self) -> None:
         # Whatever Hermes reported meanwhile, a call that did not confirm "this session only" shows nothing on.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         session_info(app, yolo=True)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertEqual(app.mode, MODE_NORMAL)
@@ -1801,16 +1759,12 @@ class ModeCycleTests(unittest.TestCase):
         sessionless_answer = {"key": "yolo", "value": "1", "scope": "session"}
         self.assertEqual(modes_module.yolo_answer_problem(sessionless_answer, True), "")
         self.assertIn("session id", contract.call_problem("config.set", {"key": "yolo", "value": "on"}))
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         self.assertEqual(client.calls, [("config.set", {"key": "yolo", "session_id": SID, "value": "on"})])
 
     def test_an_error_answer_to_accept_is_a_failure_too(self) -> None:
         # 5001 can follow a switch that was already flipped, so the explicit off still goes out.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, error={"code": 5001, "message": "boom"})
         self.assertEqual(app.mode, MODE_NORMAL)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
@@ -1818,9 +1772,7 @@ class ModeCycleTests(unittest.TestCase):
         self.assertIn("5001: boom", notice)
 
     def test_a_switch_back_hermes_does_not_confirm_is_said_and_not_retried(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         answer(app, client, {"key": "yolo", "value": "1", "scope": "session"})
         self.assertEqual(len(client.calls), 2)
@@ -1849,9 +1801,7 @@ class ModeCycleTests(unittest.TestCase):
                 self.assertEqual(client.calls[sent:], [YOLO_OFF_CALL])
 
     def test_a_switch_back_answered_after_the_session_was_left_changes_nothing_shown(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._adopt_session({"session_id": "live-2", "info": {}})
         said = notices(app)
@@ -1860,9 +1810,7 @@ class ModeCycleTests(unittest.TestCase):
         self.assertEqual(notices(app), said)  # and says nothing: "accept all is shown again" is not true here
 
     def test_shift_tab_waits_for_the_switch_back_as_for_any_yolo_call(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._on_input(SHIFT_TAB)
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])
@@ -1955,8 +1903,7 @@ class ModeCycleTests(unittest.TestCase):
                 opened(app)
                 now[0] += SLOT_ARM_SECONDS
                 app._on_input(SHIFT_TAB)
-                self.assertEqual(client.calls, [])
-                self.assertEqual(client.answers, [])
+                assert_attributes(self, client, calls=[], answers=[])
                 self.assertEqual(app.mode, MODE_NORMAL)
 
     def test_only_shift_tab_itself_cycles_a_ctrl_or_alt_chord_on_it_does_nothing(self) -> None:
@@ -2036,8 +1983,7 @@ class ModeCycleTests(unittest.TestCase):
                 app._on_input(CTRL_T)
                 answer(app, client, effort_set(client.calls[-1][1]["value"]))
             for level in ("ultra", "none", "minimal", "show", "high --global"):
-                type_text(app, f"/effort {level}")
-                app._on_input(Key(ENTER))
+                submit_text(app, f"/effort {level}")
 
         sent: list[tuple[str, dict]] = []
         for scenario in (cycle, refused_on, stuck_off, hermes_own, left_mid_call, effort):
@@ -2064,8 +2010,7 @@ class ExitHintTests(unittest.TestCase):
     def test_a_first_ctrl_c_says_so_on_the_info_line_for_two_seconds_and_writes_nothing(self) -> None:
         from omh.tui.app import EXIT_CONFIRM_SECONDS, EXIT_HINT
 
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         resting = drawn(app)
         app._on_input(Key(CHAR, "c", ctrl=True))
         screen = drawn(app)
@@ -2115,9 +2060,7 @@ class HermesOwnApprovalsTests(unittest.TestCase):
 
     def test_approvals_turned_back_on_and_off_again_without_the_tui_are_hermes_own(self) -> None:
         # The TUI's on, then a /yolo typed to Hermes turns approvals on, and another turns them off again.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, YOLO_IS_ON)
         now[0] += 10
         session_info(app, yolo=False)
@@ -2138,9 +2081,7 @@ class HermesOwnApprovalsTests(unittest.TestCase):
 
     def test_approvals_the_tui_turned_off_are_still_the_tuis_to_turn_back_on(self) -> None:
         # Hermes emits session.info with yolo true before it answers the call that turned it on.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         session_info(app, yolo=True)
         answer(app, client, YOLO_IS_ON)
         app.transcript.blocks.clear()
@@ -2265,9 +2206,7 @@ class ModeFollowsHermesTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
 
     def test_an_answer_for_a_session_already_left_changes_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         app.transcript.blocks.clear()
         app._adopt_session({"session_id": "live-2", "info": {}})
         answer(app, client, YOLO_IS_ON)
@@ -2440,8 +2379,7 @@ class CopyTests(unittest.TestCase):
         reply = "caf\udce9 au lait"
         app, _client = make_app()
         app.transcript.blocks.append(AssistantBlock(reply, done=True))
-        type_text(app, "/copy")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/copy")
         frames = [text for text in app.terminal.writes if text.startswith("\x1b]52;")]  # type: ignore[attr-defined]
         drawn = reply.encode("utf-8", "replace")  # what Terminal.write sends for the reply
         self.assertEqual(drawn, b"caf? au lait")
@@ -2451,8 +2389,7 @@ class CopyTests(unittest.TestCase):
 
 class LiveTailTickTests(unittest.TestCase):
     def test_a_spinner_tick_with_nothing_new_renders_no_transcript_row_again(self) -> None:
-        now = [100.0]
-        app, _client = make_app(busy=True, clock=lambda: now[0])
+        app, _client, now = timed_app(busy=True)
         app._on_event(Event("message.start", SID, {}))
         app._on_event(Event("message.delta", SID, {"text": "a paragraph that is still streaming " * 12}))
         first = drawn(app)
@@ -2685,8 +2622,7 @@ class CallExpiryTests(unittest.TestCase):
     """A call the gateway never answers is forgotten after a while, in the app and in the client, without running its handlers."""
 
     def test_an_unanswered_call_is_forgotten_with_a_notice_and_a_late_answer_changes_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         seen: list[object] = []
         app._request("session.list", {"limit": 5}, seen.append, lambda error: seen.append(error) or True)
         now[0] += app_module.CALL_ANSWER_SECONDS - 0.5
@@ -2700,8 +2636,7 @@ class CallExpiryTests(unittest.TestCase):
         self.assertEqual(seen, [])  # neither handler ran: no answer is not a refusal
 
     def test_calls_nobody_waits_on_are_forgotten_without_a_word_a_tail_after_its_own_window(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._request("complete.path", {"word": "./s", "session_id": SID}, lambda result: None, lambda error: True)
         app._request("config.get", {"key": "full"}, lambda result: None, lambda error: True)
         app._request("subagent.tail", {"session_id": SID, "subagent_id": "a1"}, lambda result: None)
@@ -2714,8 +2649,7 @@ class CallExpiryTests(unittest.TestCase):
         self.assertEqual(notices(app), [])
 
     def test_the_loop_expires_calls_on_every_step(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._request("session.list", {"limit": 5}, lambda result: None)
         now[0] += app_module.CALL_ANSWER_SECONDS
         app.terminal.deadline = time.monotonic() + 10.0  # type: ignore[attr-defined]  # an empty read, not an EOF
@@ -2775,8 +2709,7 @@ class ResumingTheLiveSessionTests(unittest.TestCase):
         self.assertEqual(client.calls[sent:], [YOLO_OFF_CALL, ("session.close", {"session_id": SID})])
 
     def test_a_yolo_call_still_out_still_holds_shift_tab(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         confirm_yolo(app, arg="on", allow=True, clock=now)  # on, unanswered
         self.resume(app, client, SID)
         self.assertTrue(app.mode_request_open)
@@ -2810,8 +2743,7 @@ class PlanModeTests(unittest.TestCase):
 
     def test_a_prompt_goes_as_slash_plan_through_the_slash_command_path(self) -> None:
         app, client = self.plan_app()
-        type_text(app, "fix the flaky test")
-        app._on_input(Key(ENTER))
+        submit_text(app, "fix the flaky test")
         self.assertEqual(client.calls, [("slash.exec", {"command": "plan fix the flaky test", "session_id": SID})])
         answer(app, client, error={"code": contract.NOT_MINE, "message": "pending-input command"})
         self.assertEqual(
@@ -2824,8 +2756,7 @@ class PlanModeTests(unittest.TestCase):
 
     def test_a_typed_slash_plan_in_normal_mode_keeps_showing_what_hermes_built(self) -> None:
         app, client = make_app()
-        type_text(app, "/plan fix the flaky test")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/plan fix the flaky test")
         answer(app, client, error={"code": contract.NOT_MINE, "message": "pending-input command"})
         answer(app, client, {"type": "send", "message": PLAN_PROMPT})
         shown = [block.text for block in app.transcript.blocks if isinstance(block, UserBlock)]
@@ -2836,14 +2767,12 @@ class PlanModeTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 app, client = make_app()
                 show_mode(app, mode)
-                type_text(app, "fix the flaky test")
-                app._on_input(Key(ENTER))
+                submit_text(app, "fix the flaky test")
                 self.assertEqual(client.calls, [("prompt.submit", {"session_id": SID, "text": "fix the flaky test"})])
 
     def test_a_slash_command_typed_in_plan_mode_is_not_wrapped(self) -> None:
         app, client = self.plan_app()
-        type_text(app, "/queue")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/queue")
         self.assertEqual(client.calls, [])
         self.assertEqual(notices(app), ["Nothing is queued."])
 
@@ -2862,15 +2791,13 @@ class PlanModeTests(unittest.TestCase):
                 show_mode(app, MODE_PLAN)
                 app._on_server_request(ServerRequest("srq-1", method, params))
                 now[0] += SLOT_ARM_SECONDS
-                type_text(app, "the blue one")
-                app._on_input(Key(ENTER))
+                submit_text(app, "the blue one")
                 self.assertEqual(client.answers, [("srq-1", expected)])
                 self.assertEqual(client.calls, [])
 
     def test_a_steer_in_plan_mode_is_sent_as_typed_and_its_fallback_is_a_plan_prompt(self) -> None:
         app, client = self.plan_app(busy=True)
-        type_text(app, "also the docs")
-        app._on_input(CTRL_ENTER)
+        submit_with_ctrl_enter(app, "also the docs")
         self.assertEqual(client.calls, [("session.redirect", {"session_id": SID, "text": "also the docs"})])
         app.turn_pending = False
         answer(app, client, {"status": "rejected", "text": "also the docs"})
@@ -2925,8 +2852,7 @@ class EffortTests(unittest.TestCase):
         self.assertEqual(client.calls, [effort_call("medium"), effort_call("high")])
         app._on_response(Response(1, effort_set("medium"), None))
         # Stale superseded effort callback (seq 1 while seq 2 is pending) is ignored
-        self.assertEqual(app.effort, "low")
-        self.assertEqual(app.effort_asked, "high")
+        assert_attributes(self, app, effort="low", effort_asked="high")
         app._on_response(Response(2, effort_set("high"), None))
         self.assertEqual(app.effort, "high")
         app._on_input(CTRL_T)
@@ -2982,19 +2908,16 @@ class EffortTests(unittest.TestCase):
         """`/effort ultra` on a route that sends max (Hermes' `reasoning_effort_wire`): the info line and the reply say
         max is what goes out, never that ultra runs; a route that sends the level as asked says nothing more."""
         app, client = make_app()
-        type_text(app, "/effort ultra")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort ultra")
         self.assertEqual(client.calls[-1], effort_call("ultra"))
         session_info(app, reasoning_effort="ultra", reasoning_effort_wire="max")  # Hermes emits it before answering
         answer(app, client, effort_set("ultra"))
         self.assertEqual(notices(app)[-1], "Reasoning effort ultra for this session; this route sends max.")
         self.assertIn("effort max", line_text(app._info_line(100)))
         self.assertNotIn("ultra", line_text(app._info_line(100)))
-        type_text(app, "/effort")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort")
         self.assertIn("Reasoning effort ultra; this route sends max.", notices(app)[-1])
-        type_text(app, "/effort high")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort high")
         session_info(app, reasoning_effort="high", reasoning_effort_wire="high")
         answer(app, client, effort_set("high"))
         self.assertEqual(notices(app)[-1], "Reasoning effort high for this session.")
@@ -3149,8 +3072,7 @@ class EffortTests(unittest.TestCase):
         for level in contract.REASONING_LEVELS:
             with self.subTest(level=level):
                 app, client = make_app()
-                type_text(app, f"/effort {level.upper()}")
-                app._on_input(Key(ENTER))
+                submit_text(app, f"/effort {level.upper()}")
                 self.assertEqual(client.calls, [effort_call(level)])
                 answer(app, client, effort_set(level))
                 self.assertEqual(app.effort, level)
@@ -3160,8 +3082,7 @@ class EffortTests(unittest.TestCase):
         for word in ("show", "hide", "on", "off", "full", "clamp", "hgih", "high --global"):
             with self.subTest(word=word):
                 app, client = make_app()
-                type_text(app, f"/effort {word}")
-                app._on_input(Key(ENTER))
+                submit_text(app, f"/effort {word}")
                 self.assertEqual(client.calls, [])
                 (notice,) = notices(app, NOTICE_WARN)
                 self.assertIn("none, minimal, low, medium, high, xhigh, max, ultra", notice)
@@ -3169,15 +3090,13 @@ class EffortTests(unittest.TestCase):
     def test_the_effort_command_alone_names_the_level_shown(self) -> None:
         app, client = make_app()
         app.effort = "high"
-        type_text(app, "/effort")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort")
         self.assertEqual(client.calls, [])
         (notice,) = notices(app)
         self.assertIn("Reasoning effort high.", notice)
         app, _client = make_app()
         session_info(app, reasoning_effort="")
-        type_text(app, "/effort")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort")
         (notice,) = notices(app)
         self.assertIn("Hermes sets no reasoning effort for this session, so the provider's default applies.", notice)
 
@@ -3367,8 +3286,7 @@ class QueueTests(unittest.TestCase):
 
     def test_up_with_nothing_queued_still_walks_the_input_history(self) -> None:
         app, _client = make_app()
-        type_text(app, "an earlier prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "an earlier prompt")
         self.assertEqual(app.composer.text, "")
         app._on_input(Key(UP))
         self.assertEqual(app.composer.text, "an earlier prompt")
@@ -3415,8 +3333,7 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual((client.calls, client.answers), ([], []))
 
     def test_up_then_enter_on_an_approval_with_prompts_queued_still_denies(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         queue(app, "queued")
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         now[0] += SLOT_ARM_SECONDS
@@ -3454,11 +3371,9 @@ class QueueTests(unittest.TestCase):
         # its own: joined to the line before, it would be that prompt's text.
         app, client = make_app(busy=True)
         show_mode(app, MODE_PLAN)
-        type_text(app, "fix the flaky test")
-        app._on_input(Key(ENTER))
+        submit_text(app, "fix the flaky test")
         show_mode(app, MODE_NORMAL)
-        type_text(app, "/learn the build")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/learn the build")
         self.assertEqual(client.calls, [])  # both wait for the turn's end
         self.assertEqual([(line.text, line.shown) for line in app.queued],
                          [("fix the flaky test", "/plan fix the flaky test"), ("/learn the build", "/learn the build")])
@@ -3574,8 +3489,7 @@ class BellTests(unittest.TestCase):
                 self.assertEqual(bells(app), expected)
 
     def test_an_approval_waiting_behind_another_rings_when_its_own_slot_opens(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_server_request(self.APPROVAL)
         app._on_server_request(ServerRequest("srq-2", "approval", {"command": "rm -rf ./y"}))
         self.assertEqual(bells(app), 1)
@@ -3615,8 +3529,7 @@ class BellReplayTests(AppTestCase):
                     Step(b"\x04", when=lambda terminal=terminal: "proceed." in terminal.history() and terminal.idle(),
                          label="end"),
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 self.assertEqual(bells(terminal), expected)
 
 
@@ -3667,8 +3580,7 @@ class ModeReplayTests(AppTestCase):
             Step(b"\x14", when=terminal.idle, capture="before", label="idle"),
             Step(b"\x04", when=terminal.shows("effort low"), label="the effort"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (call,) = run.calls("config.set")
         self.assertEqual(call["params"], {"key": "reasoning", "session_id": LIVE_ID, "value": "low"})
         # The level is absent until Hermes names one.
@@ -3683,8 +3595,7 @@ class ModeReplayTests(AppTestCase):
             Step(SHIFT_TAB_BYTES, when=terminal.shows("⏸ plan mode on"), capture="plan", label="plan"),
             Step(b"\x04", when=lambda: not terminal.shows("plan mode on")() and terminal.idle(), label="normal again"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(run.calls("config.set"), [])
         top, _bottom = rule_edges(80)  # the composer's two rules are the same row, above and under it
         for name in ("normal", "plan"):  # the rules are the same in every mode
@@ -3704,8 +3615,7 @@ class ModeReplayTests(AppTestCase):
             Step(b"fix the flaky test\r", when=terminal.shows("⏸ plan mode on"), label="send plan prompt"),
             Step(b"\x04", when=lambda: "later." in terminal.history() and terminal.idle(), label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (dispatch,) = run.calls("command.dispatch")
         self.assertEqual(dispatch["params"], {"name": "plan", "arg": "fix the flaky test", "session_id": LIVE_ID})
         (submitted,) = run.calls("prompt.submit")
@@ -3766,12 +3676,10 @@ class YoloCommandTests(unittest.TestCase):
     the live agent, which then kept asking, and left a flag a later resume turned approvals off by (audit A, 1)."""
 
     def run_yolo(self, app: App, arg: str = "") -> None:
-        type_text(app, f"/yolo {arg}".rstrip())
-        app._on_input(Key(ENTER))
+        submit_text(app, f"/yolo {arg}".rstrip())
 
     def test_bare_yolo_requires_confirmation_then_turns_approvals_off_and_back_on(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         self.run_yolo(app)
         self.assertEqual(client.calls, [])
         self.assertIsNotNone(app.yolo_confirm_id)
@@ -3790,8 +3698,7 @@ class YoloCommandTests(unittest.TestCase):
         self.assertEqual([method for method, _params in client.calls], ["config.set", "config.set"])  # no slash.exec
 
     def test_cancelling_yolo_confirmation_sends_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         confirm_yolo(app, arg="on", allow=False, clock=now)
         self.assertEqual(client.calls, [])
         self.assertEqual(app.mode, MODE_NORMAL)
@@ -3799,8 +3706,7 @@ class YoloCommandTests(unittest.TestCase):
         self.assertIn(modes_module.YOLO_CANCELLED_NOTICE, notices(app))
 
     def test_escape_switch_disconnect_and_quit_clean_up_yolo_confirmation(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         self.run_yolo(app, "on")
         self.assertIsNotNone(app.yolo_confirm_id)
         now[0] += app_module.REPORTING_SLOT_ARM_SECONDS + 0.1
@@ -3829,8 +3735,7 @@ class YoloCommandTests(unittest.TestCase):
         self.assertEqual(client.calls, [("session.close", {"session_id": "live-2"})])
 
     def test_a_yolo_confirmation_waiting_behind_a_question_does_not_open_in_the_next_session(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         app._yolo_command("on")  # the open approval owns the keys, so the command is run as the slash dispatch runs it
         self.assertEqual([request.id for request in app.waiting_requests], [app.yolo_confirm_id])
@@ -3857,8 +3762,7 @@ class YoloCommandTests(unittest.TestCase):
         self.run_yolo(app, "maybe")
         self.assertEqual(client.calls, [])
         self.assertEqual(notices(app)[-1], modes_module.YOLO_USAGE_NOTICE.format(arg="maybe"))
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         self.run_yolo(app, "off")
         self.assertEqual((client.calls, notices(app)[-1]), ([], modes_module.YOLO_ALREADY_NOTICE.format(state="on")))
         confirm_yolo(app, arg="on", allow=True, clock=now)
@@ -3867,8 +3771,7 @@ class YoloCommandTests(unittest.TestCase):
         self.assertEqual(notices(app)[-1], modes_module.YOLO_WAIT_NOTICE)
 
     def test_the_tui_turns_off_what_yolo_turned_on_before_it_leaves_the_session(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         confirm_yolo(app, arg="", allow=True, clock=now)
         answer(app, client, YOLO_IS_ON)
         app._new_session("")
@@ -3876,8 +3779,7 @@ class YoloCommandTests(unittest.TestCase):
         self.assertIn(YOLO_OFF_CALL, client.calls[1:])  # so a resume does not find approvals off
 
     def test_a_refused_yolo_says_so_and_shows_accept_off(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         confirm_yolo(app, arg="", allow=True, clock=now)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertNotIn(modes_module.YOLO_ON_NOTICE, notices(app))
@@ -3890,8 +3792,7 @@ class ReasoningCommandTests(unittest.TestCase):
 
     def test_a_level_goes_as_config_set_and_says_the_level_set(self) -> None:
         app, client = make_app()
-        type_text(app, "/reasoning high")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/reasoning high")
         self.assertEqual(client.calls, [effort_call("high")])
         answer(app, client, effort_set("high"))
         self.assertEqual(app.effort, "high")
@@ -3901,8 +3802,7 @@ class ReasoningCommandTests(unittest.TestCase):
         for typed in ("/reasoning", "/reasoning hide", "/reasoning high --global", "/reasoning reset"):
             with self.subTest(typed=typed):
                 app, client = make_app()
-                type_text(app, typed)
-                app._on_input(Key(ENTER))
+                submit_text(app, typed)
                 self.assertEqual(client.calls, [("slash.exec", {"command": typed[1:], "session_id": SID})])
 
 
@@ -3948,9 +3848,7 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
 
     def test_presses_after_a_call_that_confirms_nothing_are_dropped(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         app._on_input(SHIFT_TAB)
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         self.assertEqual(client.calls, [YOLO_ON_CALL, YOLO_OFF_CALL])  # only the switch-back
@@ -3988,9 +3886,7 @@ class ShiftTabWhileYoloCallOutTests(unittest.TestCase):
         self.assertEqual(app.mode, MODE_PLAN)
 
     def test_presses_while_a_failed_switch_back_was_out_are_dropped(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
-        confirm_yolo(app, arg="on", allow=True, clock=now)
+        app, client, now = request_yolo()
         answer(app, client, {"key": "yolo", "value": "1", "scope": "global"})
         app._on_input(SHIFT_TAB)
         answer(app, client, None, {"code": 5001, "message": "boom"})
@@ -4018,8 +3914,7 @@ class EffortFeedbackTests(unittest.TestCase):
 
     def test_a_typed_effort_says_the_level_set_and_ctrl_t_says_nothing(self) -> None:
         app, client = make_app()
-        type_text(app, "/effort high")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort high")
         self.assertIn("effort high…", info_of(app))
         answer(app, client, effort_set("high"))
         self.assertEqual(notices(app), [modes_module.EFFORT_SET_NOTICE.format("high")])
@@ -4037,8 +3932,7 @@ class EffortFeedbackTests(unittest.TestCase):
                 app, client = make_app(clock=lambda: now[0])
                 app.effort = "medium"
                 if typed:
-                    type_text(app, "/effort high")
-                    app._on_input(Key(ENTER))
+                    submit_text(app, "/effort high")
                 else:
                     app._on_input(CTRL_T)
                 asked = client.calls[-1][1]["value"]
@@ -4053,8 +3947,7 @@ class EffortFeedbackTests(unittest.TestCase):
                                                                                       seconds=seconds)])
 
     def test_an_expiry_leaves_a_newer_level_asked_for(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.effort = "low"
         app._on_input(CTRL_T)  # medium
         now[0] += 3600
@@ -4065,8 +3958,7 @@ class EffortFeedbackTests(unittest.TestCase):
 
     def test_a_refused_typed_effort_says_only_the_refusal(self) -> None:
         app, client = make_app()
-        type_text(app, "/effort high")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/effort high")
         answer(app, client, None, {"code": 4002, "message": "unknown reasoning value: high"})
         (said,) = notices(app)
         self.assertIn("did not set the reasoning effort to high", said)
@@ -4099,10 +3991,7 @@ class InfoLineKeepsTheModelTests(unittest.TestCase):
                 show_mode(app, mode)
                 app.yolo_by_tui = True
                 line = info_of(app)
-                self.assertIn("⏵⏵ accept", line)
-                self.assertIn("50%", line)
-                self.assertIn("high", line)
-                self.assertIn("v4.1-flash", line)
+                assert_contains(self, line, "⏵⏵ accept", "50%", "high", "v4.1-flash")
 
     def test_widths_40_60_80_120_ansi_and_no_color_and_smaller_widths_expose_detail(self) -> None:
         import re
@@ -4127,12 +4016,9 @@ class InfoLineKeepsTheModelTests(unittest.TestCase):
                     else:
                         self.assertIsNotNone(re.search(r"\x1b\[(?:3|4|9|10)\d", raw), raw)
                     if cols in (40, 60):
-                        type_text(app, "/help")
-                        app._on_input(Key(ENTER))
+                        submit_text(app, "/help")
                         help_text = re.sub(r"\s*\n┃?\s*", "", "\n".join(drawn(app)))
-                        self.assertIn("v4.1-flash-ultrafast", help_text)
-                        self.assertIn("50%", help_text)
-                        self.assertIn("high", help_text)
+                        assert_contains(self, help_text, "v4.1-flash-ultrafast", "50%", "high")
 
 
 if __name__ == "__main__":

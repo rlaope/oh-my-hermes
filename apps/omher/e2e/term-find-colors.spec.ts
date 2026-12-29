@@ -5,11 +5,9 @@
 // Korean text are mostly antialiased pixels, which measured about 0.6 under the colour's own ratio.)
 // Chromium, the standard (DOM) renderer; the colour read is the one the page computed for the cell.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const THEMES = [
   { id: "one-light", app: "light" },

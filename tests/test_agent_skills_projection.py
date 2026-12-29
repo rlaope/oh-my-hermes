@@ -1,6 +1,8 @@
 """Portable projection contracts; Hermes digests captured before target support."""
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_path, temporary_root
 import hashlib
 import json
 from pathlib import Path
@@ -117,8 +119,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
     def test_ulw_work_projection_has_no_hermes_framing(self):
         from omh.skills.render import agent_skill_templates
         templates = {t.name: t.content for t in agent_skill_templates()}
-        self.assertIn("ulw-work", templates)
-        self.assertIn("omh-frontend", templates)
+        assert_contains(self, templates, "ulw-work", "omh-frontend")
         for name, content in templates.items():
             for token in ("Hermes-native", "omh hermes", "Wrapper Backend", "skills.external_dirs"):
                 self.assertNotIn(token.lower(), content.lower(), name)
@@ -137,16 +138,14 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             "load Hermes' `blocked-page-recovery` skill once for that source when it is available"
         )
         self.assertIn(rule, hermes)
-        self.assertIn("never as the live page", hermes)
-        self.assertIn("name the retrieval gap with that reason", hermes)
+        assert_contains(self, hermes, "never as the live page", "name the retrieval gap with that reason")
         self.assertNotIn("blocked-page-recovery", portable)
         self.assertIn(
             "If a source fails with HTTP 403, HTTP 429, a paywall, or a WAF or bot wall, "
             "use the host's blocked-page recovery capability once for that source",
             portable,
         )
-        self.assertIn("never as the live page", portable)
-        self.assertIn("name the retrieval gap with that reason", portable)
+        assert_contains(self, portable, "never as the live page", "name the retrieval gap with that reason")
         for name, content in {t.name: t.content for t in agent_skill_templates()}.items():
             self.assertNotIn("blocked-page-recovery", content, name)
 
@@ -583,8 +582,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_install_manifest_detects_local_modification(self):
         from omh.install.agent_skills_projection import install_agent_skills, agent_skills_status, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             status = install_agent_skills(target)
             self.assertEqual(status["projection"], "fresh")
             manifest = json.loads((target / MANIFEST_NAME).read_text())
@@ -596,13 +594,11 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             self.assertIn("ulw-work/SKILL.md", status["locally_modified"])
             self.assertTrue(status["next_action"])
             status = install_agent_skills(target)
-            self.assertEqual(status["projection"], "fresh")
-            self.assertEqual(status["drift"], "clean")
+            assert_fields(self, status, projection="fresh", drift="clean")
 
     def test_hermes_source_discovery_does_not_mix_agent_projections(self):
         from omh.converter import discover_skill_files, convert_references_from_dir
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp)
+        with temporary_root() as source:
             for directory in ("skills", "agent-skills", ".agents/skills"):
                 skill = source / directory / "omh-frontend/SKILL.md"
                 reference = skill.parent / "references/example.md"
@@ -622,8 +618,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
         if os.name != "posix":
             self.skipTest("requires distinct trailing-space directories")
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "repo").mkdir()
             repo = root / "repo "
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -637,8 +632,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
         import subprocess
         from unittest.mock import patch
         from omh.install.agent_skills_projection import agent_skills_targets
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             repo, foreign = root / "repo", root / "foreign"
             for path in (repo, foreign):
                 subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
@@ -655,8 +649,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
         from _cli_harness import run_cli
         from omh.install.agent_skills_projection import MANIFEST_NAME, claude_skill_files, install_agent_skills
         from omh.converter import discover_skill_files
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
             target, mirror = repo / ".agents/skills", repo / ".claude/skills"
             # Upgrade an existing single-root v1 installation without losing files.
@@ -695,8 +688,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
     def test_manifest_owned_claude_mirror_is_not_an_implicit_hermes_source(self):
         from omh.install.agent_skills_projection import install_agent_skills
         from omh.converter import discover_skill_files
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             target, mirror = repo / ".agents/skills", repo / ".claude/skills"
             install_agent_skills(target, mirror=mirror)
             self.assertEqual(discover_skill_files(repo), [])
@@ -705,8 +697,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
     def test_unowned_claude_skills_survive_manifest_owned_path_exclusion(self):
         from omh.install.agent_skills_projection import install_agent_skills
         from omh.converter import discover_skill_files, convert_from_dir, convert_skill, convert_references_from_dir
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             mirror = repo / ".claude/skills"
             install_agent_skills(repo / ".agents/skills", mirror=mirror)
             custom = mirror / "custom-skill/SKILL.md"
@@ -754,16 +745,14 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             manifest["catalog_revision"] = "old-revision"
             path.write_text(json.dumps(manifest))
             status = agent_skills_status(target, mirror=mirror)
-            self.assertEqual(status["projection"], "stale")
-            self.assertEqual(status["drift"], "clean")
+            assert_fields(self, status, projection="stale", drift="clean")
             (mirror / MANIFEST_NAME).unlink()
             self.assertEqual(agent_skills_status(target, mirror=mirror)["projection"], "stale")
 
     def test_status_reports_primary_when_mirror_manifest_absent(self):
         from unittest.mock import patch
         from omh.install.agent_skills_projection import install_agent_skills, agent_skills_status, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             target, mirror = home / ".agents/skills", home / ".claude/skills"
             with patch.object(Path, "home", return_value=home):
                 empty = agent_skills_status(target, mirror=mirror)
@@ -800,8 +789,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_manifest_traversal_and_symlink_destinations_fail_before_writes(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             target, mirror = root / ".agents/skills", root / ".claude/skills"
             install_agent_skills(target)
             manifest_path = target / MANIFEST_NAME
@@ -825,8 +813,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_unowned_collisions_refused_and_unrelated_skills_preserved(self):
         from omh.install.agent_skills_projection import install_agent_skills
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             collision = target / "ulw-work/SKILL.md"
             collision.parent.mkdir(parents=True)
             collision.write_bytes(b"not installed by OMH")
@@ -842,8 +829,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_retired_manifest_files_removed_without_removing_foreign_files(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             install_agent_skills(target)
             retired = target / "retired/SKILL.md"
             retired.parent.mkdir()
@@ -860,8 +846,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_byte_gate_detects_missing_extra_stale_and_crlf(self):
         from _cli_harness import run_cli
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "pack"
+        with temporary_path("pack") as root:
             command = ["docs", "agent-skills", "--output", str(root)]
             self.assertEqual(run_cli(command)[0], 0)
             self.assertEqual(run_cli(command + ["--check"])[0], 0)
@@ -873,8 +858,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             payload = json.loads(output)
             self.assertEqual(status, 1)
             self.assertEqual(payload["missing"], ["ulw-work/SKILL.md"])
-            self.assertEqual(payload["extra"], ["extra.txt"])
-            self.assertEqual(payload["stale"], ["omh-frontend/SKILL.md"])
+            assert_fields(self, payload, extra=["extra.txt"], stale=["omh-frontend/SKILL.md"])
 
     def test_cli_ancestor_fixture_leaves_cold_import_tempfile_aliases_unmocked(self):
         import os
@@ -922,8 +906,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
         from _cli_harness import run_cli
 
         self.assertTrue(callable(run_cli))
-        with tempfile.TemporaryDirectory() as tmp:
-            ancestor = Path(tmp).resolve()
+        with temporary_root(resolve=True) as ancestor:
             subprocess.run(["git", "init", "-q", str(ancestor)], check=True, capture_output=True)
             self._assert_cli_scopes_use_git_root_and_home_and_status_is_read_only(temporary_parent=ancestor)
             self.assertFalse((ancestor / ".agents").exists())

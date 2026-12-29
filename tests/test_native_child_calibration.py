@@ -7,9 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import register  # noqa: E402
 from omh.coding import unit_prompt_protocol as protocol  # noqa: E402

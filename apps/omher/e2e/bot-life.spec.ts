@@ -7,29 +7,13 @@
 // on the name field, cancels on Esc, hides the command behind Show command, sends one `bots.delete` and the bot leaves the
 // sidebar; it is never offered for `default`; a pending step left by an earlier New bot still retries once.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "c1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS_DIR || "test-results/bot-life-shots";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "c1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "c1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -39,16 +23,13 @@ const sends = async () => (await calls("chat.send")).map((c) => [c.params.bot, c
 const SLACK_ON = { platform: "slack", status: "connected", attention: false, since: "", logged: "", reason_kind: "", unknown_why: "", reason: "", guidance: "", restart: "", intents: [] };
 
 async function botPage(page: Page, bot: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId(`bot-${bot}`).click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
   await expect(page.getByTestId("bot-sections")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Change role sends the bot one message and writes nothing", async ({ page }) => {
   await botPage(page, "friren");
@@ -75,8 +56,7 @@ test("speech style: a chip sends one message", async ({ page }) => {
   await botPage(page, "friren");
   await page.getByTestId("bp-style-change").click();
   await expect(page.getByTestId("bp-trait-send")).toBeDisabled();
-  await page.getByTestId("bp-style-casual").click();
-  await page.getByTestId("bp-trait-send").click();
+  for (const id of ["bp-style-casual", "bp-trait-send"]) await page.getByTestId(id).click();
   await expect.poll(sends).toEqual([
     ["friren", "Speak in this style from now on: friendly and casual (informal speech when you write Korean). Update your SOUL.md with your own tools."],
   ]);
@@ -99,13 +79,11 @@ test("Where to reply: Assign leads, then the host's routes to the bot with the a
   await expect(routes).toHaveCount(2);
   // a Slack route through Kami's own app (a named transport owner, not default), the channel named as the bot's own
   // sessions name it
-  await expect(routes.nth(0)).toContainText("Slack");
-  await expect(routes.nth(0)).toContainText("#lab");
-  await expect(routes.nth(0)).toContainText("replies appear as Kami's app");
+  for (const text of ["Slack", "#lab", "replies appear as Kami's app"])
+    await expect(routes.nth(0)).toContainText(text);
   // a Discord route through the main bot's app (shown by its display name); the same place also routes to OMH TUI:
   // said, never hidden (Friren's route there is turned off, so it is not named)
-  await expect(routes.nth(1)).toContainText("#cron");
-  await expect(routes.nth(1)).toContainText("replies appear as Hermes's app");
+  for (const text of ["#cron", "replies appear as Hermes's app"]) await expect(routes.nth(1)).toContainText(text);
   await expect(page.getByTestId("wr-also-1")).toHaveText("The same place also routes to OMH TUI.");
   // the three caveats are one line: hand-over only, the app's own rules, saved applies on restart
   const scope = page.getByTestId("wr-scope");
@@ -144,9 +122,8 @@ test("Where to reply: assign a channel seen before, through the connected app, S
   // Restart is never pressed for the person: Restart now opens a confirm naming every bot on that gateway
   expect(await calls("bots.restart")).toEqual([]);
   await page.getByTestId("wr-restart-ask").click();
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("These bots restart with it");
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Kami");
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Friren");
+  for (const text of ["These bots restart with it", "Kami", "Friren"])
+    await expect(page.getByTestId("wr-restart-confirm")).toContainText(text);
   expect(await calls("bots.restart")).toEqual([]);
   // the new route is listed, and only it offers Remove
   const removes = page.locator("[data-testid^=wr-remove-]");
@@ -245,9 +222,7 @@ test("Advanced: its own app, three numbered steps with one Restart and who goes 
   await expect(page.getByTestId("pf-connect").locator(".cs-p")).toHaveText(["Slack", "Discord", "Telegram"]);
   await expect(page.getByTestId("pf-connect-state-discord")).toHaveText("its own app connected");
   await expect(page.getByTestId("pf-connect-state-slack")).toHaveText("no app of its own");
-  await page.getByTestId("pf-make-slack").click();
-  await page.getByTestId("pf-make-discord").click();
-  await page.getByTestId("pf-make-telegram").click();
+  for (const id of ["pf-make-slack", "pf-make-discord", "pf-make-telegram"]) await page.getByTestId(id).click();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([
     "https://api.slack.com/apps?new_app=1",
     "https://discord.com/developers/applications",
@@ -419,8 +394,7 @@ test("a connect step an earlier New bot left pending stays on the bot's page, an
       localStorage.setItem("omher.pendingSteps.seeded", "1");
     }
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await page.getByTestId("addbot-name").fill("ops-bot");
   await page.getByTestId("addbot-create").click();
@@ -459,8 +433,7 @@ test("an old pending template moves into pending steps and still shows Apply tem
 
 test("All bots has a New bot button that opens New bot", async ({ page }) => {
   await botPage(page, "kami");
-  await page.getByTestId("settings-nav-bots").click();
-  await page.getByTestId("bots-new").click();
+  for (const id of ["settings-nav-bots", "bots-new"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 });
 
@@ -486,8 +459,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByTestId("wr-channel").selectOption("slack:C0000000004");
     await page.getByTestId("wr-preview").waitFor();
     await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-assign-${scheme}.png`), animations: "disabled" });
-    await page.getByTestId("wr-confirm").click();
-    await page.getByTestId("wr-restart-ask").click();
+    for (const id of ["wr-confirm", "wr-restart-ask"]) await page.getByTestId(id).click();
     await page.getByTestId("wr-restart-confirm").waitFor();
     await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-saved-${scheme}.png`), animations: "disabled" });
   });

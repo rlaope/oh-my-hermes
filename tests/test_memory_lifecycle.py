@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_project_from_name
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_json
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import memory_governance as governance
@@ -119,8 +119,7 @@ class MemoryLifecycleTests(unittest.TestCase):
         before = lifecycle_replay_status(record, now=NOW + timedelta(days=7) - timedelta(microseconds=1))
         boundary = lifecycle_replay_status(record, now=NOW + timedelta(days=7))
         self.assertTrue(before["replay_eligible"])
-        self.assertEqual(boundary["reason_code"], "expired_volatile")
-        self.assertEqual(boundary["record_id"], "mem-boundary")
+        assert_fields(self, boundary, reason_code="expired_volatile", record_id="mem-boundary")
         self.assertNotIn("summary", json.dumps(boundary))
         for ttl in (1, 7):
             self.assertEqual(governance.build_retention("volatile", record_type="fact", admitted_at=NOW, ttl_days=ttl)["ttl_days"], ttl)
@@ -250,8 +249,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertEqual(original["revision"], 1)
 
     def test_correction_rejects_credential_shaped_summary_before_creating_a_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, retention="standard", admitted_at=NOW)
             credential = "gh" + "u_" + "a" * 36
 
@@ -340,8 +338,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertEqual(plan.report["reason_code"], "symlink_target")
 
     def test_interrupted_prune_resume_applies_each_mutation_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths)
             plan = build_memory_prune(paths, "mem-one", 1, now=NOW)
             executor = _Executor(interrupt_after=plan.mutations[0].name)
@@ -352,8 +349,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertEqual(len(executor.applied[plan.operation_id]), len(plan.mutations))
 
     def test_receipts_are_bounded_metadata_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths)
             plan = build_memory_prune(paths, "mem-one", 1, now=NOW)
             with self.assertRaisesRegex(ValueError, "hard_delete_confirmation_required"):
@@ -363,8 +359,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertTrue(validate_lifecycle_receipt({**receipt, "summary": "private", "absolute_path": "/tmp/x", "content_hash": "x"}))
 
     def test_fix_1_restore_rejects_hard_delete_tombstone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, retention="standard")
             apply_memory_retirement(paths, build_memory_retirement(paths, "mem-one", 1, now=NOW), transaction_executor=_Executor())
             atomic_write_json(paths.memory_dir / "tombstones/hard-deleted-mem-one-r1.json", {"reason_code": "hard_deleted_local"}, private=True)
@@ -374,8 +369,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertTrue((paths.memory_dir / "archive/mem-one.r1.json").exists())
 
     def test_fix_2_prune_preserves_unlinked_journal_entries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             record = _write_fixture(paths, retention="volatile", admitted_at=NOW - timedelta(days=7))
             identity = governance.stable_artifact_identity(record)
             journal = json.dumps({"record_identity": identity}) + "\n" + json.dumps({"record_identity": {"id": "other"}}) + "\n"
@@ -388,8 +382,7 @@ class MemoryLifecycleTests(unittest.TestCase):
                 self.assertEqual(remaining[0]["record_identity"]["id"], "other")
 
     def test_fix_3_prune_removes_index_dangling_references(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, retention="volatile", admitted_at=NOW - timedelta(days=7))
             index = {"records": {"mem-one": {}, "mem-two": {}}, "projects": {"p": {"items": ["records/mem-one", "records/mem-two"]}}}
             atomic_write_json(paths.memory_dir / "index.json", index, private=True)
@@ -401,8 +394,7 @@ class MemoryLifecycleTests(unittest.TestCase):
                 self.assertNotIn("records/mem-one", result.get("projects", {}).get("p", {}).get("items", []))
 
     def test_fix_4_prune_recursively_cleans_composite_index_shapes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, retention="volatile", admitted_at=NOW - timedelta(days=7))
             index = {
                 "record_files": [
@@ -424,15 +416,13 @@ class MemoryLifecycleTests(unittest.TestCase):
             result = json.loads((paths.memory_dir / "index.json").read_text())
             self.assertEqual(result["record_files"][0]["path"], "records/mem-two.json")
             self.assertEqual(result["record_files"][1], ["records/mem-two.json"])
-            self.assertEqual(result["record_files"][2]["mixed"]["paths"], ["records/mem-two.json"])
-            self.assertEqual(result["record_files"][2]["mixed"]["state"], "keep")
+            assert_fields(self, result, "record_files", 2, "mixed", paths=["records/mem-two.json"], state="keep")
             self.assertEqual(result["record_files"][2]["unrelated"], {"nested": [{"value": "keep"}]})
             self.assertNotIn("mem-one", result["records"])
             self.assertEqual(result["records"]["mem-two"], {"nested": ["keep"]})
 
     def test_store_executor_applies_restore_correction_and_prune_with_exact_receipts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, "restore", retention="standard")
             retirement = build_memory_retirement(paths, "restore", 1, now=NOW)
             apply_memory_retirement(paths, retirement, transaction_executor=execute_memory_lifecycle)
@@ -478,8 +468,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertTrue((paths.memory_dir / "blocks/native.json").exists())
 
     def test_store_executor_resumes_interrupted_correction_with_cumulative_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, "resume", retention="standard")
             plan = build_memory_correction(paths, "resume", 1, "replacement", now=NOW)
             steps = lifecycle_operation_steps(plan)
@@ -510,8 +499,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             resumed = apply_memory_correction(paths, plan, transaction_executor=execute_memory_lifecycle)
             completed_record = json.loads(operation_path.read_text())
             self.assertTrue(resumed["applied"])
-            self.assertEqual(completed_record["state"], "completed")
-            self.assertEqual(completed_record["recovery_count"], 1)
+            assert_fields(self, completed_record, state="completed", recovery_count=1)
             self.assertEqual(
                 {outcome["target_id"] for outcome in resumed["receipt"]["outcomes"]},
                 {mutation.target_id for mutation in plan.mutations},
@@ -520,8 +508,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertTrue((paths.memory_dir / plan.mutations[-1].target).exists())
 
     def test_collision_regression_records_key_with_survivors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_fixture(paths, "records", revision=1, scope="r", retention="volatile", admitted_at=NOW - timedelta(days=7))
             _write_fixture(paths, "mem-two", revision=1, scope="two", retention="standard")
             _write_fixture(paths, "mem-three", revision=1, scope="three", retention="standard")

@@ -6,6 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains
 from _delegation_state import PARENT, homes
 from test_dag_repair_budget_and_continuation import _exhaust_verifier, _write_settings
 from test_dag_tool import call, handoff, node, slots_table
@@ -61,8 +62,7 @@ class DagFollowupTests(unittest.TestCase):
         self.assertEqual(sent(self.client), [])
         wait_out(self.app, self.now, 0.25)
         prompt, = sent(self.client)
-        self.assertIn("action=extend run=feat", prompt)
-        self.assertIn("independent", prompt)
+        assert_contains(self, prompt, "action=extend run=feat", "independent")
         self.assertNotIn("SECRET", prompt)
         self.assertEqual(call(action="status", run="feat")["verdict"], "verify_failed")
         streaming(self.app)
@@ -358,9 +358,7 @@ class DagFollowupTests(unittest.TestCase):
         wait_out(self.app, self.now)
         prompt, = sent(self.client)
         self.assertIn("action=status run=feat", prompt)
-        self.assertIn("action=ready run=feat", prompt)
-        self.assertIn("verify", prompt)
-        self.assertIn("do not auto-accept", prompt)
+        assert_contains(self, prompt, "action=ready run=feat", "verify", "do not auto-accept")
 
         # Replaying the unchanged settlement result must not trigger another turn.
         streaming(self.app)

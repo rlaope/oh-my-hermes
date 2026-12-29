@@ -27,7 +27,6 @@ behave the same off POSIX.
 
 from __future__ import annotations
 
-import json
 import os
 import unittest
 from contextlib import contextmanager
@@ -35,9 +34,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.degradation import COMPONENT_RUNTIME_STATUS_READ
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
@@ -69,28 +67,23 @@ def unreadable(directory: Path) -> Iterator[Path]:
 def write_run(runs_dir: Path, run_id: str) -> None:
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True)
-    (run_dir / "run.json").write_text(json.dumps({"run_id": run_id, "phase": "planned"}), encoding="utf-8")
+    write_json_fixture(run_dir / "run.json", {"run_id": run_id, "phase": "planned"})
 
 
 def write_binding(root: Path, target_id: str, target_type: str) -> None:
     progress_dir = root / target_id / "executor_progress"
     progress_dir.mkdir(parents=True)
-    (progress_dir / "binding.json").write_text(
-        json.dumps(
-            {
-                "schema_version": BINDING_SCHEMA_VERSION,
-                "binding_id": f"{target_type}:{target_id}:codex",
-                "instance_id": "instance-1",
-                "target_type": target_type,
-                "target_id": target_id,
-                "executor_profile": "codex",
-                "correlation_root": "correlation-1",
-                "state": "active",
-                "claim_boundary": "progress signal, not result evidence",
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(progress_dir / "binding.json", {
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "binding_id": f"{target_type}:{target_id}:codex",
+        "instance_id": "instance-1",
+        "target_type": target_type,
+        "target_id": target_id,
+        "executor_profile": "codex",
+        "correlation_root": "correlation-1",
+        "state": "active",
+        "claim_boundary": "progress signal, not result evidence",
+    })
 
 
 class RunEnumerationFaultTests(unittest.TestCase):

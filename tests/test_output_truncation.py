@@ -5,9 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.coding._hermes_child_process import (  # noqa: E402
     BoundedStreamCapture,
@@ -31,11 +30,15 @@ from omh.system.output_truncation import (  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 
 
+def _truncate_with_spill(case, content, limit, source):
+    return truncate_output(
+        content, limit_bytes=limit, source=source, spill_dir=case.paths.runtime_output_spills_dir
+    )
+
+
 class OutputTruncationContractTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-output-truncation-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-output-truncation-")))
         self.paths = OmhPaths(omh_home=self.root / ".omh", hermes_home=self.root / ".hermes")
 
     def test_record_round_trips_every_contract_field(self) -> None:
@@ -50,14 +53,9 @@ class OutputTruncationContractTests(unittest.TestCase):
         self.assertEqual(record["schema_version"], OUTPUT_TRUNCATION_SCHEMA_VERSION)
         self.assertTrue(record["truncated"])
         self.assertIn(record["reason_code"], TRUNCATION_REASON_CODES)
-        self.assertEqual(record["reason_code"], "output_cap")
-        self.assertEqual(record["source"], "unit test capture")
-        self.assertEqual(record["limit_bytes"], 100)
-        self.assertEqual(record["original_bytes"], 5000)
-        self.assertEqual(record["kept_bytes"], 100)
-        self.assertEqual(
-            record["kept_ranges"],
-            [{"position": "tail", "start_byte": 4900, "end_byte": 5000}],
+        assert_fields(self, record,
+            reason_code="output_cap", source="unit test capture", limit_bytes=100, original_bytes=5000,
+            kept_bytes=100, kept_ranges=[{"position": "tail", "start_byte": 4900, "end_byte": 5000}],
         )
         self.assertIn(record["spill_status"], SPILL_STATUSES)
         self.assertEqual(record["spill_status"], "written")
@@ -76,12 +74,7 @@ class OutputTruncationContractTests(unittest.TestCase):
 
     def test_spill_file_digest_and_length_match_the_back_reference(self) -> None:
         full = "line\n" * 4000
-        bounded = truncate_output(
-            full,
-            limit_bytes=200,
-            source="spill digest",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, full, 200, "spill digest")
         spill = bounded.record["spill"]
         self.assertEqual(spill["schema_version"], OUTPUT_SPILL_REF_SCHEMA_VERSION)
         self.assertEqual(spill["sha256"], sha256(full.encode("utf-8")).hexdigest())
@@ -128,12 +121,7 @@ class OutputTruncationContractTests(unittest.TestCase):
             resolve_spill_reference(spill)
 
     def test_resolution_refuses_a_reference_whose_file_changed(self) -> None:
-        bounded = truncate_output(
-            "z" * 4000,
-            limit_bytes=50,
-            source="tamper",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "z" * 4000, 50, "tamper")
         spill = dict(bounded.record["spill"])
         Path(spill["path"]).write_text("z" * 3999, encoding="utf-8")
         with self.assertRaises(ValueError):
@@ -150,29 +138,18 @@ class OutputTruncationContractTests(unittest.TestCase):
         self.assertIn("not recoverable", bounded.record["continuation_hint"])
 
     def test_notices_are_ellipsis_free_and_name_the_recovery_path(self) -> None:
-        bounded = truncate_output(
-            "e" * 9000,
-            limit_bytes=64,
-            source="ellipsis guarantee",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "e" * 9000, 64, "ellipsis guarantee")
         self.assertNotIn("...", bounded.text)
         self.assertNotIn("…", bounded.text)
         notice = truncation_notice(bounded.record)
-        self.assertIn("reason=output_cap", notice)
-        self.assertIn("original_bytes=9000", notice)
-        self.assertIn("kept_bytes=64", notice)
-        self.assertIn("kept_ranges=tail 8936-9000", notice)
+        assert_contains(self, notice,
+            "reason=output_cap", "original_bytes=9000", "kept_bytes=64", "kept_ranges=tail 8936-9000",
+        )
         self.assertIn(bounded.record["spill"]["path"], notice)
         self.assertIn(bounded.record["spill"]["sha256"], notice)
 
     def test_compact_notice_defers_the_pointer_to_evidence_refs(self) -> None:
-        bounded = truncate_output(
-            "c" * 9000,
-            limit_bytes=64,
-            source="compact",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "c" * 9000, 64, "compact")
         compact = truncation_notice(bounded.record, compact=True)
         self.assertIn("continuation=evidence_refs", compact)
         self.assertNotIn(bounded.record["spill"]["path"], compact)
@@ -202,9 +179,7 @@ class FabricatedBoundaryContractTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-fabricated-boundary-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-fabricated-boundary-")))
         self.paths = OmhPaths(omh_home=self.root / ".omh", hermes_home=self.root / ".hermes")
 
     def test_no_marker_present_passes_through_unchanged(self) -> None:
@@ -290,16 +265,14 @@ class FabricatedBoundaryContractTests(unittest.TestCase):
         )
         notice = truncation_notice(bounded.record)
         self.assertIn("reason=fabricated_boundary", notice)
-        self.assertNotIn("...", notice)
-        self.assertNotIn("…", notice)
+        assert_excludes(self, notice, "...", "…")
 
 
 class BoundedCaptureContractTests(unittest.TestCase):
     def test_capture_cap_reports_the_counted_original_and_no_spill(self) -> None:
         capture = BoundedStreamCapture(b"k" * MAX_CAPTURE_BYTES, True, 1_048_576)
         record = capture_truncation_record(capture, source="hermes child stdout capture")
-        self.assertEqual(record["reason_code"], "capture_cap")
-        self.assertEqual(record["original_bytes"], 1_048_576)
+        assert_fields(self, record, reason_code="capture_cap", original_bytes=1_048_576)
         self.assertEqual(record["kept_bytes"], MAX_CAPTURE_BYTES)
         self.assertEqual(record["spill_status"], "content_not_retained")
         self.assertNotIn("spill", record)
@@ -318,10 +291,9 @@ class BoundedCaptureContractTests(unittest.TestCase):
             source="hermes child stdout capture",
         )
         self.assertNotIn("...", rendered)
-        self.assertIn("[output truncated:", rendered)
-        self.assertIn("reason=capture_cap", rendered)
-        self.assertIn("original_bytes=999999", rendered)
-        self.assertIn("never retained", rendered)
+        assert_contains(self, rendered,
+            "[output truncated:", "reason=capture_cap", "original_bytes=999999", "never retained",
+        )
 
     def test_untruncated_capture_renders_no_notice(self) -> None:
         rendered = bounded_redacted_output(
@@ -336,12 +308,10 @@ class ReleaseSmokeExcerptTests(unittest.TestCase):
 
     def test_excerpt_over_the_bound_carries_a_reason_code_not_an_ellipsis(self) -> None:
         rendered = bounded_text("v" * 4000, 100)
-        self.assertNotIn("...[truncated]", rendered)
-        self.assertNotIn("...", rendered)
-        self.assertIn("reason=output_cap", rendered)
-        self.assertIn("original_bytes=4000", rendered)
-        self.assertIn("kept_bytes=100", rendered)
-        self.assertIn("kept_ranges=head 0-100", rendered)
+        assert_excludes(self, rendered, "...[truncated]", "...")
+        assert_contains(self, rendered,
+            "reason=output_cap", "original_bytes=4000", "kept_bytes=100", "kept_ranges=head 0-100",
+        )
         self.assertTrue(rendered.startswith("v" * 100))
 
 

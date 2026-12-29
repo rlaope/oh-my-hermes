@@ -1,5 +1,6 @@
 """Exercise the local machine comparison through its maintainer CLI."""
 
+from _assertions import assert_fields
 import hashlib
 import json
 from pathlib import Path
@@ -52,8 +53,7 @@ class MachineComparisonTests(unittest.TestCase):
         self.assertIn("exploratory_only", result["blockers"])
         for arm in ("A", "B"):
             summary = result["by_arm"][arm]
-            self.assertEqual(summary["distinct_solved"], ["E-BUGFIX"])
-            self.assertEqual(summary["unknown_claims"], 3)
+            assert_fields(self, summary, distinct_solved=["E-BUGFIX"], unknown_claims=3)
             self.assertIsNone(summary["false_completion"])
 
     def test_screen_order_and_on_demand_detection(self):
@@ -70,10 +70,8 @@ class MachineComparisonTests(unittest.TestCase):
         rows.append(dict(rows[1], attempt=2))
         rows[1].update(outcome="timeout", passed=False)
         report = self.cli(rows=rows)
-        self.assertEqual(report["decision"], "keep_baseline")
-        self.assertEqual(report["retries_excluded"], 1)
-        self.assertEqual(report["by_arm"]["B"]["false_completion"], 1)
-        self.assertEqual(report["by_arm"]["B"]["attempts"], 3)
+        assert_fields(self, report, decision="keep_baseline", retries_excluded=1)
+        assert_fields(self, report, "by_arm", "B", false_completion=1, attempts=3)
         del rows[1]
         self.assertEqual(self.cli(rows=rows)["missing"], [2])
 
@@ -105,8 +103,7 @@ class MachineComparisonTests(unittest.TestCase):
         args = ("--candidate", "B")
         rows = self.measured(*args)
         report = self.cli(*args, rows=rows)
-        self.assertEqual(report["holdout_pairs"], 6)
-        self.assertEqual(report["decision"], "eligible_for_environment_review")
+        assert_fields(self, report, holdout_pairs=6, decision="eligible_for_environment_review")
         rows[1]["reloads"] = 1
         self.assertEqual(self.cli(*args, rows=rows)["decision"], "hold")
         rows[1]["reloads"] = 0
@@ -124,9 +121,7 @@ class MachineComparisonTests(unittest.TestCase):
         for i in (4, 7):
             rows[i].update(outcome="crash", passed=False, claimed_done=False)
         report = self.cli(*args, rows=rows)
-        self.assertEqual(report["decision"], "hold")
-        self.assertEqual(report["timed_pairs"], 4)
-        self.assertEqual(report["new_tasks"], ["PR-859"])
+        assert_fields(self, report, decision="hold", timed_pairs=4, new_tasks=["PR-859"])
         rows[8].update(outcome="oom", passed=False, claimed_done=False)
         self.assertEqual(self.cli(*args, rows=rows)["decision"], "eligible_for_environment_review")
         rows[13].update(outcome="timeout", passed=False)

@@ -2,6 +2,7 @@
 // Hermes ends a streamed local turn with `text: null`, so the bridge sends no `message`; the app keeps the streamed
 // text as `${turn.id}-a` at turn.end. A later chat.open returns the saved row under its own id, and the local copy
 // used to stay when its ts (the client clock at turn.end) was >= the last saved row's ts: the answer drew twice.
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, selectTimeline, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -11,23 +12,14 @@ function fixture() {
   let messages: { id: string; role: string; text: string; ts: number }[] = [{ id: "u1", role: "user", text: "왜 두 번 나와", ts: 1000 }];
   let clock = 1000_500;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open") return { session_id: "s-kami", messages, running: false, model: "m", provider: "p", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
       if (op === "thread.list") return { threads: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge, { now: () => clock } as never);

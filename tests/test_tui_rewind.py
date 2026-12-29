@@ -17,10 +17,11 @@ import math
 import unittest
 from dataclasses import replace
 
+from _tui_clocks import Clock
 from _tui_lines import line_text, lines_text, without_badge
 from test_tui_command_output import SKILL_LINE, SKILL_REFUSAL, SKILL_TURN
 from test_tui_gateway_contract import recorded_rows
-from test_tui_modes import PLAN_PROMPT, SID, answer, make_app, notices, type_text
+from test_tui_modes import PLAN_PROMPT, SID, answer, make_app, notices, submit_text, type_text
 from omh.tui.app import DOUBLE_ESCAPE_SECONDS, HERMES_NEXT_TURN_SECONDS, REWIND_TURN_BACK_NOTICE, App, Attachment, QueuedLine
 from omh.tui.gateway import Event, Response
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, Key
@@ -43,14 +44,6 @@ SECOND_PROMPT = "Reply with exactly the word: two"
 RETRIED = {"type": "send", "message": SECOND_PROMPT}
 UNDONE = {"type": "prefill", "message": SECOND_PROMPT,
           "notice": "↶ Undid 1 turn (2 message(s)). Edit and resubmit, or send a new message."}
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def esc(app: App) -> None:
@@ -468,8 +461,7 @@ class RewindTests(unittest.TestCase):
         app._set_composer("an edited prompt")
         app._on_input(Key(ENTER))
         submit = len(client.calls)
-        type_text(app, "a queued prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "a queued prompt")
         app._on_response(Response(submit, None, {"code": 4018, "message": "rewind target not found"}))
         return app, client
 
@@ -504,8 +496,7 @@ class RewindTests(unittest.TestCase):
                 app._set_composer("an edited prompt")
                 app._on_input(Key(ENTER))
                 submit = len(client.calls)
-                type_text(app, "a queued prompt")
-                app._on_input(Key(ENTER))
+                submit_text(app, "a queued prompt")
                 app._on_response(Response(submit, None, {"code": 4018, "message": "rewind target not found"}))
                 if outcome == "refused":
                     answer(app, client, error={"code": 5000, "message": "state.db locked"})
@@ -569,22 +560,19 @@ class RewindTests(unittest.TestCase):
         self.assertIsNone(app.rewind)
         self.assertEqual(app.composer.text, "")
         calls = len(client.calls)
-        type_text(app, "a plain prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "a plain prompt")
         self.assertEqual(client.calls[calls], ("prompt.submit", {"session_id": SID, "text": "a plain prompt"}))
 
     def test_rewind_typed_in_capitals_lists_the_prompts_too(self) -> None:
         app, client = make_app()
-        type_text(app, "/Rewind")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/Rewind")
         self.assertEqual(client.calls, [("session.history", {"session_id": SID})])  # not Hermes' slash.exec
         answer(app, client, HISTORY)
         self.assertIsNotNone(app.rewind_picker)
 
     def test_rewind_waits_in_the_queue_for_the_turn_to_end(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "/rewind")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/rewind")
         self.assertEqual(client.calls, [])
         self.assertEqual([line.text for line in app.queued], ["/rewind"])
         app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
@@ -605,8 +593,7 @@ class RewindCommandTests(unittest.TestCase):
         """Send `line` from the composer in place of the picked prompt's text; the number of calls made before it."""
         app._set_composer("")
         calls = len(app.client.calls)  # type: ignore[attr-defined]
-        type_text(app, line)
-        app._on_input(Key(ENTER))
+        submit_text(app, line)
         return calls
 
     def users(self, app: App) -> list[str]:
@@ -698,8 +685,7 @@ class RewindCommandTests(unittest.TestCase):
 
     def test_a_rewind_picked_after_the_command_went_is_not_its(self) -> None:
         app, client = make_app(rows=40)
-        type_text(app, SKILL_LINE)
-        app._on_input(Key(ENTER))
+        submit_text(app, SKILL_LINE)
         answer(app, client, error=SKILL_REFUSAL)
         app._rewind("")
         answer(app, client, HISTORY)
@@ -857,8 +843,7 @@ class RewindCommandTests(unittest.TestCase):
 
     def test_an_alias_sent_without_a_rewind_cuts_nothing_when_one_is_picked_meanwhile(self) -> None:
         app, client = make_app()
-        type_text(app, "/ulw check every upstream pr")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/ulw check every upstream pr")
         app._rewind("")
         answer(app, client, HISTORY)
         app._on_input(Key(ENTER))  # picked before Hermes says /ulw is an alias

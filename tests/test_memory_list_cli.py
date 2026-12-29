@@ -22,9 +22,7 @@ def snapshot(root: Path) -> dict[str, int | None]:
 
 class MemoryListCliTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         seed_project_identity(self.root)
         self.omh = self.root / "omh"
         self.homes = ["--omh-home", str(self.omh), "--hermes-home", str(self.root / "hermes")]

@@ -4,35 +4,20 @@
 // toggle shows the text as it came. A step that worked has no chip; a failed step whose end carried no text is marked
 // but does not open.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function failedTurn(page: Page, theme: "dark" | "light") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/fail build it");
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, "/fail build it");
   const act = page.locator("[data-testid=activity][data-state=done]").last();
   await expect(act.getByTestId("activity-text")).toHaveText(/^2 of 3 steps failed · (<1s|\d+s)$/);
   await expect(act.getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "false");
@@ -53,10 +38,8 @@ const token = (page: Page, name: string) =>
 
 test("the Korean failure count fits in the collapsed summary at desktop widths", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/fail 빌드 확인");
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, "/fail 빌드 확인");
   const act = page.locator("[data-testid=activity][data-state=done]").last();
   const text = act.getByTestId("activity-text");
   await expect(text).toHaveText(/^단계 실패 2건 · 총 3단계 · (1초 미만|\d+초)$/);
@@ -106,8 +89,7 @@ for (const theme of ["dark", "light"] as const)
     await expect(build).toHaveAttribute("aria-expanded", "true");
     const block = act.getByTestId("activity-step-error-block");
     await expect(block).toBeVisible();
-    await expect(block).toContainText("Error");
-    await expect(block).toContainText("Earlier output was left out.");
+    for (const text of ["Error", "Earlier output was left out."]) await expect(block).toContainText(text);
     const text = block.getByTestId("activity-step-error-block-text");
     expect(await text.textContent()).toBe(
       "vite v7.1.0 building for production...\ntransforming (42) src/main.tsx\nerror TS2322: Type 'string' is not assignable to type 'number'.",
@@ -194,10 +176,8 @@ test("Copied shows for 1.2 seconds, then the button reads Copy again", async ({ 
 });
 
 test("only the newest 20 failed steps of a chat keep their text; an older one says so", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/failmany");
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, "/failmany");
   const act = page.locator("[data-testid=activity][data-state=done]").last();
   await expect(act.getByTestId("activity-text")).toHaveText(/^22 of 22 steps failed · (<1s|\d+s)$/);
   await act.getByTestId("activity-jump-failure").press("Enter");

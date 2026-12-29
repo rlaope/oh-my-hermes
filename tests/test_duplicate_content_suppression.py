@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.duplicate_content import (
     ALLOWLISTED_DUPLICATE_BLOCKS,
     Surface,
@@ -131,12 +130,9 @@ class DuplicateContentSuppressionTests(unittest.TestCase):
         # transparency rules (2,306 bytes) plus the two default feature-surface blocks
         # shared between bespoke feature-surface bodies and progressive-disclosure
         # `references/full-contract.md` files (32 occurrences, 3,490 bytes).
-        self.assertEqual(profile["duplicate_count"], 33)
-        self.assertEqual(profile["allowlisted_bytes"], 5796)
-        self.assertEqual(profile["bytes_saved"], 0)
-        self.assertEqual(
-            profile["surface_kinds"],
-            ["awareness_primer", "reference", "router_profile", "skill_body"],
+        assert_fields(self, profile,
+            duplicate_count=33, allowlisted_bytes=5796, bytes_saved=0,
+            surface_kinds=["awareness_primer", "reference", "router_profile", "skill_body"],
         )
 
     def test_real_corpus_measurement_is_stable_across_two_runs(self) -> None:

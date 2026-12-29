@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mock, usePlatform } from "./term-find-helpers";
 
 test("an interim-only final remains passive after settlement", async ({ page }) => {
@@ -52,9 +53,7 @@ for (const inThread of [false, true]) {
     await usePlatform(page);
     const bot = "kami";
     if (inThread) await mock("mock.threads", { bot, threads: [{ title: "Progress check" }] });
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+    await openKamiWithHistory(page);
     let session: string | null = null;
     if (inThread) {
       await page.getByText("Progress check", { exact: true }).click();
@@ -104,9 +103,7 @@ for (const inThread of [false, true]) {
 
 test("live activity follows underneath interim progress notes with muted left-bar styling and one avatar per turn", async ({ page }) => {
   await mock("mock.reset");
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const timeline = page.getByTestId("timeline");
   const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events: events.map((e) => ({ bot: "kami", ...e })) });
 
@@ -135,8 +132,7 @@ test("live activity follows underneath interim progress notes with muted left-ba
   expect(progStyle.blw).toBeGreaterThanOrEqual(2);
 
   // Only one visible avatar in the live turn (the ringed face on the live activity row, none on interim progress notes)
-  await expect(progRows.nth(0).locator(".msg-face.blank")).toHaveCount(1);
-  await expect(progRows.nth(1).locator(".msg-face.blank")).toHaveCount(1);
+  for (const index of [0, 1]) await expect(progRows.nth(index).locator(".msg-face.blank")).toHaveCount(1);
   await expect(timeline.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
 
   // A keyboard reader can leave both disclosures open as the same keyed log moves below the answer.

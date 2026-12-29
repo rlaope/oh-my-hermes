@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..plugin_bundle.omh.codegraph_hint import BUCKET_COUNT, IMPACT_INDEX, IMPACT_SCHEMA, file_stamp, impact_bucket
+from ..plugin_bundle.omh.codegraph_context import BUCKET_COUNT, IMPACT_INDEX, IMPACT_SCHEMA, file_stamp, impact_bucket
 from .cache import CACHE_FILE_NAME, write_private
 from .selection import _is_test_module, _reverse_import_index
 

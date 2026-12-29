@@ -9,6 +9,7 @@ from ..group_activity_status import group_activity_status
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
 from ..pr_delivery import read_grant
 from ..runtime_reader import read_omh_status
+from . import _parameter
 
 OMH_STATUS_SCHEMA = {
     "name": "omh_status",
@@ -19,14 +20,8 @@ OMH_STATUS_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "omh_home": {
-                "type": "string",
-                "description": "Standalone operator use only. Native Hermes calls reject it; omit.",
-            },
-            "limit": {
-                "type": "integer",
-                "description": "Maximum recent runtime runs to summarize.",
-            },
+            "omh_home": _parameter("string", "Standalone operator use only. Native Hermes calls reject it; omit."),
+            "limit": _parameter("integer", "Maximum recent runtime runs to summarize."),
             "observation": OBSERVATION_SCHEMA,
         },
     },

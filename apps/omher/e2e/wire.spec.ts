@@ -15,29 +15,13 @@
 // Shots: OMHER_SHOTS=<dir> (1440x900) -> sidebar-dark, sidebar-light, plus-menu, many-rows-scroll, terminal-open,
 // threads-chat, terminals-folders-collapsed, bot-reveal-before, bot-reveal-after, sidebar-dark-scrolled (the dock).
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 async function shot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }) {
   if (!SHOTS) return;
@@ -78,17 +62,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; roster?: string[]
 /** Start `agent` (or `shell`) from the TERMINALS + menu in `folder`; its session id. */
 async function newTerm(page: Page, agent: string, folder: string): Promise<string> {
   const before = await page.evaluate(() => (window as any).__omherSessions.getState().list.map((r: { id: string }) => r.id));
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, agent, folder);
   const id = await expect
     .poll(() => page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id))?.id ?? null, before))
     .not.toBeNull()
@@ -251,12 +225,8 @@ async function cutRows(page: Page): Promise<string[]> {
   });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.beforeEach(mockResetHook(mock));
+test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 900 } });
@@ -580,9 +550,8 @@ test("folders: Collapse all / Expand all, the header menu, drag reorder persists
   // right-click a header: Collapse others leaves only that folder open
   const target = page.locator(`[data-testid=term-group][data-cwd="${API}"]`);
   await target.getByTestId("term-group-head").click({ button: "right" });
-  await expect(page.getByTestId("term-folder-menu")).toBeVisible();
-  await expect(page.getByTestId("term-folder-new")).toBeVisible();
-  await expect(page.getByTestId("term-folder-reveal")).toBeVisible();
+  for (const id of ["term-folder-menu", "term-folder-new", "term-folder-reveal"])
+    await expect(page.getByTestId(id)).toBeVisible();
   await page.getByTestId("term-folder-others").click();
   await expect(page.locator('[data-testid=term-group][data-collapsed="true"]')).toHaveCount(2);
   await expect(target).not.toHaveAttribute("data-collapsed", "true");

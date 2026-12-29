@@ -9,9 +9,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import persistent_gateway as pg  # noqa: E402
 from omh.plugin_bundle.omh.hooks import gateway_hooks  # noqa: E402
@@ -19,9 +17,7 @@ from omh.plugin_bundle.omh.hooks import gateway_hooks  # noqa: E402
 
 class GatewayPersistent(unittest.TestCase):
     def setUp(self):
-        home = TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.home = Path(home.name)
+        self.home = Path(self.enterContext(TemporaryDirectory()))
         self.addCleanup(pg._pending.clear)
         self.source = NS(platform=NS(value="telegram"), user_id="21", chat_id="21", chat_type="dm")
         self.raw = NS(from_user=NS(id=21, is_bot=False))

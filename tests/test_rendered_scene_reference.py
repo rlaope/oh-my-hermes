@@ -12,6 +12,7 @@ the skill.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -77,14 +78,11 @@ class SceneCraftTests(unittest.TestCase):
         self.assertIn("## The first frame is the product", content)
         self.assertIn("Boot on the view the scene's own words promise", content)
         self.assertIn("a count the HUD prints matches what the scene draws", content)
-        self.assertIn("check the silhouette", content)
-        self.assertIn("intentional crop", content)
-        self.assertIn("transition in playback", content)
+        assert_contains(self, content, "check the silhouette", "intentional crop", "transition in playback")
 
     def test_lighting_techniques_are_scoped_to_naturalistic_scenes(self) -> None:
         content = _reference()
-        self.assertIn("For a naturalistic scene", content)
-        self.assertIn("For unlit graphics", content)
+        assert_contains(self, content, "For a naturalistic scene", "For unlit graphics")
         for clause in (
             "One key light with a colour temperature chosen for the time of day",
             "hemisphere-style light",
