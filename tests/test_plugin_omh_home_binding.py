@@ -62,6 +62,12 @@ class _IsolatedHome(unittest.TestCase):
             (home / ".env").write_text(env, encoding="utf-8")
         return home
 
+    def setup_bare(self, store_name: str, *options: str, config: str = "") -> tuple[Path, Path]:
+        bare = self.profile("bare", config)
+        store = self.root / store_name
+        self.setup_at(store, *options)
+        return bare, store
+
     def remove_setting(self, config: Path, store: Path) -> None:
         change = remove_plugin_omh_home(config.read_text(encoding="utf-8"), store.as_posix())
         self.assertTrue(change.changed, change.message)
@@ -177,10 +183,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         return (home / "config.yaml").read_text(encoding="utf-8")
 
     def test_a_profile_with_no_store_binds_the_non_default_primary(self) -> None:
-        bare = self.profile("bare")
-        store = self.root / "isolated-omh"
-
-        self.setup_at(store)
+        bare, store = self.setup_bare("isolated-omh")
 
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), store.as_posix())
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], store)
@@ -218,17 +221,12 @@ class ProfileStoreChoiceTests(_IsolatedHome):
     def test_a_default_primary_names_its_store_in_a_profile_with_none(self) -> None:
         # Before #2037 nothing was written here, and every multiplexed
         # process refused to load the plugin for this profile.
-        bare = self.profile("bare", "version: 1\n")
-        default = self.root / ".omh"
-
-        self.setup_at(default)
+        bare, default = self.setup_bare(".omh", config="version: 1\n")
 
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), default.as_posix())
 
     def test_update_records_the_default_store_on_a_profile_synced_before_it(self) -> None:
-        bare = self.profile("bare")
-        default = self.root / ".omh"
-        self.setup_at(default)
+        bare, default = self.setup_bare(".omh")
         self.remove_setting(bare / "config.yaml", default)
 
         self.update_at(default)
@@ -236,9 +234,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), default.as_posix())
 
     def test_update_records_the_setting_on_a_profile_synced_before_it(self) -> None:
-        bare = self.profile("bare")
-        store = self.root / "isolated-omh"
-        self.setup_at(store)
+        bare, store = self.setup_bare("isolated-omh")
         # A profile synced before #1967: registered, and no setting.
         self.remove_setting(bare / "config.yaml", store)
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], self.root / ".omh")
@@ -269,9 +265,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
     def test_update_takes_back_its_setting_once_the_profile_env_names_a_store(self) -> None:
         # #1973: the `.env` choice came after OMH's write, and the setting
         # outranks it in the plugin's resolver until it goes.
-        bare = self.profile("bare", "version: 1\n")
-        store = self.root / "isolated-omh"
-        self.setup_at(store)
+        bare, store = self.setup_bare("isolated-omh", config="version: 1\n")
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), store.as_posix())
         (bare / ".env").write_text("OMH_HOME=/stores/bot\n", encoding="utf-8")
 
@@ -283,9 +277,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
     def test_a_setting_written_back_after_the_reclaim_is_the_persons(self) -> None:
         # The reclaim clears OMH's record, so the same value written again
         # by hand is no longer OMH's to take.
-        bare = self.profile("bare")
-        store = self.root / "isolated-omh"
-        self.setup_at(store)
+        bare, store = self.setup_bare("isolated-omh")
         (bare / ".env").write_text("OMH_HOME=/stores/bot\n", encoding="utf-8")
         self.update_at(store)
         restored = ensure_plugin_omh_home(self.profile_config(bare), store)
@@ -318,9 +310,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertEqual(plugin_omh_home_setting(self.profile_config(own)), "/stores/own")
 
     def test_update_keeps_a_value_changed_by_hand_after_it_wrote_one(self) -> None:
-        bare = self.profile("bare")
-        store = self.root / "isolated-omh"
-        self.setup_at(store)
+        bare, store = self.setup_bare("isolated-omh")
         elsewhere = self.root / "elsewhere"
         (bare / "config.yaml").write_text(
             self.profile_config(bare).replace(f"'{store.as_posix()}'", f"'{elsewhere.as_posix()}'"), encoding="utf-8"
@@ -408,9 +398,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
         return {row["name"]: row for row in checks if row["name"].startswith("plugin_omh_home_binding:")}
 
     def test_an_unbound_profile_warns_without_blocking(self) -> None:
-        bare = self.profile("bare")
-        store = self.root / "isolated-omh"
-        self.setup_at(store, "--with-plugin")
+        bare, store = self.setup_bare("isolated-omh", "--with-plugin")
         self.assertEqual(self.doctor_rows(store), {})
         unbound = remove_plugin_omh_home((bare / "config.yaml").read_text(encoding="utf-8"), store.as_posix())
         (bare / "config.yaml").write_text(unbound.text, encoding="utf-8")
@@ -461,17 +449,13 @@ class DoctorProfileBindingTests(_IsolatedHome):
 
     def test_the_setting_omh_wrote_beside_an_env_store_is_not_reported(self) -> None:
         # Update takes it back; doctor reports only what update will not fix.
-        home = self.profile("bare")
-        store = self.root / "isolated-omh"
-        self.setup_at(store, "--with-plugin")
+        home, store = self.setup_bare("isolated-omh", "--with-plugin")
         (home / ".env").write_text("OMH_HOME=/stores/bot\n", encoding="utf-8")
 
         self.assertEqual(self.doctor_rows(store), {})
 
     def test_profiles_setup_bound_under_a_default_primary_are_not_reported(self) -> None:
-        self.profile("bare")
-        store = self.root / ".omh"
-        self.setup_at(store, "--with-plugin")
+        _, store = self.setup_bare(".omh", "--with-plugin")
 
         self.assertEqual(self.doctor_rows(store), {})
 
@@ -479,9 +463,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
         # #2037: a default-store install made before setup named `~/.omh`.
         # A single-profile process binds it, so every check passed, while a
         # multiplexed one refused to load the plugin for every profile.
-        bare = self.profile("bare")
-        store = self.root / ".omh"
-        self.setup_at(store, "--with-plugin")
+        bare, store = self.setup_bare(".omh", "--with-plugin")
         for config_path in (self.config_path, bare / "config.yaml"):
             self.remove_setting(config_path, store)
 
@@ -549,10 +531,7 @@ class MultiplexedDefaultStoreTests(_IsolatedHome):
             return runtime_paths.resolve_homes()[0]
 
     def test_every_profile_of_a_default_store_install_binds_it(self) -> None:
-        bare = self.profile("bare", "version: 1\n")
-        default = self.root / ".omh"
-
-        self.setup_at(default)
+        bare, default = self.setup_bare(".omh", config="version: 1\n")
 
         self.assertEqual(self.multiplexed_bind(self.hermes_home), default)
         self.assertEqual(self.multiplexed_bind(bare), default)

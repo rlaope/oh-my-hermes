@@ -718,9 +718,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertEqual(rows["display.interface"], "kept")
 
     def test_setup_runs_the_same_release(self) -> None:
-        with temporary_project(_Home) as home:
-            home.legacy_install(skin="omh-mono")
-
+        with self.legacy_home("omh-mono") as home:
             stdout = assert_cli_ok(self, home.run("setup", output_json=False))
 
             self.assertNotIn("display", home.config.read_text(encoding="utf-8"))
@@ -729,9 +727,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertIn("saved OMH theme mono for the OMH TUI", stdout)
 
     def test_apply_runs_the_same_release_and_says_so(self) -> None:
-        with temporary_project(_Home) as home:
-            home.legacy_install(skin="omh-mono")
-
+        with self.legacy_home("omh-mono") as home:
             stdout = assert_cli_ok(self, home.run("apply", output_json=False))
 
             self.assertNotIn("display", home.config.read_text(encoding="utf-8"))
@@ -804,6 +800,18 @@ class UninstallTests(unittest.TestCase):
             self.assertIn("  skin: omh-crimson\n", home.config.read_text(encoding="utf-8"))
 
 
+@contextmanager
+def _amber_profile(name: str, *, primary_skin: str = "omh", env_store: bool = False):
+    with temporary_project(_Home) as home:
+        bot = home.create_bot(name)
+        if env_store:
+            store = home.omh_home.parent / "env-store"
+            (bot / ".env").write_text(f"OMH_HOME={store.as_posix()}\n", encoding="utf-8")
+        home.legacy_install(skin=primary_skin)
+        home.brand(bot / "config.yaml", skin="omh-amber")
+        yield home, bot
+
+
 class ProfileReleaseTests(unittest.TestCase):
     def test_every_profile_is_released_and_its_theme_lands_in_its_own_store(self) -> None:
         with temporary_root() as root:
@@ -839,10 +847,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # Installs older than the record carry no attribution at all, and
         # their `omh` is still the default nobody picked: saving it as sky
         # first would block the shared profile's amber.
-        with temporary_project(_Home) as home:
-            shared = home.create_bot("shared")
-            home.legacy_install()
-            home.brand(shared / "config.yaml", skin="omh-amber")
+        with _amber_profile("shared") as (home, _):
             home.forget_config_writes()
 
             stdout = assert_cli_ok(self, home.run("update", output_json=False))
@@ -852,10 +857,7 @@ class ProfileReleaseTests(unittest.TestCase):
             self.assertNotIn("skin:", home.config.read_text(encoding="utf-8"))
 
     def test_two_picks_in_one_store_keep_the_first_and_name_the_other(self) -> None:
-        with temporary_project(_Home) as home:
-            shared = home.create_bot("shared")
-            home.legacy_install(skin="omh-crimson")
-            home.brand(shared / "config.yaml", skin="omh-amber")
+        with _amber_profile("shared", primary_skin="omh-crimson") as (home, _):
 
             stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
@@ -867,12 +869,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # OMH reads the names in a `.env`, never the values, so it cannot
         # tell where this profile's theme belongs; the primary's store would
         # be the wrong place, since the primary would then open with it.
-        with temporary_root() as root:
-            home = _Home(root)
-            bot = home.create_bot()
-            (bot / ".env").write_text(f"OMH_HOME={(root / 'env-store').as_posix()}\n", encoding="utf-8")
-            home.legacy_install()
-            home.brand(bot / "config.yaml", skin="omh-amber")
+        with _amber_profile("bot", env_store=True) as (home, bot):
 
             stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
@@ -883,13 +880,8 @@ class ProfileReleaseTests(unittest.TestCase):
     def test_a_theme_with_no_store_to_go_to_is_said_once_on_the_recording_pass(self) -> None:
         # While the profile's release stays refused, every update carries
         # again and gets `store_unknown`; its line would repeat on each one.
-        with temporary_root() as root:
-            home = _Home(root)
-            bot = home.create_bot()
-            (bot / ".env").write_text(f"OMH_HOME={(root / 'env-store').as_posix()}\n", encoding="utf-8")
-            home.legacy_install()
+        with _amber_profile("bot", env_store=True) as (home, bot):
             config = bot / "config.yaml"
-            home.brand(config, skin="omh-amber")
             unshaped = config.read_text(encoding="utf-8")
             config.write_text(unshaped + 'aliases:\n  "fast/model": glm-5.3\n', encoding="utf-8", newline="")
 
@@ -958,10 +950,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # home keeps its config byte for byte. The widget and the skins the
         # main home's config does not name are OMH's own files and still go;
         # a bot profile where OMH is off keeps every file it has.
-        with temporary_project(_Home) as home:
-            bot = home.create_bot()
-            home.legacy_install(skin="omh-crimson")
-            home.brand(bot / "config.yaml", skin="omh-amber")
+        with _amber_profile("bot", primary_skin="omh-crimson") as (home, bot):
             skills = (home.omh_home / "skills").resolve().as_posix()
             for config in (home.config, bot / "config.yaml"):
                 config.write_text(
