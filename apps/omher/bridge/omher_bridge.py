@@ -20304,6 +20304,23 @@ def forget_created_room(omher_home: Path, room_id: str) -> None:
                              since if since is not None else time.time())
 
 
+def _required_room_text(value: Any, field: str) -> str:
+    if isinstance(value, str) and (text := value.strip()):
+        return text
+    raise BridgeError("bad_request", f"{field} is required")
+
+
+def _distinct_room_members(members: Any) -> list[str]:
+    """Keep the first spelling of each requested member in request order."""
+    if not isinstance(members, list):
+        raise BridgeError("bad_request", "members must be a list of 2 to 6 bots")
+    names: dict[str, str] = {}
+    for member in members:
+        if isinstance(member, str) and (name := member.strip()):
+            names.setdefault(name.casefold(), name)
+    return list(names.values())
+
+
 class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
@@ -27251,46 +27268,55 @@ class Bridge:
         used.add(out)
         return out
 
+    async def _room_roster(
+        self, members: list[str], existing: dict[str, dict[str, str]] | None = None,
+    ) -> list[dict[str, str]]:
+        discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
+        labels = {b["name"]: b["display_name"] for b in discovered}
+        # Reserve continuing members' handles before assigning any new ones.
+        used = {"all", "everyone"}
+        retained: dict[str, dict[str, str]] = {}
+        if existing:
+            for member in members:
+                previous = existing.get(member.casefold())
+                if previous and previous.get("handle"):
+                    retained[member] = previous
+                    used.add(previous["handle"].lower())
+        roster = []
+        for member in members:
+            if previous := retained.get(member):
+                profile = previous["profile"]
+                member_id = previous["member_id"]
+                handle = previous["handle"]
+                label = previous.get("display_name") or labels.get(profile)
+            else:
+                member_id = profile = member
+                label = labels.get(member)
+                handle = self._room_member_handle(member, label, used)
+            row = {"member_id": member_id, "profile": profile, "handle": handle}
+            if label:
+                row["display_name"] = label
+            roster.append(row)
+        return roster
+
     async def op_rooms_create(self, p) -> dict:
         """Create a hosted multi-bot room via Hermes `groups.create` (rule 87)."""
         name = p.get("name")
         members = p.get("members")
-        if not isinstance(name, str) or not name.strip():
-            raise BridgeError("bad_request", "room name is required")
-        if not isinstance(members, list):
-            raise BridgeError("bad_request", "members must be a list of 2 to 6 bots")
-        seen: set[str] = set()
-        clean_members: list[str] = []
-        for m in members:
-            if isinstance(m, str):
-                trimmed = m.strip()
-                key = trimmed.casefold()
-                if trimmed and key not in seen:
-                    seen.add(key)
-                    clean_members.append(trimmed)
+        name = _required_room_text(name, "room name")[:80]
+        clean_members = _distinct_room_members(members)
         if not (2 <= len(clean_members) <= 6):
             raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
-        discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
-        bot_labels = {b["name"]: b["display_name"] for b in discovered}
-        used_handles: set[str] = {"all", "everyone"}
-        member_objects = [
-            {
-                "member_id": m,
-                "profile": m,
-                "handle": self._room_member_handle(m, bot_labels.get(m), used_handles),
-                **({"display_name": bot_labels[m]} if bot_labels.get(m) else {}),
-            }
-            for m in clean_members
-        ]
+        member_objects = await self._room_roster(clean_members)
         conn = await self._conn(p.get("bot"))
         rid = f"room-{uuid.uuid4().hex[:10]}"
         res = await self._call_group_rpc(
-            conn, "groups.create", room_id=rid, name=name.strip()[:80], members=member_objects,
+            conn, "groups.create", room_id=rid, name=name, members=member_objects,
         )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
         out = {
             "room_id": str(room.get("room_id") or rid),
-            "name": str(room.get("name") or name.strip()[:80]),
+            "name": str(room.get("name") or name),
             "members": self._room_member_names(room.get("members")) or clean_members,
         }
         if not self.read_only:
@@ -27308,11 +27334,9 @@ class Bridge:
 
     async def op_rooms_state(self, p) -> dict:
         """Read hosted room state, context, pending actions & live per-bot member_activity via Hermes `groups.state` (rule 87)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.state", room_id=rid.strip())
+        res = await self._call_group_rpc(conn, "groups.state", room_id=rid)
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
         raw_members = room.get("members") if isinstance(room.get("members"), list) else []
         room_members = []
@@ -27405,8 +27429,8 @@ class Bridge:
             res.get("revision") if isinstance(res.get("revision"), int) and not isinstance(res.get("revision"), bool) else None
         )
         return {
-            "room_id": str(room.get("room_id") or rid.strip()),
-            "name": str(room.get("name") or rid.strip()),
+            "room_id": str(room.get("room_id") or rid),
+            "name": str(room.get("name") or rid),
             "revision": rev,
             "members": self._room_member_names(raw_members),
             "room_members": room_members,
@@ -27424,30 +27448,18 @@ class Bridge:
 
     async def op_rooms_update_members(self, p) -> dict:
         """Edit an idle hosted room's member roster atomically without losing history via `groups.members.update` (rule 89)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         expected_revision = p.get("expected_revision")
         if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
             raise BridgeError("bad_request", "expected_revision must be a non-negative integer")
         members = p.get("members")
-        if not isinstance(members, list):
-            raise BridgeError("bad_request", "members must be a list of 2 to 6 bots")
-        seen: set[str] = set()
-        clean_members: list[str] = []
-        for m in members:
-            if isinstance(m, str):
-                trimmed = m.strip()
-                key = trimmed.casefold()
-                if trimmed and key not in seen:
-                    seen.add(key)
-                    clean_members.append(trimmed)
+        clean_members = _distinct_room_members(members)
         if not (2 <= len(clean_members) <= 6):
             raise BridgeError("bad_request", "a room requires between 2 and 6 distinct members")
         conn = await self._conn(p.get("bot"))
         existing_by_key: dict[str, dict[str, str]] = {}
         with contextlib.suppress(Exception):
-            cur = await self._call_group_rpc(conn, "groups.state", room_id=rid.strip())
+            cur = await self._call_group_rpc(conn, "groups.state", room_id=rid)
             cur_room = cur.get("room") if isinstance(cur.get("room"), dict) else {}
             cur_raw = cur_room.get("members") if isinstance(cur_room.get("members"), list) else []
             for item in cur_raw:
@@ -27462,39 +27474,11 @@ class Bridge:
                     existing_by_key[prof.casefold()] = rec
                     if mid:
                         existing_by_key[mid.casefold()] = rec
-        discovered = await asyncio.to_thread(discover_bots, self.home) if self.home else []
-        bot_labels = {b["name"]: b["display_name"] for b in discovered}
-        used_handles: set[str] = {"all", "everyone"}
-        for m in clean_members:
-            ex = existing_by_key.get(m.casefold())
-            if ex and ex.get("handle"):
-                used_handles.add(ex["handle"].lower())
-        member_objects = []
-        for m in clean_members:
-            ex = existing_by_key.get(m.casefold())
-            if ex and ex.get("handle"):
-                obj: dict[str, str] = {
-                    "member_id": ex["member_id"],
-                    "profile": ex["profile"],
-                    "handle": ex["handle"],
-                }
-                label = ex.get("display_name") or bot_labels.get(ex["profile"])
-                if label:
-                    obj["display_name"] = label
-                member_objects.append(obj)
-            else:
-                obj = {
-                    "member_id": m,
-                    "profile": m,
-                    "handle": self._room_member_handle(m, bot_labels.get(m), used_handles),
-                }
-                if bot_labels.get(m):
-                    obj["display_name"] = bot_labels[m]
-                member_objects.append(obj)
+        member_objects = await self._room_roster(clean_members, existing_by_key)
         res = await self._call_group_rpc(
             conn,
             "groups.members.update",
-            room_id=rid.strip(),
+            room_id=rid,
             event_id=f"omher-members-{uuid.uuid4().hex}",
             expected_revision=expected_revision,
             members=member_objects,
@@ -27514,8 +27498,8 @@ class Bridge:
             room_members_out.append({"member_id": mid, "profile": prof, "handle": handle, "display_name": dname})
         rev = room.get("revision") if isinstance(room.get("revision"), int) and not isinstance(room.get("revision"), bool) else expected_revision + 1
         return {
-            "room_id": str(room.get("room_id") or rid.strip()),
-            "name": str(room.get("name") or rid.strip()),
+            "room_id": str(room.get("room_id") or rid),
+            "name": str(room.get("name") or rid),
             "revision": rev,
             "members": self._room_member_names(raw_out) or clean_members,
             "room_members": room_members_out,
@@ -27523,13 +27507,11 @@ class Bridge:
 
     async def op_rooms_log(self, p) -> dict:
         """Read hosted room event log incrementally via Hermes `groups.log` (rule 87)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         conn = await self._conn(p.get("bot"))
         raw_limit = p.get("limit")
         limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and 1 <= raw_limit <= 500 else 200
-        kwargs: dict[str, Any] = {"room_id": rid.strip(), "limit": limit}
+        kwargs: dict[str, Any] = {"room_id": rid, "limit": limit}
         raw_since = p.get("since_seq")
         if isinstance(raw_since, int) and not isinstance(raw_since, bool) and raw_since >= 0:
             kwargs["since_seq"] = raw_since
@@ -27634,8 +27616,7 @@ class Bridge:
         rid = p.get("room_id")
         text = p.get("text")
         raw_atts = p.get("attachments")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(rid, "room_id")
         clean_text = text.strip() if isinstance(text, str) else ""
         attachments: list[dict[str, Any]] = []
         if isinstance(raw_atts, list):
@@ -27668,7 +27649,7 @@ class Bridge:
         res = await self._call_group_rpc(
             conn,
             "groups.send",
-            room_id=rid.strip(),
+            room_id=rid,
             event_id=f"omher-{uuid.uuid4().hex}",
             payload=payload,
         )
@@ -27679,53 +27660,44 @@ class Bridge:
 
     async def op_rooms_stop(self, p) -> dict:
         """Stop an active hosted room discussion via Hermes `groups.stop` (rule 87)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.stop", room_id=rid.strip())
+        res = await self._call_group_rpc(conn, "groups.stop", room_id=rid)
         return {"cancelled": bool(res.get("cancelled", False))}
 
     async def op_rooms_rename(self, p) -> dict:
         """Rename a hosted room atomically via Hermes `groups.rename` (rule 87)."""
         rid = p.get("room_id")
         name = p.get("name")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(name, str) or not name.strip():
-            raise BridgeError("bad_request", "name is required")
-        clean_name = name.strip()[:80]
+        rid = _required_room_text(rid, "room_id")
+        name = _required_room_text(name, "name")[:80]
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
-            conn, "groups.rename", room_id=rid.strip(), event_id=f"omher-ren-{uuid.uuid4().hex}", name=clean_name,
+            conn, "groups.rename", room_id=rid, event_id=f"omher-ren-{uuid.uuid4().hex}", name=name,
         )
         room = res.get("room") if isinstance(res.get("room"), dict) else {}
-        return {"room_id": str(room.get("room_id") or rid.strip()), "name": str(room.get("name") or clean_name)}
+        return {"room_id": str(room.get("room_id") or rid), "name": str(room.get("name") or name)}
 
     async def op_rooms_disband(self, p) -> dict:
         """Disband (permanently delete) a hosted room via Hermes `groups.disband` (rule 87)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         conn = await self._conn(p.get("bot"))
         await self._call_group_rpc(
-            conn, "groups.disband", room_id=rid.strip(), cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
+            conn, "groups.disband", room_id=rid, cancel_id=f"omher-disband-{uuid.uuid4().hex[:12]}",
         )
         if not self.read_only:
-            self._rooms_made_this_run.discard(rid.strip())
+            self._rooms_made_this_run.discard(rid)
             async with self._rooms_record_lock:
                 try:
-                    await asyncio.to_thread(forget_created_room, self.omher_home, rid.strip())
+                    await asyncio.to_thread(forget_created_room, self.omher_home, rid)
                 except Exception as e:  # a stale id in the record names a room Hermes no longer lists
-                    log.error("disbanded room %s NOT dropped from %s: %s", rid.strip(),
+                    log.error("disbanded room %s NOT dropped from %s: %s", rid,
                               _created_rooms_path(self.omher_home), e)
         return {"disbanded": True}
 
     async def op_rooms_context(self, p) -> dict:
         """Update hosted room purpose, notes, routing mode (`everyone`/`auto`/`lead`) & lead via `groups.context` (rule 87)."""
-        rid = p.get("room_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
+        rid = _required_room_text(p.get("room_id"), "room_id")
         purpose = str(p.get("purpose") or "").strip()[:400]
         raw_notes = str(p.get("notes") or "").strip()
         notes = raw_notes.encode("utf-8")[:4096].decode("utf-8", "ignore")
@@ -27738,7 +27710,7 @@ class Bridge:
         if routing == "lead" and not lead_member_id:
             raise BridgeError("bad_request", "lead_member_id is required for lead routing")
         kwargs: dict[str, Any] = {
-            "room_id": rid.strip(),
+            "room_id": rid,
             "event_id": f"omher-ctx-{uuid.uuid4().hex}",
             "purpose": purpose,
             "notes": notes,
@@ -27763,13 +27735,11 @@ class Bridge:
         """Continue a bounded room discussion (+1 round/message budget) via Hermes `groups.continue` (rule 87)."""
         rid = p.get("room_id")
         did = p.get("discussion_event_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(did, str) or not did.strip():
-            raise BridgeError("bad_request", "discussion_event_id is required")
+        rid = _required_room_text(rid, "room_id")
+        did = _required_room_text(did, "discussion_event_id")
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
-            conn, "groups.continue", room_id=rid.strip(), discussion_event_id=did.strip(),
+            conn, "groups.continue", room_id=rid, discussion_event_id=did,
         )
         return {"continued": bool(res.get("continued", True))}
 
@@ -27781,14 +27751,10 @@ class Bridge:
         request_id = p.get("request_id")
         choice = p.get("choice")
         gen = p.get("execution_generation", 0)
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(member_id, str) or not member_id.strip():
-            raise BridgeError("bad_request", "member_id is required")
-        if not isinstance(task_id, str) or not task_id.strip():
-            raise BridgeError("bad_request", "task_id is required")
-        if not isinstance(request_id, str) or not request_id.strip():
-            raise BridgeError("bad_request", "request_id is required")
+        rid = _required_room_text(rid, "room_id")
+        member_id = _required_room_text(member_id, "member_id")
+        task_id = _required_room_text(task_id, "task_id")
+        request_id = _required_room_text(request_id, "request_id")
         if choice not in ("once", "deny"):
             raise BridgeError("bad_request", "choice must be once or deny")
         if isinstance(gen, bool) or not isinstance(gen, int):
@@ -27796,19 +27762,17 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
             conn, "groups.approve",
-            room_id=rid.strip(), member_id=member_id.strip(), task_id=task_id.strip(),
-            execution_generation=gen, choice=choice, request_id=request_id.strip(),
+            room_id=rid, member_id=member_id, task_id=task_id,
+            execution_generation=gen, choice=choice, request_id=request_id,
         )
         return {"approved": bool(res.get("approved", True))}
 
     async def _op_rooms_task_action(self, p, rpc: str, result_key: str) -> dict:
         rid = p.get("room_id")
         task_id = p.get("task_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(task_id, str) or not task_id.strip():
-            raise BridgeError("bad_request", "task_id is required")
-        kwargs: dict[str, Any] = {"room_id": rid.strip(), "task_id": task_id.strip()}
+        rid = _required_room_text(rid, "room_id")
+        task_id = _required_room_text(task_id, "task_id")
+        kwargs: dict[str, Any] = {"room_id": rid, "task_id": task_id}
         if isinstance(p.get("member_id"), str) and p["member_id"].strip():
             kwargs["member_id"] = p["member_id"].strip()
         gen = p.get("execution_generation")
@@ -27833,10 +27797,8 @@ class Bridge:
         mime = p.get("mime")
         kind = p.get("kind")
         data_b64 = p.get("data_base64")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(name, str) or not name.strip():
-            raise BridgeError("bad_request", "name is required")
+        rid = _required_room_text(rid, "room_id")
+        name = _required_room_text(name, "name")[:200]
         if not isinstance(data_b64, str) or not data_b64.strip():
             raise BridgeError("bad_request", "data_base64 is required")
         if len(data_b64) > 8 * 1024 * 1024:
@@ -27846,17 +27808,17 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
             conn, "groups.attachment.upload",
-            room_id=rid.strip(),
+            room_id=rid,
             upload_id=f"omher-up-{uuid.uuid4().hex}",
             kind=clean_kind,
-            name=name.strip()[:200],
+            name=name,
             mime=clean_mime,
             data_base64=data_b64,
         )
         raw_size = res.get("size") if isinstance(res.get("size"), int) and not isinstance(res.get("size"), bool) else res.get("size_bytes")
         return {
             "attachment_id": str(res.get("attachment_id") or ""),
-            "name": str(res.get("name") or name.strip()[:200]),
+            "name": str(res.get("name") or name),
             "mime": str(res.get("mime") or clean_mime),
             "kind": self._room_attachment_kind(res.get("kind") or clean_kind, clean_mime),
             "size_bytes": int(raw_size or 0),
@@ -27867,19 +27829,16 @@ class Bridge:
         rid = p.get("room_id")
         event_id = p.get("event_id")
         att_id = p.get("attachment_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(event_id, str) or not event_id.strip():
-            raise BridgeError("bad_request", "event_id is required")
-        if not isinstance(att_id, str) or not att_id.strip():
-            raise BridgeError("bad_request", "attachment_id is required")
+        rid = _required_room_text(rid, "room_id")
+        event_id = _required_room_text(event_id, "event_id")
+        att_id = _required_room_text(att_id, "attachment_id")
         conn = await self._conn(p.get("bot"))
         res = await self._call_group_rpc(
             conn, "groups.attachment.download",
-            room_id=rid.strip(), event_id=event_id.strip(), attachment_id=att_id.strip(),
+            room_id=rid, event_id=event_id, attachment_id=att_id,
         )
         return {
-            "attachment_id": str(res.get("attachment_id") or att_id.strip()),
+            "attachment_id": str(res.get("attachment_id") or att_id),
             "name": str(res.get("name") or "file"),
             "mime": str(res.get("mime") or "application/octet-stream"),
             "data_base64": str(res.get("data_base64") or ""),
