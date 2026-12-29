@@ -121,6 +121,14 @@ class PlacesAppTests(unittest.TestCase):
         self.key("q")
         self.assertEqual((self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot), before)
 
+    def test_bare_places_lands_by_urgency_like_ctrl_s(self):
+        self.app._places_last = "board"
+        send(self.app, "/places")
+        self.until(lambda: len(sent(self.client, "inbox.list")) == 1)
+        answer_call(self.app, self.client, "inbox.list", {"items": [], "unread_count": 0})
+        self.until(lambda: "signals" in self.app._places_cache)  # cached once both reads are ranked
+        self.assertEqual(self.app.pager.place, "board")  # nothing urgent: the last Place, not Inbox
+
     def test_tool_rows_in_a_run_transcript_show_their_name_and_preview(self):
         send(self.app, "/inbox")
         self.inbox()
