@@ -1493,7 +1493,7 @@ export interface OpMap {
     };
   };
   "omh.delegated_fast": {
-    params: { scope: "global" | "bot" | "session"; bot?: string; session?: string; choice?: "inherit" | "on" | "off" };
+    params: { scope: "global" | "bot" | "session"; bot?: string; session?: string; expected?: string; choice?: "inherit" | "on" | "off" };
     result: { choice: "inherit" | "on" | "off"; enabled: boolean; source: "global" | "bot" | "session" | "default" };
   };
   "delegation.pause": {

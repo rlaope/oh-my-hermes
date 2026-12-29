@@ -1906,7 +1906,9 @@ class DocPins(unittest.TestCase):
     def test_delegated_speed_uses_only_local_scoped_preferences(self):
         bridge = BRIDGE.read_text(encoding="utf-8")
         op = bridge.split("async def op_delegated_fast(", 1)[1].split("async def ", 1)[0]
-        for pin in ("self._bot(", "self._target(", "omh-fast-global.json", "omh-fast-bot.json", "hashlib.sha256", "_write_json("):
+        for forbidden in ("self._conn(", "self._target(", "_write_json("):
+            self.assertNotIn(forbidden, op)
+        for pin in ("self._profile_bot(", "self.conns.get(", "self.local_desktop", "preference("):
             self.assertIn(pin, op)
         self.assertNotIn("config.yaml", op)
         self.assertNotIn("self._call(", op)
@@ -5320,7 +5322,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
         # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there; rule 126: its model keys too; rule 127: and its apps' keys
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
-                         ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
+                         ["omh.delegated_fast", "folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
                           "voice.live_status", "voice.live_session", "voice.lease", "voice.set_mode",
                           "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel",

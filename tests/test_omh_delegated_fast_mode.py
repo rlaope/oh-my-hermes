@@ -17,7 +17,7 @@ from _local_package import load_local_package  # noqa: E402
 load_local_package()
 import omher_bridge as ob  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, delegated_fast, delegation_ledger as ledger  # noqa: E402
-from omh.plugin_bundle.omh.local_middleware import local_llm_execution_middleware  # noqa: E402
+
 from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler  # noqa: E402
 
 
@@ -34,8 +34,9 @@ class DelegatedFast(unittest.TestCase):
         bridge._bot = Mock(return_value={"name": "blue", "path": str(self.bot)})
         bridge._conn = AsyncMock()
         bridge._target = AsyncMock(return_value=(session, None))
-        bridge._conn.return_value.main_stored = session
-        args = {"scope": scope, "bot": "blue"}
+        bridge.local_desktop = True
+        bridge.conns["blue"] = Mock(connected=True, main_stored=session, main_id=session)
+        args = {"scope": scope, "bot": "blue", "expected": session}
         if value is not None:
             args["choice"] = value
         return asyncio.run(bridge.op_delegated_fast(args))
@@ -91,7 +92,7 @@ class DelegatedFast(unittest.TestCase):
         original = json.dumps(request)
         models = Mock(resolve_fast_mode_overrides=Mock(return_value={"service_tier": "priority"} if offered else None))
         with patch_modules({"hermes_cli.models": models}):
-            wire = local_llm_execution_middleware(request=request, next_call=send or (lambda x=None: x or request),
+            wire = delegated_fast.execute(request=request, next_call=send or (lambda x=None: x or request),
                 session_id=child, platform="subagent", model="gpt-5.4", provider=provider, base_url="https://api.openai.com/v1")
         self.assertEqual(json.dumps(request), original)
         self.assertEqual(wire["reasoning_effort"], "high")

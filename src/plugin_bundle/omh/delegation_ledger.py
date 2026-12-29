@@ -189,7 +189,8 @@ def delegate_call_middleware(
     if tool_name != "delegate_task":
         return next_call(args)
     spawn = isinstance(args, dict) and str(args.get("action") or "spawn").strip().lower() == "spawn"
-    token = _call.set({"session": session_id, "routes": {}, "spawn": spawn})
+    continuation = args.get("subagent_id") if isinstance(args, dict) and args.get("action") == "continue" else None
+    token = _call.set({"session": session_id, "routes": {}, "spawn": spawn, "continue": continuation})
     try:
         return next_call(args)
     finally:
@@ -764,7 +765,7 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
     call = current_call()
     picked = _valid_route(call["routes"].get(subagent_id.rpartition("-")[0])) if call.get("session") == parent else {}
     node = bound_node(omh_home, hermes_home, parent, kwargs.get("child_goal"))
-    delegated_fast.bind(hermes_home, parent, child, call, bool(node or picked))
+    delegated_fast.bind(hermes_home, parent, child, call, bool(node or picked), subagent_id)
     entry = {
         "subagent_id": subagent_id,
         "child_session_id": child,

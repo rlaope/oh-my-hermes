@@ -191,7 +191,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
         </div>
       </div>
       {!bot.host && <DelegatedFast key={JSON.stringify([bot.name, session, s.chats[bot.name]?.sessionId])}
-        scope="session" bot={bot.name} session={session} />}
+        scope="session" bot={bot.name} session={session} expected={session ?? s.chats[bot.name]?.sessionId ?? undefined} />}
       {delegation && (
         <div className="pn-note" data-testid="delegation-bar">
           {delegation.paused

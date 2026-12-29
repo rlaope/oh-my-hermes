@@ -18163,6 +18163,7 @@ PEER_SESSION_OPS = frozenset({
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
+    "omh.delegated_fast": "Set delegated speed on {label} directly.",
     "folder.open": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
     "folder.close": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
     "folder.resume": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
@@ -24569,45 +24570,35 @@ class Bridge:
         return {"supported": True, "sessions": sessions_out}
 
     async def op_delegated_fast(self, p) -> dict:
-        """Only OMH reads these preferences. The gateway owns the target's stored id."""
+        """Local desktop only. Never create a gateway connection or attach a chat."""
         scope, choice = p.get("scope"), p.get("choice")
         if scope not in ("global", "bot", "session") or choice not in (None, "on", "off", "inherit"):
             raise BridgeError("bad_request", "invalid delegated speed")
-        if self.read_only or p.get("phone") or (scope == "global" and choice == "inherit"):
+        if not self.local_desktop or self.read_only or p.get("phone") or (scope == "global" and choice == "inherit"):
             raise BridgeError("forbidden", "delegated speed is unavailable")
-        locations = [("global", self.home, "omh-fast-global.json")]
+        profile, sid = None, ""
         if scope != "global":
-            profile = Path(self._bot(p.get("bot"))["path"])
-            if profile.is_symlink() or profile.parent.is_symlink():
-                raise BridgeError("forbidden", "linked profile")
-            locations.append(("bot", profile, "omh-fast-bot.json"))
+            bot = p.get("bot")
+            if not isinstance(bot, str) or bot == "her" or ":" in bot:
+                raise BridgeError("forbidden", "local bot required")
+            profile = Path(self._profile_bot(p)["path"])
         if scope == "session":
-            conn = await self._conn(p.get("bot"))
-            runtime, chat = await self._target(conn, p)
-            sid = (chat.stored_id if chat else conn.main_stored) or runtime
-            if not sid:
-                raise BridgeError("not_found", "no active chat")
-            digest = hashlib.sha256(sid.encode()).hexdigest()
-            locations.append(("session", profile, f"omh-fast-{digest}.json"))
-        _, root, name = locations[-1]
-        if choice == "inherit":
-            (root / name).unlink(missing_ok=True)
-        elif choice is not None:
-            _write_json(root, name, {"schema": "omh_fast/v1", "enabled": choice == "on"})
-        for source, root, name in reversed(locations):
-            path = root / name
-            if path.is_symlink():
-                raise BridgeError("forbidden", "linked preference")
-            if path.exists():
-                if not path.is_file() or path.stat().st_size > 128:
-                    raise BridgeError("bad_request", "invalid preference")
-                saved = json.loads(path.read_text(encoding="utf-8"))
-                if saved.get("schema") != "omh_fast/v1" or type(saved.get("enabled")) is not bool:
-                    raise BridgeError("bad_request", "invalid preference")
-                enabled = saved["enabled"]
-                return {"source": source, "enabled": enabled,
-                        "choice": ("on" if enabled else "off") if source == scope else "inherit"}
-        return {"source": "default", "enabled": False, "choice": "off" if scope == "global" else "inherit"}
+            conn = self.conns.get(bot)
+            if not conn or not conn.connected:
+                raise BridgeError("changed", "Reopen the chat")
+            thread = p.get("session")
+            if thread is None:
+                sid = conn.main_stored if conn.main_id else None
+            else:
+                chat = conn.folders.get(thread) if isinstance(thread, str) else None
+                sid = chat.stored_id if chat and chat.kind == "thread" and chat.runtime_id else None
+            if not sid or p.get("expected") != (thread if thread is not None else conn.main_id):
+                raise BridgeError("changed", "Reopen the chat")
+        try:
+            from omh.plugin_bundle.omh.fast_preferences import preference
+            return preference(self.home, profile, sid, choice)
+        except (ImportError, OSError, ValueError, RecursionError, NotImplementedError) as exc:
+            raise BridgeError("bad_request", "Invalid delegated speed preference") from exc
 
     async def op_delegation_status(self, p) -> dict:
         """Profile-wide live subagent tree & spawn pause flag via Hermes `delegation.status` (rule 91)."""

@@ -3579,6 +3579,10 @@
           "optional": true,
           "type": "\"inherit\" | \"on\" | \"off\""
         },
+        "expected": {
+          "optional": true,
+          "type": "string"
+        },
         "scope": {
           "optional": false,
           "type": "\"global\" | \"bot\" | \"session\""

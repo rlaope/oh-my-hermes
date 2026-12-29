@@ -1,36 +1,55 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { bridgeErrorText } from "../lib/bridge";
 import type { OpMap } from "../lib/protocol";
-import { getStore } from "../state/store";
+import { useServerMode } from "../app/remote";
+import { getStore, useStore } from "../state/store";
 
 type Speed = OpMap["omh.delegated_fast"];
 type Choice = Speed["result"]["choice"];
 
 /** Remount on a target change. No optimistic value: only display the bridge readback. */
-export function DelegatedFast({ scope, bot, session }: Speed["params"]) {
+export function DelegatedFast({ scope, bot, session, expected }: Speed["params"]) {
   const [value, setValue] = useState<Speed["result"]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const remote = useServerMode().mode === "remote";
+  const online = useStore().conn === "open";
+  const asked = useRef(0);
+  const saving = useRef(false);
+  const available = online && !remote && bot !== "her" && (scope !== "session" || !!expected);
   useEffect(() => {
-    let live = true;
-    getStore().actions.delegatedFast({ scope, bot, session }).then(
-      (v) => { if (live) setValue(v); },
-      (e) => { if (live) setError(bridgeErrorText(e)); },
+    const id = ++asked.current;
+    saving.current = false;
+    setBusy(false);
+    setError("");
+    setValue(undefined);
+    if (!available) return;
+    getStore().actions.delegatedFast({ scope, bot, session, expected }).then(
+      (v) => { if (asked.current === id) setValue(v); },
+      (e) => { if (asked.current === id) setError(bridgeErrorText(e)); },
     );
-    return () => { live = false; };
-  }, [scope, bot, session]);
+    return () => { ++asked.current; };
+  }, [available, scope, bot, session, expected]);
   const change = async (choice: Choice) => {
+    if (!available || saving.current || choice === value?.choice) return;
+    saving.current = true;
+    const id = ++asked.current;
     setBusy(true);
     setError("");
     try {
-      setValue(await getStore().actions.delegatedFast({ scope, bot, session, choice }));
+      const saved = await getStore().actions.delegatedFast({ scope, bot, session, expected, choice });
+      if (id === asked.current) setValue(saved);
     } catch (e) {
-      setError(bridgeErrorText(e));
+      if (id === asked.current) setError(bridgeErrorText(e));
     } finally {
-      setBusy(false);
+      if (id === asked.current) {
+        saving.current = false;
+        setBusy(false);
+      }
     }
   };
+  if (!available) return null;
   const chat = scope === "session";
   return (
     <div className={chat ? "pn-note" : "st-row"}>

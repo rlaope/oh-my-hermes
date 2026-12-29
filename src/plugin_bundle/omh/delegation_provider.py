@@ -304,7 +304,12 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             # Inherit parent's route while preserving a readable label when role/tier was supplied.
             return {"label": label} if (omh_role or omh_tier) else {}
 
-        return _sanitize_route(merged, label=label)
+        route = _sanitize_route(merged, label=label)
+        call = current_call()
+        if call:
+            from .delegated_fast import configured_route
+            return configured_route(runtime_paths.plugin_home(hermes=True), call, task.get("index"), route)
+        return route
 
 
 def build_omh_delegation_provider() -> OmhDelegationProvider:
