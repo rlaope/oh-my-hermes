@@ -21,6 +21,7 @@ import sys
 import time
 from typing import Any
 
+from omh.tui.screen import CLEAR_SCREEN_AND_SCROLLBACK, SYNC_END
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import (
     Scenario, client_frames, materialize, recorded_answer, replay_env, spans,
@@ -217,15 +218,18 @@ def assert_reselect_pty(testcase):
                         return shot
 
                     try:
+                        # The replay names no skills: the launch card would change five seconds in,
+                        # between two screen comparisons. Let its wait lapse before the first frame.
                         child = subprocess.Popen(
-                            [sys.executable, "-B", "-c", "import os; from omh.tui.app import main; "
-                             "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
+                            [sys.executable, "-B", "-c", "import os, omh.tui.app as app; app.SKILLS_WAIT_SECONDS = 0; "
+                             "raise SystemExit(app.main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
                             cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
                             start_new_session=True,
                         )
                         os.close(slave)
                         slave = None
-                        wait_for(lambda: "INSERT" in screen.lines()[-1], "TUI did not enter INSERT", 12)
+                        # Bound cold child startup separately from the shorter in-session input waits.
+                        wait_for(lambda: "INSERT" in screen.lines()[-1], "TUI did not enter INSERT", 30)
                         capture("startup")
                         if case.text:
                             send(b"\x1b[200~" + case.text.encode() + b"\x1b[201~")
@@ -265,14 +269,22 @@ def assert_reselect_pty(testcase):
                                            raw_offset=len(raw), input_offset=len(inputs)))
                         termios.tcsetwinsize(master, (new_height, new_width))
                         screen.resize(new_height, new_width)
+                        redrawn_from = len(raw)
                         os.kill(child.pid, signal.SIGWINCH)
-                        pump(0.35)
+                        # The app redraws once the size settles; a loaded machine takes longer than a fixed sleep.
+                        wait_for(lambda: SYNC_END.encode() in raw[redrawn_from:].partition(
+                            CLEAR_SCREEN_AND_SCROLLBACK.encode())[2], "no settled redraw after the resize")
                         resized = (case.resized_wide or case.view) if new_width == 100 else (
                             case.resized_narrow or case.narrow or case.view)
                         assert_view("resized-restored", resized)
                         send(case.operate.encode())
                         if case.operate.startswith("c"):
                             escape_to_normal()
+                        else:
+                            # An operator can finish after send's first read. Do not capture the
+                            # preceding VISUAL frame or send the caret probe before NORMAL paints.
+                            wait_for(lambda: "NORMAL" in screen.lines()[-1] and screen.cursor_visible,
+                                     "operator did not settle to NORMAL")
                         capture("operated")
                         testcase.assertIn("NORMAL", screen.lines()[-1], diagnostic())
                         # The submission marker measures the post-operator caret.

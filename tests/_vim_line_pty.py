@@ -61,9 +61,11 @@ def assert_line_visual_pty(testcase):
                     child = None
                     before = after = None
                     try:
+                        # The replay names no skills: the launch card would change five seconds in,
+                        # between two screen comparisons. Let its wait lapse before the first frame.
                         child = subprocess.Popen(
-                            [sys.executable, "-B", "-c", "import os; from omh.tui.app import main; "
-                             "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
+                            [sys.executable, "-B", "-c", "import os, omh.tui.app as app; app.SKILLS_WAIT_SECONDS = 0; "
+                             "raise SystemExit(app.main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
                             cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
                             start_new_session=True,
                         )
@@ -108,7 +110,8 @@ def assert_line_visual_pty(testcase):
                                     break
                             testcase.fail("Escape did not settle to NORMAL\n" + diagnostic())
 
-                        deadline = time.monotonic() + 12
+                        # Bound cold child startup separately from the shorter in-session input waits.
+                        deadline = time.monotonic() + 30
                         while "INSERT" not in "\n".join(screen.lines()) and time.monotonic() < deadline:
                             pump()
                             if child.poll() is not None:
