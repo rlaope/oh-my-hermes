@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -108,17 +109,30 @@ def discover_skill_files(source_dir: Path) -> list[Path]:
     # mixing sibling projections during repo import.
     from .install.agent_skills_projection import MANIFEST_NAME, _read_manifest
 
-    excluded = {".omc", ".omh", "agent-skills", ".agents"}
+    excluded = {".git", ".omc", ".omh", "agent-skills", ".agents"}
     claude_mirror = source_dir / ".claude/skills"
     manifest = _read_manifest(claude_mirror.absolute())
     # A shared host directory is not wholly ours. Use validated manifest paths,
     # never a directory-prefix exclusion that hides neighboring custom skills.
     owned_paths = {claude_mirror / relative for relative in (manifest or {}).get("files", {})}
     owned_paths.add(claude_mirror / MANIFEST_NAME)
+
+    def candidates():
+        # Do not descend into excluded state at the top of a checkout.
+        # Keep native matching for case aliases and search-only directories.
+        if not any(os.path.lexists(source_dir / name) for name in excluded):
+            yield from source_dir.rglob("SKILL.md")
+            return
+        yield from source_dir.glob("SKILL.md")
+        for directory in source_dir.glob("*/"):
+            if directory.name not in excluded and not directory.is_symlink():
+                yield from directory.rglob("SKILL.md")
+
+    prefix = len(source_dir.parts)
     nested: dict[Path, bool] = {}
     return sorted(
-        path for path in source_dir.rglob("SKILL.md")
-        if ".git" not in path.parts and not excluded.intersection(path.relative_to(source_dir).parts)
+        path for path in candidates()
+        if ".git" not in path.parts and not excluded.intersection(path.parts[prefix:])
         and path not in owned_paths
         and not _inside_nested_repository(path, source_dir, nested, exempt=claude_mirror)
     )
