@@ -14,6 +14,8 @@ class FastContract(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]))
         import test_omh_delegated_fast_mode as base
         self.fast = base.delegated_fast
+        self.enterContext(unittest.mock.patch.dict(os.environ, HERMES_HOME=str(Path.cwd())))
+        self.addCleanup(self.fast.reset)
         self.enterContext(unittest.mock.patch.object(self.fast, "_custom_beta", return_value=False))
         self.beta = "fast-mode-2026-02-01"
         self.request = {"model": "supported", "speed": "fast", "extra_body": {"speed": "fast", "keep": 1},
@@ -75,9 +77,11 @@ class MessagesWire(unittest.TestCase):
                              ("hermes_cli", "anthropic", "openai")), "requires Hermes with both SDKs")
     def test_default_children(self):
         with tempfile.TemporaryDirectory() as home:
+            home = str(Path(home).resolve())
             result = subprocess.run(
                 [sys.executable, "-B", str(Path(__file__).resolve()), "--isolated-probe"], cwd=home,
-                env={"HOME": home, "HERMES_HOME": home, "TMPDIR": home,
+                env={"HOME": home, "USERPROFILE": home, "HERMES_HOME": home, "TMPDIR": home,
+                     "TMP": home, "TEMP": home, "HERMES_DISABLE_LAZY_INSTALLS": "1", "UV_OFFLINE": "1",
                      "PATH": os.defpath, "PYTHONIOENCODING": "utf-8"},
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-3000:])
@@ -93,7 +97,11 @@ def probe():
     def deny(*args, **kwargs):
         raise AssertionError("No external connections")
 
-    socket.socket.connect = socket.getaddrinfo = deny
+    socket.socket.connect = socket.socket.connect_ex = socket.getaddrinfo = deny
+    # Some editable Hermes installs expose packages but not their adjacent modules.
+    host = importlib.util.find_spec("hermes_cli")
+    if host and host.origin:
+        sys.path.insert(0, str(Path(host.origin).resolve().parents[1]))
     import httpx
     import test_omh_delegated_fast_mode as base
     from omh.plugin_bundle.omh.local_middleware import local_llm_execution_middleware
@@ -138,7 +146,7 @@ def probe():
         manager = _delivery_manager()
         manager._hooks["subagent_start"] = [observe]
         manager._hooks["transform_api_error_classification"] = [base.delegated_fast.classify]
-        manager._middleware["llm_execution"] = [local_llm_execution_middleware, base.delegated_fast.execute]
+        manager._middleware["llm_execution"] = [base.delegated_fast.execute, local_llm_execution_middleware]
 
         def build(args):
             return _build_child_agent(0, args["goal"], None, ["file"], None, 2, 1, parent,
@@ -262,7 +270,7 @@ def probe():
                 case.assertIsNone(error)
                 child = children[0][2]
                 case.addCleanup(child.close)
-                case.assertTrue(base.delegated_fast._children[child.session_id].enabled)
+                case.assertTrue(base.delegated_fast._children[case.bot, child.session_id].enabled)
                 base.delegated_fast.release(child.session_id)
                 return routes, child.session_id, child._subagent_id
 
@@ -277,7 +285,7 @@ def probe():
                 child = children[0][2]
                 case.addCleanup(child.close)
                 case.assertEqual(child.session_id, session_id)
-                case.assertTrue(base.delegated_fast._children[session_id].enabled)
+                case.assertTrue(base.delegated_fast._children[case.bot, session_id].enabled)
                 base.delegated_fast.release(session_id)
 
             base.ledger.delegate_call_middleware("delegate_task", {"action": "continue", "subagent_id": subagent_id}, resume, "a")

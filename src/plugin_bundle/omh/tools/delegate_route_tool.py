@@ -1447,7 +1447,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         )
         chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
         if result.get("status") == "routed":
-            delegated_fast.arm(hermes_home, session_id, True)
+            delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=next_provider)
             result["status"] = "fell_back"
             result["applied"]["alias"] = next_model
             if fallback_pinned is not None:
@@ -1676,7 +1676,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     )
     chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
     if result.get("status") == "routed":
-        delegated_fast.arm(hermes_home, session_id, True)
+        delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=provider)
         result["applied"]["alias"] = alias
         result["category"] = category
         if identity_routed:

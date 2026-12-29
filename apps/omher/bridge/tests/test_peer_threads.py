@@ -256,7 +256,8 @@ class PeerThreads(BridgeCase):
             # a folder here, folder chats and Restart: still this computer's
             r = await s.req("thread.create", bot="mac:mini", cwd=str(local.home))
             self.assertEqual(r["error"]["code"], "remote_bot")
-            for op, extra in (("folder.open", {"cwd": "/tmp"}), ("folder.close", {"session": tid}),
+            for op, extra in (("omh.delegated_fast", {"scope": "bot", "choice": "on"}),
+                              ("folder.open", {"cwd": "/tmp"}), ("folder.close", {"session": tid}),
                               ("folder.resume", {"stored": tid}), ("bots.restart", {})):
                 r = await s.req(op, bot="mac:mini", **extra)
                 self.assertEqual(r["error"]["code"], "remote_bot", op)

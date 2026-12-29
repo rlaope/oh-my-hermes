@@ -1,12 +1,13 @@
 """Exercise the desktop/worker contract without a live profile or API."""
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -28,6 +29,8 @@ class DelegatedFast(unittest.TestCase):
         self.home = Path(tmp.name).resolve()
         self.bot = self.home / "profiles" / "blue"
         self.bot.mkdir(parents=True)
+        self.enterContext(patch.dict(os.environ, HERMES_HOME=str(self.bot)))
+        self.addCleanup(delegated_fast.reset)
 
     def option(self, scope, value=None, session="a"):
         bridge = ob.Bridge(token="test", hermes_home=self.home)

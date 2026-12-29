@@ -463,8 +463,9 @@ check-then-use window remains under the per-user temp root.
   child. Explicit route tiers remain Hermes-owned. It may remove inherited
   speed or request the host-supported option, never select a different model,
   contact a provider or invoke the downstream call twice. Only the original
-  speed validation failure is eligible for a classification override; a zero
-  Anthropic Fast limit uses Hermes recovery. No SDK client inspection.
+  speed validation failure on the same profile and route, before any output,
+  is eligible for a classification override. A zero Anthropic Fast limit uses
+  Hermes recovery only for a Fast attempt without partial output. No SDK client inspection.
 - **Local-LLM official plugin middleware and context engine**
   (`src/plugin_bundle/omh/local_middleware.py`,
   `src/plugin_bundle/omh/local_context_engine.py`): uses only Hermes' own

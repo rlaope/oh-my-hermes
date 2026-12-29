@@ -661,8 +661,8 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "post_llm_call", _omh_post_llm_call)
     # Official Hermes middleware (`hermes_cli/middleware.py`) & context engine
     # for local LLM wire safety, tool-call self-healing, and epoch observation
-    # masking. Every middleware is a zero-cost no-op on cloud sessions (`auto`
-    # mode), and `omh_local` activates only when `context.engine: omh_local`.
+    # masking. Local optimization is a cloud no-op in `auto`; delegated
+    # speed is a separate policy for identified OMH children (rule 131).
     from .delegation_ledger import delegate_call_middleware
     from .local_context_engine import build_local_context_engine
     from .local_middleware import (
@@ -673,9 +673,10 @@ def register(ctx: _PluginContext) -> None:
     from .main_session import llm_request_middleware
 
     _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
+    # Keep local response handling innermost, including on single-slot hosts.
+    _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
-    _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "tool_execution", delegate_call_middleware)
     # Local guard state is per session; `on_session_end` fires every turn (turn_finalizer), so the
     # reset rides the real session boundaries instead.

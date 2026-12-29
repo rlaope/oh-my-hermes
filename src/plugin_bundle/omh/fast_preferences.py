@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 import stat
 
+from . import live_session
+
 _NAME = "delegated-fast.json"
 _LIMIT = 131072
 _windows = os.name == "nt"
@@ -92,6 +94,13 @@ def _directory(path: Path, create=False):
         yield fd
 
 
+def _unique(pairs):
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("ambiguous delegated speed preference")
+    return values
+
+
 def _read(fd):
     try:
         if _windows:
@@ -113,7 +122,7 @@ def _read(fd):
         raw = os.read(source, _LIMIT + 1)
         if len(raw) != meta.st_size:
             raise ValueError("preference changed during read")
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     finally:
         os.close(source)
     if not isinstance(data, dict) or data.get("schema") != "omh_fast/v2":
@@ -161,8 +170,7 @@ def preference(root: Path, profile: Path | None = None, session: str = "", choic
             identity = str(profile.relative_to(root))
         keys["bot"] = "bot:" + hashlib.sha256(identity.encode()).hexdigest()
         if session:
-            from .live_session import compaction_ancestors
-            lineage = compaction_ancestors(str(profile), session)
+            lineage = live_session.compaction_ancestors(str(profile), session)
             if lineage["status"] != "resolved":
                 raise ValueError("unverified conversation")
             ancestors = lineage["ancestors"]
