@@ -208,6 +208,17 @@ NATIVE_LOOP_CADENCE_HINT_KEY = _skill_shortlist.NATIVE_LOOP_CADENCE_HINT_KEY
 # routing lexer's projection, which the loop verdict reads, a quote and its
 # marks are masked; there the first `]` and blank line is the close. A quote or
 # a description that itself holds its block's close is cut there.
+# Desktop's Reply closes no bracket: its header names the message and every quoted line starts with `>`, numbered
+# when parts of several messages are quoted. Their own words are what follows.
+_DESKTOP_QUOTE = re.compile(
+    r'^\[Replying to [^\n:"\]]*\]\r?\n(?:(?:>[^\n]*(?:\n|\Z))+|(?:[\r\n]*\d+\. >[^\n]*(?:\n[ \t]*>[^\n]*)*)+)[\r\n]*', re.MULTILINE)
+
+
+def without_desktop_quote(text: str) -> str:
+    """`text` without what a Desktop Reply quotes; quoted text is never the person's request."""
+    return _DESKTOP_QUOTE.sub("", text)
+
+
 _BLOCK_CLOSES = (
     ("[Replying to", '"]\n\n'),
     ("[The user sent an image~", "~]\n\n"),
@@ -505,6 +516,7 @@ def _strip_bot_chat_reply_envelope(text: str) -> str:
 def _after_gateway_material(text: str) -> str:
     """`text` after the backfill and host blocks a gateway prepends; a block that
     never closes, or that cannot be split, is left in place."""
+    text = without_desktop_quote(text)
     if BACKFILL_SEPARATOR in text:
         text = text.rsplit(BACKFILL_SEPARATOR, 1)[1]
     text = _GATEWAY_ORIGIN_BLOCK.sub("", text.lstrip()).lstrip()
