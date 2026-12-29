@@ -122,6 +122,21 @@ def chain(depth: int, width: int = 1) -> dict:
 class MomentTests(unittest.TestCase):
     """The three moments of a run, each pinned as the text a chat user reads."""
 
+    def test_silent_notifications_leave_all_three_moments_for_visible_replies(self) -> None:
+        with _three_lane_home() as home:
+            self.assertIsNone(reply("[SILENT]"))
+            self.assertEqual(reply(turn="turn-4"), START3)
+            home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
+            self.assertIsNone(reply(" NO_REPLY ", turn="turn-5"))
+            explanation = "[SILENT] is the marker, not an update."
+            self.assertEqual(reply(explanation, turn="turn-6"), explanation + "\n\n🔵 Agents · 0/3 done · 1 running")
+            for child in ("child-0", "child-1", "child-2"):
+                home.usage(child, "claude-opus-5-5", last_seen=time.time())
+                stop(home, child, now=time.time())
+            self.assertIsNone(reply("[SILENT]", turn="turn-7"))
+            self.assertIn("🔵 Agents · ended", reply("Done.", turn="turn-8"))
+            self.assertIsNone(reply("Next.", turn="turn-9"))
+
     def test_a_run_posts_its_start_once_a_count_line_per_change_and_its_end_once(self) -> None:
         with _three_lane_home() as home:
             self.assertEqual(reply(), START3)
