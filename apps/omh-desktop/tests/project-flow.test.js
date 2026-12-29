@@ -13,6 +13,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   const popup = {}
   const calls = []
   const released = []
+  let finishInstall
   let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
@@ -27,6 +28,10 @@ test("a new chat can send directly or opt into a folder before its first send", 
           restarts++
           return new Promise(resolve => { finishRestart = resolve })
         }
+        if (name === "desktop_check_updates")
+          return { desktop: "0.2.0", currentDesktop: "0.1.0", hermes: "", omh: "", unavailable: [], canUpdateDesktop: true }
+        if (name === "desktop_update" && args.target === "desktop")
+          return new Promise(resolve => { finishInstall = resolve })
         if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
         if (name === "desktop_close_window") return ++windowCloses
         if (name === "select_paths") {
@@ -73,6 +78,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
     value: { getItem: (key) => store.get(key), setItem: (key, value) => store.set(key, value) },
   })
   globalThis.window = { addEventListener, __TAURI__: tauri }
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true })
   globalThis.HTMLElement = class {}
   globalThis.document = {
     addEventListener,
@@ -112,6 +118,21 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await click("grouping")
   await click("refresh")
   assert.equal(paramsFor("session.list").length, 2)
+  await click("showUpdatePrompt")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Update Desktop\?"/)
+  assert.equal(finishInstall, undefined)
+  await click("confirm")
+  handlers["desktop-update"]({ payload: { target: "desktop", state: "running", phase: "Verifying Desktop" } })
+  assert.match(app.innerHTML, /role="dialog".*Verifying Desktop/s)
+  finishInstall({ steps: [{ target: "desktop", ok: true }] })
+  await settle()
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
+  await click("close")
+  assert.match(app.innerHTML, /Restart Desktop to finish updating/)
+  await click("showUpdatePrompt")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /role="dialog"|class="versionsPane"/)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
   assert.doesNotMatch(app.innerHTML, /class="subject clip"|data-action="project"|Choose project/)
   await click("add")

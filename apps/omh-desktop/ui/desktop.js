@@ -1,9 +1,10 @@
+import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
-import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
+import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
@@ -141,6 +142,9 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
+  if (s.modal?.naming && s.modal.first && !s.displayName) {
+    try { saveName(s.profileKey, "", localStorage) } catch (error) { notify(error.message) }
+  }
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
   const focus = { grouping: "grouping", models: "models", projects: "add" }[s.menu]
@@ -165,6 +169,9 @@ function confirmAction(title, text, accept, fn) {
   )
 }
 function dialog() {
+  if (s.updating && s.page !== "versions")
+    return '<div class="shade"><section role="dialog" aria-modal="true" aria-label="Updating" class="dialog updateDialog">' +
+      updateProgress(s) + "</section></div>"
   const m = s.modal
   if (!m) return ""
   return (
@@ -258,7 +265,7 @@ function render() {
     ".routingCategories",
     ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
-  const fields = ["modelQuery", "query", "draft", "routePresetName"].map((k) => [k, $("#" + k)?.value])
+  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -522,6 +529,7 @@ async function connect(offline = false) {
     s.defaults = { model: current.model, provider: current.provider }
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.profileKey = profile?.home || s.profile
+    s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
     s.updateAvailable = null
     s.updateChecking = false
@@ -576,6 +584,9 @@ async function connect(offline = false) {
     s.busy = ""
     render()
     if (announceRelease && showRelease(s, localStorage, modal, true)) announceRelease = false
+    else if (!announceRelease && s.connected && !s.offline && !s.restoring && !s.error && !s.page && !s.modal &&
+        !s.menu && !s.open.length && !s.c.draft && !s.c.decisions.length && !s.sessions.some(row => row.needs_you) &&
+        s.displayName === null) editName(s, modal, true)
     else if (!s.modal) $("#draft")?.focus()
   }
 }
@@ -1169,6 +1180,8 @@ async function submit(override, confirmed = false) {
       : slash || steering
         ? { text }
         : { text, attachments }
+  if (method === "prompt.submit" && !override && s.displayName && c.nameSent !== s.displayName)
+    params.display_name = s.displayName
   s.menu = ""
   c.pending = true
   const entry = {
@@ -1233,6 +1246,10 @@ async function submit(override, confirmed = false) {
           }
         }),
       )
+    }
+    if (params.display_name && result.name_context) {
+      c.nameSent = params.display_name
+      entry.context = result.name_context
     }
     admitPrompt(c, ticket, result, method)
     if (compress) {
@@ -1518,6 +1535,14 @@ async function act(element) {
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
   if (key === "close") return close()
+  if (m?.naming && (key === "saveName" || key === "clearName")) {
+    const value = key === "clearName" ? "" : $("#displayName").value
+    if (key === "saveName" && !value.trim()) return $("#displayName").focus()
+    s.displayName = saveName(s.profileKey, value, localStorage)
+    close()
+    $('[data-action="editName"]')?.focus()
+    return
+  }
   if (key === "restartGateway") return toggleRestartGateway(s, render)
   if (key === "confirm" && m?.confirm) {
     close()
@@ -1622,6 +1647,8 @@ async function act(element) {
       return selectProject(c, { project: "none" })
     case "recentProject":
       return selectProject(c, { project: "folder", cwd: s.recents[idx] })
+    case "editName":
+      return editName(s, modal)
     case "profiles":
       return modal(
         "Hermes profiles",
@@ -1635,7 +1662,7 @@ async function act(element) {
               p.name === s.profile ? icon("tick", "pink") : "",
             ),
           )
-          .join(""),
+          .join("") + nameSetting(s),
       )
     case "profile": {
       const profile = s.env.profiles[idx].name
@@ -1672,7 +1699,14 @@ async function act(element) {
     case "toggleRecovery":
       toggleRecovery(s, localStorage)
       return render()
+    case "showUpdatePrompt": {
+      const epoch = s.epoch
+      if (!s.offline) await refresh()
+      if (epoch !== s.epoch || s.modal) return
+      return showUpdatePrompt(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke, recover, restartPrompt })
+    }
     case "desktopDownloads":
+      if (m?.updatePrompt) render()
       return openLink("https://omher.app/#desktop", "system")
     case "installGuide":
       return openLink("https://omher.app/#install", "system")
@@ -2246,6 +2280,11 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) $('[data-action="openAddress"]')?.click()
     return
   }
+  if (e.target.id === "displayName" && s.modal?.naming && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="saveName"]')?.click()
+    return
+  }
   if (e.target.id === "routePresetName" && key === "enter") {
     e.preventDefault()
     if (!e.repeat) $('[data-action="routeCreate"]')?.click()
@@ -2316,7 +2355,7 @@ window.setInterval?.(() => {
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
-  if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
+  if (!document.hidden && (s.updating || (s.page === "versions" && s.restoring)) && s.updateStarted) render()
 }, 1000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)

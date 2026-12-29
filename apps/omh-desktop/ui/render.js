@@ -14,6 +14,7 @@ import { computerStage } from "./computerStage.js"
 import { screenToolTitle } from "./computerActivity.js"
 import { fileReview, reviewRow } from "./fileReview.js"
 import { todoTime } from "./activityClock.js"
+import { todoSpark } from "./todoSpark.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -505,7 +506,7 @@ function todoRow(t, c) {
     '<span class="todoMeta" title="' + hint + '">' + meta + '</span></div>'
 }
 
-export function taskView(c) {
+export function taskView(c, effects = true) {
   const { todos = [], dag } = c.tasks
   if (c.collapsed || !(todos.length || dag)) return ""
   const items = todos.filter(t => t.status !== "cancelled")
@@ -520,7 +521,8 @@ export function taskView(c) {
     (todos.length
       ? tab(
           "todos",
-          icon("todo") + "Todo" + (items.length ? ' <span class="tcount">' + count + " / " + items.length + "</span>" : ""),
+          icon("todo") + '<span class="todoTitle">Todo' + (effects ? todoSpark(c) : "") + "</span>" +
+            (items.length ? ' <span class="tcount">' + count + " / " + items.length + "</span>" : ""),
           isTodo,
         )
       : "") +

@@ -222,11 +222,35 @@ export function draftRows(s) {
   return rows ? '<section class="threadGroup" aria-label="Drafts"><div class="caption">Drafts</div>' + rows + "</section>" : ""
 }
 
-function draw(s) {
-  const pending = s.offline ? 0 : attentionItems(s).length
-  const profile = s.profile === "default" ? "Hermes" : s.profile
+function initials(name) {
+  const words = name.normalize("NFC").match(/[\p{L}\p{N}]+/gu)
+  if (!words) return "H"
+  const first = Array.from(words[0])[0]
+  if (/[\p{Script=Hangul}\p{Script=Han}]/u.test(first)) return Array.from(words.join("")).slice(0, 2).join("")
+  const last = words.length > 1 ? Array.from(words.at(-1))[0] : ""
+  return Array.from((first + last).toUpperCase()).slice(0, 2).join("")
+}
+
+function profileFooter(s) {
+  // The explicit display name is local UI text. Never infer one from a home path or account.
+  const profile = s.profile && s.profile !== "default" ? s.profile : "Hermes"
+  const name = (typeof s.displayName === "string" && s.displayName.trim()) || profile
   const connected = s.connected && !s.offline && !s.restoring
   const connection = s.restoring ? "Reconnecting" : connected ? "Connected" : "Offline"
+  const status = s.restoring ? "reconnecting" : connected ? "online" : "offline"
+  const label = ["Choose Hermes profile", name, name !== profile && profile, connection].filter(Boolean).join(" · ")
+  const avatar = '<span class="avatar" aria-hidden="true">' + esc(initials(name)) +
+    '<i class="status ' + status + '"></i></span>'
+  const version = s.env?.version ? "OMH " + esc(s.env.version) : ""
+  const inSettings = ["general", "memory", "appearance", "agentWork", "versions"].includes(s.page)
+  return '<div class="profile row">' +
+    btn("profiles", avatar + '<span class="clip">' + esc(name) + "</span>" + mini(), "profileSwitch", label) +
+    (version ? '<small class="runtimeVersion clip" title="' + version + '">' + version + '</small>' : "") +
+    updateNotice(s) + ic("settings", "gear", "Settings and memory", inSettings ? "sel" : "") + "</div>"
+}
+
+function draw(s) {
+  const pending = s.offline ? 0 : attentionItems(s).length
   return (
     '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
@@ -264,17 +288,7 @@ function draw(s) {
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
         : "") +
-    '</div>' + updateNotice(s) + '<div class="profile row">' +
-    btn(
-      "profiles",
-      '<i aria-hidden="true" class="status ' + (connected ? 'online' : 'offline') + '"></i>' +
-        '<span class="clip">' + esc(profile) + "</span>" + mini(),
-      "profileSwitch",
-      "Choose Hermes profile · " + profile + " · " + connection,
-    ) +
-    (s.env?.version ? '<small class="runtimeVersion clip">OMH ' + esc(s.env.version) + '</small>' : "") +
-    ic("settings", "gear", "Settings and memory", ["memory", "general", "versions"].includes(s.page) ? "sel" : "") +
-    "</div></nav>"
+    "</div>" + profileFooter(s) + "</nav>"
   )
 }
 
@@ -296,6 +310,7 @@ export function sidebar(s) {
     s.c,
     s.c.id,
     s.profile,
+    s.displayName,
     s.connected,
     s.restoring,
     s.env?.version,
@@ -303,6 +318,8 @@ export function sidebar(s) {
     s.desktopVersion,
     s.updateAvailable,
     s.updating,
+    s.restartReady,
+    s.restarting,
     s.offline,
     s.page,
     !!s.nextPage,

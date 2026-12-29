@@ -35,6 +35,8 @@ export function showRelease(s, storage, modal, automatic = false) {
   const highlights = [
     ["chat", "Focus on one conversation",
       "Start typing without choosing a project. Use + to add a folder. Switch conversations or return to drafts in the sidebar."],
+    ["pencil", "Make your profile yours",
+      "Choose what Hermes calls you in General. The arrow next to your name shows available updates. Choose when to restart."],
     ["todo", "Read progress at a glance",
       "Finished tasks fade without a strikethrough. Short updates stay next to their tools. Choose full replies in General."],
     ["share", "Share a snapshot",

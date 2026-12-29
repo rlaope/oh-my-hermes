@@ -42,3 +42,56 @@
 @media (prefers-reduced-motion: reduce) {
   .progressNote .copyrow { transition: none; }
 }
+
+/* The dots sit above the last letter without moving the count or tab. */
+.todoTitle { position: relative; }
+.todoSpark {
+  position: absolute;
+  left: calc(100% + 1px);
+  top: 1px;
+  pointer-events: none;
+  color: var(--pink);
+}
+.todoSpark i {
+  position: absolute;
+  width: 1.5px;
+  height: 1.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  animation: todoLift 2400ms ease-out calc(var(--todo-delay) - var(--stagger, 0ms)) infinite;
+  --x: -5px;
+  --y: -5px;
+}
+.todoSpark:not(.done) i { box-shadow: 0 0 3px currentColor; }
+.todoSpark i:nth-child(2) {
+  width: 2px;
+  height: 2px;
+  --x: 1px;
+  --y: -8px;
+  --stagger: 810ms;
+}
+.todoSpark i:nth-child(3) { --x: 5px; --y: -4px; --stagger: 1490ms; }
+.todoSpark.done { color: var(--green); }
+.todoSpark.done i { animation: todoPop 750ms ease-out var(--todo-delay) both; }
+.todoSpark.done i:nth-child(1) { --x: -10px; --y: -4px; }
+.todoSpark.done i:nth-child(2) { --x: -5px; --y: -8px; }
+.todoSpark.done i:nth-child(3) { --x: 1px; --y: -10px; }
+.todoSpark.done i:nth-child(4) { --x: 6px; --y: -7px; }
+.todoSpark.done i:nth-child(5) { --x: 9px; --y: -3px; }
+@keyframes todoLift {
+  0% { transform: translateY(2px) scale(.65); }
+  18% { opacity: .8; }
+  56%, 100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.6); }
+}
+@keyframes todoPop {
+  0% { transform: scale(.45); opacity: 0; }
+  12% { opacity: 1; }
+  36% { transform: translate(var(--x), var(--y)) scale(1.22); opacity: 1; }
+  100% { transform: translate(var(--x), calc(var(--y) + 2px)) scale(.4); opacity: 0; }
+}
+.presencePaused .todoSpark i { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .todoSpark { display: none; }
+  .todoSpark i { animation: none; }
+}

@@ -6,6 +6,7 @@ import base64
 from collections import Counter
 from dataclasses import asdict
 import json
+import unicodedata
 
 from attachments import IMAGES, file_reference, preflight
 from chat_media import scrub, visible_text
@@ -208,6 +209,44 @@ _CONTEXT = ("<omh-context>\n[System note: automated OMH context, NOT the person'
             "their message outranks it.]")
 
 
+_NAME_PREFIX = "[OMH Desktop profile · preferred name: "
+_NAME_SUFFIX = ". Use this name when addressing the user.]"
+
+
+def _name_context(name):
+    if (not isinstance(name, str) or not 1 <= len(name) <= 32 or not name[0].isalnum()
+            or name != name.strip() or any(unicodedata.category(char)[0] not in "LNM"
+                                         and char not in " ._'’-" for char in name)):
+        raise ValueError("Choose a valid display name in General settings.")
+    return _NAME_PREFIX + name + _NAME_SUFFIX
+
+
+def session_label(value):
+    # Hermes may flatten the first prompt and truncate it halfway through the
+    # name. A missing closing bracket is expected in these short previews.
+    return value.partition(_NAME_PREFIX)[0].rstrip() if isinstance(value, str) else ""
+
+
+def _split_name(content, shown):
+    # Preserve the full note in the context disclosure, outside the editable
+    # caption, command recall and shares. Never match prose in an assistant reply.
+    caption, marker, tail = content.rpartition("\n\n" + _NAME_PREFIX)
+    if not marker or not caption:
+        return content
+    name, suffix, remainder = tail.partition(_NAME_SUFFIX)
+    # A clipped upload receipt or an unclosed code fence can leave the gateway
+    # metadata in the visible caption. Keep that tail intact.
+    if not suffix or (remainder and not (remainder.startswith("\n") and remainder.lstrip().startswith(
+            (_CONTEXT, "@file:", "@image:", "[screenshot]", "[Image attached at:", "--- Attached Context ---")))):
+        return content
+    try:
+        note = _name_context(name)
+    except ValueError:
+        return content
+    shown["omh_context"] = (note + "\n" + shown.get("omh_context", "")).rstrip()
+    return caption + remainder
+
+
 def history(data, media=None, sid=None):
     result = []
     # A compact tool row frequently lacks the result. Only take image metadata
@@ -278,6 +317,8 @@ def history(data, media=None, sid=None):
         if isinstance(content, list):
             # Providers can mix private reasoning and visible text in a single assistant row.
             content = visible_text(content)
+        if row["role"] == "user" and isinstance(content, str):
+            content = _split_name(content, shown)
         if row["role"] == "assistant":
             content = split_reply(content)[0]
         shown["content"] = content if isinstance(content, str) else json.dumps(scrub(content), ensure_ascii=False)
@@ -347,7 +388,8 @@ def session_list(call, profile, page=""):
             continue
         status = statuses.get(row.id, "working" if row.running else "idle")
         sessions.append({
-            "id": row.id, "title": row.title, "preview": row.preview, "updated": row.activity_at,
+            "id": row.id, "title": session_label(row.title), "preview": session_label(row.preview),
+            "updated": row.activity_at,
             "message_count": row.message_count, "cwd": raw[row.id].get("cwd", ""),
             "source": row.source, "status": status, "active": status in ("working", "starting", "waiting"),
             "running": status in ("working", "starting"), "needs_you": status == "waiting",
@@ -525,8 +567,12 @@ def response(card, answer):
     return {"result": {"answers": answers}}
 
 
-def send(call, sid, prompt, queued, paths, media=None):
+def send(call, sid, prompt, queued, paths, media=None, *, display_name=None):
     body = text(prompt)
+    note = None
+    if display_name is not None and not queued and not body.lstrip().startswith("/"):
+        note = _name_context(display_name)
+        body += "\n\n" + note
     files = preflight(paths)
     refs = []
     staged = []
@@ -553,6 +599,8 @@ def send(call, sid, prompt, queued, paths, media=None):
         if queued:
             params["queued"] = True
         response = call("prompt.submit", params)
+        if note:
+            response = {**response, "name_context": note}
         if media and staged:
             return {**response, "images": media.images(sid, staged)}
         return response

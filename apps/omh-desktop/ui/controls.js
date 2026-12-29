@@ -1,3 +1,4 @@
+import { nameSetting } from "./displayName.js"
 import { agentsPage } from "./agentWork.js"
 import { appearancePage } from "./appearance-view.js"
 import { switchRow, browserSettings, suggestionPreferences } from "./preferences.js"
@@ -138,6 +139,7 @@ export function settingsPage(s) {
     (s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
+      nameSetting(s) +
       '<h3>Composer</h3>' +
       suggestionPreferences(s) +
       switchRow("toggleSnow", "spark", "Typing particles", "", s.snow) +

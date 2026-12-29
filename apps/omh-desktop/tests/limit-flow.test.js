@@ -66,6 +66,9 @@ test("quota recovery and command history preserve draft ownership without replay
 
   await import("../ui/desktop.js")
   await settle()
+  assert.match(app.innerHTML, /What should Hermes call you/)
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /id="displayName"/)
   const original = "Review the working tree"
   type(original)
   await press("Enter")

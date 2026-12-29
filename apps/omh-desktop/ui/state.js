@@ -4,6 +4,7 @@ import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
 import { trackCompression } from "./conversationFold.js"
+import { clearTodoSpark, observeTodos, settleTodos } from "./todoSpark.js"
 
 export function conversation(data = {}) {
   return {
@@ -145,9 +146,12 @@ export function observe(c, event, p) {
     (p.turn_id && c.streamId && p.turn_id !== c.streamId)
   switch (event) {
     case "tasks.updated":
+      if (stale) return false
+      observeTodos(c, p)
       c.tasks = p
       break
     case "decision":
+      clearTodoSpark(c)
       if (!c.decisions.some((d) => d.request_id === p.request_id)) c.decisions.push(p)
       break
     case "decision.resolved":
@@ -162,6 +166,7 @@ export function observe(c, event, p) {
     }
     case "message.start":
       if ((turn && turn === c.turn) || (p.turn_id && p.turn_id === c.streamId)) return false
+      clearTodoSpark(c)
       c.streamId = p.turn_id
       c.sealed = -1
       endTools(c)
@@ -201,6 +206,7 @@ export function observe(c, event, p) {
     case "error": {
       if (stale) return false
       const failed = failedTurn(event, p)
+      settleTodos(c, p, failed)
       if (turn || c.turn || p.turn_id || c.streamId)
         c.settled = [{ admission: turn || c.turn, stream: p.turn_id || c.streamId }, ...(c.settled || []).slice(0, 15)]
       settlePrompt(c, event, p)

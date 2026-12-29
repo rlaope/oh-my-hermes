@@ -403,7 +403,7 @@ export function body(s, includeSidebar = true) {
           : '<div class="content scroll"><div class="threadCanvas">' +
             transcript(c, catalogFor(s), s.compactUpdates) +
             "</div></div>" +
-            taskView(c) +
+            taskView(c, s.snow !== false && !s.restoring && !s.offline) +
             composer(s, false)
   return (
     (!includeSidebar || s.collapsed ? "" : sidebar(s)) +
