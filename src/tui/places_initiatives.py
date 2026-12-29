@@ -13,7 +13,7 @@ Invariants enforced here:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import IntEnum
@@ -42,6 +42,7 @@ from .places_store import (
 )
 
 MAX_PREFERENCES_BYTES = 256 * 1024
+SNOOZE_SECONDS = 24 * 3600
 PREFERENCES_LOCK_SECONDS = 2.0  # another TUI holds it for one small read and write
 DEFAULT_PREFERENCES_SUBDIR = "tui"
 PREFERENCES_DIR_NAME = "places-preferences"
@@ -93,6 +94,7 @@ class InitiativeCard:
     last_seen_at: float | None = None
     dismissed: bool = False
     muted: bool = False
+    snoozed_until: float = 0.0
     session_id: str = ""
     job_id: str = ""
 
@@ -184,6 +186,13 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
     return "ok", {key: seen for key, seen in dismissed.items() if seen is not None}, muted
 
 
+def _snooze(entry: str) -> tuple[str, float] | None:
+    """``(card key, until)`` for a saved snooze, else None."""
+    head, _, rest = entry.partition(":")
+    at, _, key = rest.partition(":")
+    return (key, float(at)) if head == "snooze" and at.isdigit() and key else None
+
+
 class InitiativePreferenceStore:
     """This profile's dismissals and mutes: in memory, and in one JSON file every open TUI shares.
 
@@ -211,13 +220,31 @@ class InitiativePreferenceStore:
             return True
 
     def restore(self, key: str) -> bool:
-        """Take a dismissal back."""
+        """Take a dismissal or a snooze back."""
         with self._lock:
+            woken = self._drop_snoozes(lambda named, _at: named == key)
             if key not in self._dismissed:
-                return False
+                return woken
             del self._dismissed[key]
             self._unsaved_dismissed[key] = None
             return True
+
+    def snooze(self, key: str, until: float) -> bool:
+        """Hide ``key``, new occurrences included, until ``until``. Kept beside the mutes as
+        ``snooze:<until>:<key>``, which no rule key matches, so the file's shape does not change."""
+        if not key:
+            return False
+        with self._lock:
+            self._drop_snoozes(lambda named, at: named == key or at <= time.time())
+        return self.mute(f"snooze:{int(until)}:{key}")
+
+    def _drop_snoozes(self, gone: Callable[[str, float], bool]) -> bool:
+        """Drop the snoozes ``gone`` picks; the caller holds ``_lock``."""
+        found = [entry for entry in self._muted if (snooze := _snooze(entry)) and gone(*snooze)]
+        for entry in found:
+            self._muted.discard(entry)
+            self._unsaved_muted[entry] = False
+        return bool(found)
 
     def mute(self, key: str) -> bool:
         with self._lock:
@@ -586,6 +613,7 @@ def project_initiatives(
     profile: str = "default",
     connection_epoch: str = "",
     canonical_lineage: str = "",
+    now: float | None = None,
 ) -> tuple[InitiativeCard, ...]:
     """Deterministically project signals + previous state into deduplicated, replay-safe initiative cards."""
     by_id: dict[str, InitiativeCard] = {card.id: card for card in previous}
@@ -853,9 +881,14 @@ def project_initiatives(
 
     # 9. Apply local dismiss/mute preferences without erasing underlying identity.
     final_cards: list[InitiativeCard] = []
+    now = time.time() if now is None else now
+    snoozes = dict(found for found in map(_snooze, muted_keys) if found)
     for card in by_id.values():
         hidden_until = (dismissed or {}).get(durable_card_key(card))
         is_dismissed = hidden_until is not None and (card.last_seen_at or 0.0) <= hidden_until
+        snoozed_until = snoozes.get(durable_card_key(card), 0.0)
+        snoozed_until = snoozed_until if snoozed_until > now else 0.0
+        is_dismissed = is_dismissed or bool(snoozed_until)
         is_muted = any(key in muted_keys for key in mute_keys(card))
         if card.status == "resolved":
             status: InitiativeStatus = "resolved"
@@ -871,6 +904,7 @@ def project_initiatives(
                 status=status,
                 dismissed=is_dismissed,
                 muted=is_muted,
+                snoozed_until=snoozed_until,
             )
         )
 

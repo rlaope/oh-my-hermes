@@ -51,6 +51,7 @@ _REFUSED = {
     "p": "A ticket needs an active, verified signal and a usable current board, one at a time.",
     "s": "This row has nothing to stage.",
     "u": "Only a signal can be muted or unmuted.",
+    "z": "Only an active signal can be snoozed.",
 }
 ITEM_CHANGED = "Something changed, so nothing was done. Look again."
 ActionTarget: TypeAlias = InboxEntry | InitiativeCard | ArtifactEntry | Ticket | None
@@ -245,7 +246,9 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
                     for row in signals.conduit_events
                     if ("conduit_inbox", f"conduit:{row.id}") not in covered)
     # A dismissal stays listed, dimmed, so `u` can take it back.
-    rows.extend(_Item(f"dismissed:{card.id}", f"Dismissed: {card.title}", "", "·", card.summary, card.attribution, card)
+    rows.extend(_Item(f"dismissed:{card.id}", f"{'Snoozed' if card.snoozed_until else 'Dismissed'}: {card.title}",
+                      time.strftime("until %H:%M", time.localtime(card.snoozed_until)) if card.snoozed_until else "",
+                      "·", card.summary, card.attribution, card)
                 for card in snapshot.initiatives if card.place == "signals" and card.dismissed and not card.muted)
     rows.extend(_Item(f"muted:{rule}", f"Muted: {card.title}", "", "·", card.summary, card.attribution, card)
                 for rule, card in muted.items())
@@ -588,14 +591,14 @@ class PlacesHub(Pager):
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
-        elif char in ("d", "m", "n", "p", "s", "u") and self.prepare_action is not None and self.on_confirm is not None:
+        elif char in ("d", "m", "n", "p", "s", "u", "z") and self.prepare_action is not None and self.on_confirm is not None:
             item = pane.selected
             target = item.target if item else None
             if char == "m" and "mark-read unavailable" in pane.notice:
                 return True  # the notice already says why
             if char == "m" and not self._can_mark_read(target):
                 prompt = None
-            elif char in ("d", "u") and not (self.place == "signals" and isinstance(target, InitiativeCard)):
+            elif char in ("d", "u", "z") and not (self.place == "signals" and isinstance(target, InitiativeCard)):
                 prompt = None
             else:
                 prompt = self.prepare_action(char, target)
@@ -791,10 +794,11 @@ class PlacesHub(Pager):
             if target.muted:
                 return ("u unmute", "s stage")
             if target.dismissed:
-                return ("u restore", "s stage")
+                return ("u wake" if target.snoozed_until else "u restore", "s stage")
             act = ("d/u dismiss/mute",) if target.status == "active" else ()
             ticket = act and target.structured_diagnosis and self.ticket_board_ok
-            return (*act, "s stage", *(("p ticket",) if ticket else ()))
+            # Snooze goes last: on 80 columns it gives way to `p ticket`, and `?` still lists it.
+            return (*act, "s stage", *(("p ticket",) if ticket else ()), *(("z snooze",) if act else ()))
         if isinstance(target, InboxEntry):
             job = _job(target)
             grouped = any(row.job == job for row in self._pane.items)

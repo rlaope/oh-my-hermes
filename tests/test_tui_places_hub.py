@@ -5,13 +5,17 @@ from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+import tempfile
+import time
 
 from omh.tui.bot_board import BoardSnapshot, BoardView, Gateway, MessageRow, Profile, SessionRow
 from omh.tui.escapes import strip_escapes
 from omh.tui.kanban_actions import Ticket, TicketRef
 from omh.tui.keys import CHAR, END, ENTER, ESCAPE, PAGE_DOWN, Key
 from omh.tui.places_hub import SIZE_NOTICE, PlacesHub
-from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore
+from omh.tui.places_initiatives import (
+    InitiativeCard, InitiativePreferenceStore, durable_card_key, project_initiatives,
+)
 from omh.tui.places_reader import PlacesSnapshot, ReaderFence
 from omh.tui.places_store import (
     ArtifactEntry, ArtifactsProjection, ExecutionRecord, InboxEntry, InboxProjection, InspectionVerdict,
@@ -419,7 +423,7 @@ class PlacesHubTests(unittest.TestCase):
         hub = PlacesHub("signals")
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
         self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket · ? more"))
-        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move · ? more"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · z snooze · r refresh · j/k move · ? more"))
         hub.ticket_board_ok = False
         self.assertNotIn("p ticket", draw(hub, 120, 40))
 
@@ -596,6 +600,41 @@ class PlacesHubTests(unittest.TestCase):
         self.assertNotIn("j/k", screen)
         hub.take(snapshot("signals"))
         self.assertIn("Nothing needs you.", draw(hub))
+
+    def test_a_snooze_hides_repeats_until_it_ends_and_u_wakes_it(self) -> None:
+        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron",
+                              last_seen_at=5.0)
+        store = InitiativePreferenceStore()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "prefs.json"
+            self.assertTrue(store.snooze(durable_card_key(card), time.time() + 3600))
+            self.assertTrue(store.save(path))
+            reloaded = InitiativePreferenceStore()
+            reloaded.sync(path)
+
+        def projected(seen: float, later: float = 0) -> InitiativeCard:
+            return project_initiatives(previous=(replace(card, last_seen_at=seen),),
+                                       muted_keys=reloaded.snapshot()[1], now=time.time() + later)[0]
+
+        self.assertEqual(projected(9999.0).status, "dismissed")  # a repeat stays hidden
+        self.assertEqual(projected(9999.0, later=7200).status, "active")
+        hub = PlacesHub("signals", prepare_action=lambda key, target: "Sure?", on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(projected(5.0),)))
+        screen = draw(hub, 120, 40)
+        assert_contains(self, screen, "Snoozed: Backup failed", "until ", "u wake")
+        self.assertTrue(reloaded.restore(durable_card_key(card)))
+        self.assertEqual(projected(5.0).status, "active")
+
+    def test_z_is_offered_only_on_an_active_signal(self) -> None:
+        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron")
+        asked: list[str] = []
+        hub = PlacesHub("signals", prepare_action=lambda key, target: asked.append(key) or "Snooze?",
+                        on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        self.assertIn("z snooze", draw(hub, 120, 40))
+        press(hub, "z")
+        self.assertEqual(asked, ["z"])
+        self.assertIn("Snooze? [y/Esc]", draw(hub, 120, 40))
 
     def test_a_dismissed_signal_can_be_brought_back(self) -> None:
         store = InitiativePreferenceStore()

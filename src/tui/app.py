@@ -13368,6 +13368,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 return None
             if key == "d":
                 return "Dismiss this signal here? It comes back if it happens again."
+            if key == "z":
+                return "Snooze this signal here for 24 hours, repeats included? u wakes it."
             if key == "u":
                 return ("Mute this suggestion rule? Underlying reports stay readable."
                         if target.source == "suggestion"
@@ -13432,10 +13434,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             draft.replace(0, len(draft.text), text)
             if draft.vim:
                 draft.set_vim(True)
-        elif key in ("d", "u") and isinstance(target, InitiativeCard):
+        elif key in ("d", "u", "z") and isinstance(target, InitiativeCard):
             from .places_initiatives import project_initiatives
 
-            action = ("dismiss" if key == "d" else "unmute" if target.muted
+            action = ("dismiss" if key == "d" else "snooze" if key == "z" else "unmute" if target.muted
                       else "restore" if target.dismissed else "mute")
 
             def warn_unwritable() -> None:

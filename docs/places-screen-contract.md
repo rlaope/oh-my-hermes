@@ -52,6 +52,7 @@ One pane below 100 columns, two from 100, one notice below 40x10.
 | `c` | copy the path or id of the selected row |
 | `e` | unfold or fold the earlier runs of an Inbox job |
 | `d u m n p s` | act on the selected row |
+| `z` | snooze a signal for 24 hours, repeats included; `u` wakes it. Stored locally |
 | `y` | confirm; any other key says "Cancelled", and a navigation key still moves |
 | wheel | scroll the pane under the pointer |
 

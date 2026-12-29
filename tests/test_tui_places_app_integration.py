@@ -594,6 +594,19 @@ class PlacesAppTests(unittest.TestCase):
                 wait_on(app, lambda: app.pager.place == "signals" and not app.pager._pane.loading)
         self.assertEqual(app._places_signals, 2)
 
+        # Snooze it through the app, wake it from its row at the end, and it is back.
+        press_on(app, "z")
+        self.assertIn("Snooze this signal here for 24 hours, repeats included? u wakes it. [y/Esc]", screen_text(app))
+        press_on(app, "y")
+        self.assertIn("Snoozed: Unnamed cron", screen_text(app))
+        self.assertEqual(app._places_signals, 1)
+        press_on(app, "G")
+        press_on(app, "u")
+        press_on(app, "y")
+        self.assertNotIn("Snoozed:", screen_text(app))
+        self.assertEqual(app._places_signals, 2)
+        press_on(app, "g")
+
         # Dismiss the first active signal (cron incident) through real hub key handling.
         press_on(app, "d")
         press_on(app, "y")
