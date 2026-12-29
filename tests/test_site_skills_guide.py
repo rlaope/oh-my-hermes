@@ -13,6 +13,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
@@ -136,6 +137,55 @@ class SiteSkillGuideTests(unittest.TestCase):
         # this override a filter leaves every lane heading on screen with no cards.
         css = (ROOT / "site" / "styles.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.skill-lane\[hidden\],\s*\.skill-card\[hidden\]\s*\{\s*display: none;")
+
+    def test_search_finds_workflows_and_examples_and_reveals_filtered_hashes(self) -> None:
+        # Run the generated script with just the DOM events and text sources it uses.
+        script = self.page.split("<script>", 1)[1].split("</script>", 1)[0]
+        harness = """
+const assert = require("node:assert/strict");
+const control = () => ({
+  addEventListener(event, fn) { this[event] = fn; },
+  setAttribute() {}
+});
+const input = control(), count = {}, all = control(), window = control();
+all.dataset = {laneFilter: "all"};
+const card = (name, fields) => ({
+  dataset: {lane: "code"}, classList: {contains: c => c === "skill-card"},
+  querySelectorAll(selectors) {
+    return Object.entries({"summary span": name, ...fields})
+      .filter(([key]) => selectors.split(", ").includes(key))
+      .map(([, textContent]) => ({textContent}));
+  },
+  scrollIntoView() { this.scrolled = true; }
+});
+const app = card("omh-llm-app-dev", {
+  ".skill-workflows a": "How do I diagnose a wrong answer in a RAG pipeline?",
+  ".skill-example p": "An invoice-field extractor"
+});
+const review = card("omh-code-review", {".skill-card__lead": "Review average coverage"});
+const ids = {"skill-search": input, "skill-count": count, "skill-expand": control(), "omh-code-review": review};
+const location = {hash: "#omh-code-review"};
+const document = {
+  getElementById: id => ids[id],
+  querySelectorAll: s => ({"[data-lane-filter]": [all], ".skill-card": [app, review], ".skill-lane": []})[s]
+};
+"""
+        checks = """
+for (const query of ["rag", "invoice-field extractor"]) {
+  input.value = query;
+  input.input();
+  assert.equal(count.textContent, "1");
+  assert.equal(app.hidden, false);
+  assert.equal(review.hidden, true);
+}
+window.hashchange();
+assert.equal(review.hidden, false);
+assert.equal(review.open, true);
+assert.equal(review.scrolled, true);
+assert.equal(count.textContent, "2");
+"""
+        result = subprocess.run(["node", "-"], input=harness + script + checks, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pages_workflow_refreshes_the_guide(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
