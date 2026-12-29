@@ -6419,7 +6419,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
         if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
         // a removed thread's late events (its turn's end) leave no blank chat behind
-        if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
+        if (ev.session && goneThreads.has(askedIn) && !archiving.has(askedIn)) dispatch({ type: "chat.forget", bot: askedIn });
         for (const l of [...bridgeListeners]) l(ev);
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
@@ -7512,12 +7512,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // The same row can be confirmed from the Space and the sidebar.
       if (goneThreads.has(key)) return;
       archiving.add(key);
-      // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
-      // drain them to the archived session
+      // An archive can end a turn. Drop held rows before that event can drain them, but keep live
+      // questions until prompt.expired or thread.gone: a busy refusal does not answer them.
       goneThreads.add(key);
-      const texts = (state.chats[key]?.queue ?? []).map((id) => held.get(id)?.text).filter((t): t is string => !!t);
+      const queue = state.chats[key]?.queue ?? [];
+      const texts = queue.map((id) => held.get(id)?.text).filter((t): t is string => !!t);
       for (const [id, p] of held) if (p.bot === key) held.delete(id);
-      dispatch({ type: "chat.forget", bot: key });
+      if (askingIn(state, key)) {
+        for (const id of queue) dispatch({ type: "queue.drop", bot: key, id });
+      } else dispatch({ type: "chat.forget", bot: key });
       try {
         const result = await threadReq("thread.remove", { bot, thread });
         if (result.thread !== thread || result.archived !== true) throw new Error(tr("thread.archiveUnconfirmed"));

@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Archive a thread from either Space view in omher.** Choose Remove in the
+  sidebar or on the Space page. You can restore the thread in Hermes. If Hermes
+  is busy and refuses to archive it, you can still answer a pending approval.
+  (#4332 by @jaehyeokl)
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

@@ -173,6 +173,43 @@ test.describe("touch", () => {
 });
 const bridge = `ws://127.0.0.1:${process.env.OMHER_MOCK_PORT || 5308}/**`;
 
+for (const [name, choice] of [["Deny", "deny"], ["Allow once", "once"]] as const) {
+  test(`a busy archive leaves the pending approval for the user to answer: ${name}`, async ({ page }) => {
+    const actions: unknown[] = [];
+    await page.routeWebSocket(bridge, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((data) => {
+        const req = JSON.parse(String(data));
+        if (/remove|interrupt|respond|delete/.test(req.op)) actions.push(req);
+        if (req.op === "thread.remove") {
+          socket.send(JSON.stringify({ id: req.id, ok: false, error: { code: "busy", message: "busy" } }));
+        } else server.send(data);
+      });
+    });
+    const p = await project(page);
+    await p.side.locator(".sp-row-open").click();
+    const box = page.getByTestId("composer");
+    await box.fill("/approve");
+    await box.press("Enter");
+    await expect(page.getByTestId("card-approval")).toBeVisible();
+    await p.group.getByTestId("space-open").click();
+    const answer = p.detail.getByRole("button", { name, exact: true });
+    await expect(answer).toBeVisible();
+    await p.detail.getByTestId("thread-x").click();
+    await page.getByTestId("thread-confirm-remove").click();
+    await expect.poll(() => actions.length).toBe(1);
+    await expect(p.side).toHaveAttribute("data-state", "needs_you");
+    await expect(page.getByRole("alertdialog")).toContainText("Could not remove the thread");
+    await page.keyboard.press("Escape");
+    await answer.click();
+    await expect(answer).toHaveCount(0);
+    expect(actions).toEqual([
+      expect.objectContaining({ op: "thread.remove", bot: "kami", thread: p.session }),
+      expect.objectContaining({ op: "approval.respond", bot: "kami", session: p.session, choice }),
+    ]);
+  });
+}
+
 test("server mode: losing the socket drops consent before the same profile reconnects", async ({ page }) => {
   await page.addInitScript(() => Object.assign(window, { __OMHER_GATE__: {
     status: async () => ({ state: "ready", mode: "remote", host: "demo@vps" }),
