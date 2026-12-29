@@ -123,8 +123,13 @@ class LiteralMarkdownTests(unittest.TestCase):
         result = self.profile.cli("on", "--branch-prefix", "bot/", "--upstream", "upstream/repo", "--json")
         self.assertEqual(result.code, 0)
         fork = BASE.replace("--head bot/topic", "--repo upstream/repo --head worker:bot/topic")
-        template = (Path(__file__).resolve().parents[1] / ".github/pull_request_template.md").read_text(encoding="utf-8")
-        self.assertIn("merge trigger", self.refused(fork + "'" + template + "'"))
+        # The live checklist can be reworded. Keep the original trigger in this refusal case.
+        old_checklist = (
+            "## Release / Claims\n\n"
+            "- [ ] Prepared handoffs or plans are labeled `prepared_not_observed`, "
+            "never as execution, review, CI, or merge evidence\n"
+        )
+        self.assertIn("merge trigger", self.refused(fork + "'" + old_checklist + "'"))
         command = fork + "'" + BODY + "'"
         self.refused(command.replace("upstream/repo", "other/repo"))
         self.refused(command.replace("worker:", "other:"))
