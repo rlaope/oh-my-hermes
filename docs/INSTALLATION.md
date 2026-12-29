@@ -5128,6 +5128,14 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
+  When several workers are waiting, give the card ID with your answer. A short
+  choice like “Blue” followed by “I meant Paint” can travel with that clarification
+  if the same Paint question still offers that choice. Other chat history stays out.
+  In a local chat, Hermes can also deliver a single-line answer mid-turn via
+  Steer. If Hermes cannot confirm the source, combines messages into one drain,
+  or the target is unclear, send the answer again in a new turn with the card ID.
+  OMH checks the question before commenting. Hermes resumes by card ID, not by
+  question, so a new block between that check and resume can still race it.
 - What one go cannot settle stays open: "keep the docs in step with the code", "get
   the site ready by Friday". It is one task on the board with a line `Stays open:`,
   and workers come back to it, also after a restart or a day without Hermes. A
