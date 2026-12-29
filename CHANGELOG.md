@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 7.0.1 - 2026-12-29
+
+- **Reviewed project memory reuses work within a lookup.** When several entries
+  match, OMH can share ranking and record checks while keeping the review and
+  access rules for each result.
+- **The code graph follows TypeScript and TSX imports.** After a local graph
+  build, a request to edit a file can show possible callers and a nearby test.
+  Refresh the graph after adding files so new callers can be found.
+- **A DAG can compare a failing test with a control.** Pair the check with
+  a second test that should keep passing. OMH records what ran before and
+  after the fix and flags stale results when the workspace changes.
+- **Focused local editing can flag a Python patch that breaks a constraint.**
+  Set `OMH_LOCAL_FILE_EDITS=focused` to opt in. The checks use the complete
+  file read and the returned diff. Run the project's tests to verify the fix.
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
