@@ -1,0 +1,72 @@
+"""A branch a worker finished is delivered from the person's chat under `main_session: free`."""
+
+from __future__ import annotations
+
+import subprocess
+import unittest
+
+from omh.plugin_bundle.omh import pr_delivery_gate as gate
+from test_main_session import HostCase, chat_tools
+
+
+def refused(command: str) -> bool:
+    return gate.grant_change_directive(tool_name="terminal", tool_input={"command": command}) is not None
+
+
+class AttendedDeliveryTests(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.project = self.home.parent / "app"
+        self.project.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        self.open("push the branch the worker finished and open the PR")
+        self.request()
+
+    def run_in_project(self, command: str) -> dict | None:
+        return self.before("terminal", {"command": command, "workdir": str(self.project)})
+
+    def test_the_chat_pushes_and_reads_the_grant(self) -> None:
+        for command in ("git push", "git push --dry-run origin HEAD", "git push -u origin fix/x", "gh pr create --fill"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_in_project(command))
+        self.assertIsNone(self.before("omh_status"))
+        offered = self.request(chat_tools("omh_status", "omh_dag", "terminal", "kanban_create"))
+        self.assertEqual([tool["function"]["name"] for tool in offered], ["omh_status", "terminal", "kanban_create"])
+
+    def test_local_changes_stay_with_the_worker(self) -> None:
+        for command in ("git commit -am x", "git rebase main", "git reset --hard HEAD~1", "git push && git commit -am x", "echo x > a.py"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_in_project(command)["action"], "block")
+        self.assertEqual(self.before("omh_dag")["action"], "block")
+
+
+class StoreNameInAnUnrelatedPathTests(unittest.TestCase):
+    def test_reading_around_the_delivery_tests_is_not_a_grant_change(self) -> None:
+        for command in (
+            "ls /src/oh-my-hermes/tests/test_pr_delivery*",
+            "ls tests/test_pr_delivery*.py",
+            "uv run pytest tests/test_pr_delivery*.py -q",
+            """gh pr list --json title --jq '.[] | select(.title|test("pr_delivery|grant"))'""",
+            """gh pr list --json number,title --jq '.[] | {number,title} | select(.title|test("pr_delivery"))'""",
+            """gh pr list --json files --jq '.[].files[].path | select(test("tests/test_pr_delivery.*[.]py"))'""",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(refused(command))
+
+    def test_a_glob_that_reaches_the_store_is_still_refused(self) -> None:
+        for command in (
+            "rm -rf pr_delivery*",
+            "rm -rf *pr_delivery",
+            "rm -rf {pr_delivery,x}",
+            "rm -rf /tmp/{x,pr_delivery}*",
+            "cd ~/.omh/runtime && rm -rf pr_delivery?",
+            "cd ~/.omh/runtime && rm -rf *",
+            "rm -rf ~/.omh/runtime/pr_delivery*",
+            "omh capability-policy pr-delivery on",
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(refused(command))
+
+
+if __name__ == "__main__":
+    unittest.main()

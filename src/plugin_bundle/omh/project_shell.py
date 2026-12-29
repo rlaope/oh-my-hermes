@@ -23,7 +23,7 @@ _TAKES = frozenset({"rm", "rmdir", "unlink", "mv"})  # each path it names goes a
 _LAST = frozenset({"mv", "cp", "ln", "install", "rsync", "touch", "mkdir", "truncate", "chmod", "chown"})  # it writes to the one named last
 _IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i.*|--in-place.*", re.DOTALL), "perl": re.compile(r"-[pnlaw0]*i.*", re.DOTALL)}
 _IN_PLACE["gsed"] = _IN_PLACE["sed"]
-_GIT = frozenset({"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push", "rebase", "reset",
+_GIT = frozenset({"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "rebase", "reset",
                   "restore", "revert", "rm", "stash", "switch"}) - _GIT_READ_ONLY
 _GIT_PARTS = {"worktree": frozenset({"add", "move", "remove", "prune", "repair"}),
               "submodule": frozenset({"add", "init", "deinit", "update", "sync", "set-url", "set-branch", "absorbgitdirs"})}
