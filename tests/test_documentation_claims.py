@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
 import importlib
 import importlib.util
 import json
@@ -10,10 +12,32 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from unittest.mock import patch
+
+if TYPE_CHECKING:
+    from omh.catalogs.documentation_claims import DocumentationClaim
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _reviewed_claims() -> tuple[DocumentationClaim, ...]:
+    from omh.catalogs.documentation_claims import documentation_claims
+
+    return documentation_claims()
+
+
+def _copy_claim_inputs(root: Path, claim: DocumentationClaim, *, crlf: bool = False) -> None:
+    for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = ROOT / relative
+        if crlf:
+            content = source.read_text(encoding="utf-8")
+            target.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+        else:
+            target.write_bytes(source.read_bytes())
 
 
 def advisory_adapter(request):
@@ -69,16 +93,10 @@ class DocumentationClaimsTests(unittest.TestCase):
 
     def test_changed_command_fact_is_stale_without_poisoning_other_rows(self):
         audit = self.evaluator()
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        claims = documentation_claims()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        claims = _reviewed_claims()
+        with temporary_root() as root:
             for claim in claims:
-                for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes((ROOT / relative).read_bytes())
+                _copy_claim_inputs(root, claim)
             path = root / "src/maintenance/release.py"
             text = path.read_text()
             old = '"observed": False,\n        "version": release_version,'
@@ -88,16 +106,13 @@ class DocumentationClaimsTests(unittest.TestCase):
 
         rows = {row["id"]: row for row in report["claims"]}
         self.assertEqual(rows["release.checklist-prepared"]["state"], "stale")
-        self.assertEqual(rows["release.checklist-prepared"]["observed_fact"], True)
-        self.assertEqual(rows["release.checklist-prepared"]["expected_fact"], False)
+        assert_fields(self, rows, "release.checklist-prepared", observed_fact=True, expected_fact=False)
         self.assertTrue(all(row["state"] == "supported" for key, row in rows.items()
                             if key != "release.checklist-prepared" and not row["advisory"]))
 
     def test_closed_probe_dispatch_reads_each_trusted_root_anchor(self):
-        from omh.catalogs.documentation_claims import documentation_claims
-
         audit = self.evaluator()
-        claims = {claim.claim_id: claim for claim in documentation_claims()}
+        claims = {claim.claim_id: claim for claim in _reviewed_claims()}
         cases = (
             ("release.checklist-prepared", "src/commands/release.py",
              '\ndef cmd_release_checklist(args):\n    _print_json({"observed": True})\n    return 0\n', True),
@@ -114,10 +129,7 @@ class DocumentationClaimsTests(unittest.TestCase):
             with self.subTest(claim=claim_id), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 claim = claims[claim_id]
-                for source in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
-                    target = root / source
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes((ROOT / source).read_bytes())
+                _copy_claim_inputs(root, claim)
                 path = root / relative
                 original = path.read_text()
                 _ = path.write_text(original + mutation)
@@ -135,16 +147,11 @@ class DocumentationClaimsTests(unittest.TestCase):
     def test_trusted_root_probe_ignores_same_size_same_timestamp_bytecode(self):
         import os
         import py_compile
-        from omh.catalogs.documentation_claims import documentation_claims
 
         audit = self.evaluator()
-        claim = next(claim for claim in documentation_claims() if claim.claim_id == "reporting.rate-schema")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
-                target = root / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes((ROOT / relative).read_bytes())
+        claim = next(claim for claim in _reviewed_claims() if claim.claim_id == "reporting.rate-schema")
+        with temporary_root() as root:
+            _copy_claim_inputs(root, claim)
             path = root / "src/quality/reported_rate.py"
             original = path.read_bytes()
             stat = path.stat()
@@ -156,22 +163,14 @@ class DocumentationClaimsTests(unittest.TestCase):
             os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             report = audit.documentation_claims_report(root=root, claim_ids=(claim.claim_id,))
         row = next(row for row in report["claims"] if row["id"] == claim.claim_id)
-        self.assertEqual(row["state"], "stale")
-        self.assertEqual(row["observed_fact"], "omh_reported_rate/v2")
+        assert_fields(self, row, state="stale", observed_fact="omh_reported_rate/v2")
         self.assertFalse(root.exists())
         self.assertFalse(multiprocessing.active_children())
 
     def test_crlf_checkout_supports_all_deterministic_claims(self):
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for claim in documentation_claims():
-                for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    content = (ROOT / relative).read_text(encoding="utf-8")
-                    target.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+        with temporary_root() as root:
+            for claim in _reviewed_claims():
+                _copy_claim_inputs(root, claim, crlf=True)
             report = self.evaluator().documentation_claims_report(root=root)
         for row in report["claims"]:
             if not row["advisory"]:
@@ -180,10 +179,9 @@ class DocumentationClaimsTests(unittest.TestCase):
         self.assertFalse(multiprocessing.active_children())
 
     def test_roles_equality_accepts_checkout_newlines_but_rejects_content_drift(self):
-        from omh.catalogs.documentation_claims import documentation_claims
         from omh.catalogs.roles import roles_reference_markdown
 
-        claim = next(claim for claim in documentation_claims() if claim.claim_id == "generated.roles-equality")
+        claim = next(claim for claim in _reviewed_claims() if claim.claim_id == "generated.roles-equality")
         canonical = roles_reference_markdown()
         cases = (
             ("exact", canonical, "supported"),
@@ -192,12 +190,8 @@ class DocumentationClaimsTests(unittest.TestCase):
             ("missing-final-newline", canonical.removesuffix("\n"), "stale"),
             ("extra-final-newline", canonical + "\n", "stale"),
         )
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
-                target = root / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes((ROOT / relative).read_bytes())
+        with temporary_root() as root:
+            _copy_claim_inputs(root, claim)
             page = root / "docs/ROLES.md"
             for newline in ("\n", "\r\n"):
                 for name, content, state in cases:
@@ -221,12 +215,10 @@ class DocumentationClaimsTests(unittest.TestCase):
         self.assertFalse(multiprocessing.active_children())
 
     def test_crlf_input_limit_is_measured_before_newline_translation(self):
-        from omh.catalogs.documentation_claims import documentation_claims
         from omh.maintenance.documentation_claims_worker import SOURCE_BYTE_CAP, bounded_read
 
-        claim = next(claim for claim in documentation_claims() if claim.claim_id == "generated.roles-equality")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        claim = next(claim for claim in _reviewed_claims() if claim.claim_id == "generated.roles-equality")
+        with temporary_root() as root:
             page = root / "docs/ROLES.md"
             page.parent.mkdir(parents=True)
             data = b"\r\n" * (SOURCE_BYTE_CAP // 2)
@@ -237,8 +229,7 @@ class DocumentationClaimsTests(unittest.TestCase):
                 bounded_read(page)
             report = self.evaluator().documentation_claims_report(root=root, claim_ids=(claim.claim_id,))
         row = next(row for row in report["claims"] if row["id"] == claim.claim_id)
-        self.assertEqual(row["state"], "unresolved")
-        self.assertEqual(row["reason"], "probe_unavailable")
+        assert_fields(self, row, state="unresolved", reason="probe_unavailable")
         self.assertFalse(report["ok"])
 
     def test_missing_anchor_is_unresolved(self):
@@ -273,9 +264,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
     def test_all_reviewed_modes_have_complete_catalog_metadata(self):
         self.evaluator()
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        claims = documentation_claims()
+        claims = _reviewed_claims()
         self.assertEqual({claim.mode for claim in claims}, {
             "cli_probe", "schema_assertion", "render_equality", "symbol_check", "fixture_behavior", "model_assisted",
         })
@@ -288,8 +277,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         from omh.maintenance.release import product_readiness_report
         from omh.system.paths import OmhPaths
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             report = product_readiness_report(paths=OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes"))
         self.assertIn("documentation_claims", report)
         self.assertTrue(report["documentation_claims"]["observed"])
@@ -304,9 +292,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
     def test_unsupported_probe_never_passes(self):
         audit = self.evaluator()
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        claim = replace(documentation_claims()[0], probe="arbitrary-shell")
+        claim = replace(_reviewed_claims()[0], probe="arbitrary-shell")
         with patch.object(audit, "documentation_claims", return_value=(claim,)):
             report = audit.documentation_claims_report(root=ROOT)
         self.assertEqual(report["claims"][0]["state"], "unresolved")
@@ -326,9 +312,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         self.assertEqual(row["state"], "stale")
         self.assertTrue(report["ok"])
         self.assertTrue(row["advisory"])
-        self.assertEqual(row["model_run"]["provider"], "fixture")
-        self.assertEqual(row["model_run"]["cost_status"], "reported")
-        self.assertEqual(row["model_run"]["cost_usd"], 0.0)
+        assert_fields(self, row, "model_run", provider="fixture", cost_status="reported", cost_usd=0.0)
         self.assertEqual(len(row["model_run"]["input_digest"]), 64)
         self.assertNotIn("secret-must-not-escape", json.dumps(report))
         self.assertNotIn("transcript", json.dumps(report))
@@ -370,11 +354,9 @@ class DocumentationClaimsTests(unittest.TestCase):
             model_adapter=self.adapter(BlockingAdapter(ready, release)), timeout=2,
         )
         self.assertTrue(ready.is_set())
-        self.assertEqual(report["claims"][0]["state"], "unresolved")
-        self.assertEqual(report["claims"][0]["reason"], "timeout")
+        assert_fields(self, report, "claims", 0, state="unresolved", reason="timeout")
         self.assertIsNotNone(report["claims"][0]["model_run"])
-        self.assertEqual(report["claims"][0]["model_run"]["provider"], "fixture")
-        self.assertEqual(report["claims"][0]["model_run"]["cost_status"], "unknown")
+        assert_fields(self, report, "claims", 0, "model_run", provider="fixture", cost_status="unknown")
         self.assertTrue(report["ok"])
         self.assertFalse(multiprocessing.active_children())
 
@@ -382,8 +364,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         audit = self.evaluator()
         report = audit.documentation_claims_report(root=ROOT, claim_ids=("release.checklist-symbol",))
         self.assertEqual(report["claims"][0]["evidence_class"], "documentation_claim")
-        self.assertEqual(report["generated_artifact_drift"]["state"], "not_run")
-        self.assertFalse(report["generated_artifact_drift"]["observed"])
+        assert_field_checks(self, report, "generated_artifact_drift", state="not_run", observed=FALSY)
 
     def test_captured_output_cap_counts_utf8_bytes(self):
         from omh.maintenance.documentation_claims_worker import _BoundedOutput, OUTPUT_BYTE_CAP
@@ -400,10 +381,8 @@ class DocumentationClaimsTests(unittest.TestCase):
             model_adapter=self.adapter(supported_adapter),
         )
         row = report["claims"][0]
-        self.assertEqual(row["state"], "supported")
-        self.assertTrue(row["advisory"])
-        self.assertIsNone(row["model_run"]["cost_usd"])
-        self.assertEqual(row["model_run"]["cost_status"], "unknown")
+        assert_field_checks(self, row, state="supported", advisory=TRUTHY)
+        assert_field_checks(self, row, "model_run", cost_usd=IS_NONE, cost_status="unknown")
 
     def test_model_invalid_binding_and_cost_are_unresolved(self):
         for evaluate in (invalid_binding_adapter, invalid_cost_adapter):
@@ -418,9 +397,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
     def test_hard_model_cap_limits_multiple_selected_claims(self):
         audit = self.evaluator()
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        base = next(claim for claim in documentation_claims() if claim.mode == "model_assisted")
+        base = next(claim for claim in _reviewed_claims() if claim.mode == "model_assisted")
         claims = tuple(replace(base, claim_id=f"docs.fixture-{i}") for i in range(4))
         with patch.object(audit, "documentation_claims", return_value=claims):
             report = audit.documentation_claims_report(
@@ -452,9 +429,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
     def test_injected_evaluator_compares_evidence_to_reviewed_fact(self):
         audit = self.evaluator()
-        from omh.catalogs.documentation_claims import documentation_claims
-
-        base = next(claim for claim in documentation_claims() if claim.mode == "model_assisted")
+        base = next(claim for claim in _reviewed_claims() if claim.mode == "model_assisted")
         claim = replace(base, expected_fact=False, pages=("docs/advisory.json",))
         for actual, expected in ((False, "supported"), (True, "stale")):
             with self.subTest(actual=actual), tempfile.TemporaryDirectory() as directory:

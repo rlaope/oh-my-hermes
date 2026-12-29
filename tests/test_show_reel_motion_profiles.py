@@ -1,6 +1,7 @@
 """Editor-facing motion metrics use native cadence and explicit intentional holds."""
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 from pathlib import Path
 import runpy
@@ -79,10 +80,7 @@ class MotionProfileTests(unittest.TestCase):
         report = self.analyze([.2] * 10 + [0.] * 20, [100.] * 10 + [0., 100.] * 10, endcard=2)
         metrics = report["metrics"]
         self.assertEqual(report["verdict"], "PASS")
-        self.assertEqual(metrics["seconds"], 1)
-        self.assertEqual(metrics["still_share"], 0)
-        self.assertEqual(metrics["still_runs"], [])
-        self.assertEqual(metrics["max_flashes_per_s"], 0)
+        assert_fields(self, metrics, seconds=1, still_share=0, still_runs=[], max_flashes_per_s=0)
         self.assertAlmostEqual(metrics["mean_change_area"], .2)
 
     def test_cut_thresholds_and_native_fps(self):

@@ -18,6 +18,8 @@ gateway records are injected).
 
 from __future__ import annotations
 
+from _assertions import assert_contains
+from _test_temp_root import temporary_project_from_name, temporary_root
 from contextlib import redirect_stdout
 from datetime import UTC, datetime
 import hashlib
@@ -315,16 +317,14 @@ class GatewayLogRead(unittest.TestCase):
             self.assertEqual([event.profile for event in log.events], ["harbor"])
 
     def test_a_rotated_log_is_read_before_a_short_current_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.write(root, FIXTURE.read_bytes(), "gateway.log.1")
             path = self.write(root, b"2026-10-14 16:00:00,000 INFO gateway.run: Gateway running\n")
             states = latest(list(read_gateway_log(path).events))
             self.assertEqual(states[("harbor", "discord")].state, STATE_CONNECTED)
 
     def test_missing_and_unrecognized_logs_say_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(read_gateway_log(root / "logs" / "gateway.log").status, STATUS_MISSING)
             path = self.write(root, b"{\"event\": \"connected\"}\nsomething else\n")
             self.assertEqual(read_gateway_log(path).status, STATUS_UNRECOGNIZED)
@@ -335,8 +335,7 @@ class Reasons(unittest.TestCase):
         text = bounded_reason(f"channel 1234567890123456789 refused token {TOKEN} " + "y" * 400)
         self.assertNotIn("1234567890123456789", text)
         self.assertNotIn(TOKEN, text)
-        self.assertIn("<id>", text)
-        self.assertIn("<redacted>", text)
+        assert_contains(self, text, "<id>", "<redacted>")
         self.assertLessEqual(len(text), REASON_CHARS)
 
     def test_slack_telegram_ids_emails_and_queries_are_scrubbed(self) -> None:
@@ -363,8 +362,7 @@ class Reasons(unittest.TestCase):
 
 class BuildAndRestartRecords(unittest.TestCase):
     def test_build_stamp(self) -> None:
-        with TemporaryDirectory() as tmp:
-            install = Path(tmp)
+        with temporary_root() as install:
             self.assertEqual(read_build_stamp(install).status, STATUS_MISSING)
             (install / "install-stamp.json").write_text(json.dumps({"schemaVersion": 2, "commit": COMMIT, "builtAt": BUILT_AT}))
             stamp = read_build_stamp(install)
@@ -396,8 +394,7 @@ class BuildAndRestartRecords(unittest.TestCase):
             self.assertTrue(read_fleet_restart_state(root, install, {"XDG_STATE_HOME": str(xdg)}).obligation)
 
     def test_the_latest_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             environ = {"HERMES_GATEWAY_LOCK_DIR": str(root / "locks")}
             self.assertEqual(read_fleet_restart_state(root, root / "hermes-agent", environ).receipt_status, STATUS_MISSING)
             receipt = root / "logs" / "update_receipts" / "latest.json"
@@ -459,8 +456,7 @@ class Fleet(unittest.TestCase):
             )
 
     def test_a_gateway_started_before_the_build_is_named_with_hermes_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {".hermes": Gateway("running", True, 4100, active_agents=2,
                                                                  served=("default", "harbor"),
                                                                  started=BUILT_EPOCH - 2 * 86400)})
@@ -470,8 +466,7 @@ class Fleet(unittest.TestCase):
                                 and RESTART_NOTE in action for action in report.next_actions))
 
     def test_the_records_commit_stamp_is_believed_over_its_start_time(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             early = BUILT_EPOCH - 120
             current = self.run_health(root, {".hermes": Gateway("running", True, 4100, started=early, code_sha=COMMIT)})
             self.assertEqual(current.gateways[0].build, BUILD_CURRENT)
@@ -484,8 +479,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(short.gateways[0].build, BUILD_CURRENT)  # a short stamp and a full record agree
 
     def test_unrecorded_processes_and_a_profile_served_twice_are_named_by_pid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {
                 ".hermes": Gateway("running", True, 4100, served=("default", "harbor"), code_sha=COMMIT),
                 "harbor": Gateway("running", True, 4200, code_sha=COMMIT),
@@ -507,8 +501,7 @@ class Fleet(unittest.TestCase):
             self.assertNotIn("end that process", actions_text.lower())
 
     def test_an_unrecorded_process_is_never_called_stale_or_this_homes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {".hermes": Gateway("running", True, 4100, served=("default",), code_sha=COMMIT)}
             report = self.run_health(root, records, (True, [(5100, "default")]), {5100: BUILT_EPOCH - 86400})
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
@@ -522,8 +515,7 @@ class Fleet(unittest.TestCase):
     def test_a_clients_idle_exit_gateway_is_said_as_ending_itself_and_is_no_finding(self) -> None:
         # One `hermes chat` in a throwaway home (an OMH dispatch's child, a script, a test) auto-starts a detached
         # `gateway run --idle-exit` that Hermes ends once idle: not a stray for the person to stop.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {".hermes": Gateway("running", True, 4100, served=("default",), code_sha=COMMIT)}
             report = self.run_health(root, records, (True, [(5100, "default")]), {5100: BUILT_EPOCH + 10},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 70)
@@ -539,8 +531,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(report.next_actions, ())
 
     def test_an_idle_exit_gateway_beside_a_stray_leaves_only_the_stray_to_find(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default"), (5200, "")]), {5100: BUILT_EPOCH},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 60)
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
@@ -551,22 +542,19 @@ class Fleet(unittest.TestCase):
     def test_an_idle_exit_gateway_past_the_threshold_is_a_stray_again(self) -> None:
         # Hermes keeps such a gateway up when its idle exit is off, a supervisor is detected, or a probe fails
         # closed; past `IDLE_EXIT_STALE_SECONDS` it is reported as a stray, with what may hold it.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default")]), {5100: BUILT_EPOCH},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 2 * 3600)
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
             self.assertEqual(health.asdict(report.gateways[0]).get("overdue"), True)
             self.assertIn("find what started PID 5100:", "\n".join(report.next_actions))
             text = "\n".join(report.lines)
-            self.assertIn("has not exited after more than 3600 s", text)
-            self.assertIn("started 2026-11-21T11:06:39Z", text)
+            assert_contains(self, text, "has not exited after more than 3600 s", "started 2026-11-21T11:06:39Z")
             self.assertIn("sets the value to 0 or when Hermes detects a supervisor", text)
             self.assertIn("an idle check of its own fails", text)
 
     def test_an_idle_exit_gateway_of_unknown_start_is_said_as_such_and_is_no_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default")]), idle_exit=(5100,))
             self.assertEqual(report.findings, ())
             self.assertIn("Its start time could not be read.", "\n".join(report.lines))
@@ -577,11 +565,10 @@ class Fleet(unittest.TestCase):
             root.mkdir()
             report = self.run_health(root, listed=(False, []))
             text = "\n".join(report.lines)
-            self.assertIn("Hermes install not found", text)
-            self.assertIn("no process listing is available on this platform", text)
-            self.assertIn("no running Hermes gateway", text)
-            self.assertIn("no Hermes update receipt", text)
-            self.assertIn("(no log)", text)
+            assert_contains(self, text,
+                "Hermes install not found", "no process listing is available on this platform",
+                "no running Hermes gateway", "no Hermes update receipt", "(no log)",
+            )
             self.assertEqual(report.findings, ())
             self.assertNotIn("healthy", text)
             self.assertEqual(report.process_listing, "not_available")
@@ -590,8 +577,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("no Hermes build stamp", "\n".join(self.run_health(root).lines))
 
     def test_hermes_pending_restart_and_an_incomplete_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "fleet_restart_pending").write_text("expected_sha=abc\n")
             receipt = root / "logs" / "update_receipts" / "latest.json"
             receipt.parent.mkdir(parents=True)
@@ -604,8 +590,7 @@ class Fleet(unittest.TestCase):
                                 for action in report.next_actions))
 
     def test_the_adapter_section_reads_the_host_log_and_a_profiles_own_log(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             lines = fixture_lines()
             cut = next(index for index, line in enumerate(lines) if "15:23:26" in line)
             (root / "logs").mkdir()
@@ -638,8 +623,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("and Server Members too when the profile has a role allowlist", fix)
 
     def test_the_record_decides_now_and_the_log_only_explains(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             log = root / "logs" / "gateway.log"
             log.write_text("2026-10-14 16:00:00,000 WARNING gateway.run: ✗ slack failed to connect (profile: quay)\n"
@@ -658,8 +642,7 @@ class Fleet(unittest.TestCase):
             self.assertNotIn(("harbor", "telegram"), by_key)  # not this process's entry, and no log line
 
     def test_a_line_from_an_earlier_run_or_for_an_unserved_profile_never_reads_as_now(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             (root / "logs" / "gateway.log").write_text(
                 "2026-11-08 17:07:26,000 INFO gateway.run: ✓ slack connected (profile: harbor)\n"
@@ -678,8 +661,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(report.findings, ())
 
     def test_record_states_that_are_not_failures_raise_no_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             for state, code, message, words in (
                 ("disabled", "multiplex_shared_ingress", "another profile owns this ingress",
                  "harbor discord: disabled by Hermes: another profile owns this ingress"),
@@ -697,8 +679,7 @@ class Fleet(unittest.TestCase):
                     self.assertEqual(report.next_actions, ())
 
     def test_a_retry_hermes_flags_as_needing_attention_is_a_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             platforms = (Platform("harbor:discord", "retrying", "", True, True, "discord_websocket_health_stale"),)
             report = self.run_health(root, {".hermes": Gateway("running", True, 4100, served=("default", "harbor"),
                                                                  platforms=platforms)})
@@ -713,8 +694,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("harbor discord: reconnecting; Hermes retries it on its own", "\n".join(calm.lines))
 
     def test_within_one_log_the_line_written_last_wins_whatever_its_stamp(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             (root / "logs" / "gateway.log").write_text(
                 "2027-01-01 00:00:00,000 INFO gateway.run: ✓ discord connected (profile: harbor)\n"
@@ -726,8 +706,7 @@ class Fleet(unittest.TestCase):
             self.assertTrue(report.adapters[0].logged.endswith("Z"))  # shown in UTC, as the gateway starts are
 
     def test_a_standalone_profiles_adapter_fix_names_its_own_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = root / "profiles" / "harbor" / "logs" / "gateway.log"
             log.parent.mkdir()
             log.write_text("2026-10-14 16:00:00,000 ERROR gateway.run: ✗ discord error: LoginFailure: Improper token "
@@ -795,8 +774,7 @@ class GatewayProcessListing(unittest.TestCase):
         self.assertEqual(procargs2_argv(struct.pack("i", 0) + b"x\0"), [])
 
     def test_linux_proc_cmdline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            proc = Path(tmp)
+        with temporary_root() as proc:
             (proc / "4100").mkdir()
             (proc / "4100" / "cmdline").write_bytes(b"python3\0-m\0hermes_cli.main\0gateway\0run\0")
             (proc / "self").mkdir()
@@ -840,8 +818,7 @@ class DoctorRow(unittest.TestCase):
                 _print_doctor_summary(payload)
             text = out.getvalue()
             self.assertIn("Hermes gateways (read-only)", text)
-            self.assertIn("PID 5100 runs `hermes gateway run`", text)
-            self.assertIn("Fix: find what started PID 5100", text)
+            assert_contains(self, text, "PID 5100 runs `hermes gateway run`", "Fix: find what started PID 5100")
             self.assertNotIn("- gateway_health:", text)
 
     def test_a_reader_that_raises_costs_only_this_row(self) -> None:
@@ -940,10 +917,9 @@ class DoctorRow(unittest.TestCase):
                 rc_human = cmd_doctor(args)
             self.assertEqual(rc_human, 1)
             text = human_out.getvalue()
-            self.assertIn("Blocking issues\n", text)
-            self.assertIn("Warnings\n", text)
-            self.assertIn("Hermes gateways (read-only)\n", text)
-            self.assertIn("Prompt cache (read-only)\n", text)
+            assert_contains(self, text,
+                "Blocking issues\n", "Warnings\n", "Hermes gateways (read-only)\n", "Prompt cache (read-only)\n",
+            )
             blocking_section = text.split("Blocking issues\n", 1)[1].split("Warnings\n", 1)[0]
             warnings_section = text.split("Warnings\n", 1)[1].split("Hermes gateways (read-only)\n", 1)[0]
             prompt_cache_section = text.split("Prompt cache (read-only)\n", 1)[1].split("Advice (", 1)[0]
@@ -966,9 +942,7 @@ class DoctorRow(unittest.TestCase):
             self.assertEqual(rc_json, 1)
             payload = json.loads(json_out.getvalue())
             self.assertFalse(payload["ok"])
-            self.assertIn("checks", payload)
-            self.assertIn("summary", payload)
-            self.assertIn("recommended_next_action", payload)
+            assert_contains(self, payload, "checks", "summary", "recommended_next_action")
 
         # Configured-home shape: no blocking issues, one warning + prompt cache section.
         configured_payload = {
@@ -999,8 +973,7 @@ class DoctorRow(unittest.TestCase):
             _print_doctor_summary(configured_payload)
         cfg_text = cfg_out.getvalue()
         self.assertNotIn("Blocking issues\n", cfg_text)
-        self.assertIn("Warnings\n", cfg_text)
-        self.assertIn("Prompt cache (read-only)\n", cfg_text)
+        assert_contains(self, cfg_text, "Warnings\n", "Prompt cache (read-only)\n")
         self.assertIn("- omh_tui_runtime:", cfg_text.split("Warnings\n", 1)[1].split("Prompt cache (read-only)\n", 1)[0])
 
 

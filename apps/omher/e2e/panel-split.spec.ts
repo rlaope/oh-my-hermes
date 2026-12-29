@@ -4,7 +4,7 @@
 // them. A shell that exits closes its pane and the sibling takes the room; ⌘W closes the focused pane; the last pane
 // closes the tab. ⌘⌥arrows move the keyboard between panes, and the focused pane is marked.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 
 const PROJECT = "/home/you/code/web-app";
 type Call = { op: string; id: number; cwd?: string | null; at?: string; cols?: number; rows?: number; data?: string };
@@ -35,9 +35,7 @@ async function openPanel(page: Page) {
   await expect.poll(() => focusedPane(page)).not.toBeNull();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("⌘D twice: three panes, three login shells started with their own sizes, in the focused pane's folder", async ({ page }) => {
   await openPanel(page);

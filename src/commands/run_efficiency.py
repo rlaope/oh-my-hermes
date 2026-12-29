@@ -7,7 +7,7 @@ from pathlib import Path
 from ..installer import OmhError
 from ..plugin_bundle.omh.cost_receipt import build_cost_receipt
 from ..runtime.run_efficiency import build_run_efficiency_report, parse_run_efficiency_input, write_run_efficiency_report
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json
 
 
 def cmd_runtime_efficiency_report(args: argparse.Namespace) -> int:
@@ -24,8 +24,7 @@ def cmd_runtime_efficiency_report(args: argparse.Namespace) -> int:
         artifact = write_run_efficiency_report(_paths(args), report) if args.write else {"written": False}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json({**report, "artifact": artifact})
-    return 0
+    return _json_ok({**report, "artifact": artifact})
 
 
 def add_runtime_efficiency_command(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

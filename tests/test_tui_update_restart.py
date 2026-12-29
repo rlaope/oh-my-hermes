@@ -125,6 +125,11 @@ def tick(app: App, now: list[float], seconds: float = CHECK_SECONDS) -> None:
     app._relaunch_when_due()
 
 
+def observe_update(app: App, pointer: Pointer, now: list[float]) -> None:
+    pointer.move(NEW)
+    tick(app, now)
+
+
 def arm(now: list[float]) -> None:
     now[0] += SLOT_ARM_SECONDS
 
@@ -244,8 +249,7 @@ class OfferTests(unittest.TestCase):
             tick(app, now)
             self.assertIsNone(app.slot)
             self.assertNotIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
             asked = question(app)
             self.assertEqual(asked["question"], UPDATE_RESTART_QUESTION.format(label="4.0.6 main@1a2b3c4d"))
@@ -257,8 +261,7 @@ class OfferTests(unittest.TestCase):
         for answer in ("not now", "esc"):
             with self.subTest(answer=answer), tempfile.TemporaryDirectory() as tmp:
                 app, pointer, now = update_app(tmp)
-                pointer.move(NEW)
-                tick(app, now)
+                observe_update(app, pointer, now)
                 arm(now)
                 if answer == "esc":
                     app._on_input(Key(ESCAPE))
@@ -277,8 +280,7 @@ class OfferTests(unittest.TestCase):
     def test_a_newer_generation_after_not_now_is_asked_about_once_more(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_LATER_CHOICE)
             pointer.move(NEWER)
@@ -288,8 +290,7 @@ class OfferTests(unittest.TestCase):
     def test_restart_leaves_with_the_relaunch_exit_after_creating_the_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_RESTART_CHOICE)
             self.assertIsNone(app.exit_code)  # the next step leaves, not the key
@@ -301,8 +302,7 @@ class OfferTests(unittest.TestCase):
     def test_a_move_seen_during_a_turn_is_asked_once_it_ends(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp, busy=True)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)  # never into a running turn
             self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
             app.turn_pending = False
@@ -312,8 +312,7 @@ class OfferTests(unittest.TestCase):
     def test_restart_picked_waits_for_the_turn_then_for_what_was_typed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_RESTART_CHOICE)
             app.turn_pending = True  # a turn started before the next step
@@ -334,8 +333,7 @@ class OfferTests(unittest.TestCase):
     def test_restart_picked_waits_while_hermes_gateway_restarts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_RESTART_CHOICE)
             app.respawn_reason = "Hermes' gateway restarted"
@@ -349,8 +347,7 @@ class OfferTests(unittest.TestCase):
             with self.subTest(state=name), tempfile.TemporaryDirectory() as tmp:
                 app, pointer, now = update_app(tmp)
                 vars(app)[name] = value
-                pointer.move(NEW)
-                tick(app, now)
+                observe_update(app, pointer, now)
                 self.assertIsNone(app.slot)  # not asked in the gap before that turn
                 vars(app)[name] = None
                 tick(app, now, 0.0)
@@ -365,15 +362,13 @@ class OfferTests(unittest.TestCase):
                 self.assertEqual(app.exit_code, launch.RELAUNCH_EXIT)
         with tempfile.TemporaryDirectory() as tmp, patch.object(App, "_compressing_since", return_value=1.0):
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
 
     def test_a_session_switch_out_holds_the_restart_without_a_notice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(App, "_switching", return_value="switching") as out:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             out.return_value = ""
             tick(app, now, 0.0)
@@ -405,8 +400,7 @@ class OfferTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
             app.pending["shell"] = _Pending("shell.exec", lambda result: None, command=object())
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             del app.pending["shell"]
             tick(app, now, 0.0)
@@ -425,8 +419,7 @@ class OfferTests(unittest.TestCase):
             app, pointer, now = update_app(tmp)
             app.sid = "sid-1"
             app.side_tasks.update({"task-b": "sid-1", "task-a": "sid-1", "task-c": "another-session"})
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             line = RELAUNCH_LOSES_SIDE_ANSWERS.format(tasks="task-a, task-b")  # not another session's
             self.assertEqual(question(app)["question"],
                              UPDATE_RESTART_QUESTION.format(label="4.0.6 main@1a2b3c4d") + "\n" + line)
@@ -441,8 +434,7 @@ class OfferTests(unittest.TestCase):
             app, pointer, now = update_app(tmp)
             app.sid = "sid-1"
             app.side_tasks["task-c"] = "another-session"
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertEqual(question(app)["question"], UPDATE_RESTART_QUESTION.format(label="4.0.6 main@1a2b3c4d"))
 
     def test_an_open_pager_or_picker_is_not_taken_from_the_person(self) -> None:
@@ -450,8 +442,7 @@ class OfferTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 app, pointer, now = update_app(tmp)
                 vars(app)[name] = True if name == "chains_open" else object()
-                pointer.move(NEW)
-                tick(app, now)
+                observe_update(app, pointer, now)
                 self.assertIsNone(app.slot)
                 vars(app)[name] = False if name == "chains_open" else None
                 tick(app, now, 0.0)
@@ -461,8 +452,7 @@ class OfferTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
             app.plan_mode = True
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_RESTART_CHOICE)
             tick(app, now)
@@ -476,8 +466,7 @@ class OfferTests(unittest.TestCase):
     def test_a_pointer_that_moved_back_closes_the_open_question_and_says_so(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNotNone(app.slot)
             pointer.move(OLD)
             tick(app, now)
@@ -492,8 +481,7 @@ class OfferTests(unittest.TestCase):
     def test_the_pointer_moving_back_leaves_someone_elses_question_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_LATER_CHOICE)
             app._ask_locally("Another question?", ("One", "Two"), lambda choice: None)
@@ -505,8 +493,7 @@ class OfferTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
             type_text(app, "half a thought")
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             self.assertEqual(app.update_asked, "")  # still to be asked
             self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
@@ -518,8 +505,7 @@ class OfferTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
             app.respawn_reason = "Hermes' gateway restarted"
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             app.respawn_reason = ""
             tick(app, now)
@@ -528,8 +514,7 @@ class OfferTests(unittest.TestCase):
     def test_an_update_rolled_back_onto_this_tui_clears_the_hint_and_the_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp, busy=True)
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             app.turn_pending = False
             tick(app, now, 0.0)
             arm(now)
@@ -565,8 +550,7 @@ class OfferTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp)
             app.environ = {**app.environ, launch.RELAUNCH_FILE_ENV: os.path.join(tmp, "gone", "relaunch")}
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             arm(now)
             pick(app, UPDATE_RESTART_CHOICE)
             tick(app, now, 0.0)
@@ -773,8 +757,7 @@ class RelaunchModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp, busy=True)
             app.environ = {**app.environ, launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_AUTO}
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             self.assertIsNone(app.exit_code)
             self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
@@ -797,8 +780,7 @@ class RelaunchModeTests(unittest.TestCase):
                 launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_AUTO,
                 launch.RELAUNCH_FILE_ENV: os.path.join(tmp, "gone", "relaunch"),
             }
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             self.assertIsNone(app.exit_code)
             failed = RELAUNCH_FAILED.format(command="omh --resume 20261106_120000_abcdef", label="4.0.6 main@1a2b3c4d")
@@ -851,8 +833,7 @@ class RelaunchModeTests(unittest.TestCase):
             skin_pack.write_relaunch_on_update_choice(omh_home, "auto")
             app, pointer, now = update_app(tmp)
             app.environ = {**app.environ, "OMH_HOME": str(omh_home)}
-            pointer.move(NEW)
-            tick(app, now)
+            observe_update(app, pointer, now)
             self.assertIsNone(app.slot)
             self.assertEqual(app.exit_code, launch.RELAUNCH_EXIT)
             self.assertTrue(launch.relaunch_requested(app.exit_code, Path(tmp) / "relaunch"))

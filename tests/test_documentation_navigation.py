@@ -6,10 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.catalogs.documentation_navigation import (
     NavigationRoot,
@@ -136,16 +134,13 @@ class RepositoryNavigationTests(unittest.TestCase):
 
     def test_bounds_are_declared_and_no_side_channel_is_claimed(self) -> None:
         bounds = self.report["bounds"]
-        self.assertFalse(bounds["network"])
-        self.assertFalse(bounds["subprocess"])
-        self.assertFalse(bounds["automatic_doc_edits"])
+        assert_each_field(self.assertFalse, bounds, "network", "subprocess", "automatic_doc_edits")
         self.assertGreater(bounds["max_page_bytes"], 1_048_576)
 
     def test_structure_evidence_does_not_claim_content_correctness(self) -> None:
         boundary = self.report["structure_boundary"]
         self.assertIn("not evidence that its content", boundary)
-        self.assertIn("not generated-artifact equality", boundary)
-        self.assertIn("claim auditing", boundary)
+        assert_contains(self, boundary, "not generated-artifact equality", "claim auditing")
         self.assertIn("no equivalence with GitHub", self.report["anchor_scope"])
 
     def test_scope_stays_the_declared_top_level_docs_surface(self) -> None:
@@ -288,8 +283,7 @@ class AnchorTests(unittest.TestCase):
             findings = repo.report()["findings"]
 
             self.assertEqual([row["failure_class"] for row in findings], ["missing_heading_anchor"])
-            self.assertEqual(findings[0]["page"], "docs/CHILD.md")
-            self.assertEqual(findings[0]["referrer"], "docs/README.md")
+            assert_fields(self, findings, 0, page="docs/CHILD.md", referrer="docs/README.md")
 
     def test_repeated_headings_get_disambiguated_anchors(self) -> None:
         with FixtureRepository() as repo:
@@ -410,8 +404,7 @@ class ClassificationTests(unittest.TestCase):
 
             classes = repo.classes()
 
-            self.assertIn("duplicate_classification", classes)
-            self.assertIn("invalid_classification", classes)
+            assert_contains(self, classes, "duplicate_classification", "invalid_classification")
 
 
 class NavigationRootTests(unittest.TestCase):
@@ -444,8 +437,7 @@ class NavigationRootTests(unittest.TestCase):
 
         self.assertEqual(len(collisions), 1)
         self.assertEqual(collisions[0]["failure_class"], "duplicate_public_path")
-        self.assertIn("docs/Guide.md", collisions[0]["detail"])
-        self.assertIn("docs/guide.md", collisions[0]["detail"])
+        assert_contains_at(self, collisions, (0, "detail"), "docs/Guide.md", "docs/guide.md")
         self.assertEqual(public_path_collisions(["docs/a.md", "docs/b.md"]), [])
 
     def test_public_path_collision_is_reported_end_to_end_where_the_filesystem_allows_it(self) -> None:
@@ -545,15 +537,13 @@ class NavigationCommandTests(unittest.TestCase):
             )
 
         self.assertEqual(status, 1)
-        self.assertIn("unclassified_orphan docs/ORPHAN.md", stdout)
-        self.assertIn("NEEDS ATTENTION", stdout)
+        assert_contains(self, stdout, "unclassified_orphan docs/ORPHAN.md", "NEEDS ATTENTION")
 
     def test_human_output_is_the_default_and_names_the_boundary(self) -> None:
         status, stdout, _ = run_cli(["docs", "navigation"], output_json=False)
 
         self.assertEqual(status, 0)
-        self.assertIn("Documentation navigation: PASS", stdout)
-        self.assertIn("no equivalence with GitHub", stdout)
+        assert_contains(self, stdout, "Documentation navigation: PASS", "no equivalence with GitHub")
 
     def test_without_check_a_failing_tree_still_exits_zero(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -595,8 +585,7 @@ class EvidenceSeparationTests(unittest.TestCase):
 
         self.assertNotEqual(DOCUMENTATION_NAVIGATION_SCHEMA, DOCUMENTATION_CLAIM_AUDIT_SCHEMA)
         payload = documentation_navigation_report(root=ROOT)
-        self.assertNotIn("claims", payload)
-        self.assertNotIn("generated_artifact_drift", payload)
+        assert_excludes(self, payload, "claims", "generated_artifact_drift")
 
     def test_the_existing_documentation_gates_still_pass_unchanged(self) -> None:
         for args in (
@@ -605,8 +594,7 @@ class EvidenceSeparationTests(unittest.TestCase):
             ["docs", "capability-families", "--check"],
         ):
             with self.subTest(args=args):
-                status, _, stderr = run_cli(args, output_json=False)
-                self.assertEqual(status, 0, stderr)
+                assert_cli_ok(self, run_cli(args, output_json=False))
 
 
 if __name__ == "__main__":

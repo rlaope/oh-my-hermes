@@ -1,4 +1,5 @@
 """Pure offline benchmark tests; no product bootstrap or provider imports."""
+from _assertions import FALSY, assert_field_checks, assert_fields
 import copy
 import importlib.util
 import json
@@ -24,8 +25,7 @@ class CorpusTests(unittest.TestCase):
         b = benchmark()
         corpus = json.loads((FIXTURES / "corpus.json").read_text(encoding="utf-8"))
         summary = b.validate_corpus(corpus)
-        self.assertEqual(summary["total"], 60)
-        self.assertEqual(summary["splits"], {"dev": 30, "holdout": 30})
+        assert_fields(self, summary, total=60, splits={"dev": 30, "holdout": 30})
         self.assertEqual(len(summary["categories"]), 6)
         self.assertTrue(all(row == {"dev": 5, "holdout": 5}
                             for row in summary["categories"].values()))
@@ -57,15 +57,13 @@ class ReceiptTests(unittest.TestCase):
         for arm in ("baseline", "amplified"):
             empty = report["metrics"][arm]["empty_results"]["rate"]
             self.assertIsNone(empty["percent"])
-            self.assertEqual(empty["basis"], "no_observations")
-            self.assertEqual(empty["denominator"], 0)
+            assert_fields(self, empty, basis="no_observations", denominator=0)
             self.assertEqual(report["metrics"][arm]["empty_results"]["exclusion_counts"]["status:unavailable"], 1)
             for metric in report["metrics"][arm].values():
                 self.assertEqual(metric["arm"], arm)
                 self.assertEqual(metric["corpus"], self.corpus["corpus_id"])
                 self.assertIn("selection", metric)
-        self.assertEqual(report["paired_cases"], 1)
-        self.assertFalse(report["live_improvement_claimed"])
+        assert_field_checks(self, report, paired_cases=1, live_improvement_claimed=FALSY)
 
     def test_missing_and_unpriced_measurements_stay_null(self):
         envelope = copy.deepcopy(self.receipts)
@@ -129,12 +127,9 @@ class ReceiptTests(unittest.TestCase):
         report = self.report(envelope)
         for arm in ("baseline", "amplified"):
             metrics = report["metrics"][arm]
-            self.assertEqual(metrics["recall_at_5"]["rate"]["numerator"], 1)
-            self.assertEqual(metrics["recall_at_5"]["rate"]["denominator"], 2)
-            self.assertEqual(metrics["recall_at_5"]["rate"]["percent"], 50)
+            assert_fields(self, metrics, "recall_at_5", "rate", numerator=1, denominator=2, percent=50)
             self.assertEqual(metrics["correctness"]["rate"]["percent"], 100)
-            self.assertEqual(metrics["grounding"]["rate"]["numerator"], 2)
-            self.assertEqual(metrics["grounding"]["rate"]["denominator"], 3)
+            assert_fields(self, metrics, "grounding", "rate", numerator=2, denominator=3)
             self.assertEqual(metrics["manual_grounding"]["rate"]["percent"], 0)
             self.assertEqual(metrics["latency_ms"]["value"], 100)
             self.assertEqual(metrics["cost_usd"]["value"], 0.01)
@@ -154,8 +149,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertTrue(all(gate["status"] == "unmeasured" for gate in report["quality_gates"].values()))
         report = self.report(self.completed_fixture())
         self.assertTrue(all(gate["status"] == "unmeasured" for gate in report["quality_gates"].values()))
-        self.assertFalse(report["live_improvement_claimed"])
-        self.assertEqual(report["rule_version"], "search_quality_decision/v1")
+        assert_field_checks(self, report, live_improvement_claimed=FALSY, rule_version="search_quality_decision/v1")
 
     def test_mixed_success_and_unavailable_pair_retains_both_statuses(self):
         envelope = self.completed_fixture()

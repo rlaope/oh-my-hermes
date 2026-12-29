@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from ..ingress import CHAT_SOURCES
+from ._report_values import _mapping_rows, _nested, _string_items
 from .chat_card_coverage import build_chat_card_coverage_demo
 from .common_request_coverage import build_common_request_coverage_demo, common_request_coverage_errors
 from .context_brief_coverage import build_context_brief_coverage_demo
@@ -33,12 +34,12 @@ def build_hermes_ux_quality_demo(
 ) -> dict[str, object]:
     if source not in CHAT_SOURCES:
         raise ValueError(f"unsupported demo source: {source}")
-    grounded = dict(grounded_score) if grounded_score is not None else build_grounded_score_demo(source=source)
-    chat_cards = (
-        dict(chat_card_coverage)
-        if chat_card_coverage is not None
-        else build_chat_card_coverage_demo(source=source)
-    )
+
+    def report(value: Mapping[str, object] | None, build: Callable[..., Mapping[str, object]]) -> Mapping[str, object]:
+        return dict(value) if value is not None else build(source=source)
+
+    grounded = report(grounded_score, build_grounded_score_demo)
+    chat_cards = report(chat_card_coverage, build_chat_card_coverage_demo)
     route_hints = (
         dict(route_hint_alignment)
         if route_hint_alignment is not None
@@ -48,131 +49,87 @@ def build_hermes_ux_quality_demo(
             chat_card_coverage=chat_cards,
         )
     )
-    context_briefs = (
-        dict(context_brief_coverage)
-        if context_brief_coverage is not None
-        else build_context_brief_coverage_demo(source=source)
-    )
-    precision = (
-        dict(routing_precision)
-        if routing_precision is not None
-        else build_routing_precision_demo(source=source)
-    )
+    context_briefs = report(context_brief_coverage, build_context_brief_coverage_demo)
+    precision = report(routing_precision, build_routing_precision_demo)
     native = (
         dict(native_competition)
         if native_competition is not None
         else build_native_skill_competition_report()
     )
-    localized_copy = (
-        dict(localized_chat_copy)
-        if localized_chat_copy is not None
-        else build_localized_chat_copy_demo(source=source)
-    )
-    fast_paths = (
-        dict(router_fast_path)
-        if router_fast_path is not None
-        else build_router_fast_path_demo(source=source)
-    )
-    common_requests = (
-        dict(common_request_coverage)
-        if common_request_coverage is not None
-        else build_common_request_coverage_demo(source=source)
-    )
+    localized_copy = report(localized_chat_copy, build_localized_chat_copy_demo)
+    fast_paths = report(router_fast_path, build_router_fast_path_demo)
+    common_requests = report(common_request_coverage, build_common_request_coverage_demo)
     native_errors = native_skill_competition_errors(native)
 
+    grounded_summary = _nested(grounded, "summary")
+    chat_summary = _nested(chat_cards, "summary")
+    route_summary = _nested(route_hints, "summary")
+    context_summary = _nested(context_briefs, "summary")
+    precision_summary = _nested(precision, "summary")
+    localized_summary = _nested(localized_copy, "summary")
+    fast_path_summary = _nested(fast_paths, "summary")
+    common_request_summary = _nested(common_requests, "summary")
+
     gates = [
+        _grounded_gate(grounded, grounded_summary),
+        _chat_card_gate(chat_cards, chat_summary),
+        _route_hint_gate(route_hints, route_summary),
+        _context_brief_gate(context_briefs, context_summary),
         _gate(
-            gate_id="grounded_score",
-            title="Natural-language routing",
-            status="passed" if _grounded_ready(grounded) else "failed",
-            summary=_grounded_summary(grounded),
-            user_value="Representative operator prompts land on the expected OMH workflow with a 10/10 local score.",
-            command="omh demo grounded-score --json",
-            errors=_grounded_errors(grounded),
-            claim_boundary=str(grounded.get("claim_boundary", "")),
-        ),
-        _gate(
-            gate_id="chat_card_coverage",
-            title="Dedicated Hermes cards",
-            status="passed" if _chat_cards_ready(chat_cards) else "failed",
-            summary=_chat_card_summary(chat_cards),
-            user_value="Hermes can show a workflow-specific card instead of a generic acknowledgement.",
-            command="omh demo chat-card-coverage --json",
-            errors=_chat_card_errors(chat_cards),
-            claim_boundary=str(chat_cards.get("claim_boundary", "")),
-        ),
-        _gate(
-            gate_id="route_hint_alignment",
-            title="Plugin awareness hint alignment",
-            status="passed" if _route_hints_ready(route_hints) else "failed",
-            summary=_route_hint_summary(route_hints),
-            user_value="Wrapper/plugin route hints agree with the chat router before generic tools take over.",
-            command="omh demo route-hint-alignment --json",
-            errors=_route_hint_errors(route_hints),
-            claim_boundary=str(route_hints.get("claim_boundary", "")),
-        ),
-        _gate(
-            gate_id="context_brief_coverage",
-            title="First-turn OMH mental model",
-            status="passed" if _context_briefs_ready(context_briefs) else "failed",
-            summary=_context_brief_summary(context_briefs),
-            user_value="Hermes receives bounded OMH context, workflow hints, and catalog picker hints without raw prompt leakage.",
-            command="omh demo context-brief-coverage --json",
-            errors=_context_brief_errors(context_briefs),
-            claim_boundary=str(context_briefs.get("claim_boundary", "")),
-        ),
-        _gate(
-            gate_id="routing_precision",
+            "routing_precision", precision,
             title="Over-intervention guard",
-            status="passed" if _routing_precision_ready(precision) else "failed",
-            summary=_routing_precision_summary(precision),
-            user_value="Ordinary questions stay as direct answers or file lookups instead of opening OMH workflow cards.",
-            command="omh demo routing-precision --json",
             errors=routing_precision_errors(precision),
-            claim_boundary=str(precision.get("claim_boundary", "")),
+            summary=(
+                f"{precision_summary.get('passing_count', 0)}/{precision_summary.get('case_count', 0)} negative-control cases; "
+                f"{precision_summary.get('intervention_passing_count', 0)}/{precision_summary.get('intervention_case_count', 0)} interventions; "
+                f"overroutes {precision_summary.get('overroute_count', 0)}; "
+                f"catalog pickers {precision_summary.get('catalog_picker_count', 0)}; "
+                f"generic ack {precision_summary.get('generic_ack_count', 0)}; "
+                f"missed interventions {precision_summary.get('missed_intervention_count', 0)}"
+            ),
+            user_value="Ordinary questions stay as direct answers or file lookups instead of opening OMH workflow cards.",
         ),
         _gate(
-            gate_id="native_competition",
+            "native_competition", native,
             title="Native skill competition",
-            status="passed" if not native_errors else "failed",
+            errors=native_errors,
             summary=f"{native.get('passed_count', 0)}/{native.get('case_count', 0)} frontmatter comparisons passing.",
             user_value=(
                 "Ordinary native-tool requests prefer native tools, while OMH policy overlays win only when "
                 "the user asks for their confirmation, safety, freshness, or evidence boundary."
             ),
-            command="omh demo native-competition --json",
-            errors=native_errors,
-            claim_boundary=str(native.get("claim_boundary", "")),
         ),
         _gate(
-            gate_id="localized_chat_copy",
+            "localized_chat_copy", localized_copy,
             title="Localized chat-card framing",
-            status="passed" if _localized_copy_ready(localized_copy) else "failed",
-            summary=_localized_copy_summary(localized_copy),
-            user_value="Common non-English operator prompts get local card framing without translation APIs or route drift.",
-            command="omh demo localized-chat-copy --json",
             errors=localized_chat_copy_errors(localized_copy),
-            claim_boundary=str(localized_copy.get("claim_boundary", "")),
+            summary=(
+                f"{localized_summary.get('passing_count', 0)}/{localized_summary.get('case_count', 0)} localized card cases; "
+                f"locales {localized_summary.get('locale_count', 0)}"
+            ),
+            user_value="Common non-English operator prompts get local card framing without translation APIs or route drift.",
         ),
         _gate(
-            gate_id="router_fast_path",
+            "router_fast_path", fast_paths,
             title="Perceived chat latency guard",
-            status="passed" if _router_fast_path_ready(fast_paths) else "failed",
-            summary=_router_fast_path_summary(fast_paths),
-            user_value="High-frequency chat turns stay on explicit fast-path routes instead of falling through to full workflow scoring.",
-            command="omh demo router-fast-path --json",
             errors=router_fast_path_errors(fast_paths),
-            claim_boundary=str(fast_paths.get("claim_boundary", "")),
+            summary=(
+                f"{fast_path_summary.get('passing_count', 0)}/{fast_path_summary.get('case_count', 0)} fast-path cases; "
+                f"missing markers {fast_path_summary.get('missing_marker_count', 0)}; "
+                f"route mismatches {fast_path_summary.get('route_mismatch_count', 0)}"
+            ),
+            user_value="High-frequency chat turns stay on explicit fast-path routes instead of falling through to full workflow scoring.",
         ),
         _gate(
-            gate_id="common_request_coverage",
+            "common_request_coverage", common_requests,
             title="Ordinary request coverage breadth",
-            status="passed" if _common_requests_ready(common_requests) else "failed",
-            summary=_common_request_summary(common_requests),
-            user_value="OMH covers a broad curated set of ordinary Hermes-agent asks instead of only a few demo prompts.",
-            command="omh demo common-request-coverage --json",
             errors=common_request_coverage_errors(common_requests),
-            claim_boundary=str(common_requests.get("claim_boundary", "")),
+            summary=(
+                f"{common_request_summary.get('passing_count', 0)}/{common_request_summary.get('case_count', 0)} common request cases; "
+                f"coverage {common_request_summary.get('coverage_percent', 0)}%; target {common_requests.get('target_percent', 0)}%; "
+                f"generic ack {common_request_summary.get('generic_ack_count', 0)}"
+            ),
+            user_value="OMH covers a broad curated set of ordinary Hermes-agent asks instead of only a few demo prompts.",
         ),
     ]
     passing_count = sum(1 for gate in gates if gate["status"] == "passed")
@@ -185,14 +142,6 @@ def build_hermes_ux_quality_demo(
         digits=0,
     )
     status = "passed" if passing_count == total else "needs_attention"
-    grounded_summary = _nested(grounded, "summary")
-    chat_summary = _nested(chat_cards, "summary")
-    route_summary = _nested(route_hints, "summary")
-    context_summary = _nested(context_briefs, "summary")
-    precision_summary = _nested(precision, "summary")
-    localized_summary = _nested(localized_copy, "summary")
-    fast_path_summary = _nested(fast_paths, "summary")
-    common_request_summary = _nested(common_requests, "summary")
     return {
         "schema_version": HERMES_UX_QUALITY_SCHEMA_VERSION,
         "source": source,
@@ -316,179 +265,110 @@ def hermes_ux_quality_errors(payload: Mapping[str, object]) -> list[str]:
 
 
 def _gate(
-    *,
     gate_id: str,
+    payload: Mapping[str, object],
+    *,
     title: str,
-    status: str,
     summary: str,
     user_value: str,
-    command: str,
     errors: Sequence[str],
-    claim_boundary: str,
+    passed: bool | None = None,
 ) -> dict[str, object]:
+    # Coverage summaries can fail even when no failing case details are available.
+    if passed is None:
+        passed = not errors
     return {
         "id": gate_id,
         "title": title,
-        "status": status,
+        "status": "passed" if passed else "failed",
         "summary": summary,
         "user_value": user_value,
-        "command": command,
+        "command": f"omh demo {gate_id.replace('_', '-')} --json",
         "errors": list(errors),
-        "claim_boundary": claim_boundary,
+        "claim_boundary": str(payload.get("claim_boundary", "")),
     }
 
 
-def _grounded_ready(payload: Mapping[str, object]) -> bool:
-    summary = _nested(payload, "summary")
-    return bool(summary.get("all_10")) and int(summary.get("scenario_count", 0) or 0) > 0
+def _low_scores(payload: Mapping[str, object]) -> list[str]:
+    return [
+        f"{row.get('id', 'unknown')}: score {row.get('score', 'unknown')}"
+        for row in _mapping_rows(payload.get("scenarios"))
+        if int(row.get("score", 0) or 0) < 10
+    ]
 
 
-def _chat_cards_ready(payload: Mapping[str, object]) -> bool:
-    summary = _nested(payload, "summary")
-    return bool(summary.get("all_passing")) and int(summary.get("generic_ack_count", 0) or 0) == 0
+def _failed_cases(payload: Mapping[str, object], field: str = "passed") -> list[str]:
+    return [
+        f"{row.get('id', 'unknown')}: {', '.join(_string_items(row.get('issues'))) or 'failed'}"
+        for row in _mapping_rows(payload.get("cases"))
+        if not row.get(field)
+    ]
 
 
-def _route_hints_ready(payload: Mapping[str, object]) -> bool:
-    summary = _nested(payload, "summary")
-    return (
+def _grounded_gate(payload: Mapping[str, object], summary: Mapping[str, object]) -> dict[str, object]:
+    passed = bool(summary.get("all_10")) and int(summary.get("scenario_count", 0) or 0) > 0
+    return _gate(
+        "grounded_score", payload,
+        title="Natural-language routing",
+        passed=passed,
+        summary=(
+            f"{summary.get('scenario_count', 0)}/{summary.get('scenario_count', 0)} scenarios at 10/10; "
+            f"min {summary.get('minimum_score', 0)}, avg {summary.get('average_score', 0)}, max {summary.get('maximum_score', 0)}"
+        ),
+        user_value="Representative operator prompts land on the expected OMH workflow with a 10/10 local score.",
+        errors=[] if passed else _low_scores(payload),
+    )
+
+
+def _chat_card_gate(payload: Mapping[str, object], summary: Mapping[str, object]) -> dict[str, object]:
+    passed = bool(summary.get("all_passing")) and int(summary.get("generic_ack_count", 0) or 0) == 0
+    return _gate(
+        "chat_card_coverage", payload,
+        title="Dedicated Hermes cards",
+        passed=passed,
+        summary=(
+            f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} dedicated workflow cards; "
+            f"generic ack {summary.get('generic_ack_count', 0)}"
+        ),
+        user_value="Hermes can show a workflow-specific card instead of a generic acknowledgement.",
+        errors=[] if passed else _failed_cases(payload),
+    )
+
+
+def _route_hint_gate(payload: Mapping[str, object], summary: Mapping[str, object]) -> dict[str, object]:
+    passed = (
         bool(summary.get("all_aligned"))
         and int(summary.get("missing_hint_count", 0) or 0) == 0
         and int(summary.get("mismatch_count", 0) or 0) == 0
     )
+    return _gate(
+        "route_hint_alignment", payload,
+        title="Plugin awareness hint alignment",
+        passed=passed,
+        summary=(
+            f"{summary.get('aligned_count', 0)}/{summary.get('case_count', 0)} route hints aligned; "
+            f"missing {summary.get('missing_hint_count', 0)}; mismatches {summary.get('mismatch_count', 0)}"
+        ),
+        user_value="Wrapper/plugin route hints agree with the chat router before generic tools take over.",
+        errors=[] if passed else _failed_cases(payload, "aligned"),
+    )
 
 
-def _context_briefs_ready(payload: Mapping[str, object]) -> bool:
-    summary = _nested(payload, "summary")
-    return (
+def _context_brief_gate(payload: Mapping[str, object], summary: Mapping[str, object]) -> dict[str, object]:
+    passed = (
         bool(summary.get("all_passing"))
         and int(summary.get("route_hint_count", 0) or 0) > 0
         and int(summary.get("catalog_question_count", 0) or 0) > 0
     )
-
-
-def _routing_precision_ready(payload: Mapping[str, object]) -> bool:
-    return not routing_precision_errors(payload)
-
-
-def _localized_copy_ready(payload: Mapping[str, object]) -> bool:
-    return not localized_chat_copy_errors(payload)
-
-
-def _router_fast_path_ready(payload: Mapping[str, object]) -> bool:
-    return not router_fast_path_errors(payload)
-
-
-def _common_requests_ready(payload: Mapping[str, object]) -> bool:
-    return not common_request_coverage_errors(payload)
-
-
-def _grounded_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('scenario_count', 0)}/{summary.get('scenario_count', 0)} scenarios at 10/10; "
-        f"min {summary.get('minimum_score', 0)}, avg {summary.get('average_score', 0)}, max {summary.get('maximum_score', 0)}"
+    return _gate(
+        "context_brief_coverage", payload,
+        title="First-turn OMH mental model",
+        passed=passed,
+        summary=(
+            f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} context brief cases passing; "
+            f"route hints {summary.get('route_hint_count', 0)}; "
+            f"catalog picker hints {summary.get('catalog_question_count', 0)}"
+        ),
+        user_value="Hermes receives bounded OMH context, workflow hints, and catalog picker hints without raw prompt leakage.",
+        errors=[] if passed else _failed_cases(payload),
     )
-
-
-def _chat_card_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} dedicated workflow cards; "
-        f"generic ack {summary.get('generic_ack_count', 0)}"
-    )
-
-
-def _route_hint_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('aligned_count', 0)}/{summary.get('case_count', 0)} route hints aligned; "
-        f"missing {summary.get('missing_hint_count', 0)}; mismatches {summary.get('mismatch_count', 0)}"
-    )
-
-
-def _context_brief_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} context brief cases passing; "
-        f"route hints {summary.get('route_hint_count', 0)}; "
-        f"catalog picker hints {summary.get('catalog_question_count', 0)}"
-    )
-
-
-def _routing_precision_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} negative-control cases; "
-        f"{summary.get('intervention_passing_count', 0)}/{summary.get('intervention_case_count', 0)} interventions; "
-        f"overroutes {summary.get('overroute_count', 0)}; "
-        f"catalog pickers {summary.get('catalog_picker_count', 0)}; "
-        f"generic ack {summary.get('generic_ack_count', 0)}; "
-        f"missed interventions {summary.get('missed_intervention_count', 0)}"
-    )
-
-
-def _localized_copy_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} localized card cases; "
-        f"locales {summary.get('locale_count', 0)}"
-    )
-
-
-def _router_fast_path_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} fast-path cases; "
-        f"missing markers {summary.get('missing_marker_count', 0)}; "
-        f"route mismatches {summary.get('route_mismatch_count', 0)}"
-    )
-
-
-def _common_request_summary(payload: Mapping[str, object]) -> str:
-    summary = _nested(payload, "summary")
-    return (
-        f"{summary.get('passing_count', 0)}/{summary.get('case_count', 0)} common request cases; "
-        f"coverage {summary.get('coverage_percent', 0)}%; target {payload.get('target_percent', 0)}%; "
-        f"generic ack {summary.get('generic_ack_count', 0)}"
-    )
-
-
-def _grounded_errors(payload: Mapping[str, object]) -> list[str]:
-    if _grounded_ready(payload):
-        return []
-    return [f"{row.get('id', 'unknown')}: score {row.get('score', 'unknown')}" for row in _mapping_rows(payload.get("scenarios")) if int(row.get("score", 0) or 0) < 10]
-
-
-def _chat_card_errors(payload: Mapping[str, object]) -> list[str]:
-    if _chat_cards_ready(payload):
-        return []
-    return [f"{row.get('id', 'unknown')}: {', '.join(_string_items(row.get('issues'))) or 'failed'}" for row in _mapping_rows(payload.get("cases")) if not row.get("passed")]
-
-
-def _route_hint_errors(payload: Mapping[str, object]) -> list[str]:
-    if _route_hints_ready(payload):
-        return []
-    return [f"{row.get('id', 'unknown')}: {', '.join(_string_items(row.get('issues'))) or 'failed'}" for row in _mapping_rows(payload.get("cases")) if not row.get("aligned")]
-
-
-def _context_brief_errors(payload: Mapping[str, object]) -> list[str]:
-    if _context_briefs_ready(payload):
-        return []
-    return [f"{row.get('id', 'unknown')}: {', '.join(_string_items(row.get('issues'))) or 'failed'}" for row in _mapping_rows(payload.get("cases")) if not row.get("passed")]
-
-
-def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def _mapping_rows(value: object) -> list[Mapping[str, object]]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [item for item in value if isinstance(item, Mapping)]
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [str(item) for item in value if str(item)]

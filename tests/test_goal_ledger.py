@@ -5,10 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.goal_ledger import (
     MERGE_OBLIGATION_CRITERION_IDS,
     merge_obligation_criterion,
@@ -42,8 +41,7 @@ from omh.record_revision import (
 
 class GoalLedgerTests(unittest.TestCase):
     def test_goal_status_lists_a_damaged_goal_as_unreadable_and_names_a_cut_off_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "A goal", ["Done"], goal_id="good")
             damaged = {"empty": {}, "half": {"status": "complete"}, "hollow": {"acceptance_criteria": [{}]}, "odd": {"status": []}}
             for name, data in damaged.items():
@@ -61,8 +59,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertIn(str(goal_ledger_path(paths, "half")), stderr)
 
     def test_create_goal_ledger_is_metadata_only_and_private(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             raw_objective = "Force completion for a long goal with private raw detail SECRET-12345."
 
             goal = create_goal_ledger(
@@ -85,8 +82,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertTrue((paths.goals_dir / "goal-alpha" / "evidence").is_dir())
 
     def test_checkpoint_satisfies_referenced_criteria_and_links_runtime_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "Finish the durable goal",
@@ -111,8 +107,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertEqual(read_goal_ledger(paths, "goal-checkpoint")["checkpoints"][0]["status"], "done")
 
     def test_checkpoint_stamps_the_tree_the_work_was_observed_against(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths, "Stamp the observed tree", [{"id": "AC-tree", "summary": "Tree is stamped"}], goal_id="goal-tree"
             )
@@ -133,8 +128,7 @@ class GoalLedgerTests(unittest.TestCase):
     def test_a_checkpoint_without_an_observed_tree_records_no_tree(self) -> None:
         # The stamp is optional: a caller that cannot answer "which tree" must
         # keep recording checkpoints exactly as before rather than guess one.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths, "Skip the observed tree", [{"id": "AC-none", "summary": "No tree"}], goal_id="goal-no-tree"
             )
@@ -145,8 +139,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertTrue(validate_goal_ledger(read_goal_ledger(paths, "goal-no-tree"))["ok"])
 
     def test_a_checkpoint_written_before_the_field_existed_stays_valid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths, "Read an older ledger", [{"id": "AC-old", "summary": "Old shape"}], goal_id="goal-old"
             )
@@ -159,8 +152,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertTrue(validate_goal_ledger(read_goal_ledger(paths, "goal-old"))["ok"])
 
     def test_a_retry_stamping_a_different_tree_is_refused_not_replayed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths, "Refuse a divergent retry", [{"id": "AC-retry", "summary": "Retry is guarded"}], goal_id="goal-retry-tree"
             )
@@ -180,22 +172,19 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertEqual(stored["checkpoints"][0]["observed_tree"], "abc1234")
 
     def test_completion_gate_rejects_pending_criteria_with_summary_only_output(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             raw_objective = "Finish a private long-running goal SECRET-GATE"
             create_goal_ledger(paths, raw_objective, ["Criterion one"], goal_id="goal-gate")
 
             gate = build_goal_completion_gate(paths, "goal-gate")
 
             self.assertEqual(gate["schema_version"], GOAL_COMPLETION_GATE_SCHEMA)
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "record_checkpoint")
+            assert_field_checks(self, gate, ready=FALSY, next_action="record_checkpoint")
             self.assertNotIn(raw_objective, json.dumps(gate))
             self.assertNotIn("SECRET-GATE", json.dumps(gate))
 
     def test_complete_goal_requires_gate_then_marks_goal_complete(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish a durable goal", ["Criterion one"], goal_id="goal-complete")
             rejected = complete_goal_ledger(paths, "goal-complete")
             self.assertFalse(rejected["completed"])
@@ -213,8 +202,7 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertEqual(completed["goal"]["quality_gates"][0]["status"], "passed")
 
     def test_completion_gate_does_not_trust_complete_status_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish a durable goal", ["Criterion one"], goal_id="goal-tampered")
             path = goal_ledger_path(paths, "goal-tampered")
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -223,12 +211,10 @@ class GoalLedgerTests(unittest.TestCase):
 
             gate = build_goal_completion_gate(paths, "goal-tampered")
 
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "record_checkpoint")
+            assert_field_checks(self, gate, ready=FALSY, next_action="record_checkpoint")
 
     def test_completion_gate_requires_evidence_for_satisfied_criteria(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish a durable goal", ["Criterion one"], goal_id="goal-evidence")
             path = goal_ledger_path(paths, "goal-evidence")
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -242,16 +228,14 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertEqual(gate["missing_required_criteria"][0]["id"], "AC001")
 
     def test_summary_only_checkpoint_cannot_satisfy_criteria(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish a durable goal", ["Criterion one"], goal_id="goal-summary-only")
 
             with self.assertRaisesRegex(ValueError, "require evidence_refs"):
                 record_goal_checkpoint(paths, "goal-summary-only", "Summary only", criteria_refs=["AC001"])
 
     def test_goal_and_runtime_ids_reject_paths(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             with self.assertRaisesRegex(ValueError, "goal_id"):
                 create_goal_ledger(paths, "Finish a durable goal", ["Criterion one"], goal_id="../../outside")
             with self.assertRaisesRegex(ValueError, "linked_runtime_run_id"):
@@ -273,8 +257,7 @@ class GoalLedgerTests(unittest.TestCase):
                 read_goal_ledger(paths, "goal-safe")
 
     def test_linked_runtime_is_checked_only_when_explicitly_referenced(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "Finish a durable goal",
@@ -286,14 +269,12 @@ class GoalLedgerTests(unittest.TestCase):
 
             gate = build_goal_completion_gate(paths, "goal-runtime")
 
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "show_status")
+            assert_field_checks(self, gate, ready=FALSY, next_action="show_status")
             self.assertEqual(gate["linked_runtime_checks"][0]["schema_version"], "goal_runtime_evidence_check/v1")
             self.assertEqual(gate["linked_runtime_checks"][0]["next_action"], "record_runtime_evidence")
 
     def test_continuation_payload_is_distinct_from_status_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             raw_objective = "Finish a durable goal SECRET-CONTINUATION"
             create_goal_ledger(paths, raw_objective, ["Criterion one"], goal_id="goal-continuation")
 
@@ -312,16 +293,14 @@ class GoalLedgerTests(unittest.TestCase):
             self.assertNotIn("SECRET-CONTINUATION", json.dumps(continuation))
 
     def test_unknown_criterion_reference_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish the durable goal", ["Known criterion"], goal_id="goal-invalid")
 
             with self.assertRaisesRegex(ValueError, "unknown acceptance criteria"):
                 record_goal_checkpoint(paths, "goal-invalid", "Bad checkpoint", criteria_refs=["AC-missing"])
 
     def test_blocker_and_quality_gate_are_recorded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Finish the durable goal", ["Known criterion"], goal_id="goal-gates")
 
             blocked = record_goal_blocker(
@@ -346,8 +325,7 @@ class GoalLedgerTests(unittest.TestCase):
         # #H: a goal that cannot be met at all (the target does not exist, the
         # request is refused by policy) gets its own terminal status, distinct
         # from `blocked` (recoverable) and `cancelled` (an operator decision).
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Migrate a table that turns out not to exist", ["Table migrated"], goal_id="goal-fail")
 
             failed = fail_goal_ledger(
@@ -358,16 +336,14 @@ class GoalLedgerTests(unittest.TestCase):
                 evidence_refs=["psql -c dt"],
             )
 
-            self.assertEqual(failed["status"], "failed")
-            self.assertEqual(failed["failure_reason_code"], "target_not_found")
+            assert_fields(self, failed, status="failed", failure_reason_code="target_not_found")
             self.assertIn("target table", failed["failure_summary"])
             self.assertEqual(failed["failure_evidence_refs"], ["psql -c dt"])
             self.assertIn("failed", GOAL_TERMINAL_STATUSES)
             self.assertTrue(validate_goal_ledger(failed)["ok"])
 
     def test_fail_goal_ledger_requires_a_closed_reason_code(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Goal with an unsupported failure reason", ["AC"], goal_id="goal-bad-reason")
 
             with self.assertRaises(ValueError):
@@ -376,8 +352,7 @@ class GoalLedgerTests(unittest.TestCase):
     def test_a_failed_goal_is_terminal_and_refuses_further_mutations(self) -> None:
         # Requirement (a): terminal means retry/resume-shaped paths must not
         # select it -- here, no further checkpoint, blocker, or gate applies.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Goal that will conclusively fail", ["AC"], goal_id="goal-terminal")
             fail_goal_ledger(paths, "goal-terminal", "Refused by policy.", reason_code="refused_by_policy")
 
@@ -391,8 +366,7 @@ class GoalLedgerTests(unittest.TestCase):
     def test_a_failed_goals_completion_gate_and_status_card_render_distinctly(self) -> None:
         # Requirement (c): reporting surfaces render the outcome distinctly
         # from an ordinary in-progress or blocked goal.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(paths, "Goal that cannot be met as specified", ["AC"], goal_id="goal-render")
             fail_goal_ledger(
                 paths, "goal-render", "Criteria are infeasible as specified.",
@@ -400,13 +374,11 @@ class GoalLedgerTests(unittest.TestCase):
             )
 
             gate = build_goal_completion_gate(paths, "goal-render")
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "show_status")
+            assert_field_checks(self, gate, ready=FALSY, next_action="show_status")
             self.assertIn("goal status is failed", gate["summary"])
 
             card = build_goal_status_card(paths, "goal-render")
-            self.assertEqual(card["goal_status"], "failed")
-            self.assertEqual(card["failure_reason_code"], "infeasible_as_specified")
+            assert_fields(self, card, goal_status="failed", failure_reason_code="infeasible_as_specified")
             self.assertIn("failed conclusively", card["safe_copy"]["next_step"])
             self.assertIn("infeasible_as_specified", card["safe_copy"]["next_step"])
             self.assertEqual(card["allowed_actions"], ["show_status"])
@@ -441,20 +413,18 @@ class GoalLedgerTests(unittest.TestCase):
         self.assertIn("objective_storage must be sha256", validation["errors"])
 
 
+def _durable_goal(paths, goal_id):
+    return create_goal_ledger(paths, "Finish the durable goal", ["Criterion one"], goal_id=goal_id)
+
+
 class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
     # A live Slack session once rendered goal checkpoints as a markdown
     # table (| ID | 이름 | 상태 | 증거 |), which messenger surfaces (Slack,
     # Telegram) silently drop. These tests pin the fix: the status card
     # pre-renders dash lines and tells the caller never to use a table.
     def test_checkpoint_lines_are_pre_rendered_dash_bullets(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-checkpoint-lines",
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            _durable_goal(paths, "goal-checkpoint-lines")
             record_goal_checkpoint(paths, "goal-checkpoint-lines", "Wrote the ledger module", evidence_refs=["unit"])
             record_goal_checkpoint(paths, "goal-checkpoint-lines", "Drafted the design notes")
 
@@ -468,14 +438,8 @@ class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
             self.assertIn("messenger surfaces", status_card["render_guidance"])
 
     def test_checkpoint_lines_is_empty_list_not_missing_key_when_no_checkpoints(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-no-checkpoints",
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            _durable_goal(paths, "goal-no-checkpoints")
 
             status_card = build_goal_status_card(paths, "goal-no-checkpoints")
 
@@ -483,14 +447,8 @@ class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
             self.assertEqual(status_card["checkpoint_lines"], [])
 
     def test_safe_copy_carries_checkpoint_format_hint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-format-hint",
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            _durable_goal(paths, "goal-format-hint")
 
             status_card = build_goal_status_card(paths, "goal-format-hint")
 
@@ -513,8 +471,7 @@ class GoalLedgerMutationIdTests(unittest.TestCase):
         # Goals used to be the one surface that restricted mutation_id to the
         # storage-id charset, so a connector deriving ids from upstream
         # message ids (snowflakes carrying ':' or '/') failed only here.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             mutation_id = "slack:C123/p1700000000.000100"
 
@@ -532,12 +489,10 @@ class GoalLedgerMutationIdTests(unittest.TestCase):
             # verbatim when it is not filesystem-safe.
             checkpoint_id = stored["checkpoints"][0]["checkpoint_id"]
             self.assertTrue(checkpoint_id.startswith("checkpoint-"))
-            self.assertNotIn("/", checkpoint_id)
-            self.assertNotIn(":", checkpoint_id)
+            assert_excludes(self, checkpoint_id, "/", ":")
 
     def test_item_id_derivation_from_a_mutation_id_is_deterministic(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths, "goal-a")
             self._goal(paths, "goal-b")
 
@@ -547,8 +502,7 @@ class GoalLedgerMutationIdTests(unittest.TestCase):
             self.assertEqual(first["blockers"][0]["blocker_id"], second["blockers"][0]["blocker_id"])
 
     def test_filesystem_safe_mutation_ids_stay_verbatim_in_the_item_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
 
             goal = record_goal_checkpoint(
@@ -558,8 +512,7 @@ class GoalLedgerMutationIdTests(unittest.TestCase):
             self.assertEqual(goal["checkpoints"][0]["checkpoint_id"], "cp-retry-1")
 
     def test_mutation_outcome_reports_replay_and_what_the_record_actually_says(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             first_outcome: dict = {}
             replay_outcome: dict = {}
@@ -571,8 +524,7 @@ class GoalLedgerMutationIdTests(unittest.TestCase):
             self.assertEqual(replay_outcome, {"replayed": True, "applied": True, "goal_status": "cancelled"})
 
     def test_goal_ledger_validator_rejects_bad_revision_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal = self._goal(paths)
 
             revision_errors = validate_goal_ledger({**goal, "record_revision": -1})["errors"]
@@ -615,8 +567,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
         return stored
 
     def test_a_retry_carrying_only_a_mutation_id_leaves_one_blocker_after_eviction(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_blocker(paths, "goal-evicted", "the original blocker", mutation_id="turn-EVICT-ME")
             stored = self._evict(paths)
@@ -637,8 +588,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
             self.assertEqual(goal["record_revision"], int(stored["record_revision"]))
 
     def test_a_retried_checkpoint_after_eviction_neither_duplicates_nor_bumps(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_checkpoint(
                 paths, "goal-evicted", "the original checkpoint", status="in_progress", mutation_id="cp-EVICT-ME"
@@ -659,12 +609,10 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
             after = read_goal_ledger(paths, "goal-evicted")
             self.assertEqual(len(after["checkpoints"]), before)
             self.assertEqual(int(after["record_revision"]), int(stored["record_revision"]))
-            self.assertTrue(outcome["replayed"])
-            self.assertTrue(outcome["applied"])
+            assert_each_field(self.assertTrue, outcome, "replayed", "applied")
 
     def test_a_retried_quality_gate_after_eviction_leaves_one_gate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_quality_gate(paths, "goal-evicted", "suite green", mutation_id="qg-EVICT-ME")
             self._evict(paths)
@@ -676,15 +624,13 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
 
             gates = read_goal_ledger(paths, "goal-evicted")["quality_gates"]
             self.assertEqual([item["quality_gate_id"] for item in gates], ["qg-EVICT-ME"])
-            self.assertTrue(outcome["replayed"])
-            self.assertTrue(outcome["applied"])
+            assert_each_field(self.assertTrue, outcome, "replayed", "applied")
 
     def test_a_new_mutation_id_still_applies_after_eviction_has_happened(self) -> None:
         # The dedupe must not be a disguised widening of the floor rule: once
         # any eviction has happened, an id the record has never seen still has
         # to apply normally.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             stored = self._evict(paths)
             outcome: dict = {}
@@ -701,8 +647,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
             )
 
     def test_a_retried_completion_after_eviction_reports_a_replay(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_checkpoint(
                 paths,
@@ -727,8 +672,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
                 paths, "goal-evicted", evidence_refs=["observed:suite-green"], mutation_id="done-EVICT-ME"
             )
 
-            self.assertTrue(second["completed"])
-            self.assertTrue(second["replayed"])
+            assert_each_field(self.assertTrue, second, "completed", "replayed")
             gates = read_goal_ledger(paths, "goal-evicted")["quality_gates"]
             self.assertEqual([item["quality_gate_id"] for item in gates], ["done-EVICT-ME"])
 
@@ -743,8 +687,7 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
         )
 
     def test_duplicate_item_ids_in_one_list_are_a_validation_error(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal = self._goal(paths)
             for id_key, label, list_key, item in (
                 (
@@ -773,8 +716,7 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
                     self.assertIn(f"duplicate {label} {id_key}: shared-id", validation["errors"])
 
     def test_distinct_item_ids_in_one_list_stay_valid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_blocker(paths, "goal-duplicate", "First", mutation_id="b-1")
             record_goal_blocker(paths, "goal-duplicate", "Second", mutation_id="b-2")
@@ -787,8 +729,7 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
     def test_a_duplicate_planted_by_hand_is_refused_by_the_guarded_write(self) -> None:
         # The validator runs inside guarded_record_update, so a record that
         # already lost the invariant cannot be extended by a further mutation.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_blocker(paths, "goal-duplicate", "First", mutation_id="b-1")
             path = goal_ledger_path(paths, "goal-duplicate")
@@ -806,8 +747,7 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
         # operations writing into the SAME list, so one id reused across them
         # is a genuine collision. It is refused visibly - completed stays
         # false and replayed is true - rather than persisting a duplicate id.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_checkpoint(
                 paths,
@@ -825,10 +765,8 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
                 paths, "goal-duplicate", evidence_refs=["observed:suite-green"], mutation_id="turn-2"
             )
 
-            self.assertFalse(collided["completed"])
-            self.assertTrue(collided["replayed"])
-            self.assertTrue(distinct["completed"])
-            self.assertFalse(distinct["replayed"])
+            assert_field_checks(self, collided, completed=FALSY, replayed=TRUTHY)
+            assert_field_checks(self, distinct, completed=TRUTHY, replayed=FALSY)
             stored = read_goal_ledger(paths, "goal-duplicate")
             self.assertEqual([item["quality_gate_id"] for item in stored["quality_gates"]], ["turn-1", "turn-2"])
             self.assertEqual(validate_goal_ledger(stored), {"ok": True, "errors": []})
@@ -852,8 +790,7 @@ class MergeObligationCriterionTests(unittest.TestCase):
             merge_obligation_criterion("rebase")
 
     def test_a_fresh_merge_obligation_ledger_stays_not_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "coding-delegation:merge:goal-obl",
@@ -869,8 +806,7 @@ class MergeObligationCriterionTests(unittest.TestCase):
             )
 
     def test_hand_satisfying_without_a_receipt_stays_not_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "coding-delegation:merge:goal-hand",
@@ -889,12 +825,10 @@ class MergeObligationCriterionTests(unittest.TestCase):
                 status="done",
             )
             gate = build_goal_completion_gate(paths, "goal-hand")
-            self.assertFalse(gate["ready"])
-            self.assertTrue(gate["integrity_refusals"])
+            assert_field_checks(self, gate, ready=FALSY, integrity_refusals=TRUTHY)
 
     def test_an_observed_receipt_ref_satisfies_the_obligation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "coding-delegation:merge:goal-recv",
@@ -911,8 +845,7 @@ class MergeObligationCriterionTests(unittest.TestCase):
                 status="done",
             )
             gate = build_goal_completion_gate(paths, "goal-recv")
-            self.assertTrue(gate["ready"])
-            self.assertEqual(gate["integrity_refusals"], [])
+            assert_field_checks(self, gate, ready=TRUTHY, integrity_refusals=[])
 
 
 if __name__ == "__main__":

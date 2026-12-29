@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CHAT_MIN, OVERLAY_STRIP, PANEL_MIN } from "../app/panelWidth";
 import { SIDE_KEY, SIDE_MAX, SIDE_MIN, clampSide, readSideWidth, saveSideWidth, shownSideWidth, sideMax } from "./sidebarWidth";
@@ -6,11 +7,7 @@ describe("sidebar width", () => {
   const disk = new Map<string, string>();
   beforeEach(() => {
     disk.clear();
-    vi.stubGlobal("localStorage", {
-      getItem: (k: string) => disk.get(k) ?? null,
-      setItem: (k: string, v: string) => void disk.set(k, v),
-      removeItem: (k: string) => void disk.delete(k),
-    });
+    vi.stubGlobal("localStorage", mapStorage(disk));
   });
 
   it("clamps within [SIDE_MIN, SIDE_MAX] while keeping room for main and any open panel", () => {

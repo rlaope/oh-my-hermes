@@ -26,9 +26,6 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.installer import installed_skill_names
 from omh.skill_pack import CORE_PROFILE_SKILLS
 

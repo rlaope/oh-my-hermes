@@ -17,9 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler  # noqa: E402
 
@@ -30,9 +28,7 @@ ITEM = "修复登录页"
 class NonAsciiToolResultTest(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "hermes").mkdir()
         env = mock.patch.dict(
             os.environ,

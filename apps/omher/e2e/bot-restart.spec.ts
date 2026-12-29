@@ -13,44 +13,17 @@
 // 8. ko/ja/zh: no raw keys.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after (bot-restart-<what>-<tag>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
+import { openLocalizedKami as setup } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
-
-async function setup(page: Page, theme: "dark" | "light" = "dark", lang = "en") {
-  await page.addInitScript(
-    ([t, l]) => {
-      localStorage.setItem("omher.theme", t as string);
-      localStorage.setItem("omher.lang", l as string);
-    },
-    [theme, lang] as const,
-  );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
 
 async function shot(page: Page, what: string, theme: string) {
   if (!SHOTS) return;
@@ -67,9 +40,7 @@ async function menuOf(page: Page, bot: string) {
   return menu;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test(`the row menu has Restart under Edit, in the house style (${theme})`, async ({ page }) => {
@@ -300,8 +271,7 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Plugins: only the restart that loads it is offered, never a per-bot one (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("nav-plugins").click();
-    await page.getByTestId("plug-tab-browse").click();
+    for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
     await mock("mock.pluginLoad", { load: "restart" });
     await page.getByTestId("plug-install-babysit").click();
     const sheet = page.getByTestId("install-sheet");
@@ -348,8 +318,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugins), never a restart", async ({ page }) => {
   await setup(page);
-  await page.getByTestId("nav-plugins").click();
-  await page.getByTestId("plug-tab-browse").click();
+  for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
   await mock("mock.pluginLoad", { load: "reload" });
   await page.getByTestId("plug-install-babysit").click();
   const sheet = page.getByTestId("install-sheet");
@@ -367,8 +336,7 @@ test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugi
 for (const theme of ["dark", "light"] as const) {
   test(`Plugins: the reload was enough: ready in the next conversation, no restart offered (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("nav-plugins").click();
-    await page.getByTestId("plug-tab-browse").click();
+    for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
     await mock("mock.pluginLoad", { load: "live" });
     await page.getByTestId("plug-install-babysit").click();
     const sheet = page.getByTestId("install-sheet");

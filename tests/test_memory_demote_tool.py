@@ -19,6 +19,7 @@ before and after: OMH never writes it.
 
 from __future__ import annotations
 
+from _assertions import assert_excludes
 import hashlib
 import json
 import os
@@ -27,9 +28,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh.hermes_memory import HERMES_MEMORY_DELIMITER, HermesMemoryFile
 from omh.plugin_bundle.omh.memory_admission import capture_project_memory_candidate
@@ -191,8 +190,7 @@ class DemoteToolTests(_Home):
             with self.subTest(reason=reason):
                 result = self.demote(sha(text)[:12])
                 self.assertEqual((result["status"], result["reason"]), ("refused", reason), result)
-                self.assertNotIn("remove_from_hermes", result)
-                self.assertNotIn("display_line", result)
+                assert_excludes(self, result, "remove_from_hermes", "display_line")
         self.assertEqual(self.store_files(), [])
         self.assertEqual(path.read_bytes(), before)
 
@@ -201,8 +199,7 @@ class DemoteToolTests(_Home):
         write_memory(self.hermes, "MEMORY.md", FACT)
         result = self.demote(sha(FACT)[:12])
         self.assertEqual(result["status"], "pending_review", result)
-        self.assertNotIn("remove_from_hermes", result)
-        self.assertNotIn("display_line", result)
+        assert_excludes(self, result, "remove_from_hermes", "display_line")
         again = self.demote(sha(FACT)[:12])
         self.assertEqual((again["status"], again["candidate_id"]), ("pending_review", result["candidate_id"]))
 
@@ -342,8 +339,7 @@ class DemoteToolTests(_Home):
         with patch("omh.plugin_bundle.omh.tools.memory_tool.capture_project_memory_candidate", side_effect=OSError("disk")):
             result = self.demote(sha(FACT)[:12])
         self.assertEqual((result["status"], result["reason"]), ("error", "OSError"), result)
-        self.assertNotIn("remove_from_hermes", result)
-        self.assertNotIn("display_line", result)
+        assert_excludes(self, result, "remove_from_hermes", "display_line")
 
     def test_old_text_selects_only_this_entry_when_a_sibling_shares_its_opening(self) -> None:
         sibling = FACT[:70] + " except during the December freeze window."
@@ -412,8 +408,7 @@ class DemotionBriefTests(_Home):
         write_memory(self.hermes, "MEMORY.md", *(item for item in self.ENTRIES if item not in gone))
         pack = hermes_turn(live, 1, "hello")
         section = pack[pack.index("<memory_consolidation") :]
-        self.assertNotIn("<demote", section)
-        self.assertNotIn("demote row", section)
+        assert_excludes(self, section, "<demote", "demote row")
         self.assertIn("trim or merge", section)
 
     def test_an_entry_also_in_user_md_is_not_offered(self) -> None:

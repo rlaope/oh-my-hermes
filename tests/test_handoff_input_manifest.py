@@ -19,9 +19,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding import handoff_input_manifest as manifest_module  # noqa: E402
 from omh.coding.handoff_input_manifest import (  # noqa: E402
     HANDOFF_INPUT_MANIFEST_PIN_SCHEMA_VERSION,
@@ -43,6 +41,7 @@ from omh.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.system import binary_io  # noqa: E402
 from omh.runtime.records import validate_coding_delegation_record  # noqa: E402
+from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_symlinks  # noqa: E402
 
 
@@ -197,6 +196,12 @@ class AcceptanceCriterionOneTests(_WorkspaceCase):
             self.assertNotIn("\\", ref)
 
 
+def _build_file_and_selection(case, path, kind, selector, value):
+    return case.build(
+        selections=[ManifestSelection("file", "path", path), ManifestSelection(kind, selector, value)]
+    )
+
+
 class AcceptanceCriterionTwoTests(_WorkspaceCase):
     """AC2: one test per exclusion reason the implementation can produce."""
 
@@ -243,23 +248,13 @@ class AcceptanceCriterionTwoTests(_WorkspaceCase):
         self.assertIn("workspace", str(row["detail"]))
 
     def test_reason_unreadable_source(self) -> None:
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/absent.py"),
-                ManifestSelection("diff", "revision_range", "HEAD~1..HEAD"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/absent.py", "diff", "revision_range", "HEAD~1..HEAD")
         reasons = sorted({str(row["reason"]) for row in manifest["excluded_items"]})  # type: ignore[index]
         self.assertEqual(reasons, ["unreadable_source"])
         self.assertEqual(len(manifest["excluded_items"]), 2)  # type: ignore[arg-type]
 
     def test_reason_duplicate_item(self) -> None:
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/client.py"),
-                ManifestSelection("file", "path_glob", "src/client.py"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/client.py", "file", "path_glob", "src/client.py")
         row = self.only_exclusion(manifest, "duplicate_item")
         self.assertEqual(row["item_id"], "file:src/client.py")
         self.assertEqual(len(manifest["items"]), 1)  # type: ignore[arg-type]
@@ -299,16 +294,17 @@ class AcceptanceCriterionTwoTests(_WorkspaceCase):
             )
 
 
+def _delegate_retry_fix(**options):
+    return build_coding_delegation_payload(
+        "implement the retry fix in src/client.py and add tests", executor_target="codex", **options,
+    )
+
+
 class AcceptanceCriterionThreeTests(_WorkspaceCase):
     """AC3: the handoff pins the exact manifest revision and digest."""
 
     def test_handoff_pins_revision_and_digest(self) -> None:
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            context_pack=_context_pack(),
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(context_pack=_context_pack(), force_coding_handoff=True)
         manifest = payload["executor_handoff"]["input_manifest"]  # type: ignore[index]
         self.assertEqual(manifest["schema_version"], HANDOFF_INPUT_MANIFEST_SCHEMA_VERSION)
         self.assertEqual(manifest["revision"], 1)
@@ -375,19 +371,13 @@ class DeterminismTests(_WorkspaceCase):
         """No clock means no clock can reach the digest seed."""
         manifest = self.build(selections=[ManifestSelection("file", "path", "src/client.py")])
         for key in manifest:
-            self.assertNotIn("_at", key)
-            self.assertNotIn("time", key)
+            assert_excludes(self, key, "_at", "time")
 
 
 class SafetyGuardTests(_WorkspaceCase):
     def test_an_unsafe_item_is_never_included(self) -> None:
         self.workspace.write("src/creds.py", 'password = "hunter2"\n')
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/creds.py"),
-                ManifestSelection("file", "path", "src/client.py"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/creds.py", "file", "path", "src/client.py")
         included = [str(item["item_id"]) for item in manifest["items"]]  # type: ignore[index]
         self.assertEqual(included, ["file:src/client.py"])
         self.assertEqual(self.only_exclusion(manifest, "unsafe_content")["item_id"], "file:src/creds.py")
@@ -449,8 +439,7 @@ class BudgetReportingTests(_WorkspaceCase):
             item_limit=1,
         )
         summary = input_manifest_summary(manifest)
-        self.assertEqual(summary["item_count"], 1)
-        self.assertEqual(summary["excluded_count"], 1)
+        assert_fields(self, summary, item_count=1, excluded_count=1)
         self.assertEqual(summary["digest"], manifest["digest"])
         self.assertNotIn("items", summary)
 
@@ -605,8 +594,7 @@ class WorkspaceFileSelectionSecurityTests(_WorkspaceCase):
         self.assertEqual(first["items"], [])
         self.assertEqual(first["budget"]["used_bytes"], 0)  # type: ignore[index]
         row = self.only_exclusion(first, "unreadable_source")
-        self.assertEqual(row["item_id"], "file:secret.py")
-        self.assertEqual(row["byte_cost"], 0)
+        assert_fields(self, row, item_id="file:secret.py", byte_cost=0)
         self.assertIn("workspace root", str(row["detail"]).lower())
         self.assertIn("symlink", str(row["detail"]).lower())
         self.assertNotIn(hashlib.sha256(secret.encode("utf-8")).hexdigest(), str(first))
@@ -791,8 +779,7 @@ class ProjectTermsExplicitSelectionTests(_WorkspaceCase):
         self.assertEqual(first["excluded_items"], [])
         self.assertEqual(len(first["items"]), 1)
         item = first["items"][0]
-        self.assertEqual(item["item_kind"], "file")
-        self.assertEqual(item["selector"], {"kind": "path", "expression": "PROJECT_TERMS.md"})
+        assert_fields(self, item, item_kind="file", selector={"kind": "path", "expression": "PROJECT_TERMS.md"})
         self.assertEqual(item["provenance"]["local_ref"], "PROJECT_TERMS.md")
         self.assertEqual(item["byte_cost"], len(source.encode("utf-8")))
         self.assertEqual(item["inclusion_reason"], "explicit_selection")
@@ -835,23 +822,16 @@ class PackSupersetTests(_WorkspaceCase):
             },
         )
         item = manifest["items"][0]  # type: ignore[index]
-        self.assertEqual(item["item_kind"], "reviewed_memory")
-        self.assertEqual(item["inclusion_reason"], "reviewed_memory_projection")
+        assert_fields(self, item, item_kind="reviewed_memory", inclusion_reason="reviewed_memory_projection")
         # Provenance is carried from the pack, not re-derived, so the two
         # surfaces can never grade the same record differently.
-        self.assertEqual(item["provenance"]["source"], "omh_memory")
-        self.assertEqual(item["provenance"]["truth_level"], "approved_context")
+        assert_fields(self, item, "provenance", source="omh_memory", truth_level="approved_context")
         self.assertEqual(item["selector"], {"kind": "memory_record_id", "expression": "memory-1"})
 
     def test_the_pack_still_validates_unchanged_beside_the_manifest(self) -> None:
         from omh.memory import validate_handoff_context_pack
 
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            context_pack=_context_pack(),
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(context_pack=_context_pack(), force_coding_handoff=True)
         handoff = payload["executor_handoff"]
         self.assertEqual(
             validate_handoff_context_pack(handoff["context_pack"], require_conflict_free=True),  # type: ignore[index]
@@ -887,11 +867,7 @@ class PackSupersetTests(_WorkspaceCase):
             self.assertNotIn(home, str(manifest))
 
     def test_no_pack_and_no_selection_means_no_invented_manifest(self) -> None:
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(force_coding_handoff=True)
         self.assertNotIn("input_manifest", payload["executor_handoff"])  # type: ignore[operator]
 
 
@@ -919,12 +895,7 @@ class DelegationRecordTests(_WorkspaceCase):
         broken = deepcopy(manifest)
         broken["digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
-            build_coding_delegation_payload(
-                "implement the retry fix in src/client.py and add tests",
-                executor_target="codex",
-                input_manifest=broken,
-                force_coding_handoff=True,
-            )
+            _delegate_retry_fix(input_manifest=broken, force_coding_handoff=True)
 
 
 class SelectorContractTests(_WorkspaceCase):

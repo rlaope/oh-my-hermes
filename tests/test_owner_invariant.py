@@ -15,14 +15,12 @@ its value, so it discriminates nothing.
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any, Mapping
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executors import EXTERNAL_CLI_PROFILES
 from omh.paths import resolve_paths
@@ -111,6 +109,10 @@ def offer_not_dispatch_violation(payload: Mapping[str, Any]) -> bool:
     )
 
 
+def _discord_request(message, **options):
+    return build_chat_interaction_payload(message, source="discord", **options)
+
+
 class OwnerInvariantCorpusTests(unittest.TestCase):
     def test_owner_invariant_over_both_corpora(self) -> None:
         """External owner only with explicit-choice-writer provenance.
@@ -123,15 +125,12 @@ class OwnerInvariantCorpusTests(unittest.TestCase):
         quantifier: they pass because the chat path records their in-message
         naming as explicit-choice provenance at resolution time.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             preference_file = owner_preference_path(paths)
             for case in (*ROUTING_PRECISION_CASES, *ROUTING_INTERVENTION_CASES):
                 if preference_file.exists():
                     preference_file.unlink()
-                payload = build_chat_interaction_payload(
-                    case.message, source="discord", paths=paths
-                )
+                payload = _discord_request(case.message, paths=paths)
                 if _selection(payload).get("choice_required") is True:
                     continue  # owner-choice case: outside this criterion's quantifier
                 state = read_owner_preference(paths)
@@ -153,9 +152,7 @@ class OwnerInvariantCorpusTests(unittest.TestCase):
         Mandatory because a `dispatch_policy`-based disjunction passed on
         exactly this state: a dispatchable executor handoff naming Codex.
         """
-        payload = build_chat_interaction_payload(
-            CODING_MESSAGE, source="discord", executor_target="codex"
-        )
+        payload = _discord_request(CODING_MESSAGE, executor_target="codex")
         delegation = _delegation(payload)
         self.assertEqual(delegation.get("selected_executor_profile"), "codex")
         self.assertIs(delegation.get("dispatchable"), True)
@@ -164,13 +161,15 @@ class OwnerInvariantCorpusTests(unittest.TestCase):
 
     def test_claude_code_mutant_fails_the_gate(self) -> None:
         """Same mutant for claude-code, which reaches a prompt handoff."""
-        payload = build_chat_interaction_payload(
-            CODING_MESSAGE, source="discord", executor_target="claude-code"
-        )
+        payload = _discord_request(CODING_MESSAGE, executor_target="claude-code")
         delegation = _delegation(payload)
         self.assertEqual(delegation.get("selected_executor_profile"), "claude-code")
         self.assertIsInstance(delegation.get("prompt_handoff"), dict)
         self.assertTrue(external_owner_violation(payload, empty_owner_preference_state()))
+
+
+def _assert_choice_provenance(case, source, expected):
+    return case.assertEqual(explicit_choice_provenance(source, route_family=ROUTE_FAMILY), expected)
 
 
 class InMessageNamingTests(unittest.TestCase):
@@ -178,19 +177,13 @@ class InMessageNamingTests(unittest.TestCase):
         """Naming is choosing (§5.3.1): a delivery request naming Codex
         resolves it as owner only with recorded in-message-naming
         provenance."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            payload = build_chat_interaction_payload(
-                IN_MESSAGE_NAMING_DELIVERY_MESSAGE, source="discord", paths=paths
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            payload = _discord_request(IN_MESSAGE_NAMING_DELIVERY_MESSAGE, paths=paths)
             delegation = _delegation(payload)
             self.assertEqual(delegation.get("selected_executor_profile"), "codex")
             self.assertIs(_selection(payload).get("choice_required"), False)
             state = read_owner_preference(paths)
-            self.assertEqual(
-                explicit_choice_provenance(state, route_family=ROUTE_FAMILY),
-                "in_message_naming",
-            )
+            _assert_choice_provenance(self, state, "in_message_naming")
             route = state["routes"][ROUTE_FAMILY]
             self.assertEqual(route["naming_cue"], "named_executor:codex")
             self.assertFalse(external_owner_violation(payload, state))
@@ -203,11 +196,8 @@ class InMessageNamingTests(unittest.TestCase):
         for witness_id in OWNER_SELECTION_WITNESS_IDS:
             case = cases.get(witness_id)
             self.assertIsNotNone(case, f"witness {witness_id} left the corpus")
-            with TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-                payload = build_chat_interaction_payload(
-                    case.message, source="discord", paths=paths
-                )
+            with temporary_omh_paths(resolve_paths) as paths:
+                payload = _discord_request(case.message, paths=paths)
                 route = payload.get("route") or {}
                 self.assertNotEqual(route.get("selected_skill"), "ultrawork", witness_id)
                 self.assertEqual(
@@ -222,17 +212,12 @@ class InMessageNamingTests(unittest.TestCase):
     def test_paraphrase_negative_control_resolves_no_external_owner(self) -> None:
         case_ids = {case.id for case in ROUTING_PRECISION_CASES}
         self.assertIn(PARAPHRASE_CASE_ID, case_ids)
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            payload = build_chat_interaction_payload(
-                PARAPHRASE_MESSAGE, source="discord", paths=paths
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            payload = _discord_request(PARAPHRASE_MESSAGE, paths=paths)
             self.assertIsNone(_delegation(payload).get("selected_executor_profile"))
             self.assertFalse(owner_preference_path(paths).exists())
             serialized = json.dumps(payload, ensure_ascii=False, default=str).casefold()
-            self.assertNotIn("codex", serialized)
-            self.assertNotIn("claude-code", serialized)
-            self.assertNotIn("claude code", serialized)
+            assert_excludes(self, serialized, "codex", "claude-code", "claude code")
 
     def test_in_message_writer_never_advances_the_learning_streak(self) -> None:
         state = record_in_message_explicit_naming(
@@ -251,8 +236,7 @@ class InMessageNamingTests(unittest.TestCase):
                 occurred_at=occurred_at,
             )
         route = state["routes"][ROUTE_FAMILY]
-        self.assertEqual(route["consecutive_accepted_explicit_choices"], 1)
-        self.assertEqual(route["provenance"], "in_message_naming")
+        assert_fields(self, route, consecutive_accepted_explicit_choices=1, provenance="in_message_naming")
         self.assertEqual(validate_owner_preference(state), [])
 
 
@@ -297,10 +281,7 @@ class ProvenanceTests(unittest.TestCase):
             selected_owner="codex",
             occurred_at=TS,
         )
-        self.assertEqual(
-            explicit_choice_provenance(accepted, route_family=ROUTE_FAMILY),
-            "accepted_explicit_choice",
-        )
+        _assert_choice_provenance(self, accepted, "accepted_explicit_choice")
         named = record_in_message_explicit_naming(
             empty_owner_preference_state(),
             route_family=ROUTE_FAMILY,
@@ -308,10 +289,7 @@ class ProvenanceTests(unittest.TestCase):
             naming_cue="named_executor:claude-code",
             occurred_at=TS,
         )
-        self.assertEqual(
-            explicit_choice_provenance(named, route_family=ROUTE_FAMILY),
-            "in_message_naming",
-        )
+        _assert_choice_provenance(self, named, "in_message_naming")
 
     def test_raw_state_writer_mutant_fails_provenance(self) -> None:
         """A raw write bypassing both explicit-choice writers must be rejected.
@@ -333,27 +311,21 @@ class ProvenanceTests(unittest.TestCase):
             "provenance": "",
             "naming_cue": "",
         }
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             write_owner_preference(paths, raw)  # the raw path itself succeeds
             state = read_owner_preference(paths)
         self.assertEqual(explicit_choice_provenance(state, route_family=ROUTE_FAMILY), "")
 
-        payload = build_chat_interaction_payload(
-            CODING_MESSAGE, source="discord", executor_target="codex"
-        )
+        payload = _discord_request(CODING_MESSAGE, executor_target="codex")
         self.assertTrue(external_owner_violation(payload, state))
 
     def test_answers_never_stick_and_reset_clears_their_history(self) -> None:
         # A coding-owner choice counts only for the request it was made in: three answers leave history that
         # selects no owner for the next request, and a reset clears that history.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             for _ in range(3):
-                build_chat_interaction_payload(
-                    CODING_MESSAGE, source="discord", paths=paths, executor_target="codex"
-                )
+                _discord_request(CODING_MESSAGE, paths=paths, executor_target="codex")
             state = read_owner_preference(paths)
             route = state["routes"][ROUTE_FAMILY]
             self.assertEqual(route["consecutive_accepted_explicit_choices"], 3)
@@ -379,9 +351,7 @@ class ProvenanceTests(unittest.TestCase):
                 "",
             )
 
-            after = build_chat_interaction_payload(
-                CODING_MESSAGE, source="discord", paths=paths
-            )
+            after = _discord_request(CODING_MESSAGE, paths=paths)
             selection = _selection(after)
             self.assertIs(selection.get("choice_required"), True)
             self.assertEqual(selection.get("status"), "executor_choice_required")

@@ -6,6 +6,8 @@
 // gives its whole install line as copyable text. An installed agent that is not signed in ends in one plain line
 // with its own sign-in command and Open in Terminal, never a raw error or a field that takes a key.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
 
@@ -17,24 +19,9 @@ const shellList: { id: string; install: string }[] = JSON.parse(readFileSync(new
 /** An agent's install line: a built-in's, or its row's in the shell's list (0.2.8's text for the five). */
 const install = (a: string) => (INSTALL as Record<string, string>)[a] ?? shellList.find((r) => r.id === a)!.install;
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; agent?: string; cwd?: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -53,8 +40,7 @@ async function open(page: Page, installed: string[], theme = "dark", signedIn: s
     },
     [installed, theme, signedIn] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function plus(page: Page) {
@@ -106,8 +92,7 @@ for (const theme of ["dark", "light"]) {
     // six installed rows (the main tier first), then More agents; the eight others are folded away
     expect(await agents.evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.replace("session-agent-", "")))).toEqual(["claude", "codex", "omo", "omh", "opencode", "gemini"]);
     const more = menu.getByTestId("session-more");
-    await expect(more).toContainText("More agents");
-    await expect(more).toContainText("8");
+    for (const text of ["More agents", "8"]) await expect(more).toContainText(text);
     await expect(more).toHaveAttribute("aria-expanded", "false");
     for (const a of ["qwen", "kimi", "copilot", "cline", "pi", "kilo"]) await expect(menu.getByTestId(`session-agent-${a}`)).toHaveCount(0);
     // the generic agent's row carries the mark its shell row names, never a letter
@@ -294,10 +279,8 @@ for (const [id, label, cmd] of [
     await open(page, ["claude", id]);
     await plus(page);
     await page.getByTestId(`session-agent-${id}`).click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
-    await page.getByTestId("composer").fill("Add a dark mode toggle");
-    await page.keyboard.press("Enter");
+    await chooseSessionFolder(page);
+    await sendWithKeyboard(page, "Add a dark mode toggle");
     const ended = page.getByTestId("session-ended");
     await expect(ended).toBeVisible({ timeout: 10_000 });
     const line = `${label} is not signed in. Run ${cmd} in a terminal and sign in.`;
@@ -305,8 +288,7 @@ for (const [id, label, cmd] of [
     // the command is drawn as inline code, not between backtick characters
     await expect(ended.locator("code")).toHaveText(cmd);
     expect(await ended.locator("code").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono|Menlo|Consolas/i);
-    await expect(page.getByTestId("chat-offline")).toHaveCount(0);
-    await expect(page.getByTestId("chat-start")).toHaveCount(0);
+    for (const id of ["chat-offline", "chat-start"]) await expect(page.getByTestId(id)).toHaveCount(0);
     // the line is said once (the failed turn does not repeat it), never as raw JSON or a code
     const text = await page.getByTestId("session-chat").innerText();
     expect(text.split(line).length - 1).toBe(1);
@@ -337,12 +319,8 @@ for (const [lang, line] of [
   test(`the not-signed-in line is in the person's language, the command as inline code (${lang})`, async ({ page }) => {
     await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
     await open(page, ["claude", "gemini"]);
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-gemini").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
-    await page.getByTestId("composer").fill("hi");
-    await page.keyboard.press("Enter");
+    await draftSession(page, "gemini");
+    await sendWithKeyboard(page, "hi");
     const ended = page.getByTestId("session-ended");
     await expect(ended).toContainText(line, { timeout: 10_000 });
     await expect(ended.locator("code")).toHaveText("gemini");
@@ -355,10 +333,8 @@ test("a generic ACP agent signed in: a chat whose card offers Deny and Allow onc
   await open(page, ["claude", "qwen"], "dark", ["qwen"]);
   await plus(page);
   await page.getByTestId("session-agent-qwen").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/approve clean the build folder");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "/approve clean the build folder");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
   expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);
@@ -398,8 +374,7 @@ test("each of the five starts only as its own id: the UI sends no command line",
   for (const a of FIVE) {
     await plus(page);
     await page.getByTestId(`session-agent-${a}`).click();
-    await page.getByTestId("composer").fill("hi");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "hi");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
   }
   const starts = (await calls(page)).filter((c) => c.op === "chat.start");

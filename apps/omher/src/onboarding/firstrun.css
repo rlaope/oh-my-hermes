@@ -32,36 +32,34 @@
 .omhp-t {
   min-width: 0;
 }
-.omhp-go {
+.omhp-go,
+.omhp-x {
   flex: none;
-  padding: 1px 4px;
-  margin-left: -4px;
   border: 0;
   border-radius: 4px;
   background: none;
+  cursor: pointer;
+}
+.omhp-go {
+  padding: 1px 4px;
+  margin-left: -4px;
   color: var(--ink);
   font: inherit;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
-  cursor: pointer;
 }
 .omhp-go:hover,
 .omhp-x:hover {
   background: var(--hover);
 }
 .omhp-x {
-  flex: none;
   margin-left: auto;
   width: 20px;
   height: 20px;
   display: grid;
   place-items: center;
-  border: 0;
-  border-radius: 4px;
-  background: none;
   color: var(--quiet);
-  cursor: pointer;
 }
 .omhp-x:hover {
   color: var(--ink);

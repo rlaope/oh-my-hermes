@@ -112,8 +112,7 @@ def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-@unittest.skipUnless(shutil.which("git"), "git not installed")
-class Stamp(unittest.TestCase):
+class _FolderGitCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
@@ -125,6 +124,9 @@ class Stamp(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class Stamp(_FolderGitCase):
     def bump(self, path: Path) -> None:
         """Move a file's time on, as a later write would (a coarse clock may not tick between two writes)."""
         t = time.time() + 5
@@ -227,18 +229,7 @@ class Stamp(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
-class Read(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
-        # omher's own reads inherit the environment: keep the runner's git config out of them too
-        quiet = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-        quiet.start()
-        self.addCleanup(quiet.stop)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
+class Read(_FolderGitCase):
     def test_branch_changes_and_ahead_behind_of_a_real_repository(self):
         upstream = make_repo(self.root, "up")
         clone = self.root / "clone"
@@ -354,19 +345,9 @@ class Read(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
-class WorktreeRepoRoot(unittest.TestCase):
+class WorktreeRepoRoot(_FolderGitCase):
     """`repoRoot` of each Worktrees row (rule 116): the folder the window passes to the shell's worktree create and
     remove, which src-tauri/src/worktrees.rs takes only when git finds a work tree in it."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
-        quiet = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-        quiet.start()
-        self.addCleanup(quiet.stop)
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def link(self, repo: Path, name: str) -> Path:
         tree = self.root / name
@@ -485,22 +466,15 @@ class WorktreeRepoRoot(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
-class BridgeHoldsTheFloorAndThePool(unittest.TestCase):
+class BridgeHoldsTheFloorAndThePool(_FolderGitCase):
     """The bridge itself, not only the page, keeps rule 62's bounds: no second read of a folder within
     TERM_GIT_FLOOR seconds of its last one, and at most TERM_GIT_POOL reads at once; either answers "not now"
     (`later`), which the page takes as no change."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
-        quiet = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-        quiet.start()
-        self.addCleanup(quiet.stop)
+        super().setUp()
         ob._TERM_GIT_LAST.clear()
         self.addCleanup(ob._TERM_GIT_LAST.clear)
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def test_a_second_read_within_the_floor_is_not_run(self):
         repo = make_repo(self.root)

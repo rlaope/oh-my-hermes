@@ -26,10 +26,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths  # noqa: E402
 from omh.skills.catalog import installable_skill_names  # noqa: E402
 from omh.skills.render import workflow_reference_markdown  # noqa: E402
@@ -190,14 +189,12 @@ class APartialReceiptIsNeverATerminalResult(unittest.TestCase):
             with self.subTest(consumer=consumer):
                 evidence = session_activity_evidence(receipt, consumer)
                 self.assertFalse(evidence["terminal"])
-                self.assertEqual(evidence["session_outcome"], "partial")
-                self.assertEqual(evidence["boundary_kind"], "turn")
+                assert_fields(self, evidence, session_outcome="partial", boundary_kind="turn")
 
     def test_a_final_receipt_projects_as_final(self) -> None:
         receipt = admit_session_activity_receipt(_payload())["receipt"]
         evidence = session_activity_evidence(receipt, "agent-ops-review")
-        self.assertTrue(evidence["terminal"])
-        self.assertEqual(evidence["session_outcome"], "final")
+        assert_field_checks(self, evidence, terminal=TRUTHY, session_outcome="final")
 
 
 class AProducerLoadedMidSessionReportsAFloor(unittest.TestCase):
@@ -216,8 +213,7 @@ class AProducerLoadedMidSessionReportsAFloor(unittest.TestCase):
         admission = admit_session_activity_receipt(payload)
         self.assertEqual(admission["outcome"], "accepted", admission["errors"])
         evidence = session_activity_evidence(admission["receipt"], "run-efficiency")
-        self.assertTrue(evidence["observation_floor"])
-        self.assertEqual(evidence["coverage"], "from_producer_load")
+        assert_field_checks(self, evidence, observation_floor=TRUTHY, coverage="from_producer_load")
         self.assertEqual(evidence["metrics"]["tool_calls"]["measurement"], "floor")
         exposure = skill_exposure_summary(admission["receipt"])
         self.assertEqual(exposure["derivation"], "names")
@@ -260,8 +256,7 @@ class ExposureAndActivationAreSeparate(unittest.TestCase):
     def test_exposed_but_unused_is_derived_from_complete_name_lists(self) -> None:
         receipt = admit_session_activity_receipt(_payload())["receipt"]
         exposure = skill_exposure_summary(receipt)
-        self.assertEqual(exposure["derivation"], "names")
-        self.assertEqual(exposure["exposed_unused_count"], 3)
+        assert_fields(self, exposure, derivation="names", exposed_unused_count=3)
         self.assertEqual(exposure["exposed_unused_names"], ["research", "review", "wiki"])
 
     def test_exposed_but_unused_falls_back_to_counters_when_a_list_is_truncated(self) -> None:
@@ -269,9 +264,7 @@ class ExposureAndActivationAreSeparate(unittest.TestCase):
         payload["skills"]["exposed_names_truncated"] = True
         receipt = admit_session_activity_receipt(payload)["receipt"]
         exposure = skill_exposure_summary(receipt)
-        self.assertEqual(exposure["derivation"], "counters")
-        self.assertEqual(exposure["exposed_unused_count"], 3)
-        self.assertEqual(exposure["exposed_unused_names"], [])
+        assert_fields(self, exposure, derivation="counters", exposed_unused_count=3, exposed_unused_names=[])
 
     def test_exposed_but_unused_is_unavailable_when_exposure_was_not_observed(self) -> None:
         payload = _payload()
@@ -279,8 +272,7 @@ class ExposureAndActivationAreSeparate(unittest.TestCase):
         payload["skills"]["exposed_names"] = []
         receipt = admit_session_activity_receipt(payload)["receipt"]
         exposure = skill_exposure_summary(receipt)
-        self.assertEqual(exposure["derivation"], "unavailable")
-        self.assertIsNone(exposure["exposed_unused_count"])
+        assert_field_checks(self, exposure, derivation="unavailable", exposed_unused_count=IS_NONE)
         self.assertIn("both be observed", exposure["reason"])
         self.assertEqual(exposure["skills_activated"]["value"], 1)
 
@@ -327,9 +319,7 @@ class HostileInputIsBoundedWithoutRetainingRawMaterial(unittest.TestCase):
         for name in names[1:]:
             self.assertTrue(name.startswith("ref-"), name)
         serialized = json.dumps(admission)
-        self.assertNotIn("/Users/", serialized)
-        self.assertNotIn("sk-live", serialized)
-        self.assertNotIn("with space", serialized)
+        assert_excludes(self, serialized, "/Users/", "sk-live", "with space")
 
     def test_redact_skill_names_folds_every_name_to_a_digest(self) -> None:
         admission = admit_session_activity_receipt(_payload(), redact_skill_names=True)
@@ -368,30 +358,26 @@ class HostileInputIsBoundedWithoutRetainingRawMaterial(unittest.TestCase):
 
     def test_a_non_object_payload_is_rejected_by_name(self) -> None:
         admission = admit_session_activity_receipt("not a receipt")  # type: ignore[arg-type]
-        self.assertEqual(admission["outcome"], "rejected")
-        self.assertIsNone(admission["receipt"])
+        assert_field_checks(self, admission, outcome="rejected", receipt=IS_NONE)
 
 
 class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
     def test_the_same_receipt_sent_three_times_is_one_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             outcomes = [ingest_session_activity_receipt(paths, _payload())["outcome"] for _ in range(3)]
             self.assertEqual(outcomes, ["recorded", "already_recorded", "already_recorded"])
             self.assertEqual(len(read_session_activity_receipts(paths)), 1)
             self.assertEqual(read_session_activity_quarantine(paths), [])
 
     def test_a_resend_without_observed_at_is_still_the_same_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             ingest_session_activity_receipt(paths, _payload())
             resend = _payload()
             del resend["observed_at"]
             self.assertEqual(ingest_session_activity_receipt(paths, resend)["outcome"], "already_recorded")
 
     def test_a_reused_identity_with_a_different_observation_is_quarantined(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             ingest_session_activity_receipt(paths, _payload())
             conflicting = _payload()
             conflicting["metrics"]["tool_calls"] = _reading(99)
@@ -405,8 +391,7 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             self.assertEqual(quarantine[0]["reason"], REASON_IDENTITY_CONFLICT)
 
     def test_a_cross_profile_receipt_is_quarantined_not_stored(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             result = ingest_session_activity_receipt(paths, _payload(profile_ref="profile-b2"), expected_profile_ref="profile-a1")
             self.assertEqual(result["outcome"], "quarantined")
             self.assertEqual(result["reason"], REASON_CROSS_PROFILE)
@@ -418,16 +403,14 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             })
 
     def test_a_receipt_after_the_sessions_final_receipt_is_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             ingest_session_activity_receipt(paths, _payload())
             result = ingest_session_activity_receipt(paths, _turn_payload(13, "sar-late-turn"))
             self.assertEqual(result["outcome"], "quarantined")
             self.assertEqual(result["reason"], REASON_STALE_AFTER_FINAL)
 
     def test_an_earlier_boundary_arriving_after_a_later_one_is_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self.assertEqual(ingest_session_activity_receipt(paths, _turn_payload(5, "sar-turn-5"))["outcome"], "recorded")
             result = ingest_session_activity_receipt(paths, _turn_payload(4, "sar-turn-4"))
             self.assertEqual(result["outcome"], "quarantined")
@@ -437,8 +420,7 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             self.assertEqual(latest["receipt_id"], "sar-turn-6")
 
     def test_an_interval_older_than_the_freshness_window_is_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             result = ingest_session_activity_receipt(paths, _payload(), now="2026-09-09T09:42:10Z", max_age_seconds=3600)
             self.assertEqual(result["outcome"], "quarantined")
             self.assertEqual(result["reason"], REASON_STALE_AGE)
@@ -446,16 +428,14 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             self.assertEqual(fresh["outcome"], "recorded")
 
     def test_a_rejected_payload_reaches_nothing_on_disk(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             result = ingest_session_activity_receipt(paths, _payload(prompt="never"))
             self.assertEqual(result["outcome"], "rejected")
             self.assertFalse(paths.runtime_session_activity_receipts_path.exists())
             self.assertEqual(read_session_activity_quarantine(paths), [])
 
     def test_the_store_validator_reports_a_hand_edited_record_and_a_reused_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             ingest_session_activity_receipt(paths, _payload())
             self.assertTrue(validate_session_activity_receipt_store(paths.runtime_session_activity_receipts_path)["ok"])
             edited = deepcopy(read_session_activity_receipts(paths)[0])
@@ -463,8 +443,7 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             with paths.runtime_session_activity_receipts_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(edited, sort_keys=True) + "\n")
             report = validate_session_activity_receipt_store(paths.runtime_session_activity_receipts_path)
-            self.assertFalse(report["ok"])
-            self.assertEqual(report["receipt_count"], 2)
+            assert_field_checks(self, report, ok=FALSY, receipt_count=2)
             self.assertTrue(any("different observation" in error for error in report["errors"]))
 
 
@@ -566,8 +545,7 @@ class TheCommandLineValidatesWhatItIsHandedAndCollectsNothing(unittest.TestCase)
             code, out, _ = run_cli(base + ["ingest", "--input", str(input_path), "--dry-run", "--consumer", "skill-health"])
             self.assertEqual(code, 0, out)
             result = json.loads(out)
-            self.assertEqual(result["outcome"], "accepted")
-            self.assertFalse(result["written"])
+            assert_field_checks(self, result, outcome="accepted", written=FALSY)
             self.assertEqual(result["evidence"]["skill-health"]["consumer"], "skill-health")
             self.assertFalse((omh_home / "runtime" / "session_activity_receipts.jsonl").exists())
 
@@ -587,8 +565,7 @@ class TheCommandLineValidatesWhatItIsHandedAndCollectsNothing(unittest.TestCase)
             )
             self.assertEqual(code, 0, out)
             result = json.loads(out)
-            self.assertEqual(result["outcome"], "rejected")
-            self.assertTrue(result["errors"])
+            assert_field_checks(self, result, outcome="rejected", errors=TRUTHY)
             self.assertNotIn("user: hello", out)
 
 

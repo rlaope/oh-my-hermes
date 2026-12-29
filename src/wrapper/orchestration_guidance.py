@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..core.record_values import stripped_text as _nonempty_text
 from ..local_store import read_json_object
 from ..paths import OmhPaths
 from ..runtime.records import validate_wrapper_session_record
@@ -85,10 +86,6 @@ def _accepted_pattern_count(paths: OmhPaths | None, user_ref: str, selected_skil
         if metadata.get("user_ref") == user_ref and route.get("selected_skill") == selected_skill:
             count += 1
     return count
-
-
-def _nonempty_text(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ""
 
 
 def _string_list(value: object) -> list[str]:

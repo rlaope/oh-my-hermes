@@ -9,9 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_thread_parent  # noqa: E402
 from omh.plugin_bundle.omh.memory_thread_parent import auto_thread_parent_channel  # noqa: E402
 
@@ -32,9 +30,7 @@ def auto_thread_origin() -> dict:
 
 class DiscordThreadParentTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name).resolve()
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.db = self.home / "state.db"
 
     def seed_origin(self, origin: object, *, session_id: str = SESSION_ID) -> None:

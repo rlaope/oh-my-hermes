@@ -24,10 +24,23 @@ from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
 PEER_TOKEN = "ef" * 16
 
 
+def _short_read_env() -> ThreadEnv:
+    env = ThreadEnv()
+    env.bridge = ob.Bridge(
+        token=env.bridge.token,
+        hermes_home=env.home,
+        gateway_factory=env.factory,
+        poll_s=3600,
+        read_rpc_timeout=0.06,
+        connect_timeout=0.1,
+        read_post_timeout=0.06,
+    )
+    return env
+
+
 class ReadLifetime(BridgeCase):
     async def test_overlapping_thread_open_coalesces_to_one_session_resume(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", title="slow thread"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="hi"))
             c = env.clients["kami"]
@@ -35,15 +48,7 @@ class ReadLifetime(BridgeCase):
                 {"prompt_id": "p-th-1", "kind": "approval", "title": "Approve tool", "choices": ["once", "deny"]}
             ]
             before = len(c.find("session.resume"))
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.resume":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.resume")
             r1 = asyncio.ensure_future(s.req("thread.open", bot="kami", thread=tid))
             r2 = asyncio.ensure_future(s.req("thread.open", bot="kami", thread=tid))
             for _ in range(20):
@@ -60,22 +65,13 @@ class ReadLifetime(BridgeCase):
             self.assertEqual(env.bridge._opening, {})
 
     async def test_overlapping_chat_open_coalesces_to_one_session_resume(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             # seed Bot Chat first so session.list finds it
             ok(await s.req("chat.open", bot="kami"))
             c = env.clients["kami"]
             before_list = len(c.find("session.list"))
             before_resume = len(c.find("session.resume"))
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.resume":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.resume")
             r1 = asyncio.ensure_future(s.req("chat.open", bot="kami"))
             r2 = asyncio.ensure_future(s.req("chat.open", bot="kami"))
             for _ in range(20):
@@ -88,19 +84,10 @@ class ReadLifetime(BridgeCase):
             self.assertEqual(env.bridge._opening, {})
 
     async def test_existing_only_overlap_never_blocks_full_chat_open_creation(self):
-        async with ThreadEnv(bot_chat=False) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(bot_chat=False)) as (env, s):
             await env.bridge._conn("kami")
             c = env.clients["kami"]
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.list":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.list")
             peek = asyncio.ensure_future(s.req("chat.open", bot="kami", existing_only=True))
             full = asyncio.ensure_future(s.req("chat.open", bot="kami"))
             for _ in range(20):
@@ -126,15 +113,7 @@ class ReadLifetime(BridgeCase):
             tid = ok(await s.req("thread.create", bot="mac:mini", title="peer slow"))["thread"]
             c = remote.clients["mini"]
             before = len(c.find("session.resume"))
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.resume":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.resume")
             t1 = asyncio.ensure_future(s.req("thread.open", bot="mac:mini", thread=tid))
             t2 = asyncio.ensure_future(s.req("thread.open", bot="mac:mini", thread=tid))
             for _ in range(25):
@@ -178,16 +157,7 @@ class ReadLifetime(BridgeCase):
             )
 
     async def test_hung_thread_open_answers_definite_timeout_and_recovers(self):
-        env = ThreadEnv()
-        env.bridge = ob.Bridge(
-            token=env.bridge.token,
-            hermes_home=env.home,
-            gateway_factory=env.factory,
-            poll_s=3600,
-            read_rpc_timeout=0.06,
-            connect_timeout=0.1,
-            read_post_timeout=0.06,
-        )
+        env = _short_read_env()
         async with env:
             s = await self.open(env)
             tid = ok(await s.req("thread.create", bot="kami", title="hang"))["thread"]
@@ -214,16 +184,7 @@ class ReadLifetime(BridgeCase):
             self.assertEqual(ok(await s.req("thread.open", bot="kami", thread=tid))["thread"], tid)
 
     async def test_hung_chat_open_answers_definite_timeout_and_recovers(self):
-        env = ThreadEnv()
-        env.bridge = ob.Bridge(
-            token=env.bridge.token,
-            hermes_home=env.home,
-            gateway_factory=env.factory,
-            poll_s=3600,
-            read_rpc_timeout=0.06,
-            connect_timeout=0.1,
-            read_post_timeout=0.06,
-        )
+        env = _short_read_env()
         async with env:
             s = await self.open(env)
             ok(await s.req("chat.open", bot="kami"))

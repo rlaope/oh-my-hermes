@@ -373,27 +373,23 @@ fn cmd_daemon(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut
     }
 }
 
-fn cmd_attach(args: &[&str], home: Option<&Path>, err: &mut dyn Write) -> i32 {
-    let mut target: Option<&str> = None;
-    let mut socket: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i] {
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            a if !a.starts_with('-') && target.is_none() => {
-                target = Some(a);
-                i += 1;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher attach <id|name> [--socket PATH]");
-                return USAGE;
-            }
+/// Both daemon operations take one target and allow --socket before or after it.
+fn session_target<'a>(args: &[&'a str]) -> Option<(&'a str, Option<&'a str>)> {
+    let mut target = None;
+    let mut socket = None;
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--socket" => socket = Some(args.next()?),
+            a if !a.starts_with('-') && target.is_none() => target = Some(a),
+            _ => return None,
         }
     }
-    let Some(target) = target else {
+    Some((target?, socket))
+}
+
+fn cmd_attach(args: &[&str], home: Option<&Path>, err: &mut dyn Write) -> i32 {
+    let Some((target, socket)) = session_target(args) else {
         let _ = writeln!(err, "usage: omher attach <id|name> [--socket PATH]");
         return USAGE;
     };
@@ -417,26 +413,7 @@ fn cmd_attach(args: &[&str], home: Option<&Path>, err: &mut dyn Write) -> i32 {
 }
 
 fn cmd_kill(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut target: Option<&str> = None;
-    let mut socket: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i] {
-            "--socket" if i + 1 < args.len() => {
-                socket = Some(args[i + 1]);
-                i += 2;
-            }
-            a if !a.starts_with('-') && target.is_none() => {
-                target = Some(a);
-                i += 1;
-            }
-            _ => {
-                let _ = writeln!(err, "usage: omher kill <id|name> [--socket PATH]");
-                return USAGE;
-            }
-        }
-    }
-    let Some(target) = target else {
+    let Some((target, socket)) = session_target(args) else {
         let _ = writeln!(err, "usage: omher kill <id|name> [--socket PATH]");
         return USAGE;
     };

@@ -16,6 +16,8 @@ compare like with like, and a run needs no network.
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 import re
@@ -977,11 +979,7 @@ def probe_environment(python_executable: str) -> dict[str, Any]:
 
     completed = subprocess.run(
         [python_executable, "-c", "import sys; print(sys.version.split()[0])"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=60,
     )
     version = completed.stdout.strip() if completed.returncode == 0 else "unknown"

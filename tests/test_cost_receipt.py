@@ -15,7 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _cli_harness import run_cli
+from _assertions import TRUTHY, assert_each_field, assert_field_checks, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.plugin_bundle.omh.cost_receipt import _add_usage, _empty_bucket, build_cost_receipt, hermes_usage_record
 from omh.plugin_bundle.omh.tools.run_summary_tool import omh_run_summary_handler
 
@@ -311,11 +312,10 @@ class CostReceiptTest(unittest.TestCase):
         children = self._receipt()["sources"]["delegated_children"]
         # CHILD's `unknown` row is tokens without a price; GRANDCHILD's
         # `included` row is a vouched zero.
-        self.assertEqual(children["unpriced_tokens"], 35_000)
-        self.assertEqual(children["unpriced_models"], ["glm-5.3-ultrafast"])
-        self.assertEqual(children["cost_usd"], 0.0)
-        self.assertEqual(children["priced_tokens"], 10_000)
-        self.assertEqual(children["cost_bases"], ["Hermes included"])
+        assert_fields(self, children,
+            unpriced_tokens=35_000, unpriced_models=["glm-5.3-ultrafast"], cost_usd=0.0,
+            priced_tokens=10_000, cost_bases=["Hermes included"],
+        )
 
     def test_malformed_fanout_groups_do_not_hide_valid_usage(self) -> None:
         for index, fields in enumerate(({"units": 1}, {"failure_recovery": ["bad"]},
@@ -332,8 +332,7 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(fanout["count"], 4)
         self.assertAlmostEqual(fanout["cost_usd"], 0.15)
         self.assertEqual(fanout["priced_tokens"], 49_000)
-        self.assertEqual(fanout["unpriced_tokens"], 25_000)
-        self.assertEqual(fanout["cost_bases"], ["Hermes estimated", "executor reported"])
+        assert_fields(self, fanout, unpriced_tokens=25_000, cost_bases=["Hermes estimated", "executor reported"])
 
     def test_records_with_no_usage_are_missing_not_zero(self) -> None:
         missing = {item["id"]: item["reason"] for item in self._receipt()["missing"]}
@@ -380,12 +379,10 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(self._receipt()["truncated_sources"], [])
         with mock.patch("omh.plugin_bundle.omh.cost_receipt._MAX_FANOUT_SUMMARIES", 0):
             receipt = self._receipt()
-        self.assertTrue(receipt["truncated"])
-        self.assertEqual(receipt["truncated_sources"], ["fanout_units"])
+        assert_field_checks(self, receipt, truncated=TRUTHY, truncated_sources=["fanout_units"])
         with mock.patch("omh.plugin_bundle.omh.cost_receipt._MAX_SESSIONS", 1):
             receipt = self._receipt()
-        self.assertTrue(receipt["truncated"])
-        self.assertEqual(receipt["truncated_sources"], ["delegated_children"])
+        assert_field_checks(self, receipt, truncated=TRUTHY, truncated_sources=["delegated_children"])
 
     def test_a_conversation_with_only_unpriced_usage_reports_no_cost(self) -> None:
         connection = sqlite3.connect(self.hermes_home / "state.db")
@@ -421,18 +418,16 @@ class CostReceiptTest(unittest.TestCase):
         )
         self.assertEqual(status, 0, stderr)
         self.assertIn("- Observed cost: $0.7500", stdout)
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*common, "quality-evidence", "cost-receipt", "--session", CONTINUED, "--json"], output_json=False
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(json.loads(stdout)["schema_version"], "omh_cost_receipt/v1")
 
     def test_the_cli_fails_on_a_session_it_cannot_observe(self) -> None:
         common = ["--hermes-home", str(self.hermes_home), "--omh-home", str(self.omh_home)]
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             [*common, "quality-evidence", "cost-receipt", "--session", "20260926_120000_nobody"], output_json=False
-        )
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("no Hermes session", stderr)
 
     def test_no_board_is_said_rather_than_read_as_no_workers(self) -> None:
@@ -571,8 +566,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
     def test_a_worker_delegate_is_usage_with_no_recorded_price(self) -> None:
         kanban = self._receipt()["sources"]["kanban_workers"]
         # WORKER_CHILD, read from the coder profile's state.db through the worker's own lineage.
-        self.assertEqual(kanban["unpriced_tokens"], 7_000)
-        self.assertEqual(kanban["unpriced_models"], ["kimi-k3"])
+        assert_fields(self, kanban, unpriced_tokens=7_000, unpriced_models=["kimi-k3"])
 
     def test_a_session_the_delegate_walk_summed_is_not_counted_again(self) -> None:
         receipt = self._receipt()
@@ -627,8 +621,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
         self.assertEqual(len(dispatches), receipt["sources"]["kanban_workers"]["count"])
         first = dispatches["default/t_00000001 run 1"]
         self.assertAlmostEqual(first["cost_usd"], 0.05)
-        self.assertEqual(first["priced_tokens"], 20_000)
-        self.assertEqual(first["unpriced_tokens"], 7_000)
+        assert_fields(self, first, priced_tokens=20_000, unpriced_tokens=7_000)
         self.assertTrue(first["complete"])
         self.assertRegex(first["kanban_dispatch"], r"^[a-f0-9]{64}$")
         self.assertAlmostEqual(dispatches["default/t_00000002 run 3"]["cost_usd"], 0.02)
@@ -652,8 +645,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
         retry = dispatches["default/t_00000001 run 10"]
         self.assertIsNone(retry["cost_usd"])
         self.assertEqual(retry["priced_tokens"] + retry["unpriced_tokens"], 0)
-        self.assertTrue(retry["shared_usage"])
-        self.assertTrue(retry["complete"])
+        assert_each_field(self.assertTrue, retry, "shared_usage", "complete")
         self.assertFalse(dispatches["default/t_00000002 run 11"]["complete"])
         self.assertFalse(dispatches["default/t_00000001 run 2"]["complete"])
         # Conversation totals are unchanged by the breakdown and the duplicate.

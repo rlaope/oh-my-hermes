@@ -819,9 +819,7 @@ def _names_concrete_artifact(span: list[str], *, compound: bool = True) -> bool:
     head_is_artifact = span[-1] in _CONCRETE_ARTIFACT_NOUNS or (
         compound and any(word in _CONCRETE_ARTIFACT_NOUNS for word in span[-3:-1])
     )
-    if not head_is_artifact:
-        return False
-    if _mentioned_workflows(" ".join(span), set(span)):
+    if not head_is_artifact or _mentioned_workflows(" ".join(span), set(span)):
         return False
     return not _spells_catalog_skill(span)
 
@@ -1104,7 +1102,7 @@ def _diagnostic_omh_evaluation_context(normalized: str, compact: str) -> bool:
     return bool(_matched_cues(_OMH_DIAGNOSTIC_EVALUATION_CUES, user_region, user_compact))
 
 
-def _without_diagnostic_status_lines(normalized: str) -> str:
+def _without_diagnostic_status_lines(normalized: str, *, drop_block_payload: bool = True) -> str:
     kept: list[str] = []
     diagnostic_line_markers = _normalized_cues(_DIAGNOSTIC_STATUS_LINE_MARKERS)
     in_diagnostic_block = False
@@ -1113,7 +1111,7 @@ def _without_diagnostic_status_lines(normalized: str) -> str:
         if not stripped:
             continue
         if stripped.startswith("[omh"):
-            in_diagnostic_block = True
+            in_diagnostic_block = drop_block_payload
             stripped = re.sub(r"^\[omh(?:\s+awareness|\s+route\s+hint)?\]\s*", "", stripped).strip()
             if not stripped:
                 continue
@@ -1138,9 +1136,7 @@ def _without_diagnostic_status_lines(normalized: str) -> str:
 
 
 def _diagnostic_block_payload_line(stripped: str, diagnostic_line_markers: tuple[tuple[str, str], ...]) -> bool:
-    if not stripped:
-        return True
-    if stripped.startswith("-"):
+    if not stripped or stripped.startswith("-"):
         return True
     if any(normalized_marker in stripped for _marker, normalized_marker in diagnostic_line_markers):
         return True

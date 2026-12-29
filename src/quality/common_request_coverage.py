@@ -6,6 +6,7 @@ from typing import Mapping, Sequence, TypedDict
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
 from ..wrapper.contract import build_chat_interaction_payload
+from ._report_values import _mapping_rows, _nested, _string_items
 from .common_request_cases import COMMON_REQUEST_COVERAGE_CASES, CommonRequestCoverageCase
 from .popular_plugin_coverage import build_popular_plugin_coverage_demo, popular_plugin_coverage_errors
 from .reported_rate import meets_target, reported_rate
@@ -261,20 +262,3 @@ def _family_summary(rows: Sequence[Mapping[str, object]]) -> list[dict[str, obje
             }
         )
     return summary
-
-
-def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def _mapping_rows(value: object) -> list[Mapping[str, object]]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [item for item in value if isinstance(item, Mapping)]
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [str(item) for item in value if str(item)]

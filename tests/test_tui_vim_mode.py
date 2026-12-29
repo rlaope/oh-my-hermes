@@ -21,18 +21,22 @@ import string
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _tui_lines import line_text, without_badge
 from test_tui_agent_view import agent_app
 from test_tui_cc_look import working_rows
-from test_tui_modes import SID, make_app, type_text
+from test_tui_modes import SID, make_app, timed_app, type_text
 from test_tui_subagents import FIRST
 from test_tui_rewind import Clock
+from _vim_input import (
+    ESC, assert_move, assert_state_after, assert_text_after, send_keys as keys, state, type_and_escape,
+)
 from omh.tui import app as app_module
 from omh.tui.app import DOUBLE_ESCAPE_SECONDS, App, PathItem, vim_mode
 from omh.tui.composer import CANCEL, NONE, SUBMIT, VIM_INSERT, VIM_NORMAL, VIM_REPLACE, VIM_VISUAL, Composer
 from omh.tui.gateway import ServerRequest
 from omh.tui.screen import CURSOR_SHAPE_BEAM, CURSOR_SHAPE_BLOCK, CURSOR_SHAPE_DEFAULT, CURSOR_SHAPE_UNDERLINE
-from omh.tui.keys import BACKSPACE, CHAR, DELETE, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, KeyDecoder, Paste
+from omh.tui.keys import BACKSPACE, CHAR, DELETE, DOWN, ENTER, LEFT, TAB, UP, Key, KeyDecoder, Paste
 from omh.tui.modes import chip_column, editing_label, info_line, mode_label
 from omh.tui.frame import MODE_ACCEPT, MODE_NORMAL
 from omh.tui.style import Span
@@ -41,29 +45,21 @@ from omh.tui.width import line_width
 
 FAMILY = "\U0001F468‍\U0001F469‍\U0001F467‍\U0001F466"
 Q_ACUTE = "q́"
-ESC = Key(ESCAPE)
 CHIP_TEXT = "one\ntwo\nthree\nfour\nfive"
 CHIP = "[Pasted text #1 +5 lines]"
 CLARIFY = {"questions": [{"qid": "q0", "question": "Why?"}]}  # answered with text
 
 
-def keys(composer: Composer, typed: str) -> None:
-    for char in typed:
-        composer.handle(Key(CHAR, char))
-
-
-def normal(text: str, caret: int | None = None) -> Composer:
+def normal(text: str, caret: int | None = None, *, command: str = "") -> Composer:
     """A vim composer holding `text`, in NORMAL, the caret at `caret` (else where Esc put it)."""
     composer = Composer(vim=True)
     composer.replace(0, 0, text)
     composer.handle(ESC)
     if caret is not None:
         composer.caret = caret
+    if command:
+        keys(composer, command)
     return composer
-
-
-def state(composer: Composer) -> tuple[str, int, str]:
-    return composer.text, composer.caret, composer.vim_label
 
 
 class OffTests(unittest.TestCase):
@@ -82,12 +78,10 @@ class OffTests(unittest.TestCase):
         self.assertEqual(composer.text, "h\n")
 
     def test_turning_it_off_leaves_insert_and_drops_a_half_typed_command(self) -> None:
-        composer = normal("abc")
-        keys(composer, "d")
+        composer = normal("abc", command="d")
         composer.set_vim(False)
         self.assertEqual((composer.vim, composer.normal, composer.pending), (False, False, False))
-        keys(composer, "x")
-        self.assertEqual(composer.text, "abxc")
+        assert_text_after(self, composer, "x", "abxc")
 
 
 class InsertAndEscTests(unittest.TestCase):
@@ -117,21 +111,18 @@ class InsertAndEscTests(unittest.TestCase):
         self.assertEqual(state(composer), ("abc", 2, VIM_NORMAL))
 
     def test_esc_in_normal_drops_a_half_typed_command_and_nothing_else(self) -> None:
-        composer = normal("abc def", 0)
-        keys(composer, "2d")
+        composer = normal("abc def", 0, command="2d")
         self.assertTrue(composer.pending)
         self.assertEqual(composer.handle(ESC).kind, NONE)
         self.assertFalse(composer.pending)
-        keys(composer, "w")
-        self.assertEqual(state(composer), ("abc def", 4, VIM_NORMAL))  # a motion, not d2w
+        assert_state_after(self, composer, "w", ("abc def", 4, VIM_NORMAL))  # a motion, not d2w
 
     def test_masked_input_is_never_modal(self) -> None:
         composer = Composer(masked=True, vim=True)
         self.assertEqual(composer.vim_label, "")
         keys(composer, "pw")
         self.assertEqual(composer.handle(ESC).kind, CANCEL)
-        keys(composer, "x")
-        self.assertEqual(composer.text, "pwx")
+        assert_text_after(self, composer, "x", "pwx")
 
 
 class NormalNeverTypesTests(unittest.TestCase):
@@ -148,15 +139,13 @@ class NormalNeverTypesTests(unittest.TestCase):
 
     def test_digits_are_a_count_and_never_text(self) -> None:
         composer = normal("abc", 0)
-        keys(composer, "123456789")
-        self.assertEqual(state(composer), ("abc", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "123456789", ("abc", 0, VIM_NORMAL))
         self.assertTrue(composer.pending)
 
     def test_a_key_that_arrives_while_a_command_is_half_typed_drops_it_and_does_nothing_else(self) -> None:
         for key in (Key(ENTER), Key(LEFT), Key(CHAR, "c", ctrl=True), Key(UP)):
             with self.subTest(key=key):
-                composer = normal("abc", 1)
-                keys(composer, "d")
+                composer = normal("abc", 1, command="d")
                 self.assertEqual(composer.handle(key).kind, NONE)  # Enter sends nothing
                 self.assertEqual((*state(composer), composer.pending), ("abc", 1, VIM_NORMAL, False))
 
@@ -169,14 +158,10 @@ class NormalNeverTypesTests(unittest.TestCase):
 class MotionTests(unittest.TestCase):
     def test_h_and_l_stay_on_the_line_and_take_a_count(self) -> None:
         composer = normal("one\ntwo", 5)
-        keys(composer, "h")
-        self.assertEqual(composer.caret, 4)
-        keys(composer, "h")
-        self.assertEqual(composer.caret, 4)  # the line's first character
-        keys(composer, "9l")
-        self.assertEqual(composer.caret, 6)  # its last, never after it
-        keys(composer, "2h")
-        self.assertEqual(composer.caret, 4)
+        assert_move(self, composer, "h", 4)
+        assert_move(self, composer, "h", 4)  # the line's first character
+        assert_move(self, composer, "9l", 6)  # its last, never after it
+        assert_move(self, composer, "2h", 4)
 
     def test_backspace_is_h_and_delete_is_x(self) -> None:
         composer = normal("abc", 2)
@@ -187,47 +172,30 @@ class MotionTests(unittest.TestCase):
 
     def test_zero_caret_and_dollar(self) -> None:
         composer = normal("x\n   indented line", 10)
-        keys(composer, "0")
-        self.assertEqual(composer.caret, 2)
-        keys(composer, "^")
-        self.assertEqual(composer.caret, 5)
-        keys(composer, "$")
-        self.assertEqual(composer.caret, 17)  # on the last character
+        assert_move(self, composer, "0", 2)
+        assert_move(self, composer, "^", 5)
+        assert_move(self, composer, "$", 17)  # on the last character
 
     def test_w_b_e_move_by_words_between_blanks_with_a_count(self) -> None:
         text = "one two-2 three\nfour"
         composer = normal(text, 0)
-        keys(composer, "w")
-        self.assertEqual(composer.caret, 4)
-        keys(composer, "2w")
-        self.assertEqual(composer.caret, 8)  # keyword -> hyphen -> digit
-        keys(composer, "2w")
-        self.assertEqual(composer.caret, 16)  # across the line's end
-        keys(composer, "b")
-        self.assertEqual(composer.caret, 10)
-        keys(composer, "5b")
-        self.assertEqual(composer.caret, 0)
-        keys(composer, "e")
-        self.assertEqual(composer.caret, 2)
-        keys(composer, "e")
-        self.assertEqual(composer.caret, 6)
-        keys(composer, "2e")
-        self.assertEqual(composer.caret, 8)
+        assert_move(self, composer, "w", 4)
+        assert_move(self, composer, "2w", 8)  # keyword -> hyphen -> digit
+        assert_move(self, composer, "2w", 16)  # across the line's end
+        assert_move(self, composer, "b", 10)
+        assert_move(self, composer, "5b", 0)
+        assert_move(self, composer, "e", 2)
+        assert_move(self, composer, "e", 6)
+        assert_move(self, composer, "2e", 8)
         keys(composer, "9w")
         self.assertEqual(composer.caret, len(text) - 1)  # the end of the text, on its last character
         composer = normal(text, 0)
-        keys(composer, "W")
-        self.assertEqual(composer.caret, 4)
-        keys(composer, "2W")
-        self.assertEqual(composer.caret, 16)
-        keys(composer, "B")
-        self.assertEqual(composer.caret, 10)
-        keys(composer, "3B")
-        self.assertEqual(composer.caret, 0)
-        keys(composer, "E")
-        self.assertEqual(composer.caret, 2)
-        keys(composer, "E")
-        self.assertEqual(composer.caret, 8)
+        assert_move(self, composer, "W", 4)
+        assert_move(self, composer, "2W", 16)
+        assert_move(self, composer, "B", 10)
+        assert_move(self, composer, "3B", 0)
+        assert_move(self, composer, "E", 2)
+        assert_move(self, composer, "E", 8)
         keys(composer, "9W")
         self.assertEqual(composer.caret, len(text) - 1)
 
@@ -238,36 +206,26 @@ class MotionTests(unittest.TestCase):
         keys(composer, "cd")
         composer.handle(ESC)
         self.assertEqual(composer.caret, 4)
-        keys(composer, "k")
-        self.assertEqual(composer.caret, 1)
-        keys(composer, "j")
-        self.assertEqual(composer.caret, 4)
+        assert_move(self, composer, "k", 1)
+        assert_move(self, composer, "j", 4)
         keys(composer, "j")  # the last line: history forward, and there is none to go forward to
         self.assertEqual(composer.text, "ab\ncd")
         keys(composer, "3k")  # up a row, then into the history: one entry, whatever the count
         self.assertEqual(state(composer), ("older", 4, VIM_NORMAL))
-        keys(composer, "j")
-        self.assertEqual(composer.text, "ab\ncd")  # the draft comes back
+        assert_text_after(self, composer, "j", "ab\ncd")  # the draft comes back
 
     def test_gg_and_G_go_to_the_first_and_the_last_line_or_line_n(self) -> None:
         composer = normal("  one\ntwo\n three", 3)
-        keys(composer, "G")
-        self.assertEqual(composer.caret, 11)  # the last line's first character that is no blank
-        keys(composer, "gg")
-        self.assertEqual(composer.caret, 2)
-        keys(composer, "2G")
-        self.assertEqual(composer.caret, 6)
-        keys(composer, "3gg")
-        self.assertEqual(composer.caret, 11)
-        keys(composer, "9G")
-        self.assertEqual(composer.caret, 11)  # past the last line, the last
+        assert_move(self, composer, "G", 11)  # the last line's first character that is no blank
+        assert_move(self, composer, "gg", 2)
+        assert_move(self, composer, "2G", 6)
+        assert_move(self, composer, "3gg", 11)
+        assert_move(self, composer, "9G", 11)  # past the last line, the last
 
     def test_a_huge_count_is_capped_and_stops_at_the_edge(self) -> None:
-        composer = normal("abc def", 0)
-        keys(composer, "99999999999999999999l")
+        composer = normal("abc def", 0, command="99999999999999999999l")
         self.assertEqual((composer.caret, composer.pending), (6, False))
-        keys(composer, "99999999999999999999X")
-        self.assertEqual(state(composer), ("f", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "99999999999999999999X", ("f", 0, VIM_NORMAL))
 
     def test_a_count_thousands_of_digits_long_is_capped_as_it_is_typed(self) -> None:
         composer = normal("abc", 2)
@@ -283,8 +241,7 @@ class MotionTests(unittest.TestCase):
 
     def test_a_g_then_another_key_does_nothing(self) -> None:
         composer = normal("abc def", 4)
-        keys(composer, "gx")
-        self.assertEqual(state(composer), ("abc def", 4, VIM_NORMAL))
+        assert_state_after(self, composer, "gx", ("abc def", 4, VIM_NORMAL))
 
 
 class InsertCommandTests(unittest.TestCase):
@@ -297,42 +254,33 @@ class InsertCommandTests(unittest.TestCase):
                 composer = normal(text, caret)
                 keys(composer, command)
                 self.assertEqual(composer.vim_label, VIM_INSERT)
-                keys(composer, "X")
-                self.assertEqual(composer.text, expected)
+                assert_text_after(self, composer, "X", expected)
 
     def test_o_and_O_open_a_line_below_and_above(self) -> None:
         composer = normal("one\ntwo", 1)
-        keys(composer, "oX")
-        self.assertEqual(state(composer), ("one\nX\ntwo", 5, VIM_INSERT))
+        assert_state_after(self, composer, "oX", ("one\nX\ntwo", 5, VIM_INSERT))
         composer = normal("one\ntwo", 5)
-        keys(composer, "OX")
-        self.assertEqual(state(composer), ("one\nX\ntwo", 5, VIM_INSERT))
+        assert_state_after(self, composer, "OX", ("one\nX\ntwo", 5, VIM_INSERT))
 
     def test_every_change_on_an_empty_composer_goes_to_insert(self) -> None:
         for command in ("cw", "ce", "cb", "c$", "C", "s", "cc", "S"):
             with self.subTest(command=command):
                 composer = normal("")
-                keys(composer, command)
-                self.assertEqual(state(composer), ("", 0, VIM_INSERT))
+                assert_state_after(self, composer, command, ("", 0, VIM_INSERT))
 
     def test_a_on_an_empty_composer_inserts_at_the_start(self) -> None:
         composer = normal("")
-        keys(composer, "aX")
-        self.assertEqual(composer.text, "X")
+        assert_text_after(self, composer, "aX", "X")
 
 
 class EditTests(unittest.TestCase):
     def test_x_and_X_with_a_count_stay_on_the_line(self) -> None:
         composer = normal("abcdef\nz", 1)
-        keys(composer, "x")
-        self.assertEqual(state(composer), ("acdef\nz", 1, VIM_NORMAL))
-        keys(composer, "9x")
-        self.assertEqual(state(composer), ("a\nz", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "x", ("acdef\nz", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "9x", ("a\nz", 0, VIM_NORMAL))
         composer = normal("abcdef", 4)
-        keys(composer, "2X")
-        self.assertEqual(state(composer), ("abef", 2, VIM_NORMAL))
-        keys(composer, "X")
-        self.assertEqual(state(composer), ("aef", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "2X", ("abef", 2, VIM_NORMAL))
+        assert_state_after(self, composer, "X", ("aef", 1, VIM_NORMAL))
 
     def test_dd_with_a_count_and_on_the_last_line(self) -> None:
         composer = normal("one\ntwo\n  three\nfour", 4)
@@ -340,16 +288,13 @@ class EditTests(unittest.TestCase):
         self.assertEqual(state(composer), ("one\n  three\nfour", 6, VIM_NORMAL))  # on its first character not blank
         keys(composer, "9dd")
         self.assertEqual(state(composer), ("one", 0, VIM_NORMAL))  # the newline before it goes with the last line
-        keys(composer, "dd")
-        self.assertEqual(state(composer), ("", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "dd", ("", 0, VIM_NORMAL))
 
     def test_D_and_C(self) -> None:
         composer = normal("one two\nx", 4)
-        keys(composer, "D")
-        self.assertEqual(state(composer), ("one \nx", 3, VIM_NORMAL))
+        assert_state_after(self, composer, "D", ("one \nx", 3, VIM_NORMAL))
         composer = normal("one two\nx", 4)
-        keys(composer, "CY")
-        self.assertEqual(state(composer), ("one Y\nx", 5, VIM_INSERT))
+        assert_state_after(self, composer, "CY", ("one Y\nx", 5, VIM_INSERT))
 
     def test_cc_S_s(self) -> None:
         for command in ("cc", "S"):
@@ -358,20 +303,15 @@ class EditTests(unittest.TestCase):
                 keys(composer, command + "X")
                 self.assertEqual(state(composer), ("one\nX\nthree", 5, VIM_INSERT))
         composer = normal("one\ntwo\nthree", 0)
-        keys(composer, "2ccX")
-        self.assertEqual(composer.text, "X\nthree")
+        assert_text_after(self, composer, "2ccX", "X\nthree")
         composer = normal("abcd", 1)
-        keys(composer, "2sX")
-        self.assertEqual(state(composer), ("aXd", 2, VIM_INSERT))
+        assert_state_after(self, composer, "2sX", ("aXd", 2, VIM_INSERT))
 
     def test_r_replaces_characters_on_the_line(self) -> None:
         composer = normal("abcd", 1)
-        keys(composer, "rX")
-        self.assertEqual(state(composer), ("aXcd", 1, VIM_NORMAL))
-        keys(composer, "2rY")
-        self.assertEqual(state(composer), ("aYYd", 2, VIM_NORMAL))
-        keys(composer, "9rZ")  # more than the line holds: nothing
-        self.assertEqual(state(composer), ("aYYd", 2, VIM_NORMAL))
+        assert_state_after(self, composer, "rX", ("aXcd", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "2rY", ("aYYd", 2, VIM_NORMAL))
+        assert_state_after(self, composer, "9rZ", ("aYYd", 2, VIM_NORMAL))  # more than the line holds: nothing
         composer.handle(Key(CHAR, "r"))
         self.assertEqual(composer.handle(Key(ENTER)).kind, NONE)  # r then Enter: nothing replaced, nothing sent
         self.assertEqual(state(composer), ("aYYd", 2, VIM_NORMAL))
@@ -389,8 +329,7 @@ class EditTests(unittest.TestCase):
                 if command in ("dw", "d2w", "2dw") and caret != 8:
                     text = "one two three"
                 composer = normal(text, caret)
-                keys(composer, command)
-                self.assertEqual(state(composer), (expected, after, VIM_NORMAL))
+                assert_state_after(self, composer, command, (expected, after, VIM_NORMAL))
 
     def test_cw_on_a_word_changes_to_its_end_and_on_blanks_to_the_next_word(self) -> None:
         for command, caret, expected in (
@@ -413,48 +352,39 @@ class EditTests(unittest.TestCase):
 class SingleReplaceTests(unittest.TestCase):
     def test_counted_replace_cue_completes_and_undo_redo_dot_still_work(self) -> None:
         composer = normal("abcdef", 1)
-        keys(composer, "2r")
-        self.assertEqual(state(composer), ("abcdef", 1, VIM_REPLACE))
+        assert_state_after(self, composer, "2r", ("abcdef", 1, VIM_REPLACE))
         self.assertTrue(composer.normal)
         self.assertTrue(composer.pending)
         composer.handle(Key(CHAR, "X", shift=True))
         self.assertEqual(state(composer), ("aXXdef", 2, VIM_NORMAL))
-        keys(composer, "u")
-        self.assertEqual(composer.text, "abcdef")
+        assert_text_after(self, composer, "u", "abcdef")
         composer.handle(Key(CHAR, "r", ctrl=True))
         self.assertEqual(composer.text, "aXXdef")
-        keys(composer, "l.")
-        self.assertEqual(state(composer), ("aXXXXf", 4, VIM_NORMAL))
+        assert_state_after(self, composer, "l.", ("aXXXXf", 4, VIM_NORMAL))
 
     def test_noncharacter_and_modified_followers_cancel_without_editing(self) -> None:
         for event in (Key(BACKSPACE), Key(DELETE), Key(ENTER), ESC, Key(LEFT), Key(UP),
                       Key(TAB), Key(TAB, shift=True), Key(CHAR, "t", ctrl=True),
                       Key(CHAR, "x", alt=True), Key(CHAR, "x", alt=True, protocol=True)):
             with self.subTest(event=event):
-                composer = normal("abcd", 1)
-                keys(composer, "2r")
+                composer = normal("abcd", 1, command="2r")
                 self.assertEqual(composer.handle(event).kind, NONE)
                 self.assertEqual(state(composer), ("abcd", 1, VIM_NORMAL))
                 self.assertFalse(composer.pending)
-                keys(composer, "x")  # cancelled counts cannot leak to the next command
-                self.assertEqual(composer.text, "acd")
+                assert_text_after(self, composer, "x", "acd")  # cancelled counts cannot leak to the next command
 
     def test_literal_space_is_replacement_not_leader_and_failure_clears_cue(self) -> None:
         composer = normal("abc", 1)
-        keys(composer, "r ")
-        self.assertEqual(state(composer), ("a c", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "r ", ("a c", 1, VIM_NORMAL))
         self.assertFalse(composer.leader)
-        keys(composer, "9rX")
-        self.assertEqual(state(composer), ("a c", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "9rX", ("a c", 1, VIM_NORMAL))
         self.assertFalse(composer.pending)
         composer = normal("")
-        keys(composer, "rX")
-        self.assertEqual(state(composer), ("", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "rX", ("", 0, VIM_NORMAL))
 
     def test_uppercase_R_remains_unsupported(self) -> None:
         composer = normal("abc", 1)
-        keys(composer, "R")
-        self.assertEqual(state(composer), ("abc", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "R", ("abc", 1, VIM_NORMAL))
         self.assertFalse(composer.pending)
 
     def test_underline_constant_is_steady_deCSCUSR_four(self) -> None:
@@ -465,9 +395,7 @@ class SingleReplaceTests(unittest.TestCase):
                       Key(BACKSPACE), Key(DELETE)):
             with self.subTest(event=event):
                 app, client, _clock = vim_app()
-                type_text(app, "abc")
-                app._on_input(ESC)
-                type_text(app, "0r")
+                type_and_escape(app, "abc", then="0r")
                 self.assertIn(VIM_REPLACE, info(app))
                 before_mode = app.mode
                 app._on_input(event)
@@ -480,41 +408,32 @@ class SingleReplaceTests(unittest.TestCase):
 class YankPutTests(unittest.TestCase):
     def test_yy_then_p_and_P_put_whole_lines_below_and_above(self) -> None:
         composer = normal("one\ntwo", 1)
-        keys(composer, "yyjp")
-        self.assertEqual(state(composer), ("one\ntwo\none", 8, VIM_NORMAL))
-        keys(composer, "ggP")
-        self.assertEqual(state(composer), ("one\none\ntwo\none", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "yyjp", ("one\ntwo\none", 8, VIM_NORMAL))
+        assert_state_after(self, composer, "ggP", ("one\none\ntwo\none", 0, VIM_NORMAL))
 
     def test_yw_and_a_count_on_p(self) -> None:
         composer = normal("ab cd", 0)
-        keys(composer, "yw")
-        self.assertEqual(state(composer), ("ab cd", 0, VIM_NORMAL))  # a yank changes nothing
-        keys(composer, "$2p")
-        self.assertEqual(state(composer), ("ab cdab ab ", 10, VIM_NORMAL))  # on the last character put
+        assert_state_after(self, composer, "yw", ("ab cd", 0, VIM_NORMAL))  # a yank changes nothing
+        assert_state_after(self, composer, "$2p", ("ab cdab ab ", 10, VIM_NORMAL))  # on the last character put
 
     def test_a_deletion_is_what_p_puts(self) -> None:
         composer = normal("abc", 0)
-        keys(composer, "xp")
-        self.assertEqual(state(composer), ("bac", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "xp", ("bac", 1, VIM_NORMAL))
         composer = normal("one\ntwo", 0)
-        keys(composer, "ddp")
-        self.assertEqual(state(composer), ("two\none", 4, VIM_NORMAL))
+        assert_state_after(self, composer, "ddp", ("two\none", 4, VIM_NORMAL))
         composer = normal("abc def", 4)
         keys(composer, "dwP")  # dw leaves the caret on the blank, and P puts before it
         self.assertEqual(state(composer), ("abcdef ", 5, VIM_NORMAL))
 
     def test_p_with_nothing_taken_does_nothing(self) -> None:
         composer = normal("abc", 1)
-        keys(composer, "pP")
-        self.assertEqual(state(composer), ("abc", 1, VIM_NORMAL))
+        assert_state_after(self, composer, "pP", ("abc", 1, VIM_NORMAL))
 
     def test_the_register_outlives_a_submit(self) -> None:
-        composer = normal("keep me", 0)
-        keys(composer, "yy")
+        composer = normal("keep me", 0, command="yy")
         self.assertEqual(composer.handle(Key(ENTER)).kind, SUBMIT)
         composer.handle(ESC)
-        keys(composer, "P")
-        self.assertEqual(composer.text, "keep me\n")
+        assert_text_after(self, composer, "P", "keep me\n")
 
 
 class RegisterChipTests(unittest.TestCase):
@@ -544,10 +463,8 @@ class RegisterChipTests(unittest.TestCase):
 class UndoTests(unittest.TestCase):
     def test_u_and_ctrl_r_undo_and_redo_with_a_count(self) -> None:
         composer = normal("one two three", 0)
-        keys(composer, "dwdw")
-        self.assertEqual(composer.text, "three")
-        keys(composer, "2u")
-        self.assertEqual(state(composer), ("one two three", 0, VIM_NORMAL))
+        assert_text_after(self, composer, "dwdw", "three")
+        assert_state_after(self, composer, "2u", ("one two three", 0, VIM_NORMAL))
         composer.handle(Key(CHAR, "r", ctrl=True))
         self.assertEqual(state(composer), ("two three", 0, VIM_NORMAL))
         composer.handle(Key(CHAR, "_", ctrl=True))  # the composer's own undo key works in NORMAL too
@@ -556,55 +473,42 @@ class UndoTests(unittest.TestCase):
     def test_a_range_deletion_in_insert_splits_the_undo_step(self) -> None:
         for char in "uw":
             with self.subTest(ctrl=char):
-                composer = normal("abc")
-                keys(composer, "a def")
+                composer = normal("abc", command="a def")
                 composer.handle(Key(CHAR, char, ctrl=True))
                 composer.handle(ESC)
                 for typed, expected in (("u", "abc def"), ("u", "abc")):
-                    keys(composer, typed)
-                    self.assertEqual(composer.text, expected)
+                    assert_text_after(self, composer, typed, expected)
                 composer.handle(Key(CHAR, "r", ctrl=True))
                 self.assertEqual(composer.text, "abc def")
 
     def test_a_deletion_after_retyping_the_starting_text_still_undoes(self) -> None:
-        composer = normal("make test")
-        keys(composer, "az")
+        composer = normal("make test", command="az")
         composer.handle(Key(CHAR, "w", ctrl=True))
-        keys(composer, "test")
-        self.assertEqual(composer.text, "make test")
+        assert_text_after(self, composer, "test", "make test")
         composer.handle(Key(CHAR, "u", ctrl=True))
         composer.handle(ESC)
-        keys(composer, "u")
-        self.assertEqual(composer.text, "make test")
+        assert_text_after(self, composer, "u", "make test")
 
     def test_each_x_is_its_own_undo_step(self) -> None:
-        composer = normal("abc", 0)
-        keys(composer, "xx")
-        keys(composer, "u")
-        self.assertEqual(composer.text, "bc")
+        composer = normal("abc", 0, command="xx")
+        assert_text_after(self, composer, "u", "bc")
 
     def test_a_change_and_what_is_typed_after_it_are_one_step(self) -> None:
-        composer = normal("one two", 4)
-        keys(composer, "cwsix")
+        composer = normal("one two", 4, command="cwsix")
         composer.handle(ESC)
         self.assertEqual(composer.text, "one six")
-        keys(composer, "u")
-        self.assertEqual(state(composer), ("one two", 4, VIM_NORMAL))
-        composer = normal("one", 0)
-        keys(composer, "otwo")
+        assert_state_after(self, composer, "u", ("one two", 4, VIM_NORMAL))
+        composer = normal("one", 0, command="otwo")
         composer.handle(ESC)
-        keys(composer, "u")
-        self.assertEqual(composer.text, "one")
+        assert_text_after(self, composer, "u", "one")
 
     def test_an_undo_lands_the_caret_on_a_character(self) -> None:
         composer = Composer(vim=True)
         keys(composer, "abc")
         composer.handle(ESC)
         keys(composer, "x")
-        keys(composer, "u")
-        self.assertEqual(state(composer), ("abc", 2, VIM_NORMAL))
-        keys(composer, "u")  # back to empty: the typed run was one step
-        self.assertEqual(state(composer), ("", 0, VIM_NORMAL))
+        assert_state_after(self, composer, "u", ("abc", 2, VIM_NORMAL))
+        assert_state_after(self, composer, "u", ("", 0, VIM_NORMAL))  # back to empty: the typed run was one step
 
 
 class SubmitTests(unittest.TestCase):
@@ -650,16 +554,13 @@ class ChipAndTokenTests(unittest.TestCase):
 
     def test_a_chip_is_one_character_to_motions(self) -> None:
         composer = self.chipped()
-        keys(composer, "0w")
-        self.assertEqual(composer.caret, 2)
+        assert_move(self, composer, "0w", 2)
         keys(composer, "l")
         self.assertEqual(composer.caret, 2 + len(CHIP))
-        keys(composer, "h")
-        self.assertEqual(composer.caret, 2)
+        assert_move(self, composer, "h", 2)
         keys(composer, "e")
         self.assertEqual(composer.caret, 2 + len(CHIP) + 1)  # past the chip's own blanks
-        keys(composer, "b")
-        self.assertEqual(composer.caret, 2)
+        assert_move(self, composer, "b", 2)
 
     def test_x_takes_a_chip_whole_and_p_puts_it_back_with_its_text(self) -> None:
         composer = self.chipped()
@@ -675,8 +576,7 @@ class ChipAndTokenTests(unittest.TestCase):
         composer.handle(Paste(CHIP_TEXT))
         composer.handle(ESC)
         self.assertEqual(composer.caret, 0)  # on the chip: it is the line's one character
-        keys(composer, "$")
-        self.assertEqual(composer.caret, 0)
+        assert_move(self, composer, "$", 0)
 
     def test_dw_over_a_chip_and_undo_put_it_back(self) -> None:
         composer = self.chipped()
@@ -712,14 +612,11 @@ class ClusterTests(unittest.TestCase):
             with self.subTest(cluster=cluster):
                 text = f"a{cluster}b"
                 composer = normal(text, 0)
-                keys(composer, "l")
-                self.assertEqual(composer.caret, 1)
+                assert_move(self, composer, "l", 1)
                 keys(composer, "l")
                 self.assertEqual(composer.caret, 1 + len(cluster))
-                keys(composer, "hx")
-                self.assertEqual(state(composer), ("ab", 1, VIM_NORMAL))
-                keys(composer, "P")
-                self.assertEqual(composer.text, text)
+                assert_state_after(self, composer, "hx", ("ab", 1, VIM_NORMAL))
+                assert_text_after(self, composer, "P", text)
 
     def test_esc_steps_back_over_a_whole_cluster(self) -> None:
         composer = Composer(vim=True)
@@ -807,8 +704,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(app.composer.vim_label, "")
 
     def test_it_reaches_the_draft_set_aside_for_a_question_not_the_questions_composer(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         draft = app.composer
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         self.assertIsNot(app.composer, draft)
@@ -832,8 +728,7 @@ class AppEscTests(unittest.TestCase):
         clock = Clock()
         app, client = make_app(clock=clock)
         app._take_settings({"config": {"display": {"vim_mode": False}}})
-        type_text(app, "a draft")
-        app._on_input(ESC)
+        type_and_escape(app, "a draft")
         app._on_input(ESC)
         self.assertEqual((app.composer.text, app.composer.history), ("", ["a draft"]))
         app._on_input(ESC)
@@ -842,8 +737,7 @@ class AppEscTests(unittest.TestCase):
 
     def test_esc_in_insert_never_arms_the_clear_and_esc_from_normal_does_what_esc_does(self) -> None:
         app, client, clock = vim_app()
-        type_text(app, "a draft")
-        app._on_input(ESC)
+        type_and_escape(app, "a draft")
         self.assertEqual((app.composer.text, app.composer.vim_label, app.escape_armed), ("a draft", VIM_NORMAL, None))
         clock.now += DOUBLE_ESCAPE_SECONDS / 4
         app._on_input(ESC)
@@ -888,8 +782,7 @@ class AppEscTests(unittest.TestCase):
 
     def test_insert_between_two_escs_takes_back_the_armed_clear(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "draft")
-        app._on_input(ESC)  # NORMAL
+        type_and_escape(app, "draft")  # NORMAL
         app._on_input(ESC)  # arms the clear
         type_text(app, "i")
         self.assertIsNone(app.escape_armed)
@@ -899,27 +792,21 @@ class AppEscTests(unittest.TestCase):
 
     def test_esc_drops_a_half_typed_command_before_it_arms_anything(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "draft")
-        app._on_input(ESC)
-        type_text(app, "d")
+        type_and_escape(app, "draft", then="d")
         app._on_input(ESC)
         self.assertEqual((app.composer.pending, app.escape_armed), (False, None))
 
     def test_dropping_a_half_typed_command_takes_back_an_armed_clear(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "keep")
-        app._on_input(ESC)  # NORMAL
+        type_and_escape(app, "keep")  # NORMAL
         app._on_input(ESC)  # arms the clear
-        type_text(app, "d")
-        app._on_input(ESC)  # drops the d, and the armed clear with it
+        type_and_escape(app, "d")  # drops the d, and the armed clear with it
         app._on_input(ESC)  # arms again
         self.assertEqual(app.composer.text, "keep")
 
     def test_normal_letters_never_type_in_the_app(self) -> None:
         app, client, _clock = vim_app()
-        type_text(app, "hello")
-        app._on_input(ESC)
-        type_text(app, "zqZQ!@#")
+        type_and_escape(app, "hello", then="zqZQ!@#")
         self.assertEqual(app.composer.text, "hello")
         type_text(app, "0x")
         self.assertEqual(app.composer.text, "ello")
@@ -940,9 +827,7 @@ class AppEscTests(unittest.TestCase):
 
     def test_ctrl_r_redoes_in_normal_and_searches_the_history_in_insert(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "one two")
-        app._on_input(ESC)
-        type_text(app, "0dwu")
+        type_and_escape(app, "one two", then="0dwu")
         app._on_input(Key(CHAR, "r", ctrl=True))
         self.assertEqual((app.composer.text, app.search), ("two", None))
         type_text(app, "i")
@@ -952,11 +837,9 @@ class AppEscTests(unittest.TestCase):
 
 class AppOwnersTests(unittest.TestCase):
     def test_an_approval_keeps_its_keys(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
-        type_text(app, "draft")
-        app._on_input(ESC)
+        type_and_escape(app, "draft")
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         now[0] += 1.0
         app._on_input(Key(CHAR, "d"))  # deny, as without vim mode, and no dd on the draft
@@ -964,8 +847,7 @@ class AppOwnersTests(unittest.TestCase):
         self.assertEqual(app.composer.text, "draft")
 
     def test_a_question_typed_into_is_not_modal_and_esc_declines_it(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         now[0] += 1.0
@@ -977,8 +859,7 @@ class AppOwnersTests(unittest.TestCase):
         self.assertTrue(app.composer.vim)  # the draft comes back, modal
 
     def test_a_masked_secret_is_not_modal(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
         app._on_server_request(ServerRequest("srq-1", "sudo", {}))
         now[0] += 1.0
@@ -1002,8 +883,7 @@ class AppOwnersTests(unittest.TestCase):
 
     def test_the_tell_row_composer_is_not_modal_and_the_draft_stays_modal(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "my draft")
-        app._on_input(ESC)
+        type_and_escape(app, "my draft")
         draft = app.composer
         app._open_tell()
         self.assertIs(app._draft(), draft)
@@ -1047,8 +927,7 @@ class AppMenuTests(unittest.TestCase):
 
     def test_with_vim_mode_off_esc_still_closes_the_menu_and_keeps_the_mode(self) -> None:
         app, _client = make_app()
-        type_text(app, "/mod")
-        app._on_input(ESC)
+        type_and_escape(app, "/mod")
         self.assertEqual((app._menu_rows(), app.composer.normal), ([], False))
 
 
@@ -1130,8 +1009,7 @@ class CursorShapeTests(unittest.TestCase):
 
     def test_leader_keeps_block_and_replace_uses_underline(self) -> None:
         app, _client, _clock = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
+        type_and_escape(app, "abc")
         self.assertEqual(self.shapes(app), [CURSOR_SHAPE_BLOCK])
         app._on_input(Key(CHAR, " "))
         self.assertEqual(self.shapes(app), [])
@@ -1257,8 +1135,7 @@ class PendingDescriptorTests(unittest.TestCase):
         for cols in (40, 60, 80, 120):
             with self.subTest(cols=cols):
                 app, _client, _clock = vim_app(cols=cols)
-                type_text(app, "hello world")
-                app._on_input(ESC)
+                type_and_escape(app, "hello world")
                 app._sync_cursor_shape()
                 app.terminal.writes.clear()
 
@@ -1322,9 +1199,7 @@ class PendingDescriptorTests(unittest.TestCase):
         for ch in "2di":
             app._on_input(Key(CHAR, ch))
         line80 = line_text(app._info_line(80))
-        self.assertIn("NORMAL · 2di", line80)
-        self.assertIn("⏵⏵ accept", line80)
-        self.assertIn("50%", line80)
+        assert_contains(self, line80, "NORMAL · 2di", "⏵⏵ accept", "50%")
 
 
 class LeaderHintTests(unittest.TestCase):
@@ -1357,8 +1232,7 @@ class LeaderHintTests(unittest.TestCase):
                     },
                 )
                 info_str = line_text(app._info_line(cols))
-                self.assertIn("NORMAL · SPC", info_str)
-                self.assertIn("Esc cancel", info_str)
+                assert_contains(self, info_str, "NORMAL · SPC", "Esc cancel")
                 if cols >= 60:
                     self.assertIn("s sessions", info_str)
                 self.assertLessEqual(len(info_str), cols)
@@ -1372,12 +1246,10 @@ class LeaderHintTests(unittest.TestCase):
 
         # 2. Typed draft -> c clear, Enter send; unmapped key clears armed state.
         app, _client, _clock = vim_app(cols=80, rows=24)
-        type_text(app, "hello")
-        app._on_input(ESC)
+        type_and_escape(app, "hello")
         app._on_input(Key(CHAR, " "))
         followers = dict(app._leader_followers())
-        self.assertEqual(followers["c"], "clear")
-        self.assertEqual(followers["Enter"], "send")
+        assert_fields(self, followers, c="clear", Enter="send")
         app._on_input(Key(CHAR, "z"))  # unmapped
         self.assertFalse(app._leader_armed())
 
@@ -1401,8 +1273,7 @@ class LeaderHintTests(unittest.TestCase):
         app._on_input(ESC)
         app._on_input(Key(CHAR, " "))
         followers = dict(app._leader_followers())
-        self.assertEqual(followers["c"], "interrupt")
-        self.assertEqual(followers["Enter"], "steer")
+        assert_fields(self, followers, c="interrupt", Enter="steer")
 
         # 5. Waiting SessionPicker omits `s sessions`.
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1432,16 +1303,14 @@ class LeaderHintTests(unittest.TestCase):
         app_ctx._on_input(Key(CHAR, " "))
         ctx_followers = dict(app_ctx._leader_followers())
         self.assertEqual(ctx_followers["u"], "rewind")
-        self.assertNotIn("y", ctx_followers)
-        self.assertNotIn("d", ctx_followers)
+        assert_excludes(self, ctx_followers, "y", "d")
         app_ctx.turn_pending = True
         self.assertNotIn("u", dict(app_ctx._leader_followers()))
         app_ctx.turn_pending = False
         app_ctx.transcript.blocks.append(AssistantBlock("answer", done=True))
         app_ctx.session_cwd = "/tmp/repo"
         ctx_followers = dict(app_ctx._leader_followers())
-        self.assertEqual(ctx_followers["y"], "copy")
-        self.assertEqual(ctx_followers["d"], "diff")
+        assert_fields(self, ctx_followers, y="copy", d="diff")
 
         # 7. Plan mode and accept-all mode labels for `Tab` on main's normal -> accept -> plan -> normal cycle.
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1465,13 +1334,11 @@ class LeaderHintTests(unittest.TestCase):
         with patch.object(app, "_menu_rows", return_value=[("/help", "Show commands")]):
             followers = dict(app._leader_followers())
             self.assertEqual(followers["m"], "model")
-            self.assertNotIn("Tab", followers)
-            self.assertNotIn("p", followers)
+            assert_excludes(self, followers, "Tab", "p")
 
         # 9. Narrow fallback yields to safety cues (ESCAPE_AGAIN) and preserves at least one draft row at 80x24.
         app, _client, clock = vim_app(cols=60, rows=24)
-        type_text(app, "keep me")
-        app._on_input(ESC)
+        type_and_escape(app, "keep me")
         app._on_input(ESC)  # arms escape_again
         app._on_input(Key(CHAR, " "))
         self.assertIn("esc again", line_text(app._info_line(60)))
@@ -1578,8 +1445,7 @@ class LeaderHintTests(unittest.TestCase):
         app80._on_input(Key(CHAR, " "))
         info80 = line_text(app80._info_line(80))
         self.assertIn("gpt-5.4", info80)  # the effort label yields to the followers while armed
-        self.assertIn("NORMAL · SPC", info80)
-        self.assertIn("Esc cancel", info80)
+        assert_contains(self, info80, "NORMAL · SPC", "Esc cancel")
 
         # The largest follower set at 80 columns shortens by its omission ladder; Esc stays and the width holds.
         for cols in (80, 90, 100):

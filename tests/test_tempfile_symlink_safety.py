@@ -53,9 +53,7 @@ def _record(n: int) -> dict[str, object]:
 @requires_posix_permissions
 class PlantedSymlinkTest(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        self.root = Path(self._temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = self.root / "home"
         self.victim = _victim(self.root)
         self.path = ledger_path(self.home)

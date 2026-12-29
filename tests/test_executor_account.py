@@ -15,9 +15,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_account import (  # noqa: E402
     ACCOUNT_TAG_CLAIM_BOUNDARY,
@@ -40,14 +39,12 @@ def write_json(path: Path, payload: object) -> None:
 
 class ClaudeAccountTagTests(unittest.TestCase):
     def test_the_email_becomes_a_redacted_tag(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude.json", {"oauthAccount": {"emailAddress": "demo@example.org"}})
             self.assertEqual(observed_account_tag("claude-code", home=base), "claude:de...@example.org")
 
     def test_the_tag_is_stable_across_reads(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude.json", {"oauthAccount": {"emailAddress": "demo@example.org"}})
             first = observed_account_tag("claude-code", home=base)
             self.assertEqual(first, observed_account_tag("claude-code", home=base))
@@ -62,28 +59,24 @@ class ClaudeAccountTagTests(unittest.TestCase):
             )
 
     def test_no_email_falls_back_to_the_account_uuid(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude.json", {"oauthAccount": {"accountUuid": "f7c0-uuid"}})
             self.assertEqual(
                 observed_account_tag("claude-code", home=base), f"claude:{short_digest('f7c0-uuid')}"
             )
 
     def test_no_profile_falls_back_to_the_single_oauth_slot(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude" / ".credentials.json", {"claudeAiOauth": {"expiresAt": 1}})
             self.assertEqual(observed_account_tag("claude-code", home=base), "claude:oauth-slot")
 
     def test_an_empty_oauth_slot_names_no_account(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude" / ".credentials.json", {"claudeAiOauth": {}})
             self.assertEqual(observed_account_tag("claude-code", home=base), "")
 
     def test_no_token_value_appears_in_the_tag(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(
                 base / ".claude" / ".credentials.json",
                 {"claudeAiOauth": {"accessToken": "not-a-real-token-value", "expiresAt": 1}},
@@ -96,8 +89,7 @@ class ClaudeAccountTagTests(unittest.TestCase):
 
 class CodexAccountTagTests(unittest.TestCase):
     def test_the_account_id_becomes_a_short_digest(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(
                 base / ".codex" / "auth.json",
                 {
@@ -111,8 +103,7 @@ class CodexAccountTagTests(unittest.TestCase):
             self.assertNotIn("header.body.sig", tag)
 
     def test_an_api_key_install_tags_as_api_key_without_reading_the_key(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".codex" / "auth.json", {"OPENAI_API_KEY": "sk-fixture-not-a-key"})
             tag = observed_account_tag("codex", home=base)
             self.assertEqual(tag, "codex:api-key")
@@ -120,14 +111,12 @@ class CodexAccountTagTests(unittest.TestCase):
             self.assertNotIn(short_digest("sk-fixture-not-a-key"), tag)
 
     def test_an_empty_store_names_no_account(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".codex" / "auth.json", {"auth_mode": "chatgpt", "tokens": {}})
             self.assertEqual(observed_account_tag("codex", home=base), "")
 
     def test_the_two_owners_never_tag_the_same(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude.json", {"oauthAccount": {"accountUuid": "shared"}})
             write_json(base / ".codex" / "auth.json", {"tokens": {"account_id": "shared"}})
             self.assertNotEqual(
@@ -137,14 +126,12 @@ class CodexAccountTagTests(unittest.TestCase):
 
 class UnreadableAndAbsentTests(unittest.TestCase):
     def test_a_missing_file_is_an_empty_tag(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             self.assertEqual(observed_account_tag("claude-code", home=base), "")
             self.assertEqual(observed_account_tag("codex", home=base), "")
 
     def test_unparseable_json_is_an_empty_tag_and_never_raises(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             (base / ".codex").mkdir(parents=True)
             (base / ".codex" / "auth.json").write_text("{not json", encoding="utf-8")
             (base / ".claude.json").write_text("[]", encoding="utf-8")
@@ -157,8 +144,7 @@ class UnreadableAndAbsentTests(unittest.TestCase):
         "root reads a write-only file regardless of its mode",
     )
     def test_a_file_that_cannot_be_opened_is_an_empty_tag(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             path = base / ".codex" / "auth.json"
             write_json(path, {"tokens": {"account_id": "acct-42"}})
             path.chmod(stat.S_IWUSR)
@@ -169,8 +155,7 @@ class UnreadableAndAbsentTests(unittest.TestCase):
                 path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
     def test_an_owner_with_no_local_credential_store_is_an_empty_tag(self) -> None:
-        with TemporaryDirectory() as home:
-            base = Path(home)
+        with temporary_root() as base:
             write_json(base / ".claude.json", {"oauthAccount": {"emailAddress": "demo@example.org"}})
             for owner in ("hermes", "pi-family-runtime", "generic", ""):
                 with self.subTest(owner=owner):

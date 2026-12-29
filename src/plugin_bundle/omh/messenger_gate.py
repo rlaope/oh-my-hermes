@@ -178,9 +178,7 @@ def _ends_call(rest: str, *, bare_needs_mark: bool) -> int | None:
                 return len(suffix)
     if not rest:
         return 0
-    if _dropped(rest[0]) and rest[0] != "@":
-        return 0
-    if rest[0].isspace() and not bare_needs_mark:
+    if (_dropped(rest[0]) and rest[0] != "@") or (rest[0].isspace() and not bare_needs_mark):
         return 0
     return None
 

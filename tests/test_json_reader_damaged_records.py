@@ -22,9 +22,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout_journal import JOURNAL_CORRUPT, FanoutJournalError, read_fanout_run_journal  # noqa: E402
 from omh.coding.model_discovery import discover_local_models  # noqa: E402

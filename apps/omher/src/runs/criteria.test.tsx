@@ -65,10 +65,8 @@ describe("a criterion's recorded status", () => {
     for (const l of LANGS) {
       for (const k of ["crit.met", "crit.unmet", "crit.unobserved", "crit.unchecked", "crit.count", "crit.from", "crit.attempt"] as const)
         expect(t(k, undefined, l), `${l} ${k}`).not.toMatch(/\bCI\b|verified|검증됨|検証済|已验证/i);
-      expect(t("crit.reported", undefined, l), l).toContain("CI");
-      expect(t("crit.reported", undefined, l), l).toContain("verify");
-      expect(t("crit.run", undefined, l), l).toContain("OMH");
-      expect(t("crit.run", undefined, l), l).toContain("CI");
+      for (const fragment of ["CI", "verify"]) expect(t("crit.reported", undefined, l), l).toContain(fragment);
+      for (const fragment of ["OMH", "CI"]) expect(t("crit.run", undefined, l), l).toContain(fragment);
       expect(t("crit.run", undefined, l), l).not.toBe(t("crit.reported", undefined, l));
     }
   });

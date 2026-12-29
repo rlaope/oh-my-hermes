@@ -1,29 +1,17 @@
 // Fit checks and shots for Settings > Terminal and a themed terminal (dark and light). The fit checks always run;
 // the shots are written when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
+import { openTerminalSettings as settings } from "./terminal-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { termSample } from "../src/sessions/term/look-sample";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme: string, lang = "en") {
   await page.addInitScript(
@@ -37,20 +25,12 @@ async function open(page: Page, theme: string, lang = "en") {
     },
     [theme, lang],
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
+  await openKami(page);
 }
 
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }

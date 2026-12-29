@@ -39,9 +39,8 @@ describe("a thread's unread answers show on its row", () => {
     let s = finish(listed(2), "th-1", "a1");
     expect(selectUnreadTotal(s)).toBe(1);
     const before = rowHtml(tree(s), "th-1");
-    expect(before).toContain('data-testid="thread-unread"');
-    expect(before).toContain('class="th-row unread"');
-    expect(before).toContain("1 unread");
+    for (const fragment of ['data-testid="thread-unread"', 'class="th-row unread"', "1 unread"])
+      expect(before).toContain(fragment);
     // the other thread has nothing unread
     expect(rowHtml(tree(s), "th-2")).not.toContain("thread-unread");
     s = reduce(s, { type: "ui.thread", bot: "kami", thread: "th-1" });

@@ -4,9 +4,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.materials import (
     build_material_artifact,

@@ -50,9 +50,7 @@ class ScopeObservationTests(unittest.TestCase):
     sid = "scope-check"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(trigger, "_workspace_root", return_value=str(self.root)))
         trigger.reset()
         self.addCleanup(trigger.reset)

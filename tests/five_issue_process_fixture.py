@@ -34,7 +34,6 @@ import tempfile
 import threading
 import time
 from typing import BinaryIO, Concatenate, ParamSpec, TypeVar, TypedDict
-from unittest.mock import patch
 import uuid
 
 
@@ -109,6 +108,8 @@ def fixture_executable_transport(commands: Sequence[Sequence[str]]) -> Generator
     if not paths:
         yield
         return
+    from unittest.mock import patch
+
     with _transport_lock:
         if not _transport_paths:
             _ = _transport_scope.enter_context(patch.object(subprocess, 'Popen', _interpreter_popen(subprocess.Popen)))
@@ -374,20 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
-def executor_main(executor: str, argv: list[str]) -> int:
-    """Native-shaped argv adapter used only by local public-dispatch scenarios."""
-    if '--version' in argv:
-        print('five-issue-process-fixture 1.0')
-        return 0
-    if '--help' in argv:
-        if '--fixture-unsupported-help' in argv:
-            print('exec')
-            return 0
-        print('exec --json resume' if executor == 'codex' else
-              '--output-format stream-json --verbose --resume')
-        return 0
-    if 'resume' in argv or any(arg.startswith('--resume') for arg in argv):
-        raise AssertionError('fixture_resume_must_never_launch')
+def dispatch_executor(executor: str, argv: list[str]) -> int:
     import re
     prompt = argv[-1] if executor == 'codex' else argv[argv.index('-p') + 1]
     match = re.search(r'JSON sidecar to exactly (.+)\.', prompt)
@@ -426,6 +414,20 @@ def executor_main(executor: str, argv: list[str]) -> int:
                       'body': 'PROMPT_PRIVATE_SENTINEL'}), file=sys.stderr)
     print('STDERR_PRIVATE_SENTINEL', file=sys.stderr)
     return 3 if '--fixture-fail' in argv else 0
+
+
+def executor_script(owner: str, *, supported: bool = True) -> str:
+    """Launch the same local adapter from script and interpreter transports."""
+    args = 'sys.argv[1:]' if supported else "['--fixture-unsupported-help', *sys.argv[1:]]"
+    return (f'import sys\nsys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n'
+            'from _five_issue_executor import executor_main\n'
+            f'raise SystemExit(executor_main({owner!r}, {args}))\n')
+
+
+def executor_main(executor: str, argv: list[str]) -> int:
+    from _five_issue_executor import executor_main as run
+
+    return run(executor, argv)
 
 
 if __name__ == '__main__':

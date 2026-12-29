@@ -45,6 +45,7 @@ from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, TAB, Key
 from fixtures.kanban_full.build_fixture import SCHEMA_SQL
 from test_tui_kanban_actions import key, make_app, type_text
+from _assertions import assert_attributes
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 
 
@@ -188,8 +189,7 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         with patch.object(guarded, "_run_raw") as run:
             result = reader._read_diagnostics(ref, limit=1)
         run.assert_not_called()
-        self.assertEqual(result.total, 0)
-        self.assertEqual(result.items, ())
+        assert_attributes(self, result, total=0, items=())
         self.assertIn("not invoked during read-only browsing", result.unavailable_reason)
         self.assertIn(f"hermes kanban --board demo diagnostics --task {ref.id}", result.unavailable_reason)
 
@@ -219,8 +219,7 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         self.assertFalse(triage_prev.would_dispatch)
         self.assertEqual(triage_prev.effective_assignee, "")
         self.assertEqual(queue_prev.would_status, "ready")
-        self.assertEqual(queue_prev.effective_assignee, "")
-        self.assertEqual(queue_prev.owner_source, "hermes_default")
+        assert_attributes(self, queue_prev, effective_assignee="", owner_source="hermes_default")
         self.assertFalse(queue_prev.would_dispatch)
         self.assertIsNone(queue_prev.dispatch_enabled)
         self.assertIn("Hermes default", queue_prev.summary)
@@ -263,8 +262,7 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
         ):
             res = mutator.capture_triage("demo", "New triage item", priority=3, board_info=board_info)
         self.assertTrue(res.ok)
-        self.assertEqual(res.status, "triage")
-        self.assertEqual(res.assignee, "")
+        assert_attributes(self, res, status="triage", assignee="")
         self.assertIn("--triage", captured_cmds[0])
         self.assertNotIn("--assignee", captured_cmds[0])
 
@@ -500,8 +498,7 @@ class StockTicketIntegrationTests(unittest.TestCase):
             # Triage capture lands in triage with no assignee even though board has default_assignee=worker1.
             cap = integration.mutator.capture_triage("demo", "Stock triage task", body="Initial body", priority=2)
             self.assertTrue(cap.ok, cap.message)
-            self.assertEqual(cap.status, "triage")
-            self.assertEqual(cap.assignee, "")
+            assert_attributes(self, cap, status="triage", assignee="")
             tid = cap.task_id
             assert tid is not None
 

@@ -5,9 +5,7 @@ from __future__ import annotations
 import unicodedata
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.korean_request import korean_request
 

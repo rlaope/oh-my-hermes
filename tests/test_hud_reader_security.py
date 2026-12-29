@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
@@ -74,8 +73,7 @@ def _graph(paths: OmhPaths) -> dict[str, object]:
 
 class HudReaderSecurityTests(unittest.TestCase):
     def test_verified_graph_survives_newer_forged_managed_directories(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract, summary_path = _record(paths)
             fanout_root = summary_path.parent.parent
@@ -96,8 +94,7 @@ class HudReaderSecurityTests(unittest.TestCase):
 
             graph = _graph(paths)
 
-            self.assertEqual(graph["status"], "active")
-            self.assertEqual(graph["reason"], "dependency_edges")
+            assert_fields(self, graph, status="active", reason="dependency_edges")
 
     def test_bounded_json_parser_failures_become_inactive_graphs(self) -> None:
         malformed = (
@@ -106,8 +103,7 @@ class HudReaderSecurityTests(unittest.TestCase):
         )
         for raw in malformed:
             with self.subTest(kind=raw[:20]):
-                with TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with temporary_root() as root:
                     paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
                     _, summary_path = _record(paths)
                     (summary_path.parent / "fanout_contract.json").write_text(
@@ -117,13 +113,11 @@ class HudReaderSecurityTests(unittest.TestCase):
 
                     graph = _graph(paths)
 
-                    self.assertEqual(graph["status"], "inactive")
-                    self.assertEqual(graph["reason"], "unverified_fanout_contract")
+                    assert_fields(self, graph, status="inactive", reason="unverified_fanout_contract")
 
     def test_minimal_hud_line_strips_terminal_controls(self) -> None:
         control = "\x1b]52;c;SEVMTE8=\x07"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             payload = runtime_reader.read_omh_hud(
                 root / ".omh",
                 root / ".hermes",
@@ -146,8 +140,7 @@ class HudReaderSecurityTests(unittest.TestCase):
             )
 
     def test_explicit_root_symlink_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             outside = root / "outside"
             outside.mkdir()
             alias = root / "omh-link"
@@ -162,8 +155,7 @@ class HudReaderSecurityTests(unittest.TestCase):
             ("dispatch_summary.json", "unreadable_fanout_status"),
         ):
             with self.subTest(target_name=target_name):
-                with TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with temporary_root() as root:
                     paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
                     _, summary_path = _record(paths)
                     target = (summary_path.parent / target_name).resolve()
@@ -193,8 +185,7 @@ class HudReaderSecurityTests(unittest.TestCase):
                     self.assertEqual(graph["reason"], reason)
 
     def test_newer_unreadable_contract_blocks_older_verified_graph(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             _, older_summary = _record(paths, goal="Older verified graph")
             _, newer_summary = _record(paths, goal="Newer unreadable graph")
@@ -211,12 +202,10 @@ class HudReaderSecurityTests(unittest.TestCase):
             with patch.object(runtime_reader, "_read_hud_text", unreadable):
                 graph = _graph(paths)
 
-            self.assertEqual(graph["status"], "inactive")
-            self.assertEqual(graph["reason"], "unverified_fanout_contract")
+            assert_fields(self, graph, status="inactive", reason="unverified_fanout_contract")
 
     def test_roster_and_summary_reject_numeric_unit_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract, summary_path = _record(paths, numeric_ids=True)
             roster = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_excludes_at, assert_fields
 import json
 import os
 from pathlib import Path
@@ -161,38 +162,31 @@ class AvailabilityTests(unittest.TestCase):
         self.assertNotIn("require is not defined", result.stderr)
 
 
+def _launch_environment(env, **options):
+    return launch.omh_tui_environment(
+        env, python="/py", site="/site", omh_home=Path("/o"),
+        fallback_sentinel=Path("/t/f"), session_file=Path("/t/s"), **options,
+    )
+
+
 class EnvironmentTests(unittest.TestCase):
     def test_the_environment_adds_six_names_and_keeps_the_rest(self) -> None:
-        env = launch.omh_tui_environment(
-            {"PATH": "/bin", "HERMES_HOME": "/h"},
-            python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-            session_file=Path("/t/s"),
-        )
+        env = _launch_environment({"PATH": "/bin", "HERMES_HOME": "/h"})
         self.assertEqual(env["HERMES_TUI_DIR"], str(launch.FRONTEND_DIR))
-        self.assertEqual(env["OMH_TUI_PYTHON"], "/py")
-        self.assertEqual(env["OMH_TUI_SITE"], "/site")
+        assert_fields(self, env, OMH_TUI_PYTHON="/py", OMH_TUI_SITE="/site")
         self.assertEqual(env["OMH_HOME"], str(Path("/o")))
         self.assertEqual(env["OMH_TUI_FALLBACK_SENTINEL"], str(Path("/t/f")))
         self.assertEqual(env["OMH_TUI_SESSION_FILE"], str(Path("/t/s")))
-        self.assertEqual(env["PATH"], "/bin")
-        self.assertEqual(env["HERMES_HOME"], "/h")
+        assert_fields(self, env, PATH="/bin", HERMES_HOME="/h")
 
     def test_only_a_bare_resume_asks_for_the_picker_and_an_inherited_ask_is_dropped(self) -> None:
         for pick, expected in ((True, "1"), (False, None)):
             with self.subTest(pick=pick):
-                env = launch.omh_tui_environment(
-                    {launch.PICK_SESSION_ENV: "1"},
-                    python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-                    session_file=Path("/t/s"), pick_session=pick,
-                )
+                env = _launch_environment({launch.PICK_SESSION_ENV: "1"}, pick_session=pick)
                 self.assertEqual(env.get(launch.PICK_SESSION_ENV), expected)
 
     def test_a_site_left_in_the_environment_is_replaced(self) -> None:
-        env = launch.omh_tui_environment(
-            {launch.SITE_ENV: "/another/tree"},
-            python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-            session_file=Path("/t/s"),
-        )
+        env = _launch_environment({launch.SITE_ENV: "/another/tree"})
         self.assertEqual(env[launch.SITE_ENV], "/site")
 
     def _import_root_in_a_fresh_process(self, root: Path) -> dict:
@@ -318,9 +312,7 @@ class ShimTests(unittest.TestCase):
     """Run the shipped `entry.js` under Node with a fake interpreter that records what it got."""
 
     def setUp(self) -> None:
-        self._isolated_entry_dir = tempfile.TemporaryDirectory(prefix="omh-tui-entry-")
-        self.addCleanup(self._isolated_entry_dir.cleanup)
-        entry_root = Path(self._isolated_entry_dir.name)
+        entry_root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-tui-entry-")))
         (entry_root / "package.json").write_text('{"type": "commonjs"}\n', encoding="utf-8")
         self.entry_path = entry_root / "entry.js"
         self.entry_path.write_bytes(launch.FRONTEND_ENTRY.read_bytes())
@@ -357,8 +349,7 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(recorded["argv"][:3], ["-E", "-P", "-c"])
         self.assertIn("from omh.tui.app import main", recorded["argv"][3])
         self.assertFalse({"-I", "-s"} & set(recorded["argv"]))
-        self.assertNotIn("PYTHONPATH", recorded["env"])
-        self.assertNotIn("NODE_OPTIONS", recorded["env"])
+        assert_excludes_at(self, recorded, ("env",), "PYTHONPATH", "NODE_OPTIONS")
         self.assertEqual(recorded["env"]["OMH_TUI_GATEWAY_PYTHONPATH"], "/hermes/root:/hermes/runtime/site-packages")
         self.assertEqual(recorded["env"]["HERMES_PYTHON"], "/hermes/python")
 

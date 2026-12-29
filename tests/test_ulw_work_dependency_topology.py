@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.capabilities.orchestration import orchestration_patterns  # noqa: E402
 from omh.capabilities.skills import skill_capabilities  # noqa: E402

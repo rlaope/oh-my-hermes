@@ -1,54 +1,31 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "p1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "p1", "result");
 
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
 async function open(page: Page, opts: { dock?: boolean } = { dock: true }) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await page.getByTestId("places").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "details");
   if (opts.dock !== false) await dockPanel(page);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("opening Details starts as a floating Overview window without shrinking chat, then morphs into the docked sidebar", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const mainBefore = Math.round((await page.locator("main.main").boundingBox())!.width);
   await page.getByTestId("places").click();
   const panel = page.getByTestId("details-panel");
   await expect(panel).toHaveAttribute("data-mode", "overview");
-  await expect(page.getByTestId("details-overview")).toBeVisible();
-  await expect(page.getByTestId("overview-review")).toBeVisible();
-  await expect(page.getByTestId("overview-files")).toBeVisible();
-  await expect(page.getByTestId("overview-terminal")).toBeVisible();
-  await expect(page.getByTestId("overview-plugins")).toBeVisible();
-  await expect(page.getByTestId("overview-details")).toBeVisible();
+  for (const id of ["details-overview", "overview-review"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["overview-files", "overview-terminal"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["overview-plugins", "overview-details"]) await expect(page.getByTestId(id)).toBeVisible();
   // Floating Overview does not push the chat column
   expect(Math.round((await page.locator("main.main").boundingBox())!.width)).toBe(mainBefore);
   // Clicking Details morphs into the docked sidebar with the 7-tab header
@@ -86,12 +63,10 @@ test("Details Overview quick-jump rows morph directly to Diff, Worktrees, and Te
   await page.getByTestId("overview-review").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-diff")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-back-overview").click();
-  await page.getByTestId("overview-files").click();
+  for (const id of ["panel-back-overview", "overview-files"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-worktrees")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-back-overview").click();
-  await page.getByTestId("overview-terminal").click();
+  for (const id of ["panel-back-overview", "overview-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-terminal")).toHaveAttribute("aria-selected", "true");
 });
@@ -119,8 +94,7 @@ test("Schedule shows the routines; Worktrees opens a Diff of that worktree", asy
   await page.getByTestId("panel-tab-worktrees").click();
   const trees = page.getByTestId("panel-tree");
   await expect(trees).toHaveCount(2);
-  await expect(trees.nth(0)).toContainText("fix/keepalive");
-  await expect(trees.nth(0)).toContainText("2 changed");
+  for (const text of ["fix/keepalive", "2 changed"]) await expect(trees.nth(0)).toContainText(text);
   await expect(trees.nth(1)).toContainText("clean");
 
   // the second worktree: clean, so its diff is the last commit
@@ -157,8 +131,7 @@ test("tool tabs widen the panel; Details is the normal width again", async ({ pa
 
 test("a bot with nothing yet says so instead of an empty panel", async ({ page }) => {
   await open(page);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("panel-tab-terminal").click();
+  for (const id of ["bot-friren", "panel-tab-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("panel-terminal")).toContainText("has not run a command yet");
   await page.getByTestId("panel-tab-schedule").click();
   await expect(page.getByTestId("panel-schedule")).toContainText("No routines yet");
@@ -200,23 +173,14 @@ test("Worktrees and Diff share one worktree list; Terminal reads once on open", 
 });
 
 test("the closed panel takes no focus; it comes after the chat in tab order", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
   // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone, voice call, voice call mode),
   // then leaves the page instead of entering the hidden panel
-  await expect(page.getByTestId("composer")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("attach")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("model-pill")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("mic")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("voice-call")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("voice-call-mode")).toBeFocused();
-  await page.keyboard.press("Tab");
+  for (const id of ["composer", "attach", "model-pill", "mic", "voice-call", "voice-call-mode"]) {
+    await expect(page.getByTestId(id)).toBeFocused();
+    await page.keyboard.press("Tab");
+  }
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Add a bot" })).toBeFocused();
@@ -295,8 +259,7 @@ const BUNDLE = [
 test("Diff comments go to the bot's composer as a draft; nothing is sent", async ({ page }) => {
   await open(page);
   await twoComments(page);
-  await page.getByTestId("diff-comments-send").click();
-  await page.getByTestId("diff-send-bot").click();
+  for (const id of ["diff-comments-send", "diff-send-bot"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("composer")).toHaveValue(BUNDLE);
   await expect(page.getByTestId("diff-comments-bar")).toHaveCount(0);
   await page.waitForTimeout(500);

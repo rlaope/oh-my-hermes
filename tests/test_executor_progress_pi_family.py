@@ -5,14 +5,12 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.executor_progress import (
     ALLOWED_EXECUTOR_PROFILES,
     ROUTING_METRIC_SIGNAL_KEYS,
     ExecutorProgressError,
-    build_progress_binding,
     build_progress_event,
     build_progress_report,
     build_safe_progress_signal,
@@ -22,8 +20,8 @@ from omh.executor_progress import (
     validate_progress_binding,
     validate_progress_event,
     validate_progress_report,
-    write_progress_binding,
 )
+from _executor_progress_fixtures import build_run_binding, explicit_signal, write_run_binding
 from omh.paths import resolve_paths
 from omh.coding.pi_family_interop import PI_DISTRIBUTION_HOST, PI_FORK_HOST
 
@@ -50,12 +48,7 @@ class OmoRuntimeProgressProfileTests(unittest.TestCase):
         self.assertEqual(normalize_executor_profile("hermes-local", observed_hermes_execution=True), "hermes_local")
 
     def test_all_three_validators_accept_the_pi_family_runtime_profile(self) -> None:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-pi-family-1",
-            executor_profile=PI_DISTRIBUTION_HOST,
-            now="2026-06-24T00:00:00Z",
-        )
+        binding = build_run_binding("run-pi-family-1", PI_DISTRIBUTION_HOST, now="2026-06-24T00:00:00Z")
         self.assertEqual(binding["executor_profile"], "pi_family_runtime")
         self.assertEqual(binding["binding_id"], "run:run-pi-family-1:pi_family_runtime")
         self.assertEqual(validate_progress_binding(binding), [])
@@ -80,15 +73,7 @@ class RoutingMetricSignalTests(unittest.TestCase):
     def test_routed_model_metrics_reach_the_live_row_and_the_event_projection(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-pi-family-1",
-                    executor_profile="pi",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
+            binding = write_run_binding(paths, "run-pi-family-1", "pi", now="2026-06-24T00:00:00Z")
             signal = build_safe_progress_signal(
                 executor_profile="pi",
                 explicit_event_type="diff_started",
@@ -114,59 +99,38 @@ class RoutingMetricSignalTests(unittest.TestCase):
             projection = project_active_executor_status(paths, now="2026-06-24T00:04:00Z")
 
             row = projection["active_executors"][0]
-            self.assertEqual(row["executor_profile"], "pi_family_runtime")
-            self.assertEqual(row["routed_model"], "anthropic/claude-opus-4")
-            self.assertEqual(row["routed_reasoning_effort"], "high")
-            self.assertEqual(row["tokens_total"], 12345)
-            self.assertEqual(row["elapsed_seconds"], 97)
-            self.assertEqual(row["category"], "deep")
-            self.assertEqual(row["fallback_count"], 2)
-            self.assertEqual(row["turn_count"], 3)
-            self.assertEqual(row["tool_count"], 14)
-            self.assertEqual(row["cost_usd"], 0.1346)
-            self.assertEqual(row["tokens_per_second"], 45.2)
-            self.assertEqual(row["cache_hit_percentage"], 0)
-            self.assertEqual(row["context_percentage"], 41.5)
-            self.assertEqual(row["latest_event"]["routed_model"], "anthropic/claude-opus-4")
-            self.assertEqual(row["latest_event"]["tokens_total"], 12345)
+            assert_fields(self, row,
+                executor_profile="pi_family_runtime", routed_model="anthropic/claude-opus-4",
+                routed_reasoning_effort="high", tokens_total=12345, elapsed_seconds=97, category="deep",
+                fallback_count=2, turn_count=3, tool_count=14, cost_usd=0.1346, tokens_per_second=45.2,
+                cache_hit_percentage=0, context_percentage=41.5,
+            )
+            assert_fields(self, row, "latest_event", routed_model="anthropic/claude-opus-4", tokens_total=12345)
             self.assertIn("not result", row["claim_boundary"])
 
     def test_an_unobserved_token_count_stays_absent_instead_of_becoming_zero(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-pi-family-2",
-                    executor_profile="opencode",
-                    now="2026-06-24T00:00:00Z",
-                ),
-            )
-            signal = build_safe_progress_signal(
-                executor_profile="opencode",
-                explicit_event_type="repo_exploration",
-                explicit_summary="The pi-family runtime is inspecting the repository.",
+            binding = write_run_binding(paths, "run-pi-family-2", "opencode", now="2026-06-24T00:00:00Z")
+            signal = explicit_signal(
+                "opencode", "repo_exploration", "The pi-family runtime is inspecting the repository.",
                 routed_model="anthropic/claude-opus-4",
             )
 
-            self.assertNotIn("tokens_total", signal)
-            self.assertNotIn("elapsed_seconds", signal)
-            self.assertNotIn("routed_reasoning_effort", signal)
+            assert_excludes(self, signal, "tokens_total", "elapsed_seconds", "routed_reasoning_effort")
 
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:03:00Z")
             row = project_active_executor_status(paths, now="2026-06-24T00:04:00Z")["active_executors"][0]
 
             self.assertEqual(row["routed_model"], "anthropic/claude-opus-4")
-            self.assertNotIn("tokens_total", row)
-            self.assertNotIn("elapsed_seconds", row)
+            assert_excludes(self, row, "tokens_total", "elapsed_seconds")
             self.assertNotIn("tokens_total", row["latest_event"])
 
     def test_an_explicit_zero_token_count_is_kept_as_an_observation(self) -> None:
-        signal = build_safe_progress_signal(
-            executor_profile=PI_DISTRIBUTION_HOST,
-            explicit_event_type="repo_exploration",
-            explicit_summary="The pi-family runtime is inspecting the repository.",
+        signal = explicit_signal(
+            PI_DISTRIBUTION_HOST,
+            "repo_exploration",
+            "The pi-family runtime is inspecting the repository.",
             tokens_total=0,
         )
         self.assertEqual(signal["tokens_total"], 0)
@@ -179,16 +143,10 @@ class RoutingMetricSignalTests(unittest.TestCase):
             tokens_total=-1,
             elapsed_seconds="not-a-number",  # type: ignore[arg-type]
         )
-        self.assertNotIn("tokens_total", signal)
-        self.assertNotIn("elapsed_seconds", signal)
+        assert_excludes(self, signal, "tokens_total", "elapsed_seconds")
 
     def test_raw_and_hidden_signal_keys_are_still_rejected_next_to_routing_metrics(self) -> None:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-pi-family-3",
-            executor_profile="pi",
-            now="2026-06-24T00:00:00Z",
-        )
+        binding = build_run_binding("run-pi-family-3", "pi", now="2026-06-24T00:00:00Z")
         event = build_progress_event(
             binding,
             event_type="diff_started",

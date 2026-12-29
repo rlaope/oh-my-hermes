@@ -4,31 +4,16 @@
 // split shows no drop zone and takes nothing. A split pane's grip (top centre) drags the pane itself to another pane's
 // side, and a click on it opens the pane's menu (zoom, even out, close, each with its key). One pane alone has no grip.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
-import { dragGripOnto, dragRowOnto } from "./split-drag-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
+import { dragGripOnto, dragRowOnto, sessions, term } from "./split-drag-helpers";
 
-type Sessions = { startTerminal(a: string, cwd: string): string };
 type Call = { op: string };
-const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
-const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const pane = (page: Page, id: string) => page.locator(`[data-testid="split-pane"][data-session="${id}"]`);
 const box = async (page: Page, id: string) => (await pane(page, id).boundingBox())!;
 const order = (page: Page) => page.locator('[data-testid="split-pane"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-session")));
 const shellStarts = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: Call[] }).__omherShellCalls ?? []).filter((c) => c.op === "start").length);
 
-async function sessions(page: Page, folders: string[]): Promise<string[]> {
-  const ids: string[] = [];
-  for (const f of folders) {
-    const id = await start(page, f);
-    await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
-    ids.push(id);
-  }
-  return ids;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a row dropped on the right half goes right, on the bottom half below; a row in the split moves its pane; Escape cancels", async ({ page }) => {
   await openApp(page);

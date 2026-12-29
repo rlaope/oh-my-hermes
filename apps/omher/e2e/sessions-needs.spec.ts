@@ -3,32 +3,17 @@
 // ⌘J reaches a session's ask after a bot's; the session row rings while its turn runs, with the elapsed time,
 // and turns to the amber dot and "waiting" while it asks.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (NEEDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.NEEDS_SHOTS || "test-results";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "sn1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "sn1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "sn1", "checked-result");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const hostCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -42,30 +27,23 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
     localStorage.removeItem("omher.hidden");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/web-app";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
 }
 
 /** A New session chat on Claude Code in the dialog's folder; its first message (`ask`) starts it. */
 async function startClaude(page: Page) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, "claude");
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
   return page.locator("[data-testid=session-list] .ss-row").first();
 }
 
 async function ask(page: Page) {
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   await expect(page.getByTestId("card-approval")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code session's approval shows in the needs strip and is answered from there", async ({ page }) => {
   await open(page);
@@ -144,8 +122,7 @@ test("the session row rings while its turn runs, with the elapsed time, and stop
   await open(page);
   const row = await startClaude(page);
   await expect(row.getByTestId("live-ring")).toHaveCount(0);
-  await page.getByTestId("composer").fill("/slow");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/slow");
   const ring = row.getByTestId("live-ring");
   await expect(ring).toBeVisible();
   await expect(ring).toHaveAttribute("aria-label", "Answering");
@@ -176,15 +153,10 @@ for (const theme of ["dark", "light"] as const) {
     await ask(page);
     const row = page.locator("[data-testid=session-list] .ss-row", { hasText: "web-app" });
     await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api-server"));
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-codex").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
-    await page.getByTestId("composer").fill("/slow");
-    await page.keyboard.press("Enter");
+    await draftSession(page, "codex");
+    await sendWithKeyboard(page, "/slow");
     await expect(page.locator("[data-testid=session-list] .ss-row").first().getByTestId("live-ring")).toBeVisible();
-    await page.getByTestId("bot-kami").click();
-    await page.getByTestId("needs-strip").click();
+    for (const id of ["bot-kami", "needs-strip"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("needs-item")).toHaveCount(2);
     await expect(row.getByTestId("needs")).toBeVisible();
     await page.mouse.move(900, 790);

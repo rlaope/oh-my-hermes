@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import json
 import re
-from five_issue_process_fixture import fixture_executable_transport, fixture_system_environment, write_fixture_executable
+from five_issue_process_fixture import executor_script, fixture_executable_transport, fixture_system_environment, write_fixture_executable
 import os
 from uuid import NAMESPACE_URL, uuid5
 from pathlib import Path
@@ -25,7 +25,7 @@ from omh.system.paths import OmhPaths
 from omh.wrapper.executor_sessions import build_fanout_session_followup
 from _cli_harness import run_cli
 from _fanout_host_fence import host_cannot_fence_fanout
-from . import CaseResult, JsonValue
+from . import CaseResult, JsonValue, seed_repository
 
 
 decode: Callable[[str], JsonValue] = json.loads
@@ -56,19 +56,7 @@ def run_case(case_id: str) -> CaseResult:
     passed = False
     with TemporaryDirectory(prefix="five-session-'quoted-") as directory, ExitStack() as resources:
         root = Path(directory)
-        repo = root / 'repo'
-        repo.mkdir()
-        def git(*args: str) -> str:
-            command = ['git', *args]
-            commands.append(command)
-            return subprocess.run(command, cwd=repo, capture_output=True, text=True,
-                                  check=True).stdout.strip()
-        _ = git('init', '-q')
-        _ = (repo / 'seed').write_text('seed\n')
-        _ = git('add', 'seed')
-        _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
-                'commit', '-qm', 'fixture')
-        base = git('rev-parse', 'HEAD')
+        repo, base, git = seed_repository(root, commands)
         paths = OmhPaths(omh_home=root / 'omh', hermes_home=root / 'hermes')
         environment = {**fixture_system_environment(), 'PATH': os.environ.get('PATH', ''), 'HOME': str(root / 'home'),
                        'CODEX_HOME': str(root / 'codex-state'), 'CLAUDE_CONFIG_DIR': str(root / 'claude-state')}
@@ -76,12 +64,9 @@ def run_case(case_id: str) -> CaseResult:
             Path(environment[key]).mkdir()
         executables: dict[str, list[str]] = {}
         for owner in ('codex', 'claude-code', 'unsupported'):
-            executables[owner] = write_fixture_executable(root / owner,
-                'import sys\nsys.path.insert(0, ' +
-                repr(str(Path(__file__).resolve().parents[1])) + ')\n' +
-                'from five_issue_process_fixture import executor_main\n' +
-                'raise SystemExit(executor_main(' + repr('codex' if owner == 'unsupported' else owner) + ', ' +
-                ("['--fixture-unsupported-help', *sys.argv[1:]]" if owner == 'unsupported' else 'sys.argv[1:]') + '))\n')
+            supported = owner != 'unsupported'
+            body = executor_script(owner if supported else 'codex', supported=supported)
+            executables[owner] = write_fixture_executable(root / owner, body)
         fail_b = case_id == 'S3'
         expected_ids: dict[str, str] = {}
         _ = resources.enter_context(fixture_executable_transport(list(executables.values())))

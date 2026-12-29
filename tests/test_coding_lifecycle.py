@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import (
     CodingLifecycleError,
     record_codex_dispatch,
@@ -45,8 +45,7 @@ def _write_local_workflow_snapshot(directory: Path, recorded: tuple[str, str, st
 class CodingLifecycleTests(unittest.TestCase):
     def test_matching_local_workflow_evidence_binds_before_prompt(self) -> None:
         # Given: matching task-scoped Codex evidence recorded before lifecycle preparation.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _write_local_workflow_snapshot(
                 paths.omh_home / "coding" / "executor-capability-snapshots",
                 ("codex", "ai-slop-cleaner", "host_observed"),
@@ -105,20 +104,17 @@ class CodingLifecycleTests(unittest.TestCase):
                 self.assertNotIn("$ai-slop-cleaner", handoff["prompt_template"])
 
     def test_started_codex_lifecycle_exposes_progress_reporting_policy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             payload = start_codex_delegation_lifecycle(paths, "diagnose installation health")
 
             policy = payload["status"]["progress_reporting_policy"]
             self.assertEqual(policy["schema_version"], "coding_progress_reporting_policy/v1")
             self.assertEqual(policy["mode"], "event_triggered")
-            self.assertIn("workflow_started", policy["reportable_events"])
-            self.assertIn("dispatch_to_executor", policy["reportable_events"])
+            assert_contains_at(self, policy, ("reportable_events",), "workflow_started", "dispatch_to_executor")
 
     def test_progress_policy_guides_lifecycle_transitions_without_final_only_silence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
 
@@ -148,8 +144,7 @@ class CodingLifecycleTests(unittest.TestCase):
             self.assertIn("workflow_completed", verified_policy["state_guidance"]["reportable_events"])
 
     def test_persisted_handoff_keeps_replay_evidence_without_runtime_use_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             write_setup_profile(paths, memory_mode="auto-safe")
             capture_project_memory_candidate(
                 paths,
@@ -169,18 +164,14 @@ class CodingLifecycleTests(unittest.TestCase):
             evaluation = item["replay_evaluation"]
 
             self.assertEqual(evaluation["schema_version"], "omh_memory_replay_evaluation/v1")
-            self.assertTrue(evaluation["eligible"])
-            self.assertEqual(evaluation["reason_code"], "eligible")
-            self.assertEqual(item["revision"], 1)
-            self.assertEqual(item["admission_mode"], "approved_auto_safe")
-            self.assertEqual(item["source_class"], "omh_local")
+            assert_field_checks(self, evaluation, eligible=TRUTHY, reason_code="eligible")
+            assert_fields(self, item, revision=1, admission_mode="approved_auto_safe", source_class="omh_local")
             self.assertEqual(item["retention_class"], "standard")
             self.assertNotIn("observed", evaluation)
             self.assertIn("not execution", pack["claim_boundary"])
 
     def test_start_codex_lifecycle_creates_prepared_handoff_without_raw_message(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "risky refactor with private-token-123"
 
             payload = start_codex_delegation_lifecycle(paths, message, source="discord", source_metadata={"source_event_id": "m1"})
@@ -194,16 +185,14 @@ class CodingLifecycleTests(unittest.TestCase):
             strategy = record["executor_handoff"]["executor_local_capability_strategy"]
             self.assertEqual(strategy["schema_version"], "executor_local_capability_strategy/v1")
             self.assertEqual(strategy["profile"], "codex")
-            self.assertFalse(strategy["installation_observed"])
-            self.assertFalse(strategy["execution_observed"])
+            assert_each_field(self.assertFalse, strategy, "installation_observed", "execution_observed")
             self.assertIn("plain Codex", strategy["fallback"])
             self.assertFalse(payload["status"]["execution"]["observed"])
             self.assertNotIn(message, json.dumps(payload))
             self.assertTrue((paths.runtime_runs_dir / run_id / "coding_delegation.json").exists())
 
     def test_lifecycle_records_never_persist_raw_task_message(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "diagnose installation health with private-token-123"
 
             started = start_codex_delegation_lifecycle(paths, message)
@@ -217,28 +206,24 @@ class CodingLifecycleTests(unittest.TestCase):
                 self.assertNotIn(message, (run_dir / artifact).read_text(encoding="utf-8"))
 
     def test_record_codex_dispatch_advances_to_waiting_for_executor_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
 
             payload = record_codex_dispatch(paths, started["run"]["run_id"])
 
             self.assertTrue(payload["wrapper"]["prompt_dispatched"])
             self.assertEqual(payload["status"]["next_action"], "wait_for_executor_evidence")
-            self.assertEqual(payload["status"]["lifecycle_status"], "dispatched")
-            self.assertFalse(payload["status"]["can_report_completion"])
+            assert_field_checks(self, payload, "status", lifecycle_status="dispatched", can_report_completion=FALSY)
 
     def test_record_codex_result_requires_dispatch_first(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
 
             with self.assertRaises(CodingLifecycleError):
                 record_codex_result(paths, started["run"]["run_id"], result="completed")
 
     def test_blocked_codex_result_surfaces_blocker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)
@@ -246,12 +231,10 @@ class CodingLifecycleTests(unittest.TestCase):
             payload = record_codex_result(paths, run_id, result="blocked", evidence_refs=["codex-log"])
 
             self.assertEqual(payload["status"]["next_action"], "surface_executor_blocker")
-            self.assertEqual(payload["status"]["lifecycle_status"], "blocked")
-            self.assertFalse(payload["status"]["can_report_completion"])
+            assert_field_checks(self, payload, "status", lifecycle_status="blocked", can_report_completion=FALSY)
 
     def test_review_required_blocks_completion_even_after_verification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "risky refactor")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)
@@ -265,24 +248,21 @@ class CodingLifecycleTests(unittest.TestCase):
             self.assertIn("review evidence", payload["status"]["blocking_reason"])
 
     def test_completion_requires_dispatch_execution_and_verification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)
             record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-log"])
 
             before = report_codex_delegation_lifecycle(paths, run_id)
-            self.assertEqual(before["next_action"], "record_verification_evidence")
-            self.assertFalse(before["can_report_completion"])
+            assert_field_checks(self, before, next_action="record_verification_evidence", can_report_completion=FALSY)
 
             after = record_codex_verification(paths, run_id)
             self.assertEqual(after["status"]["next_action"], "report_completion_with_evidence")
             self.assertTrue(after["status"]["can_report_completion"])
 
     def test_failed_or_gapped_verification_is_not_reportable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)
@@ -290,17 +270,14 @@ class CodingLifecycleTests(unittest.TestCase):
 
             payload = record_codex_verification(paths, run_id, completion_status="failed", gaps=["tests failed"])
 
-            self.assertFalse(payload["wrapper"]["verification_observed"])
-            self.assertEqual(payload["wrapper"]["completion_status"], "failed")
-            self.assertEqual(payload["status"]["verification"]["status"], "failed")
-            self.assertFalse(payload["status"]["verification"]["satisfied"])
+            assert_field_checks(self, payload, "wrapper", verification_observed=FALSY, completion_status="failed")
+            assert_field_checks(self, payload, "status", "verification", status="failed", satisfied=FALSY)
             self.assertEqual(payload["status"]["next_action"], "record_verification_evidence")
             self.assertFalse(payload["status"]["can_report_completion"])
             self.assertIn("tests failed", payload["status"]["wrapper"]["unobserved_gaps"])
 
     def test_verification_before_executor_result_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)

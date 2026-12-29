@@ -89,9 +89,8 @@ describe("GPT-Live commentary, history and delegation helpers", () => {
       { speaker: "user", text: "Only errors", startMs: 300, endMs: 400 },
     ]);
     expect(out.prompt).toBe("Only errors");
-    expect(out.context).toContain("User: Check the logs");
-    expect(out.context).toContain("Voice assistant: Sure, checking.");
-    expect(out.context).toContain("User: Only errors");
+    for (const fragment of ["User: Check the logs", "Voice assistant: Sure, checking.", "User: Only errors"])
+      expect(out.context).toContain(fragment);
   });
 });
 

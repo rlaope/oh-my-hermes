@@ -40,9 +40,7 @@ from omh.plugin_bundle.omh.delegation_routing import (
 
 class RouteWriteLostUpdateTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name) / "home"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         self.home.mkdir()
         self.config = self.home / "config.yaml"
 

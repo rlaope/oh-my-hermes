@@ -1,6 +1,8 @@
 // A steer buffered after the last tool batch comes back in the CLI receipt, not the transcript.
 // The Python contract is tested in test_steer_queue.py; these are the bridge events it emits to the real UI.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { manualKamiHook } from "./bridge-client";
+import { sendComposer as say, openKami } from "./chat-actions";
 
 const port = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -15,21 +17,13 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
 const incident = "도구가 끝난 뒤에도 이 메시지를 전달해 주세요";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 for (const thread of [false, true]) {
   test(`${thread ? "thread" : "main"}: an unread steer after a tool batch is sent once, with no waiting controls`, async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     let session: string | undefined;
     if (thread) {
       const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Steer recovery", cwd: "/work/recovery", ago: 1 }] });
@@ -52,15 +46,12 @@ for (const thread of [false, true]) {
     ] });
     await expect.poll(async () => (await calls("chat.send")).filter((c) => c.params.text === incident).map((c) => c.params)).toEqual([{ ...target, text: incident, queued: true }]);
     await expect(row).toHaveCount(1);
-    await expect(row.getByTestId("queue-acts")).toHaveCount(0);
-    await expect(row.getByTestId("queue-mark")).toHaveCount(0);
-    await expect(row.getByTestId("bubble-held-why")).toHaveCount(0);
-    await expect(row.getByTestId("bubble-steer-unknown")).toHaveCount(0);
+    for (const id of ["queue-acts", "queue-mark", "bubble-held-why", "bubble-steer-unknown"])
+      await expect(row.getByTestId(id)).toHaveCount(0);
   });
 
   test(`${thread ? "thread" : "main"}: an unreadable receipt shows a retry and never resends by itself`, async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     let session: string | undefined;
     if (thread) {
       const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Retry recovery", cwd: "/work/retry", ago: 1 }] });
@@ -78,8 +69,7 @@ for (const thread of [false, true]) {
       { ...target, event: "turn.end", outcome: "done" },
     ] });
     const row = page.getByTestId("bubble-user").filter({ hasText: "keep this message" });
-    await expect(row.getByTestId("bubble-steer-unknown")).toBeVisible();
-    await expect(row.getByTestId("bubble-retry")).toBeVisible();
+    for (const id of ["bubble-steer-unknown", "bubble-retry"]) await expect(row.getByTestId(id)).toBeVisible();
     expect((await calls("chat.send")).map((c) => c.params.text)).toEqual(["first task"]);
     await row.getByTestId("bubble-retry").click();
     await expect.poll(async () => (await calls("chat.send")).filter((c) => c.params.text === "keep this message").map((c) => c.params)).toEqual([{ ...target, text: "keep this message", queued: true }]);

@@ -10,13 +10,12 @@ covered where each surface already has its own test module.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import os
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.hermes_child_dispatch import (  # noqa: E402
     DispatchConfirmationError,
@@ -60,10 +59,7 @@ class ResolvePostureTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             resolve_security_posture({"OMH_SECURITY": "paranoid"})
         message = str(ctx.exception)
-        self.assertIn("OMH_SECURITY", message)
-        self.assertIn("paranoid", message)
-        self.assertIn("default", message)
-        self.assertIn("strict", message)
+        assert_contains(self, message, "OMH_SECURITY", "paranoid", "default", "strict")
 
 
 class MappingTableTests(unittest.TestCase):
@@ -125,9 +121,7 @@ class InvariantRowTests(unittest.TestCase):
         import inspect
 
         params = inspect.signature(classify_completion_integrity).parameters
-        self.assertNotIn("override", params)
-        self.assertNotIn("bypass", params)
-        self.assertNotIn("posture", params)
+        assert_excludes(self, params, "override", "bypass", "posture")
 
     def test_completion_integrity_refuses_a_placeholder_evidence_entry_regardless_of_posture(self) -> None:
         for env in ({}, {"OMH_SECURITY": "strict"}):

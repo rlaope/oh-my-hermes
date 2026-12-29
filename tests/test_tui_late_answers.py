@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
+from _tui_clocks import Clock
 from test_tui_modes import SHIFT_TAB, SID, answer, drawn, make_app, notices, type_text
 from omh.tui import app as app_module
 from omh.tui import modes as modes_module
@@ -23,14 +24,6 @@ HISTORY = {"messages": [
     {"role": "user", "row_id": 1, "text": "first prompt"}, {"role": "assistant", "text": "ok"},
     {"role": "user", "row_id": 3, "text": "second prompt"}, {"role": "assistant", "text": "ok"}]}
 RESUMED_B = {"session_id": "live-b", "stored_session_id": "s-b", "messages": [], "info": {"model": "m-z"}}
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def run(app, text: str) -> int:

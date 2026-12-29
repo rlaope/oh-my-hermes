@@ -14,12 +14,15 @@
   gap: 2px;
   overflow-y: auto;
 }
-.st-sh {
+.st-sh,
+.st-gh {
   font-size: 10.5px;
   font-weight: 600;
   color: var(--quiet);
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+.st-sh {
   padding: 0 10px 6px;
 }
 .st-sh2 {
@@ -68,11 +71,6 @@
   color: var(--quiet);
 }
 .st-gh {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--quiet);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   margin: 20px 0 8px;
   padding-left: 2px;
 }
@@ -944,7 +942,8 @@
 .pv-item + .pv-item {
   border-top: 1px solid var(--line);
 }
-.pv-head {
+.pv-head,
+.pv-row {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -953,11 +952,8 @@
   background: var(--hover);
 }
 .pv-row {
-  display: flex;
-  align-items: center;
   gap: 8px;
   flex: 1 1 auto;
-  min-width: 0;
   height: 36px;
   padding: 0 12px;
   text-align: left;
@@ -984,21 +980,19 @@
   font-weight: 600;
   line-height: 1;
 }
-.pv-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  color: var(--ink);
-}
+.pv-name,
 .pv-slug {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pv-name {
+  font-weight: 500;
+  color: var(--ink);
+}
+.pv-slug {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--quiet);

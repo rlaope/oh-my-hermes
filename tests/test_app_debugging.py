@@ -3,14 +3,12 @@ from __future__ import annotations
 import re
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
-from omh.skills.catalog import builtin_definitions
-from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
-from omh.wrapper.contract import build_chat_interaction_payload
+from omh.skills.packaging import builtin_skill_reference_templates
 
 SKILL = "app-debugging"
 NATIVE_SIBLING = "native-debugging"
@@ -20,19 +18,11 @@ FIX_HANDOFF = "fix_handoff/v1"
 REFERENCE_PATH = "references/hypothesis-and-race-method.md"
 
 
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
-
-
 class AppDebuggingCatalogTests(unittest.TestCase):
     def test_no_fix_is_prepared_before_an_observed_reproduction(self) -> None:
         """#1709: the ordering is the contract, so it is stated where each reader looks."""
 
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         blocked = [output for output in mine.expected_outputs if output.startswith(FIX_HANDOFF)]
         self.assertEqual(len(blocked), 1)
         self.assertIn(REPRODUCTION, blocked[0])
@@ -42,12 +32,12 @@ class AppDebuggingCatalogTests(unittest.TestCase):
         self.assertTrue(any(REPRODUCTION.split("/")[0] in line or "reproduction" in line for line in mine.final_checklist))
 
     def test_the_native_boundary_is_named_from_both_sides(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         for sibling in (NATIVE_SIBLING, BUILD_SIBLING):
             with self.subTest(sibling=sibling):
                 statements = [text for text in mine.do_not_use_when if f"`{sibling}`" in text]
                 self.assertEqual(len(statements), 1)
-                back = [text for text in _definition(sibling).do_not_use_when if f"`{SKILL}`" in text]
+                back = [text for text in contracts.definition(sibling).do_not_use_when if f"`{SKILL}`" in text]
                 self.assertEqual(len(back), 1)
 
     def test_the_heavy_material_lives_in_the_reference(self) -> None:
@@ -61,14 +51,14 @@ class AppDebuggingCatalogTests(unittest.TestCase):
         for heading in ("Hypotheses on distinct axes", "Flaky tests", "Races and lost updates"):
             with self.subTest(heading=heading):
                 self.assertIn(heading, reference)
-        body = next(template.content for template in builtin_skill_templates() if template.name == SKILL)
+        body = contracts.body(SKILL)
         self.assertIn(REFERENCE_PATH, body)
         self.assertNotIn("Races and lost updates", body)
 
     def test_three_failed_fixes_stop_for_an_architecture_review(self) -> None:
         """#2049: the count comes from executed runs of one command, and the next step is the user's."""
 
-        body = next(template.content for template in builtin_skill_templates() if template.name == SKILL)
+        body = contracts.body(SKILL)
         rules = [line for line in body.splitlines() if "third failed fix" in line]
         self.assertEqual(len(rules), 1, "the escalation rule is one body line")
         for token in (
@@ -87,11 +77,7 @@ class AppDebuggingCatalogTests(unittest.TestCase):
         pointers = [line for line in body.splitlines() if REFERENCE_PATH in line]
         self.assertEqual(len(pointers), 1, "the rule reuses the existing pointer instead of adding one")
 
-        reference = next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        )
+        reference = contracts.reference(SKILL, REFERENCE_PATH)
         heading = re.search(r"^## \d+\. After three failed fixes$", reference, re.MULTILINE)
         self.assertIsNotNone(heading, "the method reference keeps the escalation section")
         start = heading.start()
@@ -130,11 +116,7 @@ class AppDebuggingCatalogTests(unittest.TestCase):
     def test_a_moved_fault_leaves_its_hypothesis_unresolved(self) -> None:
         """#2057: only a contradicting observation eliminates, and a probe that did not run moves nothing."""
 
-        reference = next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        )
+        reference = contracts.reference(SKILL, REFERENCE_PATH)
         start = reference.index("## 6. After three failed fixes")
         section = reference[start : reference.index("\n## ", start + 1)]
         paragraphs = section.split("\n\n")
@@ -167,7 +149,7 @@ class AppDebuggingRoutingTests(unittest.TestCase):
             "two workers write the same row, one update is lost",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(route["action"], "dispatch")
                 self.assertEqual(route["selected_skill"], SKILL)
                 self.assertFalse(route.get("explicit"))
@@ -182,13 +164,18 @@ class AppDebuggingRoutingTests(unittest.TestCase):
             "watch out for the race condition in this handler",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), SKILL)
                 self.assertNotEqual(route["action"], "dispatch")
 
     def test_siblings_keep_their_lanes(self) -> None:
-        self.assertEqual(_route("this binary segfaults on the third request, help me debug it")["selected_skill"], NATIVE_SIBLING)
-        self.assertEqual(_route("the build is failing with a compile error")["selected_skill"], BUILD_SIBLING)
+        self.assertEqual(
+            routes.discord_route("this binary segfaults on the third request, help me debug it")["selected_skill"],
+            NATIVE_SIBLING,
+        )
+        self.assertEqual(
+            routes.discord_route("the build is failing with a compile error")["selected_skill"], BUILD_SIBLING
+        )
 
     def test_the_plugin_route_hint_names_the_lane(self) -> None:
         for message in (

@@ -14,6 +14,7 @@ from urllib.request import url2pathname
 from ..hashutil import sha256_text
 from ..local_store import atomic_write_json, compact_utc_stamp, ensure_dir, read_json_object_result, utc_now
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 
 VISUAL_PROMPT_CARD_SCHEMA_VERSION = "visual_prompt_card/v1"
@@ -129,58 +130,28 @@ IMAGE_GENERATION_SETUP_OPTIONS = (
 )
 
 _SOURCE_KIND_ALIASES = {
-    "meeting": "meeting",
-    "conversation": "meeting",
-    "minutes": "meeting",
-    "회의": "meeting",
-    "회의록": "meeting",
-    "github_pr": "github_pr",
-    "pr": "github_pr",
-    "pull_request": "github_pr",
-    "review_card": "github_pr",
-    "issue_feedback": "issue_feedback",
-    "issue": "issue_feedback",
-    "bug": "issue_feedback",
-    "feedback": "issue_feedback",
-    "triage": "issue_feedback",
-    "이슈": "issue_feedback",
-    "버그": "issue_feedback",
-    "피드백": "issue_feedback",
-    "research_briefing": "research_briefing",
-    "research": "research_briefing",
-    "news": "research_briefing",
-    "competitor": "research_briefing",
-    "briefing": "research_briefing",
-    "리서치": "research_briefing",
-    "뉴스": "research_briefing",
-    "경쟁사": "research_briefing",
-    "브리핑": "research_briefing",
-    "report_summary": "report_summary",
-    "report": "report_summary",
-    "digest": "report_summary",
-    "status_report": "report_summary",
-    "리포트": "report_summary",
-    "보고서": "report_summary",
-    "release_announcement": "release_announcement",
-    "release": "release_announcement",
-    "announcement": "release_announcement",
-    "update": "release_announcement",
-    "릴리즈": "release_announcement",
-    "업데이트": "release_announcement",
-    "공지": "release_announcement",
+    alias: kind
+    for kind, spellings in (
+        ("meeting", ("meeting", "conversation", "minutes", "회의", "회의록")),
+        ("github_pr", ("github_pr", "pr", "pull_request", "review_card")),
+        ("issue_feedback", ("issue_feedback", "issue", "bug", "feedback", "triage", "이슈", "버그", "피드백")),
+        (
+            "research_briefing",
+            ("research_briefing", "research", "news", "competitor", "briefing", "리서치", "뉴스", "경쟁사", "브리핑"),
+        ),
+        ("report_summary", ("report_summary", "report", "digest", "status_report", "리포트", "보고서")),
+        ("release_announcement", ("release_announcement", "release", "announcement", "update", "릴리즈", "업데이트", "공지")),
+    )
+    for alias in spellings
 }
 _OBSERVATION_TYPE_ALIASES = {
-    "generated-image": "generated_image_observed",
-    "generated_image": "generated_image_observed",
-    "generated_image_observed": "generated_image_observed",
-    "image": "generated_image_observed",
-    "visual-qa": "visual_qa_observed",
-    "visual_qa": "visual_qa_observed",
-    "visual_qa_observed": "visual_qa_observed",
-    "qa": "visual_qa_observed",
-    "delivery": "delivery_observed",
-    "delivered": "delivery_observed",
-    "delivery_observed": "delivery_observed",
+    alias: observation
+    for observation, spellings in (
+        ("generated_image_observed", ("generated-image", "generated_image", "generated_image_observed", "image")),
+        ("visual_qa_observed", ("visual-qa", "visual_qa", "visual_qa_observed", "qa")),
+        ("delivery_observed", ("delivery", "delivered", "delivery_observed")),
+    )
+    for alias in spellings
 }
 _DEFAULT_AUDIENCE = {
     "meeting": "meeting participants",
@@ -302,6 +273,16 @@ _FORMAT_PROFILES = {
         "visual_metaphor": "group practical details into one secondary reading area",
     },
 }
+_POSTER_PROFILE_FIELDS = (
+    "label",
+    "visual_grammar",
+    "composition_principle",
+    "type_treatment",
+    "image_strategy",
+    "texture_finish",
+    "background_behavior",
+    "avoid",
+)
 _POSTER_ARCHETYPE_PROFILES = {
     "swiss_grid": {
         "label": "Swiss grid information poster",
@@ -802,16 +783,7 @@ def validate_visual_prompt_card(record: dict[str, Any]) -> list[str]:
             errors.append("poster_archetype_profile.schema_version must be poster_archetype/v1")
         if poster_profile.get("id") != record.get("poster_archetype"):
             errors.append("poster_archetype_profile.id must match poster_archetype")
-        for field in (
-            "label",
-            "visual_grammar",
-            "composition_principle",
-            "type_treatment",
-            "image_strategy",
-            "texture_finish",
-            "background_behavior",
-            "avoid",
-        ):
+        for field in _POSTER_PROFILE_FIELDS:
             if not str(poster_profile.get(field, "")).strip():
                 errors.append(f"poster_archetype_profile.{field} is required")
         best_for = poster_profile.get("best_for")
@@ -1057,18 +1029,10 @@ def write_visual_observation(paths: OmhPaths, record: dict[str, Any]) -> dict[st
 
 
 def list_visual_observations(paths: OmhPaths, *, card_id: str | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for observation_path in sorted(paths.visual_observations_dir.glob("*.json")):
-        if observation_path.name == "index.json":
-            continue
-        record, error = read_json_object_result(observation_path)
-        if error or not record:
-            continue
-        if card_id and record.get("visual_card_id") != card_id:
-            continue
-        records.append(record)
-    records.sort(key=lambda item: str(item.get("observed_at", "")))
-    return records
+    files = (path for path in sorted(paths.visual_observations_dir.glob("*.json")) if path.name != "index.json")
+    return _artifacts.list_records(
+        files, read_json_object_result, order_by="observed_at", filter_by="visual_card_id", value=card_id,
+    )
 
 
 def summarize_visual_observation(record: dict[str, Any]) -> dict[str, str]:
@@ -1235,20 +1199,10 @@ def _art_direction(archetype: str) -> dict[str, Any]:
 
 def _public_poster_archetype_profile(archetype: str) -> dict[str, Any]:
     profile = _POSTER_ARCHETYPE_PROFILES.get(archetype, {})
-    fields = (
-        "label",
-        "visual_grammar",
-        "composition_principle",
-        "type_treatment",
-        "image_strategy",
-        "texture_finish",
-        "background_behavior",
-        "avoid",
-    )
     return {
         "schema_version": POSTER_ARCHETYPE_SCHEMA_VERSION,
         "id": archetype,
-        **{field: profile.get(field, NOT_SPECIFIED) for field in fields},
+        **{field: profile.get(field, NOT_SPECIFIED) for field in _POSTER_PROFILE_FIELDS},
         "best_for": list(profile.get("best_for", ())),
     }
 
@@ -1428,25 +1382,18 @@ def _observation_path(paths: OmhPaths, observation_id: str) -> Path:
     if not _valid_visual_id(observation_id):
         raise ValueError("visual observation id must contain only letters, digits, and hyphens")
     path = paths.visual_observations_dir / f"{observation_id}.json"
-    root = paths.visual_observations_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("observation_id escapes visual observation storage")
-    return path
+    return _artifacts.checked_path(
+        path, paths.visual_observations_dir, "observation_id escapes visual observation storage",
+    )
 
 
 def _write_observations_index(paths: OmhPaths) -> None:
     records = list_visual_observations(paths)
     ensure_dir(paths.visual_observations_dir, private=True)
-    atomic_write_json(
-        paths.visual_observations_index_path,
-        {
-            "schema_version": VISUAL_OBSERVATIONS_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "observations": [summarize_visual_observation(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.visual_observations_index_path,
+        VISUAL_OBSERVATIONS_INDEX_SCHEMA_VERSION, utc_now(),
+        observations=[summarize_visual_observation(record) for record in records],
     )
 
 

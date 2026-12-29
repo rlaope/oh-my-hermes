@@ -1,3 +1,4 @@
+import { threadFixtures } from "../state/__fixtures__/threads";
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -10,32 +11,7 @@ import { rowPreview, rowStatus } from "./ThreadTree";
 const T0 = 1_800_000_000_000;
 const ev = (s: AppState, e: BridgeEvent, now = T0) => reduce(s, { type: "event", ev: e, now } as Action);
 
-function bot(name: string, display_name: string, status: Bot["status"] = "online"): Bot {
-  return {
-    name,
-    display_name,
-    is_default: name === "hermes",
-    model: "claude-opus",
-    provider: "anthropic",
-    description: "",
-    status,
-    running: false,
-  };
-}
-
-function row(thread: string, title: string, extra: Partial<ThreadRow> = {}): ThreadRow {
-  return {
-    thread,
-    title,
-    cwd: "/work/repo",
-    started_at: 100,
-    running: false,
-    needs: false,
-    message_count: 2,
-    last: 200,
-    ...extra,
-  };
-}
+const { bot, row } = threadFixtures("hermes", "/work/repo");
 
 function seedMultiBot(): AppState {
   let s = initialState();

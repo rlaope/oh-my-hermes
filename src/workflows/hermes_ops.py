@@ -17,6 +17,8 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
+from ._artifact_records import preview as _preview
 from ..plugin_bundle.omh.native_tools import NATIVE_CRON_TOOL
 from ..skills.catalog import installable_skill_definitions, omh_skill_display_name
 from ..system.append_only_store import nested_status_boundary_errors as _shared_nested_status_boundary_errors
@@ -413,19 +415,9 @@ def write_hermes_ops_blueprint(paths: OmhPaths, record: dict[str, Any]) -> dict[
 
 
 def list_hermes_ops_blueprints(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for blueprint_path in sorted(paths.hermes_ops_blueprints_dir.glob("*.json")):
-        record, error = read_json_object_result(blueprint_path)
-        if error:
-            continue
-        if record:
-            records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    return _artifacts.list_records(
+        sorted(paths.hermes_ops_blueprints_dir.glob("*.json")), read_json_object_result, limit=limit,
+    )
 
 
 def show_hermes_ops_blueprint(paths: OmhPaths, blueprint_id: str) -> dict[str, Any]:
@@ -464,13 +456,7 @@ def validate_hermes_ops_store(paths: OmhPaths) -> dict[str, Any]:
         valid_index_versions=READABLE_INDEX_SCHEMA_VERSIONS,
         index_error_message="Hermes ops index cache has unsupported schema_version",
     )
-    return {
-        "schema_version": HERMES_OPS_VALIDATION_SCHEMA_VERSION,
-        "ok": not errors,
-        "blueprint_count": len(records),
-        "errors": errors,
-        "index_authority": "cache_only",
-    }
+    return _artifacts.validation_result(HERMES_OPS_VALIDATION_SCHEMA_VERSION, errors, blueprint_count=len(records))
 
 
 def hermes_ops_blueprint_exists(paths: OmhPaths, blueprint_id: str) -> bool:
@@ -816,25 +802,16 @@ def _blueprint_path(paths: OmhPaths, blueprint_id: str) -> Path:
     if not _valid_blueprint_id(blueprint_id):
         raise ValueError("blueprint_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.hermes_ops_blueprints_dir / f"{blueprint_id}.json"
-    root = paths.hermes_ops_blueprints_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("blueprint_id escapes Hermes ops storage")
-    return path
+    return _artifacts.checked_path(path, paths.hermes_ops_blueprints_dir, "blueprint_id escapes Hermes ops storage")
 
 
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_hermes_ops_blueprints(paths)
     ensure_dir(paths.hermes_ops_dir, private=True)
-    atomic_write_json(
-        paths.hermes_ops_index_path,
-        {
-            "schema_version": HERMES_OPS_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "blueprints": [summarize_hermes_ops_blueprint(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.hermes_ops_index_path,
+        HERMES_OPS_INDEX_SCHEMA_VERSION, utc_now(),
+        blueprints=[summarize_hermes_ops_blueprint(record) for record in records],
     )
 
 
@@ -858,10 +835,3 @@ def _nested_status_boundary_errors(value: object, *, path: str = "$") -> list[st
         claim_error_suffix="must not claim observed runtime, delivery, execution, or integration evidence",
         path=path,
     )
-
-
-def _preview(value: str, *, limit: int) -> str:
-    clean = " ".join(str(value).split())
-    if len(clean) <= limit:
-        return clean
-    return clean[: max(0, limit - 3)].rstrip() + "..."

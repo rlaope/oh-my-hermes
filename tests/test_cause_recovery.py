@@ -17,15 +17,14 @@ the moment it is written down, whether or not anything has imported it yet.
 
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_excludes, assert_field_checks, assert_fields
 import ast
 import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.cause_recovery import (  # noqa: E402
     ACTION_ANSWER_OR_CANCEL,
@@ -128,8 +127,7 @@ class RowPermissionBlockedTests(unittest.TestCase):
                 "workspace_preflight": {"ok": True},
             }
         )
-        self.assertTrue(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "core")
+        assert_field_checks(self, plan, allowed_rerun=TRUTHY, resume_unit_id="core")
 
     def test_a_failing_preflight_is_not_a_pass(self) -> None:
         plan = recovery_plan(
@@ -193,6 +191,10 @@ class RowPermissionBlockedTests(unittest.TestCase):
                 )
 
 
+def _limit_failure(**details):
+    return {"unit_id": "core", "failure_kind": "limit_shaped", **details}
+
+
 class RowAccountLimitTests(unittest.TestCase):
     def test_a_limit_checks_the_account_before_anything_else(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "limit_shaped"}, last_attempt=LAST)
@@ -201,43 +203,28 @@ class RowAccountLimitTests(unittest.TestCase):
         self.assertEqual(plan["requires"], [REQUIRE_ACCOUNT_CHANGED_OR_RESET_ELAPSED])
 
     def test_the_same_account_inside_the_cooldown_is_not_a_rerun(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "account_tag": LAST["account_tag"],
-            "limit_signal": {"stale": False, "reset_text": "6:10pm (Asia/Seoul)"},
-            "proposed_attempt": dict(LAST),
-        }
+        unit = _limit_failure(
+            account_tag=LAST["account_tag"],
+            limit_signal={"stale": False, "reset_text": "6:10pm (Asia/Seoul)"},
+            proposed_attempt=dict(LAST),
+        )
         plan = recovery_plan(unit, last_attempt=LAST)
         self.assertFalse(plan["allowed_rerun"])
         self.assertIn(REQUIRE_ACCOUNT_CHANGED_OR_RESET_ELAPSED, plan["unmet"])
 
     def test_a_different_account_tag_allows_the_rerun(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": False},
-            "proposed_attempt": {**LAST, "account_tag": "codex:99ff88ee"},
-        }
+        unit = _limit_failure(
+            limit_signal={"stale": False}, proposed_attempt={**LAST, "account_tag": "codex:99ff88ee"},
+        )
         plan = recovery_plan(unit, last_attempt=LAST)
         self.assertTrue(plan["allowed_rerun"])
 
     def test_an_unreadable_tag_on_either_side_cannot_show_a_change(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": False},
-            "proposed_attempt": {**LAST, "account_tag": ""},
-        }
+        unit = _limit_failure(limit_signal={"stale": False}, proposed_attempt={**LAST, "account_tag": ""})
         self.assertFalse(recovery_plan(unit, last_attempt=LAST)["allowed_rerun"])
 
     def test_an_elapsed_window_allows_the_rerun_under_the_same_account(self) -> None:
-        unit = {
-            "unit_id": "core",
-            "failure_kind": "limit_shaped",
-            "limit_signal": {"stale": True},
-            "proposed_attempt": dict(LAST),
-        }
+        unit = _limit_failure(limit_signal={"stale": True}, proposed_attempt=dict(LAST))
         self.assertTrue(recovery_plan(unit, last_attempt=LAST)["allowed_rerun"])
 
     def test_reset_text_is_taken_literally_and_never_parsed(self) -> None:
@@ -263,8 +250,7 @@ class RowDataMissingTests(unittest.TestCase):
         plan = recovery_plan(
             {"unit_id": "core", "unit_state": "data_missing", "objects_present": True}
         )
-        self.assertTrue(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "core")
+        assert_field_checks(self, plan, allowed_rerun=TRUTHY, resume_unit_id="core")
 
     def test_a_workspace_preflight_blocking_on_objects_takes_the_objects_row(self) -> None:
         plan = recovery_plan(
@@ -326,9 +312,7 @@ class RowAwaitingInputTests(unittest.TestCase):
         plan = recovery_plan({"unit_id": "core", "unit_state": "awaiting_input"})
         self.assertEqual(plan["cause"], CAUSE_AWAITING_INPUT)
         self.assertEqual(plan["action"], ACTION_ANSWER_OR_CANCEL)
-        self.assertEqual(plan["requires"], [])
-        self.assertFalse(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "")
+        assert_field_checks(self, plan, requires=[], allowed_rerun=FALSY, resume_unit_id="")
 
 
 class RowMappedThroughTests(unittest.TestCase):
@@ -338,9 +322,7 @@ class RowMappedThroughTests(unittest.TestCase):
                 plan = recovery_plan({"unit_id": "core", "failure_kind": kind})
                 self.assertEqual(plan["cause"], cause)
                 self.assertEqual(plan["action"], ACTION_REPORT_OR_CHOOSE_RECOVERY)
-                self.assertEqual(plan["requires"], [])
-                self.assertTrue(plan["allowed_rerun"])
-                self.assertFalse(plan["blocks_new_worker"])
+                assert_field_checks(self, plan, requires=[], allowed_rerun=TRUTHY, blocks_new_worker=FALSY)
 
     def test_auth_requires_the_credential_to_be_repaired_first(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "auth_shaped"})
@@ -371,8 +353,7 @@ class RowMappedThroughTests(unittest.TestCase):
         recorded = recovery_plan(
             {"unit_id": "media", "failure_kind": "capability_gate", "capability_evidence_recorded": True}
         )
-        self.assertTrue(recorded["allowed_rerun"])
-        self.assertEqual(recorded["unmet"], [])
+        assert_field_checks(self, recorded, allowed_rerun=TRUTHY, unmet=[])
 
     def test_nothing_recorded_claims_no_cause_specific_repair(self) -> None:
         plan = recovery_plan({"unit_id": "core"})
@@ -405,10 +386,9 @@ class LiveWorkerRuleTests(unittest.TestCase):
 
     def test_the_reason_names_the_marker_and_refuses_the_liveness_claim(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "crash"}, inflight=[live_marker()])
-        self.assertIn("unit core", plan["reason"])
-        self.assertIn("fanout fan-1", plan["reason"])
-        self.assertIn("2026-09-11T04:00:00Z", plan["reason"])
-        self.assertIn("presence is not liveness", plan["reason"])
+        assert_contains_at(self, plan, ("reason",),
+            "unit core", "fanout fan-1", "2026-09-11T04:00:00Z", "presence is not liveness",
+        )
 
     def test_a_different_unit_sharing_the_worktree_is_the_same_scope(self) -> None:
         plan = recovery_plan(
@@ -532,8 +512,7 @@ class CooldownAdvisoryTests(unittest.TestCase):
             )
             cooldown = spawn_cooldown(paths, "codex")
             self.assertIsNotNone(cooldown)
-            self.assertEqual(cooldown["account_tag"], "codex:11aa22bb")
-            self.assertEqual(cooldown["reset_text"], "6:10pm (Asia/Seoul)")
+            assert_fields(self, cooldown, account_tag="codex:11aa22bb", reset_text="6:10pm (Asia/Seoul)")
             self.assertIn("under account codex:11aa22bb", cooldown["reason"])
             self.assertIn("resets 6:10pm (Asia/Seoul)", cooldown["reason"])
 
@@ -543,8 +522,7 @@ class CooldownAdvisoryTests(unittest.TestCase):
             self._signal(paths, {"last_limit_shaped_at": utc_now(), "pattern_label": "usage_limit"})
             cooldown = spawn_cooldown(paths, "codex")
             self.assertIsNotNone(cooldown)
-            self.assertNotIn("account_tag", cooldown)
-            self.assertNotIn("reset_text", cooldown)
+            assert_excludes(self, cooldown, "account_tag", "reset_text")
             self.assertNotIn("under account", cooldown["reason"])
 
 

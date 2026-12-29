@@ -34,9 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import PLAN_TODO_DECLARATION_RULE
 from omh.plugin_bundle.omh.engagement_nudges import PLAN_NUDGE_TEXT
@@ -297,6 +295,10 @@ class DeclinedCallTest(_NativeTodoHomeTest):
         self.assertEqual(self.stored()["updated_at"], before)
 
 
+def _session_reading(case):
+    return plan_continuation_reading(omh_home=str(case.home), hermes_home=str(case.hermes), session_ref=SESSION)
+
+
 class NativeStatusIsADeclarationTest(_NativeTodoHomeTest):
     """`completed` and `cancelled` cross over as the record's own declarations."""
 
@@ -318,9 +320,7 @@ class NativeStatusIsADeclarationTest(_NativeTodoHomeTest):
         beta = self.todo()["items"][1]
         self.assertEqual((beta["text"], beta["state"]), ("beta", "pending"))
         self.assertNotIn("blocked_reason", beta)
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertIn("next: beta", message)
 
     def test_a_cancelled_item_completed_later_is_not_counted_skipped(self):
@@ -336,6 +336,16 @@ class NativeStatusIsADeclarationTest(_NativeTodoHomeTest):
         self.assertEqual(todo["items"][0]["state"], "done")
         self.assertEqual(todo["items"][0]["blocked_reason"], NATIVE_CANCELLED_REASON)
         self.assertEqual(todo["counts"]["skipped"], 1)
+
+
+def _set_accepted_plan(case, text, state):
+    return case.omh_todo(
+        {
+            "action": "set",
+            "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": text, "state": state}],
+            "plan_stage": PLAN_STAGE_ACCEPTED,
+        }
+    )
 
 
 class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
@@ -366,16 +376,12 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         _ = self.omh_todo(
             {"action": "advance", "item": 2, "item_text": "open the PR", "state": "pending", "blocked_reason": "CI credentials"}
         )
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertEqual(message, "")
 
         self.write_native([native("1", "land the fix", "completed"), native("2", "open the PR", "in_progress")])
         self.assertNotIn("blocked_reason", self.todo()["items"][1])
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertIn("next: open the PR", message)
 
     def test_a_blocked_item_paused_for_the_next_one_stays_blocked(self):
@@ -387,9 +393,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertEqual(self.todo()["items"][1].get("blocked_reason"), "owner review")
         self.write_native([native("1", "a", "completed"), native("2", "b", "pending"), native("3", "c", "completed")])
         self.assertEqual(self.todo()["items"][1].get("blocked_reason"), "owner review")
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertEqual(message, "")
 
     def test_a_reason_recorded_with_another_state_survives_an_untouched_item(self):
@@ -538,16 +542,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
     def test_an_open_accepted_plan_keeps_its_record_for_the_team_lane(self):
         # A checked team lane runs this session's plan with plan_stage=accepted
         # and its `check:` items, so a todo_list write must not replace it while it is open.
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [
-                    {"text": "options and tradeoffs", "state": "done"},
-                    {"text": "lane a check: `make test`", "state": "active"},
-                ],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "lane a check: `make test`", "active")
         before = self.stored()
 
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
@@ -562,13 +557,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
     def test_a_finished_accepted_plan_is_held_until_stale_and_still_binds(self):
         # A finished accepted plan still holds its `check:` items, so a
         # native write must not replace it while it is fresh.
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": "lane a check: `make test`", "state": "done"}],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "lane a check: `make test`", "done")
         before = self.stored()
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
         self.assertEqual(self.stored(), before)
@@ -706,13 +695,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertIn("s5", native_todo._HELD_NOTES)
 
     def test_a_stale_accepted_plan_is_replaced_and_its_acceptance_does_not_transfer(self):
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": "go", "state": "done"}],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "go", "done")
         self.age(minutes=25 * 60)
         self.write_native([native("1", "write the code", "in_progress")])
 
@@ -815,15 +798,11 @@ class GuardsReadOneRecordTest(_NativeTodoHomeTest):
 
     def test_the_turn_end_directive_drives_until_every_native_item_is_done(self):
         self.write_native([native("1", "land the fix", "completed"), native("2", "open the PR", "in_progress")])
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertIn("next: open the PR", message)
 
         self.write_native([native("1", "land the fix", "completed"), native("2", "open the PR", "completed")])
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertEqual(message, "")
 
     def test_a_recorded_block_stops_the_drive_on_a_native_plan(self):
@@ -838,9 +817,7 @@ class GuardsReadOneRecordTest(_NativeTodoHomeTest):
             }
         )
         self.write_native([native("1", "land the fix", "completed"), native("2", "open the PR", "in_progress")])
-        message, _ = plan_continuation_reading(
-            omh_home=str(self.home), hermes_home=str(self.hermes), session_ref=SESSION
-        )
+        message, _ = _session_reading(self)
         self.assertEqual(message, "")
 
     def test_the_stall_finding_is_the_same_verdict_on_both_stores(self):

@@ -6,26 +6,21 @@ OMH_VIM_RESELECT_EVIDENCE to retain every journey, including failures.
 """
 from __future__ import annotations
 
-import codecs
 import importlib.util
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
-import select
 import shutil
 import signal
-import subprocess
-import sys
 import time
 from typing import Any
 
 from _test_temp_root import make_test_tempdir
-from _tui_gateway_replay import (
-    Scenario, client_frames, materialize, recorded_answer, replay_env, spans,
-)
-from _vt_screen import VTScreen
+from _tui_gateway_replay import client_frames
+from _tui_pty import Terminal, start_session, terminate_group
+from _vim_pty import vim_profile
 
 SIZES = ((20, 8), (100, 30))
 CHIP_PAYLOAD = "one\ntwo\nthree\nfour"
@@ -105,7 +100,6 @@ def assert_reselect_pty(testcase):
     import pty
     import termios
 
-    repo = Path(__file__).resolve().parents[1]
     evidence = os.environ.get("OMH_VIM_RESELECT_EVIDENCE")
     for width, height in SIZES:
         for case in JOURNEYS:
@@ -114,31 +108,12 @@ def assert_reselect_pty(testcase):
                     root = Path(temporary)
                     image = root / "clipboard.png"
                     image.write_bytes(b"\x89PNG\r\n\x1a\n")
-                    materialize(root, Scenario("session", spans("session", "startup", "create"), answers=(
-                        ("config.get", {"result": {"config": {"display": {"vim_mode": True}}}}),
-                        ("config.get", {"result": {"mtime": 100.0}}),
-                        ("commands.catalog", recorded_answer("session", "commands_catalog")),
-                        ("session.list", recorded_answer("session", "session_list")),
-                        ("model.options", recorded_answer("parity", "model_options")),
-                        ("clipboard.paste", {"result": {"attached": True, "path": str(image), "name": image.name}}),
-                        ("image.detach", {"result": {"detached": True}}),
-                        ("image.render", {"error": {"code": -32000, "message": "preview unavailable in replay"}}),
-                        ("prompt.submit", {"result": {"accepted": True}}),
-                    )))
-                    home = root / "profile"
-                    home.mkdir()
-                    (home / "config.yaml").write_text("display:\n  vim_mode: true\n", encoding="utf-8")
-                    env = replay_env(root)
-                    env.update(HOME=str(root), HERMES_HOME=str(home), OMH_HOME=str(root / "omh"),
-                               HERMES_CWD=str(root), TERM="xterm-256color", TERM_PROGRAM="Apple_Terminal",
-                               PYTHONPATH=os.pathsep.join((str(repo), str(repo / "tests"))),
-                               PYTHONDONTWRITEBYTECODE="1", OMH_TUI_UPDATE_CHECK="0",
-                               OMH_NO_TUI="0", OMH_TUI_KEYBOARD="legacy")
+                    env = vim_profile(root, clipboard=image)
                     master, slave = pty.openpty()
                     termios.tcsetwinsize(slave, (height, width))
-                    screen = VTScreen(rows=height, cols=width)
-                    decoder = codecs.getincrementaldecoder("utf-8")("replace")
-                    raw, inputs = bytearray(), bytearray()
+                    terminal = Terminal(master, width, height)
+                    raw, screen, pump = terminal.raw, terminal.screen, terminal.pump
+                    inputs = bytearray()
                     events: list[dict[str, Any]] = []
                     snapshots: list[dict[str, Any]] = []
                     child = None
@@ -163,24 +138,11 @@ def assert_reselect_pty(testcase):
                                 f"SCREENS: {[(s['label'], s['cursor'], s['lines']) for s in snapshots]!r}\n"
                                 f"RPC: {client_frames(root)!r}\nRAW: {raw.decode('utf-8', 'replace')[-4000:]}")
 
-                    def pump(seconds=0.12):
-                        deadline = time.monotonic() + seconds
-                        while time.monotonic() < deadline:
-                            if select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
-                                try:
-                                    chunk = os.read(master, 65536)
-                                except OSError:
-                                    break
-                                if not chunk:
-                                    break
-                                raw.extend(chunk)
-                                screen.feed(decoder.decode(chunk))
-
-                    def send(data):
+                    def send(data, *, mode=None):
                         inputs.extend(data)
                         events.append(dict(kind="input", hex=data.hex(), raw_offset=len(raw)))
                         testcase.assertEqual(os.write(master, data), len(data), diagnostic())
-                        pump()
+                        pump(until=(lambda: terminal.mode(mode)) if mode else None)
 
                     def wait_for(predicate, message, seconds=5):
                         deadline = time.monotonic() + seconds
@@ -194,8 +156,8 @@ def assert_reselect_pty(testcase):
                         testcase.fail(message + "\n" + diagnostic())
 
                     def escape_to_normal():
-                        send(b"\x1b")
-                        wait_for(lambda: "NORMAL" in screen.lines()[-1] and screen.cursor_visible,
+                        send(b"\x1b", mode="NORMAL")
+                        wait_for(lambda: "NORMAL" in screen.line(-1) and screen.cursor_visible,
                                  "Escape did not settle to NORMAL")
 
                     def assert_view(label, expected):
@@ -217,15 +179,10 @@ def assert_reselect_pty(testcase):
                         return shot
 
                     try:
-                        child = subprocess.Popen(
-                            [sys.executable, "-B", "-c", "import os; from omh.tui.app import main; "
-                             "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
-                            cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
-                            start_new_session=True,
-                        )
+                        child = start_session(env, slave)
                         os.close(slave)
                         slave = None
-                        wait_for(lambda: "INSERT" in screen.lines()[-1], "TUI did not enter INSERT", 12)
+                        wait_for(lambda: "INSERT" in screen.line(-1), "TUI did not enter INSERT", 12)
                         capture("startup")
                         if case.text:
                             send(b"\x1b[200~" + case.text.encode() + b"\x1b[201~")
@@ -240,17 +197,17 @@ def assert_reselect_pty(testcase):
                         after = capture("no-saved-after")
                         testcase.assertEqual((before["lines"], before["attrs"], before["cursor"]),
                                              (after["lines"], after["attrs"], after["cursor"]), diagnostic())
-                        send(case.acquire.encode())
+                        send(case.acquire.encode(), mode="VISUAL")
                         expected = case.narrow if width == 20 and case.narrow else case.view
                         acquired = assert_view("acquired", expected)
                         if case.exit_key == "escape":
                             escape_to_normal()
                         else:
-                            send(case.exit_key.encode())
+                            send(case.exit_key.encode(), mode="NORMAL")
                         capture("saved")
                         send(b"G0" if not case.clipboard else b"$")
                         capture("moved-away")
-                        send(b"9999gv")
+                        send(b"9999gv", mode="VISUAL")
                         restored = assert_view("restored", expected)
                         testcase.assertEqual((restored["lines"], restored["attrs"], restored["cursor"]),
                                              (acquired["lines"], acquired["attrs"], acquired["cursor"]), diagnostic())
@@ -258,7 +215,7 @@ def assert_reselect_pty(testcase):
                         send(b"gv")
                         assert_view("active-gv-noop", expected)
                         escape_to_normal()
-                        send(b"gg0gv")
+                        send(b"gg0gv", mode="VISUAL")
                         assert_view("second-restore", expected)
                         new_width, new_height = (100, 30) if width == 20 else (20, 8)
                         events.append(dict(kind="resize", columns=new_width, rows=new_height,
@@ -270,13 +227,13 @@ def assert_reselect_pty(testcase):
                         resized = (case.resized_wide or case.view) if new_width == 100 else (
                             case.resized_narrow or case.narrow or case.view)
                         assert_view("resized-restored", resized)
-                        send(case.operate.encode())
+                        send(case.operate.encode(), mode="INSERT" if case.operate.startswith("c") else "NORMAL")
                         if case.operate.startswith("c"):
                             escape_to_normal()
                         capture("operated")
-                        testcase.assertIn("NORMAL", screen.lines()[-1], diagnostic())
+                        testcase.assertIn("NORMAL", screen.line(-1), diagnostic())
                         # The submission marker measures the post-operator caret.
-                        send(b"iZ")
+                        send(b"iZ", mode="INSERT")
                         escape_to_normal()
                         send(b"\r")
                         wait_for(lambda: any(f.get("method") == "prompt.submit" for f in client_frames(root)),
@@ -306,18 +263,7 @@ def assert_reselect_pty(testcase):
                         if child is not None:
                             # Terminate the whole owned session, including the replay
                             # gateway; wait() reaps the TUI even after an assertion.
-                            try:
-                                os.killpg(child.pid, signal.SIGTERM)
-                            except ProcessLookupError:
-                                pass
-                            try:
-                                child.wait(timeout=4)
-                            except subprocess.TimeoutExpired:
-                                try:
-                                    os.killpg(child.pid, signal.SIGKILL)
-                                except ProcessLookupError:
-                                    pass
-                                child.wait(timeout=4)
+                            terminate_group(child, allow_missing_on_kill=True)
                         os.close(master)
                         if slave is not None:
                             os.close(slave)

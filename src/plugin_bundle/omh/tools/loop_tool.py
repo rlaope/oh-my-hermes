@@ -12,6 +12,7 @@ from ..host_observation import (
 )
 from ..loop_bridge import LOOP_TOOL_ACTIONS, run_loop_tool_action
 from ..orchestration_say import loop_say, with_say
+from . import _parameter, _string_choice
 
 # Enum members restated from OMH core so the schema is available on a host with
 # no installed `omh` package. `tests/test_loop_tool.py` pins each tuple against
@@ -58,26 +59,20 @@ OMH_LOOP_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": list(LOOP_TOOL_ACTIONS),
-                "description": (
-                    "assess classifies whether a goal is loopable before any loop exists (needs "
-                    "message). start creates one loop (needs goal_summary, goal_reframe, "
-                    "success_criteria). status reads one loop's card, or lists every loop without "
-                    "loop_id. feedback records one cycle's observed artifacts, internal gap, or "
-                    "external wait. permit widens or narrows the authority envelope. run_once takes "
-                    "at most one legal advancement and reports why when it takes none. "
-                    "goal_driver_observe records one driver observation. queue_observe records "
-                    "observed evidence against a prepared queue item (needs queue_id and "
-                    "evidence_refs). Every action but assess, start, and status needs loop_id and "
-                    "expected_revision."
-                ),
-            },
-            "loop_id": {
-                "type": "string",
-                "description": "The loop to act on. Omit on status to list every loop.",
-            },
+            "action": _string_choice(
+                list(LOOP_TOOL_ACTIONS),
+                "assess classifies whether a goal is loopable before any loop exists (needs "
+                "message). start creates one loop (needs goal_summary, goal_reframe, "
+                "success_criteria). status reads one loop's card, or lists every loop without "
+                "loop_id. feedback records one cycle's observed artifacts, internal gap, or "
+                "external wait. permit widens or narrows the authority envelope. run_once takes "
+                "at most one legal advancement and reports why when it takes none. "
+                "goal_driver_observe records one driver observation. queue_observe records "
+                "observed evidence against a prepared queue item (needs queue_id and "
+                "evidence_refs). Every action but assess, start, and status needs loop_id and "
+                "expected_revision."
+            ),
+            "loop_id": _parameter("string", "The loop to act on. Omit on status to list every loop."),
             "expected_revision": {
                 "type": "integer",
                 "minimum": 0,
@@ -87,37 +82,22 @@ OMH_LOOP_SCHEMA = {
                     "moved on, so a retry or another session cannot overwrite an unseen change."
                 ),
             },
-            "mutation_id": {
-                "type": "string",
-                "description": (
-                    "Caller-chosen id that makes a retried mutation replay its original result "
-                    "instead of applying twice."
-                ),
-            },
-            "message": {
-                "type": "string",
-                "description": "assess: the goal text to classify. Metadata only, no transcripts.",
-            },
-            "include_goal": {
-                "type": "boolean",
-                "description": "assess: echo the goal text back in the assessment.",
-            },
-            "goal_summary": {
-                "type": "string",
-                "description": "start: the goal as the user stated it.",
-            },
-            "goal_reframe": {
-                "type": "string",
-                "description": "start: the bounded first loop goal this loop will actually work on.",
-            },
+            "mutation_id": _parameter(
+                "string",
+                "Caller-chosen id that makes a retried mutation replay its original result "
+                "instead of applying twice."
+            ),
+            "message": _parameter("string", "assess: the goal text to classify. Metadata only, no transcripts."),
+            "include_goal": _parameter("boolean", "assess: echo the goal text back in the assessment."),
+            "goal_summary": _parameter("string", "start: the goal as the user stated it."),
+            "goal_reframe": _parameter("string", "start: the bounded first loop goal this loop will actually work on."),
             "success_criteria": _strings(
                 "start: observable criteria that would end this loop. At least one."
             ),
-            "permission_profile": {
-                "type": "string",
-                "enum": list(_PERMISSION_PROFILES),
-                "description": "start: the authority envelope profile. Defaults to handoff_only.",
-            },
+            "permission_profile": _string_choice(
+                list(_PERMISSION_PROFILES),
+                "start: the authority envelope profile. Defaults to handoff_only."
+            ),
             "allowed_executors": _strings(
                 "start and permit: executors this loop may hand off to."
             ),
@@ -128,75 +108,39 @@ OMH_LOOP_SCHEMA = {
                 "start and permit: loop actions to forbid. Forbid always wins over allow.",
                 enum=_LOOP_ACTIONS,
             ),
-            "linked_goal_id": {
-                "type": "string",
-                "description": "start: an existing goal ledger id to bind completion evidence to.",
-            },
-            "allow_unloopable": {
-                "type": "boolean",
-                "description": (
-                    "start: create loop state even when the loopability assessment recommends "
-                    "another surface. An explicit override, not a default."
-                ),
-            },
-            "executor": {
-                "type": "string",
-                "enum": list(_EXECUTOR_OPTION_IDS),
-                "description": "start: the driver executor selection. Defaults to hermes.",
-            },
-            "work_kind": {
-                "type": "string",
-                "enum": ["coding", "non_coding"],
-                "description": "start: the driver work kind. Defaults to non_coding.",
-            },
-            "executor_session_ref": {
-                "type": "string",
-                "description": "start: executor session reference for the selected driver.",
-            },
+            "linked_goal_id": _parameter("string", "start: an existing goal ledger id to bind completion evidence to."),
+            "allow_unloopable": _parameter(
+                "boolean",
+                "start: create loop state even when the loopability assessment recommends "
+                "another surface. An explicit override, not a default."
+            ),
+            "executor": _string_choice(
+                list(_EXECUTOR_OPTION_IDS),
+                "start: the driver executor selection. Defaults to hermes."
+            ),
+            "work_kind": _string_choice(["coding", "non_coding"], "start: the driver work kind. Defaults to non_coding."),
+            "executor_session_ref": _parameter("string", "start: executor session reference for the selected driver."),
             "observed_artifacts": _strings(
                 "feedback: references to artifacts already observed this cycle."
             ),
-            "internal_gap": {
-                "type": "string",
-                "description": "feedback: the one actionable gap the loop can close locally.",
-            },
-            "external_wait": {
-                "type": "string",
-                "description": "feedback: what the loop is waiting on outside itself.",
-            },
-            "context_exhausted": {
-                "type": "boolean",
-                "description": "feedback: checkpoint because the working context ran out.",
-            },
-            "budget_exhausted": {
-                "type": "boolean",
-                "description": "feedback: checkpoint because the budget ran out.",
-            },
-            "driver_observation": {
-                "type": "object",
-                "description": (
-                    "goal_driver_observe: the bounded driver observation object. Metadata and "
-                    "evidence references only, never raw transcripts or provider payloads."
-                ),
-            },
-            "queue_id": {
-                "type": "string",
-                "description": "queue_observe: the prepared queue item being observed.",
-            },
+            "internal_gap": _parameter("string", "feedback: the one actionable gap the loop can close locally."),
+            "external_wait": _parameter("string", "feedback: what the loop is waiting on outside itself."),
+            "context_exhausted": _parameter("boolean", "feedback: checkpoint because the working context ran out."),
+            "budget_exhausted": _parameter("boolean", "feedback: checkpoint because the budget ran out."),
+            "driver_observation": _parameter(
+                "object",
+                "goal_driver_observe: the bounded driver observation object. Metadata and "
+                "evidence references only, never raw transcripts or provider payloads."
+            ),
+            "queue_id": _parameter("string", "queue_observe: the prepared queue item being observed."),
             "evidence_refs": _strings(
                 "queue_observe: references to the observed evidence. At least one."
             ),
             "worktree_evidence_refs": _strings("queue_observe: worktree evidence references."),
             "subagent_evidence_refs": _strings("queue_observe: subagent evidence references."),
             "connector_evidence_refs": _strings("queue_observe: connector evidence references."),
-            "dispatch_attempt_id": {
-                "type": "string",
-                "description": "queue_observe: the dispatch attempt this observation closes.",
-            },
-            "summary": {
-                "type": "string",
-                "description": "queue_observe: short metadata-only summary of what was observed.",
-            },
+            "dispatch_attempt_id": _parameter("string", "queue_observe: the dispatch attempt this observation closes."),
+            "summary": _parameter("string", "queue_observe: short metadata-only summary of what was observed."),
             "observation": OBSERVATION_SCHEMA,
         },
         "required": ["action"],

@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { useStore } from "../state/store";
 import { useServerMode } from "../app/remote";
 import type { CloudMachine, CloudMachinesResult } from "../lib/protocol";
+import { guardedButton } from "../ui/actionButton";
 
 export const CloudGlyph = ({ size = 12 }: { size?: number }) => (
   <svg
@@ -114,15 +115,11 @@ export function CloudMachines() {
     <div className="cloud-set" data-testid="cloud-machines">
       <div className="st-gh cloud-gh">
         <span>{t("cloud.title")}</span>
-        <button
-          type="button"
-          className="st-btn cloud-ref"
-          disabled={refreshing}
-          onClick={() => void onRefresh()}
-          data-testid="cloud-refresh"
-        >
-          {refreshing ? t("cloud.refreshing") : t("cloud.refresh")}
-        </button>
+        {guardedButton(
+          "st-btn cloud-ref", refreshing,
+          () => void onRefresh(),
+          "cloud-refresh", refreshing ? t("cloud.refreshing") : t("cloud.refresh"),
+        )}
       </div>
       <div className="st-grp">
         {!cloud ? (
@@ -210,25 +207,17 @@ export function CloudMachines() {
                         {!m.self && !m.missing && (
                           <div className="st-v peer-acts">
                             {m.asleep ? (
-                              <button
-                                type="button"
-                                className="st-btn"
-                                disabled={!!busyId}
-                                onClick={() => void onWake(m)}
-                                data-testid={`cloud-wake-${m.id}`}
-                              >
-                                {waking ? t("cloud.wakingBtn") : t("cloud.wake")}
-                              </button>
+                              guardedButton(
+                                "st-btn", !!busyId,
+                                () => void onWake(m),
+                                `cloud-wake-${m.id}`, waking ? t("cloud.wakingBtn") : t("cloud.wake"),
+                              )
                             ) : !linked && acc.can_connect ? (
-                              <button
-                                type="button"
-                                className="st-btn"
-                                disabled={!!busyId}
-                                onClick={() => void onConnect(m)}
-                                data-testid={`cloud-connect-${m.id}`}
-                              >
-                                {connecting ? t("cloud.connectingBtn") : t("cloud.connect")}
-                              </button>
+                              guardedButton(
+                                "st-btn", !!busyId,
+                                () => void onConnect(m),
+                                `cloud-connect-${m.id}`, connecting ? t("cloud.connectingBtn") : t("cloud.connect"),
+                              )
                             ) : null}
                           </div>
                         )}

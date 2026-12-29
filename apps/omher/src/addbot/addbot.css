@@ -549,9 +549,7 @@
 .nb-line {
   font-family: inherit;
 }
-.nb-made {
-  color: var(--muted);
-}
+.nb-made,
 .nb-up {
   color: var(--muted);
 }

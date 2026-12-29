@@ -30,9 +30,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_each_field, assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding import fanout_executor_sessions as sessions  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -270,9 +270,7 @@ class FileExportReceiptTests(unittest.TestCase):
         receipt, digest = self.receipt({"session_id": SID, "transcript": SENTINEL})
         record = receipt.to_dict()
         self.assertEqual(record["schema_version"], "fanout_executor_session/v2")
-        self.assertEqual(record["protocol"], "user_export_json")
-        self.assertEqual(record["state"], "observed")
-        self.assertEqual(record["reference_kind"], "session_id")
+        assert_fields(self, record, protocol="user_export_json", state="observed", reference_kind="session_id")
         self.assertEqual(record["reference"], SID)
         self.assertEqual(record["export_ref"], "session.json")
         self.assertEqual(record["export_sha256"], digest)
@@ -330,8 +328,7 @@ class FileExportReceiptTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_an_oversized_or_symlinked_file_is_not_a_session(self):
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+        with temporary_root() as directory:
             big = directory / sessions.FILE_EXPORT_REF
             big.write_bytes(b"{" + b" " * (sessions.MAX_EXPORT_BYTES + 8) + b"}")
             self.assertEqual(sessions.observe_session_export(big).reason, "export_oversized")
@@ -347,8 +344,7 @@ class FileExportReceiptTests(unittest.TestCase):
     def test_cleanup_uses_the_original_directory_handle_after_rename(self):
         from omh.coding.fanout_dispatch import _prepare_executor_scratch, _remove_executor_scratch
 
-        with TemporaryDirectory() as tmp:
-            work = Path(tmp)
+        with temporary_root() as work:
             handle = _prepare_executor_scratch(work, ATTEMPT, "test prompt")
             self.assertIsNotNone(handle)
             directory = work / f".omh-executor-tmp-{ATTEMPT}"
@@ -364,8 +360,7 @@ class FileExportReceiptTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_export_refuses_a_linked_scratch_directory_without_opening_its_files(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             empty = root / "empty"
             empty.mkdir()
             directory = root / "scratch"
@@ -389,8 +384,7 @@ class FileExportReceiptTests(unittest.TestCase):
             platform="posix",
         )
         self.assertFalse(projection["available"])
-        self.assertEqual(projection["reason"], "repair_only")
-        self.assertEqual(projection["argv"], [])
+        assert_fields(self, projection, reason="repair_only", argv=[])
         self.assertIsNone(projection["cwd"])
 
     def test_a_not_observed_receipt_carries_no_reference_or_digest(self):
@@ -401,9 +395,7 @@ class FileExportReceiptTests(unittest.TestCase):
                 end_head=None, resume_reason="no_id")
         record = receipt.to_dict()
         self.assertEqual(record["state"], "not_observed")
-        self.assertIsNone(record["reference"])
-        self.assertIsNone(record["reference_kind"])
-        self.assertIsNone(record["export_sha256"])
+        assert_each_field(self.assertIsNone, record, "reference", "reference_kind", "export_sha256")
         self.assertIsNotNone(sessions.read_session_receipt(record).receipt)
 
     def test_a_malformed_v2_record_is_rejected_rather_than_upgraded(self):
@@ -480,8 +472,7 @@ class SessionDispatchTests(unittest.TestCase):
             {"session_id": SID, "transcript": SENTINEL,
              "turns": [{"role": "user", "text": SENTINEL}]}
         ).encode("utf-8")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, sha, summary = _dispatch(root, mode="session")
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -494,8 +485,7 @@ class SessionDispatchTests(unittest.TestCase):
         self.assertEqual(unit["status"], "completed", unit)
         receipt = unit["executor_session"]
         self.assertEqual(receipt["schema_version"], "fanout_executor_session/v2")
-        self.assertEqual(receipt["state"], "observed")
-        self.assertEqual(receipt["reference_kind"], "session_id")
+        assert_fields(self, receipt, state="observed", reference_kind="session_id")
         self.assertEqual(receipt["reference"], SID)
         self.assertEqual(receipt["export_ref"], "session.json")
         self.assertEqual(receipt["export_sha256"], sessions.sha256(expected).hexdigest())
@@ -520,15 +510,13 @@ class SessionDispatchTests(unittest.TestCase):
             self.assertEqual(unit["status"], "completed", unit)
             self.assertEqual(receipt["state"], "not_observed", receipt)
             self.assertEqual(receipt["reason"], reason)
-            self.assertIsNone(receipt["reference"])
-            self.assertIsNone(receipt["export_sha256"])
+            assert_each_field(self.assertIsNone, receipt, "reference", "export_sha256")
 
     def test_a_file_without_an_id_is_hash_only(self):
         with TemporaryDirectory() as tmp:
             _paths, _repo, _sha, summary = _dispatch(Path(tmp), mode="no-id")
             receipt = summary["units"][0]["executor_session"]
-        self.assertEqual(receipt["state"], "observed")
-        self.assertEqual(receipt["reference_kind"], "export_file")
+        assert_fields(self, receipt, state="observed", reference_kind="export_file")
         self.assertIsNone(receipt["reference"])
         self.assertEqual(len(receipt["export_sha256"]), 64)
 
@@ -571,8 +559,7 @@ class SessionDispatchTests(unittest.TestCase):
             self.assertEqual(unit["status"], "completed")
 
     def test_a_repair_resumes_the_observed_id_in_the_same_worktree(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, sha, summary = _dispatch(root, mode="repair", repair=True)
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -607,8 +594,7 @@ class SessionDispatchTests(unittest.TestCase):
         self.assertNotIn(SENTINEL, journal)
 
     def test_a_second_repair_stays_on_the_same_single_predecessor_chain(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, _sha, summary = _dispatch(
                 root, mode="repair2", repair=True, repair_budget=2)
             unit = summary["units"][0]
@@ -629,8 +615,7 @@ class SessionDispatchTests(unittest.TestCase):
         self.assertEqual(chain[1]["predecessor_attempt_id"], chain[0]["attempt_id"])
 
     def test_a_repair_without_a_declared_resume_starts_fresh_and_says_so(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _paths, repo, _sha, summary = _dispatch(root, mode="repair", repair=True, resume=False)
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -644,8 +629,7 @@ class SessionDispatchTests(unittest.TestCase):
 class SessionPlanTests(unittest.TestCase):
     @mock.patch("omh.coding.user_executors.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_a_dry_run_plans_the_export_flag_and_launches_nothing(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _paths, repo, _sha, summary = _dispatch(root, mode="session", dry_run=True)
             unit = summary["units"][0]
             allocated = _worktree(repo).exists()

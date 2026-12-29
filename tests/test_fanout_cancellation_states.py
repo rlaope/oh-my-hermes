@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_each_field, assert_fields
+from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import write_fanout_contract
@@ -56,27 +58,6 @@ def _paths(tmp: str) -> OmhPaths:
     return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
 
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    subprocess.run(["git", "add", "seed.txt"], cwd=str(repo), check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-        cwd=str(repo),
-        check=True,
-    )
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
-
-
 class CancelledDependencyTests(unittest.TestCase):
     def test_a_cancelled_dependency_is_never_a_satisfied_prerequisite(self) -> None:
         for status in sorted(CANCELLED_UNIT_STATUSES):
@@ -111,9 +92,7 @@ class CancellationRollupTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(rollup["cancelled"], ["a"])
-        self.assertEqual(rollup["outcome_unknown"], ["b"])
-        self.assertEqual(rollup["never_started"], ["c"])
+        assert_fields(self, rollup, cancelled=["a"], outcome_unknown=["b"], never_started=["c"])
         self.assertEqual(rollup["blocked_by_cancelled_dependency"], ["d"])
 
     def test_the_rollup_is_metadata_only(self) -> None:
@@ -134,8 +113,7 @@ class CancelledJournalTests(unittest.TestCase):
         )
 
         self.assertEqual(row["terminal_state"], TERMINAL_CANCELLED)
-        self.assertEqual(row["failure_class"], "")
-        self.assertEqual(row["failure_label"], "")
+        assert_fields(self, row, failure_class="", failure_label="")
 
     def test_the_other_three_cancellation_states_journal_distinctly(self) -> None:
         cases = {
@@ -240,8 +218,7 @@ class InterruptedRunningUnitTests(InterruptFlagIsolatedTestCase):
             killed = next(entry for entry in summary["units"] if entry["unit_id"] == "one")
             self.assertTrue(killed["interrupted"])
             self.assertNotIn("failure_kind", killed)
-            self.assertFalse(killed["process_succeeded"])
-            self.assertFalse(killed["integration_ready"])
+            assert_each_field(self.assertFalse, killed, "process_succeeded", "integration_ready")
             self.assertEqual(summary["cancellation"]["cancelled"], ["one"])
 
 

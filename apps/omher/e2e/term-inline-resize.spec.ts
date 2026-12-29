@@ -9,11 +9,9 @@
 //   3. Parked then shown: the screen equals a never-parked twin's, for each program's drawing style.
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; cols?: number; rows?: number };
 const resizes = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []).filter((c) => c.op === "resize"));
@@ -106,9 +104,7 @@ for (const [prog, draw] of Object.entries(PROGRAMS)) {
 async function openTerminal(page: Page): Promise<string> {
   const term = page.getByTestId("terminal");
   const before = (await term.count()) ? await term.getAttribute("data-session") : null;
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  for (const id of ["session-new", "session-folder", "session-choose"]) await page.getByTestId(id).click();
   await page.getByTestId("session-agent-claude").click();
   await expect(term).toHaveAttribute("data-session", /./);
   if (before) await expect(term).not.toHaveAttribute("data-session", before);

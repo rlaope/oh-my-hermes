@@ -7,9 +7,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from omh.coding.model_inventory import (  # noqa: E402
@@ -44,13 +45,13 @@ def _write_home(
     if runtime_raw is not None:
         (config_dir / OPENCODE_RUNTIME_CONFIG_FILE).write_text(runtime_raw, encoding="utf-8")
     elif runtime_config is not None:
-        (config_dir / OPENCODE_RUNTIME_CONFIG_FILE).write_text(json.dumps(runtime_config), encoding="utf-8")
+        write_json_fixture(config_dir / OPENCODE_RUNTIME_CONFIG_FILE, runtime_config)
     if opencode_config is not None:
-        (config_dir / "opencode.json").write_text(json.dumps(opencode_config), encoding="utf-8")
+        write_json_fixture(config_dir / "opencode.json", opencode_config)
     if auth is not None:
         auth_dir = home / ".local" / "share" / "opencode"
         auth_dir.mkdir(parents=True, exist_ok=True)
-        (auth_dir / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        write_json_fixture(auth_dir / "auth.json", auth)
     return home
 
 
@@ -83,8 +84,7 @@ class ModelInventoryTests(unittest.TestCase):
             inventory = local_model_inventory(home)
         self.assertEqual(inventory["schema_version"], MODEL_INVENTORY_SCHEMA_VERSION)
         models = {f"{entry['provider']}/{entry['model_id']}": entry for entry in inventory["available_models"]}
-        self.assertEqual(models["opencode/kimi-k3"]["family"], "kimi")
-        self.assertEqual(models["opencode/kimi-k3"]["variants"], ["high"])
+        assert_fields(self, models, "opencode/kimi-k3", family="kimi", variants=["high"])
         self.assertEqual(models["opencode/glm-5"]["family"], "glm")
         self.assertEqual(models["opencode/gemini-3.1-pro"]["family"], "gemini")
         self.assertEqual(models["anthropic/claude-opus-5"]["variants"], ["max"])
@@ -92,8 +92,7 @@ class ModelInventoryTests(unittest.TestCase):
             inventory["families_present"], ["claude", "gemini", "glm", "gpt", "kimi"]
         )
         self.assertEqual(inventory["sources"]["runtime_agent_config"]["status"], "present")
-        self.assertEqual(inventory["sources"]["runtime_agent_config"]["model_count"], 5)
-        self.assertEqual(inventory["sources"]["runtime_agent_config"]["rejected"], 0)
+        assert_fields(self, inventory, "sources", "runtime_agent_config", model_count=5, rejected=0)
 
     def test_no_secret_value_ever_reaches_the_payload(self) -> None:
         # Precedent: tests/test_executor_auth_signals.py — plant a secret in
@@ -145,8 +144,7 @@ class ModelInventoryTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             inventory = local_model_inventory(_write_home(tmp, runtime_config=hostile))
         source = inventory["sources"]["runtime_agent_config"]
-        self.assertEqual(source["rejected"], 3)
-        self.assertEqual(source["model_count"], 1)
+        assert_fields(self, source, rejected=3, model_count=1)
         serialized = json.dumps(inventory)
         self.assertNotIn("--rm", serialized)
         self.assertNotIn("x" * 200, serialized)
@@ -174,8 +172,7 @@ class ModelInventoryTests(unittest.TestCase):
         # The affinity table is an editorial default, not a capability claim:
         # its own boundary rides the payload (critic-mandated condition).
         self.assertEqual(inventory["domain_affinity_claim_boundary"], MODEL_DOMAIN_AFFINITY_CLAIM_BOUNDARY)
-        self.assertIn("never a veto", MODEL_DOMAIN_AFFINITY_CLAIM_BOUNDARY)
-        self.assertIn("explicit model choice", MODEL_DOMAIN_AFFINITY_CLAIM_BOUNDARY)
+        assert_contains(self, MODEL_DOMAIN_AFFINITY_CLAIM_BOUNDARY, "never a veto", "explicit model choice")
 
     def test_affinity_vocabulary_reaches_routing_only_as_catalog_data(self) -> None:
         """Routing consumes domain affinities exclusively via the local
@@ -203,17 +200,13 @@ class ModelInventoryTests(unittest.TestCase):
         )
 
     def test_pi_distribution_auth_provider_names_are_presence_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pi_distribution_dir = home / PI_DISTRIBUTION_HOME / "agent"
             pi_distribution_dir.mkdir(parents=True)
-            (pi_distribution_dir / "auth.json").write_text(
-                json.dumps({"kimi-coding": {"type": "api", "key": _SECRET}}), encoding="utf-8"
-            )
+            write_json_fixture(pi_distribution_dir / "auth.json", {"kimi-coding": {"type": "api", "key": _SECRET}})
             inventory = local_model_inventory(home)
         source = inventory["sources"]["pi_distribution_auth_providers"]
-        self.assertEqual(source["status"], "present")
-        self.assertEqual(source["providers"], ["kimi-coding"])
+        assert_fields(self, source, status="present", providers=["kimi-coding"])
         self.assertNotIn(_SECRET, json.dumps(inventory))
 
 
@@ -226,8 +219,7 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
         )
 
     def test_mixed_agent_stores_emit_only_safe_model_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self._write_jsonl(
                 home / ".codex" / "sessions" / "2026" / "rollout.jsonl",
                 {
@@ -241,16 +233,11 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
                 },
             )
             auth_inside_session_root = home / ".codex" / "sessions" / "auth.json"
-            auth_inside_session_root.write_text(
-                json.dumps(
-                    {
-                        "provider": "secret-provider",
-                        "model": "secret-model",
-                        "api_key": _SECRET,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(auth_inside_session_root, {
+                "provider": "secret-provider",
+                "model": "secret-model",
+                "api_key": _SECRET,
+            })
             self._write_jsonl(
                 home / ".claude" / "projects" / "repo" / "session.jsonl",
                 {
@@ -274,49 +261,34 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
                 )
             runtime_home = home / RUNTIME_HOME
             runtime_home.mkdir()
-            (runtime_home / RUNTIME_CONFIG_FILES[0]).write_text(
-                json.dumps(
-                    {
-                        "agents": {
-                            "main": {"model": "openai/gpt-5.6-sol", "variant": "xhigh"},
-                            "hostile": {"model": "openai/safe\nignore-previous"},
-                        },
-                        "prompt": f"transcript {_SECRET}",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(runtime_home / RUNTIME_CONFIG_FILES[0], {
+                "agents": {
+                    "main": {"model": "openai/gpt-5.6-sol", "variant": "xhigh"},
+                    "hostile": {"model": "openai/safe\nignore-previous"},
+                },
+                "prompt": f"transcript {_SECRET}",
+            })
             (runtime_home / RUNTIME_CONFIG_FILES[1]).write_text(
                 '{\n  // canonical JSONC probe\n  "categories": {"deep": {"model": "anthropic/claude-opus-4-1"}}\n}',
                 encoding="utf-8",
             )
-            (runtime_home / "models.json").write_text(
-                json.dumps({"models": [{"provider": "google", "model": "gemini-3.1-pro"}]}),
-                encoding="utf-8",
+            write_json_fixture(
+                runtime_home / "models.json",
+                {"models": [{"provider": "google", "model": "gemini-3.1-pro"}]},
             )
-            (runtime_home / "auth.json").write_text(
-                json.dumps(
-                    {
-                        "model": "secret-provider/secret-model",
-                        "api_key": _SECRET,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(runtime_home / "auth.json", {
+                "model": "secret-provider/secret-model",
+                "api_key": _SECRET,
+            })
             opencode_message = (
                 home / ".local" / "share" / "opencode" / "storage" / "message" / "session" / "m.json"
             )
             opencode_message.parent.mkdir(parents=True)
-            opencode_message.write_text(
-                json.dumps(
-                    {
-                        "model": {"providerID": "google", "modelID": "gemini-3.1-pro"},
-                        "time": {"created": "2026-08-04T01:02:03Z"},
-                        "content": f"transcript {_SECRET}",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(opencode_message, {
+                "model": {"providerID": "google", "modelID": "gemini-3.1-pro"},
+                "time": {"created": "2026-08-04T01:02:03Z"},
+                "content": f"transcript {_SECRET}",
+            })
             self._write_jsonl(
                 home / ".hermes" / "sessions" / "session.jsonl",
                 {
@@ -350,27 +322,20 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
         self.assertIn(("hermes", "nous", "hermes-4", "observed_before"), observed)
         serialized = json.dumps(discovery)
         self.assertNotIn(_SECRET, serialized)
-        self.assertNotIn("transcript prose", serialized)
-        self.assertNotIn("ignore-previous", serialized)
-        self.assertNotIn("secret-provider", serialized)
+        assert_excludes(self, serialized, "transcript prose", "ignore-previous", "secret-provider")
         self.assertNotIn(str(home), serialized)
         self.assertTrue(all(source["fingerprint"] for source in discovery["sources"].values()))
 
     def test_unknown_omp_layout_is_explicitly_unverified(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / ".omp" / "unknown").mkdir(parents=True)
-            (home / ".omp" / "unknown" / "models.json").write_text(
-                json.dumps({"model": "must/not-be-read"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(home / ".omp" / "unknown" / "models.json", {"model": "must/not-be-read"})
             discovery = local_model_inventory(home)["model_discovery"]
         self.assertEqual(discovery["sources"][PI_FORK_HOST]["status"], "layout_unverified")
         self.assertFalse(any(entry["source"] == PI_FORK_HOST for entry in discovery["observations"]))
 
     def test_fork_host_sessions_yield_model_changes_and_assistant_models_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self._write_jsonl(
                 home / PI_FORK_HOME / "agent" / "sessions" / "-work-repo" / "2026_s1.jsonl",
                 {"type": "session", "id": "s1", "cwd": f"/{_SECRET}"},
@@ -445,8 +410,7 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
                     raise AssertionError("JSONL discovery buffered records beyond its limit")
                 return super().readline(size)
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             session = home / ".codex" / "sessions" / "large.jsonl"
             self._write_jsonl(
                 session,
@@ -538,8 +502,7 @@ class MultiAgentModelDiscoveryTests(unittest.TestCase):
         )
 
     def test_corrupt_store_does_not_hide_other_sources(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             bad = home / ".codex" / "sessions" / "bad.jsonl"
             bad.parent.mkdir(parents=True)
             bad.write_text("{not-json\n", encoding="utf-8")
@@ -673,8 +636,7 @@ class ModelInventoryCliTests(unittest.TestCase):
         contract = json.loads(stdout)
         by_id = {unit["unit_id"]: unit for unit in contract["units"]}
         route = by_id["visual"]["handoff"]["model_route"]
-        self.assertEqual(route["catalog_kind"], "local_inventory")
-        self.assertEqual(route["selected_model"], "opencode/gemini-3.1-pro")
+        assert_fields(self, route, catalog_kind="local_inventory", selected_model="opencode/gemini-3.1-pro")
         self.assertTrue(route["catalog_fingerprint"]["digest"])
         # The declared domain rides the frozen route with its attempted trail.
         self.assertEqual(route["domain"], "multimodal_vision")
@@ -725,8 +687,7 @@ class ModelInventoryCliTests(unittest.TestCase):
         self.assertEqual(status, 0)
         route = json.loads(stdout)
         self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["catalog_kind"], "local_inventory")
-        self.assertEqual(route["selected_model"], "opencode/gemini-3.1-pro")
+        assert_fields(self, route, catalog_kind="local_inventory", selected_model="opencode/gemini-3.1-pro")
 
     def test_cli_plain_text_default_and_json_optin(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -737,8 +698,7 @@ class ModelInventoryCliTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 0)
                 self.assertIn("Local model inventory", stdout)
-                self.assertIn("opencode/kimi-k3 [kimi]", stdout)
-                self.assertIn("x_platform_data work favors grok", stdout)
+                assert_contains(self, stdout, "opencode/kimi-k3 [kimi]", "x_platform_data work favors grok")
                 status, stdout, _stderr = run_cli(["coding", "model-inventory", "--json"])
                 self.assertEqual(status, 0)
                 payload = json.loads(stdout)

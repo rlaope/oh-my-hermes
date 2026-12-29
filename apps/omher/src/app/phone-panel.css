@@ -379,7 +379,8 @@
   padding: 0 12px;
   transition: opacity var(--dur-1) var(--ease-out);
 }
-.window.narrow .pg-sug button:active {
+.window.narrow .pg-sug button:active,
+.window.narrow .pg-chip:active {
   opacity: 0.5;
 }
 .window.narrow .pg-filters {
@@ -389,9 +390,6 @@
 .window.narrow .pg-chip {
   min-height: 44px !important;
   padding: 0 12px;
-}
-.window.narrow .pg-chip:active {
-  opacity: 0.5;
 }
 /* the summary reads on its own line; New is one filled button and the second is a word beside it */
 .window.narrow .pg-filters-end {

@@ -1,27 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS_DIR = process.env.OVERVIEW_SHOTS || "";
 const TAG = process.env.OVERVIEW_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
+const mock = mockReply(mockPort(), "x1", "result");
 
 async function seedScene(page: Page, theme: "dark" | "light") {
   await mock("mock.reset");
@@ -172,10 +157,8 @@ test("multi-bot threads overview supports hover peek, detail inspection, filters
   if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true });
 
   const { k0, k1, d0 } = await seedScene(page, "dark");
-  await expect(page.getByTestId("threads-ov-bot-kami")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-bot-default")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-bot-friren")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-idle-bots")).toBeVisible();
+  for (const id of ["threads-ov-bot-kami", "threads-ov-bot-default", "threads-ov-bot-friren", "threads-ov-idle-bots"])
+    await expect(page.getByTestId(id)).toBeVisible();
 
   if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `${TAG}-dark-board.png`) });
 

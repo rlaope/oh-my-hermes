@@ -6,13 +6,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_attributes, assert_contains, assert_excludes
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.tui.dag_evidence import CATALOG, HANDOFF_BYTES, evidence, evidence_lines, read_handoff  # noqa: E402
@@ -93,9 +92,7 @@ class DagEvidenceTests(unittest.TestCase):
                 else:
                     bad[2]["text"] = {"@path": "/secret"}
                 rendered = text(evidence_lines(rejected, fallback, 80, THEME))
-                self.assertIn("Basic Catalog unavailable", rendered)
-                self.assertIn("Export API", rendered)
-                self.assertIn("Test passed", rendered)
+                assert_contains(self, rendered, "Basic Catalog unavailable", "Export API", "Test passed")
                 self.assertNotIn("Render this record", rendered)
 
     def test_nested_link_and_title_targets_are_inert_in_both_render_paths(self) -> None:
@@ -106,8 +103,7 @@ class DagEvidenceTests(unittest.TestCase):
         for surface in (message, {**message, "version": "9.0"}):
             with self.subTest(version=surface["version"]):
                 rendered = text(evidence_lines(surface, fallback, 100, THEME))
-                self.assertIn("Export", rendered)
-                self.assertIn("outer inner", rendered)
+                assert_contains(self, rendered, "Export", "outer inner")
                 for target in ("example.invalid", "inner.invalid", "outer.invalid"):
                     self.assertNotIn(target, rendered)
 
@@ -130,10 +126,8 @@ class DagEvidenceTests(unittest.TestCase):
         for surface in (message, {**message, "version": "9.0"}):
             with self.subTest(version=surface["version"]):
                 rendered = text(evidence_lines(surface, fallback, 100, THEME))
-                self.assertIn("Export", rendered)
-                self.assertIn("Deep label", rendered)
-                self.assertNotIn("double.invalid", rendered)
-                self.assertNotIn("](x)", rendered)
+                assert_contains(self, rendered, "Export", "Deep label")
+                assert_excludes(self, rendered, "double.invalid", "](x)")
 
     def test_malformed_link_closers_do_not_display_targets(self) -> None:
         sample = "[label\\](https://escaped.invalid/log)\n\n[cross\nline](https://split.invalid/log)"
@@ -146,8 +140,7 @@ class DagEvidenceTests(unittest.TestCase):
                 self.assertNotIn(".invalid", rendered)
 
     def test_exact_record_ownership_and_bounded_regular_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             handoff = seed(home, "selected")
             seed(home, "foreign")
             seed(home, "misfiled", record_session="foreign")
@@ -159,8 +152,7 @@ class DagEvidenceTests(unittest.TestCase):
             handoff.write_bytes(b"\x1b]52;c;sneak\x07" + b"x" * HANDOFF_BYTES + b"OUTSIDE")
             clipped = read_handoff(home, "selected", "d:r1:api")
             self.assertIn("[Handoff preview clipped]", clipped)
-            self.assertNotIn("OUTSIDE", clipped)
-            self.assertNotIn("sneak", clipped)
+            assert_excludes(self, clipped, "OUTSIDE", "sneak")
             handoff.unlink()
             if hasattr(os, "mkfifo"):
                 os.mkfifo(handoff)
@@ -176,8 +168,7 @@ class DagEvidenceTests(unittest.TestCase):
                 self.assertEqual(read_handoff(home, "selected", "d:r1:api"), "")
 
     def test_dag_keys_refresh_the_read_and_drop_evidence_on_session_change(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             handoff = seed(home, "selected")
             app, client = make_app(rows=50, cols=100, environ={"OMH_HOME": str(home)})
             app.stored_id = "selected"
@@ -187,20 +178,15 @@ class DagEvidenceTests(unittest.TestCase):
             self.assertIn("e Evidence", "\n".join(screen(app)))
             # Running node opens first; navigate back to the accepted API node.
             rows = "\n".join(press(app, Key(TAB, shift=True), Key(CHAR, "e")))
-            self.assertIn("Evidence · Export API", rows)
-            self.assertIn("Contract passed", rows)
-            self.assertIn("Build log", rows)
-            self.assertNotIn("example.invalid", rows)
-            self.assertNotIn("SIBLING SECRET", rows)
+            assert_contains(self, rows, "Evidence · Export API", "Contract passed", "Build log")
+            assert_excludes(self, rows, "example.invalid", "SIBLING SECRET")
             handoff.write_text("Updated evidence\n[Build log](https://example.invalid/path(foo))", encoding="utf-8")
             updated = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Updated evidence", updated)
-            self.assertIn("Build log", updated)
+            assert_contains(self, updated, "Updated evidence", "Build log")
             self.assertNotIn("example.invalid", updated)
             handoff.write_text("Broken [Build log](https://example.invalid/path(foo)\nnext line", encoding="utf-8")
             broken = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Build log", broken)
-            self.assertIn("next line", broken)
+            assert_contains(self, broken, "Build log", "next line")
             self.assertNotIn("example.invalid", broken)
             handoff.write_text("New HUD evidence", encoding="utf-8")
             with_hud(app, graph, received_at=2)
@@ -214,8 +200,7 @@ class DagEvidenceTests(unittest.TestCase):
             self.assertNotIn("New HUD evidence", rows)
             press(app, Key(CHAR, "q"))
             self.assertIsNone(app.pager)
-            self.assertEqual(client.calls, [])
-            self.assertEqual(client.answers, [])
+            assert_attributes(self, client, calls=[], answers=[])
 
 
 class DagLiveEvidenceRefreshTests(unittest.TestCase):
@@ -241,8 +226,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
         return handoff
 
     def test_published_attempt_updates_on_monotonic_cadence_without_hud_or_keystroke(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self._seed_attempt(
                 home,
                 "selected",
@@ -283,24 +267,20 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
             now[0] = 10.5
             app._render_when_due()
             mid_rows = "\n".join(screen(app))
-            self.assertNotIn("Attempt 2", mid_rows)
-            self.assertNotIn("Handoff v2", mid_rows)
+            assert_excludes(self, mid_rows, "Attempt 2", "Handoff v2")
 
             # Once cadence elapses, _render_when_due refreshes without HUD update or keystroke.
             now[0] = 10.0 + EVIDENCE_REFRESH_SECONDS
             app._render_when_due()
             self.assertEqual(app.pager.top, saved_top)
             updated_rows = "\n".join(screen(app))
-            self.assertIn("Attempt 2", updated_rows)
-            self.assertIn("accepted", updated_rows)
+            assert_contains(self, updated_rows, "Attempt 2", "accepted")
             self.assertIn("c1: met (#tok2)", updated_rows)
             self.assertIn("Handoff v2", updated_rows)
-            self.assertEqual(client.calls, [])
-            self.assertEqual(client.answers, [])
+            assert_attributes(self, client, calls=[], answers=[])
 
     def test_no_unbounded_io_on_repaints_or_after_close_session_change_or_invalid_selection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self._seed_attempt(
                 home,
                 "selected",
@@ -374,8 +354,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
         # Review on #3351: with the cadence equal to IDLE_READ_SECONDS and the tree's clock ticking, the app's
         # wiring (`_read_timeout`, `_render_when_due`) went untested. A shorter cadence and a settled graph leave the
         # evidence deadline as the only thing due.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "Settled v1")
             now = [20.0]
             app, client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
@@ -400,8 +379,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
     def test_a_node_that_leaves_the_graph_stops_the_timer_instead_of_spinning(self) -> None:
         # Review on #3351: the unavailable-node draw clears the read stamp, so without the node check in
         # `evidence_due_at` the deadline would be "now" forever and the read loop would wait 0 s.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "v1")
             now = [10.0]
             app, _client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
@@ -434,8 +412,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
         self.assertFalse(pager.evidence_due())
 
     def test_direct_evidence_and_settled_view_refresh_without_hud_or_keystroke(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self._seed_attempt(
                 home,
                 "selected",
@@ -468,8 +445,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
             now[0] = 20.0 + EVIDENCE_REFRESH_SECONDS
             app._render_when_due()
             second_rows = "\n".join(screen(app))
-            self.assertIn("Attempt 2", second_rows)
-            self.assertIn("Settled v2", second_rows)
+            assert_contains(self, second_rows, "Attempt 2", "Settled v2")
             press(app, Key(ESCAPE))
             self.assertIsNone(app.pager)
             self.assertEqual(client.calls, [])

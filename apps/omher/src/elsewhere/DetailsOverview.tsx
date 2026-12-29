@@ -19,7 +19,7 @@ import { remoteOnly } from "../app/remote";
 import { viewFile } from "../chat/parts/Media";
 import { TAB_ICON } from "./PanelTabs";
 import { PrIcon } from "../ui/PrIcon";
-import { t as tr } from "../i18n";
+import { t as tr, type Key } from "../i18n";
 
 const SHOW_PR_ROWS = 4;
 const SHOW_ROWS = 3;
@@ -60,6 +60,22 @@ interface ArtifactRow {
 }
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+function toolMenuItem(testId: string, label: Key, selected: boolean, onClick: () => void) {
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={selected}
+      className={`ov-menu-item${selected ? " on" : ""}`}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      <span>{tr(label)}</span>
+      {selected && <span className="ov-menu-chk">✓</span>}
+    </button>
+  );
+}
 
 export function DetailsOverview({
   bot,
@@ -314,50 +330,10 @@ export function DetailsOverview({
               </button>
               {menuOpen && (
                 <div className="ov-menu" role="menu" data-testid="details-tools">
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeTool === "session"}
-                    className={`ov-menu-item${activeTool === "session" ? " on" : ""}`}
-                    onClick={() => pickTool("session")}
-                    data-testid="details-tool-session"
-                  >
-                    <span>{tr("ctx.title")}</span>
-                    {activeTool === "session" && <span className="ov-menu-chk">✓</span>}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeTool === "rollback"}
-                    className={`ov-menu-item${activeTool === "rollback" ? " on" : ""}`}
-                    onClick={() => pickTool("rollback")}
-                    data-testid="details-tool-rollback"
-                  >
-                    <span>{tr("pn.rollback")}</span>
-                    {activeTool === "rollback" && <span className="ov-menu-chk">✓</span>}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeTool === "subagents"}
-                    className={`ov-menu-item${activeTool === "subagents" ? " on" : ""}`}
-                    onClick={() => pickTool("subagents")}
-                    data-testid="details-tool-subagents"
-                  >
-                    <span>{tr("pn.subagents")}</span>
-                    {activeTool === "subagents" && <span className="ov-menu-chk">✓</span>}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeTool === "desktop"}
-                    className={`ov-menu-item${activeTool === "desktop" ? " on" : ""}`}
-                    onClick={() => pickTool("desktop")}
-                    data-testid="details-tool-desktop"
-                  >
-                    <span>{tr("desk.title")}</span>
-                    {activeTool === "desktop" && <span className="ov-menu-chk">✓</span>}
-                  </button>
+                  {toolMenuItem("details-tool-session", "ctx.title", activeTool === "session", () => pickTool("session"))}
+                  {toolMenuItem("details-tool-rollback", "pn.rollback", activeTool === "rollback", () => pickTool("rollback"))}
+                  {toolMenuItem("details-tool-subagents", "pn.subagents", activeTool === "subagents", () => pickTool("subagents"))}
+                  {toolMenuItem("details-tool-desktop", "desk.title", activeTool === "desktop", () => pickTool("desktop"))}
                   {onOpenDetails && (
                     <button
                       type="button"

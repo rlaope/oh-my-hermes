@@ -8,12 +8,16 @@ import json
 import re
 import unicodedata
 from typing import Any, Mapping
+from typing import TypedDict as _TypedDict
 
+from . import operator_cues as _cues
+from ..core.record_values import list_strings as _string_list
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
 from ..ingress import CHAT_SOURCES, MESSAGING_CHAT_SOURCES, extract_message_text
 from ..system.tracker_content import normalize_tracker_content
 from ..loopability import assess_loopability
+from . import _int_value
 from .catalog_questions import (
     is_catalog_without_shell_question,
     is_file_or_text_lookup_question,
@@ -30,6 +34,7 @@ from .capability_off import (
 )
 from ..plugin_bundle.omh.capability_off import CAPABILITY_OFF_REASON_CODE
 from .candidate_handoff import SHORTLIST_LEXICAL, WEAK_DISPATCH_EVIDENCE, build_candidate_handoff, shortlist_clarification
+from ..workflows._artifact_records import _clone_jsonish
 from .dispatch_evidence import EVIDENCE_WEAK, GUARD_TRUSTED, dispatch_evidence
 from .decision_contract import build_route_decision_contract
 from .route_question import (
@@ -90,6 +95,7 @@ from .omh_help import (
     is_omh_quickstart_question,
     is_omh_status_question,
 )
+from . import policy as _policy
 from .policy import (
     CONFIDENCE_LEVELS,
     MEMORY_CURATION_INTENT_PHRASES,
@@ -775,6 +781,19 @@ _GENERIC_OMH_CAPABILITY_LISTING_MARKERS = (
     "omh는 무엇을 해",
     "omh 기능 뭐",
 )
+_SKILL_SCOUT_DISCOVERY_PHRASES = (
+    *_cues.SKILL_DISCOVERY,
+    *SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES,
+)
+_SKILL_SCOUT_DISCOVERY_PHRASES_KO = (
+    "유명한 hermes skills",
+    "유명한 hermes skill",
+    "유용한 hermes skills",
+    "스킬 플러그인 후보",
+    "플러그인 찾아",
+    "플러그인 비교",
+    "없는 것 설치할지 비교",
+)
 _SPECIFIC_CAPABILITY_ALIAS_PHRASES = (
     "workflow learning",
     "workflow trace",
@@ -789,21 +808,8 @@ _SPECIFIC_CAPABILITY_ALIAS_PHRASES = (
     "coding agent",
     "executors",
     "runtimes",
-    "top skills",
-    "popular skills",
-    "famous hermes skills",
-    "useful hermes skills",
-    "hermes skills/plugin",
-    "skills/plugin",
-    "agentskills.io top skills",
-    *SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES,
-    "유명한 hermes skills",
-    "유명한 hermes skill",
-    "유용한 hermes skills",
-    "스킬 플러그인 후보",
-    "플러그인 찾아",
-    "플러그인 비교",
-    "없는 것 설치할지 비교",
+    *_SKILL_SCOUT_DISCOVERY_PHRASES,
+    *_SKILL_SCOUT_DISCOVERY_PHRASES_KO,
 )
 _SPECIFIC_CAPABILITY_FAST_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -854,15 +860,7 @@ _SPECIFIC_CAPABILITY_FAST_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "agent-debug",
         (
-            "agent debug",
-            "agent debugging",
-            "agent introspection",
-            "agent self-debug",
-            "self-debug",
-            "self debugging",
-            "looping agent",
-            "agent loop failure",
-            "agent run stuck",
+            *_cues.AGENT_DEBUG,
             "tool retry loop",
             "repeated tool calls",
             "agent context drift",
@@ -879,24 +877,11 @@ _SPECIFIC_CAPABILITY_FAST_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "skill discovery",
             "find a skill",
             "find skills",
-            "top skills",
-            "popular skills",
-            "famous hermes skills",
-            "useful hermes skills",
-            "hermes skills/plugin",
-            "skills/plugin",
-            "agentskills.io top skills",
-            *SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES,
+            *_SKILL_SCOUT_DISCOVERY_PHRASES,
             "existing skill",
             "fork a skill",
             "extend a skill",
-            "유명한 hermes skills",
-            "유명한 hermes skill",
-            "유용한 hermes skills",
-            "스킬 플러그인 후보",
-            "플러그인 찾아",
-            "플러그인 비교",
-            "없는 것 설치할지 비교",
+            *_SKILL_SCOUT_DISCOVERY_PHRASES_KO,
         ),
     ),
     (
@@ -1393,7 +1378,7 @@ _DIRECT_ANSWER_SETUP_KEYWORDS = (
     "path in bash",
     "shell profile",
 )
-_DIRECT_ANSWER_HARD_BLOCKERS = (
+_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES = (
     "omh",
     "oh-my-hermes",
     "oh my hermes",
@@ -1409,6 +1394,8 @@ _DIRECT_ANSWER_HARD_BLOCKERS = (
     "repo",
     "repository",
     "codebase",
+)
+_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES = (
     "research",
     "paper",
     "arxiv",
@@ -1418,6 +1405,10 @@ _DIRECT_ANSWER_HARD_BLOCKERS = (
     "image",
     "poster",
     "summary card",
+)
+_DIRECT_ANSWER_HARD_BLOCKERS = (
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
 )
 _DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS = (
     "summarize this",
@@ -1479,21 +1470,7 @@ _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_ACTIONS = (
     "교정",
 )
 _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
-    "omh",
-    "oh-my-hermes",
-    "oh my hermes",
-    "hermes",
-    "workflow",
-    "workflows",
-    "skill",
-    "skills",
-    "codex",
-    "claude",
-    "pr",
-    "issue",
-    "repo",
-    "repository",
-    "codebase",
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
     "readme",
     "file",
     "files",
@@ -1508,15 +1485,7 @@ _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
     "docs/",
     "src/",
     "tests/",
-    "research",
-    "paper",
-    "arxiv",
-    "doi",
-    "link",
-    "pdf",
-    "image",
-    "poster",
-    "summary card",
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
     "visual card",
     "meeting",
     "meeting notes",
@@ -1541,35 +1510,13 @@ _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
     "스킬",
 )
 _DIRECT_ANSWER_BLOCKERS = (
-    "omh",
-    "oh-my-hermes",
-    "oh my hermes",
-    "hermes",
-    "workflow",
-    "workflows",
-    "skill",
-    "skills",
-    "codex",
-    "claude",
-    "pr",
-    "issue",
-    "repo",
-    "repository",
-    "codebase",
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
     "implement",
     "fix",
     "build",
     "create",
     "generate",
-    "research",
-    "paper",
-    "arxiv",
-    "doi",
-    "link",
-    "pdf",
-    "image",
-    "poster",
-    "summary card",
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
     "회의",
     "요약",
     "논문",
@@ -1709,6 +1656,32 @@ def _dispatch_decision(
         recommendations=recommendations,
         route_next_action=route_next_action,
         alias_resolution=alias_resolution,
+    )
+
+
+def _dispatch_match(
+    definition: SkillDefinition,
+    message: str,
+    *,
+    source: str,
+    selected_skill: str,
+    selected_harness: str,
+    score: int,
+    threshold: str,
+    reason: str,
+    matched: tuple[str, ...],
+) -> ChatRouteDecision:
+    """Use one score and reason for the selected match and its sole recommendation."""
+    recommendation = recommendation_for_definition(definition, message, matched=matched, score=score, why=reason)
+    return _dispatch_decision(
+        source=source,
+        selected_skill=selected_skill,
+        selected_harness=selected_harness,
+        score=score,
+        threshold=threshold,
+        reason=reason,
+        message=message,
+        recommendations=(recommendation,),
     )
 
 
@@ -2317,6 +2290,12 @@ def _route_chat_message_cached(
     return route
 
 
+class _FastPathOptions(_TypedDict):
+    routing_message: str
+    source: str
+    min_confidence: str
+
+
 def _classify_route(
     message: str,
     source: str,
@@ -2329,8 +2308,9 @@ def _classify_route(
             message, source=source, min_confidence=min_confidence, reason_code=REASON_CODE_HOST_COMMAND_TURN
         ).to_dict()
     executable_message = workflow_routing_text(executable_routing_text(message))
-    routing_message = _with_canonical_display_names(scrub_diagnostic_status_text(executable_message))
-    invocation = _invocation_as_written(scrub_diagnostic_status_text(executable_message), routing_message)
+    scrubbed = scrub_diagnostic_status_text(executable_message)
+    routing_message = _with_canonical_display_names(scrubbed)
+    invocation = _invocation_as_written(scrubbed, routing_message)
     if not routing_message.strip():
         return _direct_answer_decision(message, source=source, min_confidence=min_confidence).to_dict()
     # A complaint or a question that opens with a skill's bare name ("ultrawork broke my build", "code-review 결과가
@@ -2384,14 +2364,13 @@ def _classify_route(
         return _direct_answer_decision(
             message, source=source, min_confidence=min_confidence, reason_code=REASON_CODE_CODE_BACKLOG
         ).to_dict()
+    fast_path = _FastPathOptions(routing_message=routing_message, source=source, min_confidence=min_confidence)
     if (
         dispatches_dag_ulw(routing_message, reference_regions(message).links)
         and explicit_skill in (None, DAG_ULW)
         and not explicit_loop_invocation_signal(routing_message)
     ):
-        return _dag_ulw_by_evidence_decision(
-            message, routing_message=routing_message, source=source, min_confidence=min_confidence
-        ).to_dict()
+        return _dag_ulw_by_evidence_decision(message, **fast_path).to_dict()
     trivial_decision = _trivial_message_fast_path_decision(
         routing_message,
         query=query,
@@ -2406,55 +2385,28 @@ def _classify_route(
             reason_code=trivial_decision.reason_code,
         )
         return decision
-    fast_omh_help_decision = _omh_help_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_omh_help_decision is not None:
-        return fast_omh_help_decision.to_dict()
-    # Sits above the bounded-direct-task path on purpose: its terms already
-    # include "change a setting"/"설정 하나만", which would deflect a capability
-    # toggle into a direct answer instead of the policy that applies it.
-    fast_capability_toggle_decision = _capability_toggle_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_capability_toggle_decision is not None:
-        return fast_capability_toggle_decision.to_dict()
-    fast_maintenance_task_decision = _maintenance_task_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    explicit_prefix = _has_explicit_invocation_prefix(routing_message)
+    if not explicit_prefix and not explicit_skill:
+        for route_early in (
+            _omh_help_fast_path_decision,
+            # Above the bounded-direct-task path on purpose: "change a setting"/"설정 하나만"
+            # would deflect a capability toggle into a direct answer instead of the policy that applies it.
+            _capability_toggle_fast_path_decision,
+        ):
+            early = route_early(message, **fast_path)
+            if early is not None:
+                return early.to_dict()
+    fast_maintenance_task_decision = _maintenance_task_fast_path_decision(message, **fast_path)
     if fast_maintenance_task_decision is not None:
         return fast_maintenance_task_decision.to_dict()
-    if not _is_specific_capability_question_shape(routing_message):
+    if not explicit_prefix and not _is_specific_capability_question_shape(routing_message):
         for early_operator_skill in ("skill-scout", "skill-health"):
             fast_operator_decision = _operator_surface_fast_path_decision(
-                message,
-                routing_message=routing_message,
-                query=query,
-                source=source,
-                min_confidence=min_confidence,
-                allow_explicit_skill=True,
-                only_skill=early_operator_skill,
+                message, **fast_path, query=query, only_skill=early_operator_skill
             )
             if fast_operator_decision is not None:
                 return fast_operator_decision.to_dict()
-    bounded_direct_decision = _bounded_direct_task_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    bounded_direct_decision = _bounded_direct_task_fast_path_decision(message, **fast_path, invoked=explicit_skill)
     if bounded_direct_decision is not None:
         return bounded_direct_decision.to_dict()
     # Retired ULW engine cues (#954 stage 5): exact legacy invocations resolve
@@ -2462,32 +2414,18 @@ def _classify_route(
     # to owner selection (Q9). Below the bounded-direct guard on purpose: a
     # bounded task named with a retired engine still de-escalates instead of
     # following the alias.
-    fast_ulw_owner_choice_decision = _ulw_owner_choice_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_ulw_owner_choice_decision = _ulw_owner_choice_fast_path_decision(message, **fast_path)
     if fast_ulw_owner_choice_decision is not None:
         return fast_ulw_owner_choice_decision.to_dict()
     if classify_workflow_intent(message).intent_class not in {
         "meta_discussion",
         "feedback_signal",
     }:
-        fast_ulw_alias_decision = _ulw_alias_fast_path_decision(
-            message,
-            routing_message=routing_message,
-            source=source,
-            min_confidence=min_confidence,
-        )
+        fast_ulw_alias_decision = _ulw_alias_fast_path_decision(message, **fast_path)
         if fast_ulw_alias_decision is not None:
             return fast_ulw_alias_decision.to_dict()
     fast_explicit_skill_decision = _explicit_skill_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
+        message, **fast_path, selected_skill=explicit_skill, explicit_prefix=explicit_prefix
     )
     if fast_explicit_skill_decision is not None:
         return fast_explicit_skill_decision.to_dict()
@@ -2503,114 +2441,44 @@ def _classify_route(
         routing_message,
         specialist_domain_signal,
     )
-    fast_workflow_learning_decision = _workflow_learning_feedback_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_workflow_learning_decision is not None:
-        return fast_workflow_learning_decision.to_dict()
-    fast_meta_router_decision = _meta_router_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_meta_router_decision is not None:
-        return fast_meta_router_decision.to_dict()
-    fast_catalog_decision = _catalog_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    for route_before_catalog in (_workflow_learning_feedback_fast_path_decision, _meta_router_fast_path_decision):
+        early = route_before_catalog(message, **fast_path)
+        if early is not None:
+            return early.to_dict()
+    fast_catalog_decision = _catalog_fast_path_decision(message, **fast_path)
     if fast_catalog_decision.decision is not None:
         return fast_catalog_decision.decision.to_dict()
-    fast_file_lookup_decision = _file_lookup_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_file_lookup_decision is not None:
-        return fast_file_lookup_decision.to_dict()
-    fast_agent_ops_status_decision = _agent_ops_status_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_agent_ops_status_decision is not None:
-        return fast_agent_ops_status_decision.to_dict()
-    # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
-    # score 14, and this path must never take a route that is already decided.
-    fast_status_board_decision = _coding_status_board_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_status_board_decision is not None:
-        return fast_status_board_decision.to_dict()
-    fast_operator_surface_decision = _operator_surface_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_operator_surface_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                (
-                    specialist_operator_override is None
-                    and fast_operator_surface_decision.selected_skill == "content-operator"
-                )
-                or (
-                    specialist_operator_override is not None
-                    and fast_operator_surface_decision.selected_skill != specialist_operator_override.skill
-                )
+    # These routes have always checked the text without a prepared query.
+    # Keep that check distinct from the earlier query-aware invocation.
+    allow_implicit = not explicit_prefix and not explicit_skill_invocation(routing_message)
+    if allow_implicit:
+        for route_after_catalog in (
+            _file_lookup_fast_path_decision,
+            _agent_ops_status_fast_path_decision,
+            # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
+            # score 14, and this path must never take a route that is already decided.
+            _coding_status_board_fast_path_decision,
+        ):
+            early = route_after_catalog(message, **fast_path)
+            if early is not None:
+                return early.to_dict()
+        operator = _operator_surface_fast_path_decision(message, **fast_path, query=query)
+        if operator is not None and (
+            specialist_domain_signal is None
+            or (specialist_operator_override is None and operator.selected_skill != "content-operator")
+            or (specialist_operator_override is not None and operator.selected_skill == specialist_operator_override.skill)
+        ):
+            return operator.to_dict()
+    for route_product in (_feedback_triage_fast_path_decision, _product_shaping_fast_path_decision):
+        product = route_product(message, **fast_path)
+        if product is not None and (
+            specialist_domain_signal is None
+            or (
+                specialist_operator_override is not None
+                and specialist_operator_override.skill == product.selected_skill
             )
-        )
-    ):
-        return fast_operator_surface_decision.to_dict()
-    fast_feedback_triage_decision = _feedback_triage_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_feedback_triage_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                specialist_operator_override is None
-                or specialist_operator_override.skill != fast_feedback_triage_decision.selected_skill
-            )
-        )
-    ):
-        return fast_feedback_triage_decision.to_dict()
-    fast_product_shaping_decision = _product_shaping_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_product_shaping_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                specialist_operator_override is None
-                or specialist_operator_override.skill != fast_product_shaping_decision.selected_skill
-            )
-        )
-    ):
-        return fast_product_shaping_decision.to_dict()
+        ):
+            return product.to_dict()
     if len(compound_domain_signals) > 1 and specialist_operator_override is None:
         return _multiple_complete_domain_intents_decision(
             message,
@@ -2625,27 +2493,13 @@ def _classify_route(
             source=source,
             min_confidence=min_confidence,
         ).to_dict()
-    fast_guarded_operator_decision = _guarded_operator_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_guarded_operator_decision is not None
-        and not (
-            specialist_operator_override is not None
-            and fast_guarded_operator_decision.selected_skill != specialist_operator_override.skill
-        )
-    ):
-        return fast_guarded_operator_decision.to_dict()
-    fast_direct_answer_decision = _direct_answer_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    if allow_implicit:
+        guarded = _guarded_operator_fast_path_decision(message, **fast_path, query=query)
+        if guarded is not None and (
+            specialist_operator_override is None or guarded.selected_skill == specialist_operator_override.skill
+        ):
+            return guarded.to_dict()
+    fast_direct_answer_decision = _direct_answer_fast_path_decision(message, **fast_path)
     if fast_direct_answer_decision is not None:
         return fast_direct_answer_decision.to_dict()
 
@@ -2672,20 +2526,12 @@ def _classify_route(
         and classify_workflow_intent(message).intent_class
         not in {"meta_discussion", "feedback_signal"}
     ):
-        late_ulw_alias_decision = _ulw_alias_fast_path_decision(
-            message,
-            routing_message=routing_message,
-            source=source,
-            min_confidence=min_confidence,
-            allow_containment=True,
-        )
+        late_ulw_alias_decision = _ulw_alias_fast_path_decision(message, **fast_path, allow_containment=True)
         if late_ulw_alias_decision is not None:
             return late_ulw_alias_decision.to_dict()
 
     definitions = routable_definitions()
     full_recommendations = recommend_skills(query, limit=len(definitions))
-    explicit_prefix = _has_explicit_invocation_prefix(routing_message)
-    explicit_skill = explicit_skill_invocation(routing_message, definitions, query)
     if explicit_skill and not explicit_prefix and is_missed_route_feedback(routing_message):
         explicit_skill = None
     task_card = classify_task(message)
@@ -2952,7 +2798,7 @@ def _classify_route(
     # `plan 승인, 배포하자`. The router already distrusts this form on its own
     # account -- `_bare_first_word_reads_as_a_verb` exists because a bare first
     # word is the weakest evidence of intent in the explicit family.
-    if action == "dispatch" and not _has_explicit_invocation_prefix(routing_message):
+    if action == "dispatch" and not explicit_prefix:
         approval_reason = _engine_entry_approval_reason(routing_message, candidate_skill)
         if approval_reason:
             selected_skill = _ROUTER_SKILL
@@ -3048,17 +2894,6 @@ def _public_chat_route_payload_cached(
     )
 
 
-def _clone_jsonish(value: Any) -> Any:
-    value_type = type(value)
-    if value_type is dict:
-        return {key: _clone_jsonish(item) for key, item in value.items()}
-    if value_type is list:
-        return [_clone_jsonish(item) for item in value]
-    if value_type is tuple:
-        return tuple(_clone_jsonish(item) for item in value)
-    return value
-
-
 def _copy_public_route_payload(payload: dict[str, object]) -> dict[str, object]:
     route = dict(payload)
     route["recommendations"] = _copy_public_recommendations(route.get("recommendations", []))
@@ -3117,14 +2952,9 @@ def _omh_help_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message, query=query):
-        return None
     if is_omh_quickstart_question(routing_message):
         return _router_help_decision(
             message,
@@ -3331,9 +3161,7 @@ def _meta_router_fast_path_decision(
     min_confidence: str,
 ) -> ChatRouteDecision | None:
     remainder = _leading_omh_command_remainder(routing_message)
-    if remainder is None:
-        return None
-    if _meta_router_remainder_is_catalog_question(routing_message):
+    if remainder is None or _meta_router_remainder_is_catalog_question(routing_message):
         return None
     selected_skill = "meta-router"
     definition = _skill_definition_by_name(selected_skill)
@@ -3342,22 +3170,16 @@ def _meta_router_fast_path_decision(
         "Leading /omh command with an imperative remainder; consult the live "
         "catalog and select the workflow(s)."
     )
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("meta_router_command", "token:/omh"),
-        score=12,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=12,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("meta_router_command", "token:/omh"),
     )
 
 
@@ -3399,17 +3221,16 @@ def _explicit_skill_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
+    selected_skill: str | None,
+    explicit_prefix: bool,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    definitions = routable_definitions()
-    selected_skill = explicit_skill_invocation(routing_message, definitions, query)
     if not selected_skill or selected_skill == _ROUTER_SKILL:
         return None
     if selected_skill == "meta-router" and _meta_router_remainder_is_catalog_question(routing_message):
         return None
-    if not _has_explicit_invocation_prefix(routing_message) and is_missed_route_feedback(routing_message):
+    if not explicit_prefix and is_missed_route_feedback(routing_message):
         return None
     # Same shape, same reason, for an approval that happens to open with the
     # skill's own name (#1638). `plan is fine, ship it` reaches leading-position
@@ -3417,15 +3238,10 @@ def _explicit_skill_fast_path_decision(
     # below, leaving the class half-fixed one article away from the reported
     # sentence. Declining the fast path hands the message to ordinary scoring,
     # where that gate decides; a sigilled `$plan` never gets here.
-    if not _has_explicit_invocation_prefix(routing_message) and _engine_entry_approval_reason(
-        routing_message, selected_skill
-    ):
+    if not explicit_prefix and _engine_entry_approval_reason(routing_message, selected_skill):
         return None
     task_card = classify_task(routing_message)
-    if _task_card_overrides_explicit_invocation(
-        task_card,
-        explicit_prefix=_has_explicit_invocation_prefix(routing_message),
-    ):
+    if _task_card_overrides_explicit_invocation(task_card, explicit_prefix=explicit_prefix):
         return None
 
     definition = _skill_definition_by_name(selected_skill)
@@ -3464,22 +3280,16 @@ def _spending_loop_decision(message: str, *, source: str, min_confidence: str) -
     selected_harness = primary_harness_for_skill(selected_skill)
     # The explicit-invocation path's score: the loop's prompt names the spend.
     score = 12
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("spending_loop", "native_loop_prompt"),
-        score=score,
-        why=SPENDING_LOOP_REASON,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=SPENDING_LOOP_REASON,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("spending_loop", "native_loop_prompt"),
     )
 
 
@@ -3732,10 +3542,6 @@ def _file_lookup_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message):
-        return None
     if _operator_surface_fast_path_match(routing_message) is not None:
         return None
     if not is_file_or_text_lookup_question(routing_message):
@@ -3825,10 +3631,6 @@ def _agent_ops_status_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message):
-        return None
     matched_phrase = _agent_ops_status_fast_path_match(routing_message)
     if not matched_phrase:
         return None
@@ -3838,22 +3640,16 @@ def _agent_ops_status_fast_path_decision(
         "or gateway policy card."
     )
     definition = _skill_definition_by_name(_AGENT_OPS_STATUS_FAST_PATH_SKILL)
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("agent_ops_status_fast_path", f"phrase:{matched_phrase}"),
-        score=14,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=_AGENT_OPS_STATUS_FAST_PATH_SKILL,
         selected_harness=selected_harness,
         score=14,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("agent_ops_status_fast_path", f"phrase:{matched_phrase}"),
     )
 
 
@@ -4015,6 +3811,8 @@ _MAKE_WORDS = frozenset({"make", "build", "create", "redesign", "need", "needs",
 _KOREAN_MAKE_STEMS = ("만들", "올려", "높여", "끌어올려", "개선해", "바꿔")
 
 
+# Expand only the cues that both the fast path and scoring guards admit. Phrases
+# unique to a path stay in that path's own table, in their original match order.
 _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     (
         "ralplan",
@@ -4590,20 +4388,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     ),
     (
         "external-connector-readiness",
-        (
-            "memory provider readiness",
-            "memory provider posture",
-            "memory provider lifecycle",
-            "memory provider adoption",
-            "memory provider retention",
-            "memory provider portability",
-            "memory provider sync failure",
-            "switch memory provider",
-            "switching memory providers",
-            "disable memory provider",
-            "delete provider memory",
-            "export memory provider data",
-        ),
+        MEMORY_PROVIDER_LIFECYCLE_READINESS_PHRASES,
         "operator_surface_fast_path:memory_provider_lifecycle",
         "Clear memory-provider lifecycle request; assess isolation, hooks, retention, deletion, export, and switching before the provider is enabled or removed.",
     ),
@@ -4706,41 +4491,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     ),
     (
         "command-operator",
-        (
-            "command operator",
-            "terminal command",
-            "terminal task",
-            "shell command",
-            "shell task",
-            "cli command",
-            "command execution",
-            "run command",
-            "run this command",
-            "execute command",
-            "execute this command",
-            "run npm test",
-            "run tests",
-            "npm test",
-            "pnpm test",
-            "bun test",
-            "uv run",
-            "python -m unittest",
-            "pytest",
-            "make test",
-            "cargo test",
-            "go test",
-            "summarize command output",
-            "터미널 명령",
-            "터미널에서",
-            "셸 명령",
-            "쉘 명령",
-            "명령 실행",
-            "명령어 실행",
-            "실행 준비",
-            "npm test 실행",
-            "테스트 실행",
-            "결과 요약",
-        ),
+        _policy._COMMAND_OPERATOR_PHRASES,
         "operator_surface_fast_path:command_operator",
         "Clear terminal/CLI command request; prepare command scope, safety gates, cwd, timeout, and observed-result boundaries without scoring every workflow.",
     ),
@@ -4752,46 +4503,11 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "external connector action",
             "send an email",
             "send the email",
-            "send email",
-            "email customer",
-            "gmail draft",
-            "gmail send",
-            "create linear ticket",
-            "create linear issue",
-            "linear ticket",
-            "linear issue",
-            "update linear",
-            "jira ticket",
-            "jira issue",
-            "create jira issue",
-            "open jira ticket",
+            *_policy._CONNECTOR_MAIL_AND_TICKET_PHRASES,
             "notion page",
             "update notion",
             "crm update",
-            "calendar invite",
-            "google calendar",
-            "send slack dm",
-            "slack dm",
-            "discord dm",
-            "post to discord",
-            "post to slack",
-            "discord post",
-            "slack post",
-            "connector action",
-            "이메일 보내",
-            "이메일 발송",
-            "메일 보내",
-            "gmail 초안",
-            "linear ticket",
-            "linear 티켓",
-            "linear 이슈",
-            "jira 티켓",
-            "jira 이슈",
-            "notion 페이지",
-            "노션 페이지",
-            "캘린더 초대",
-            "외부 앱",
-            "외부 커넥터",
+            *_policy._CONNECTOR_CALENDAR_AND_MESSAGING_PHRASES,
         ),
         "operator_surface_fast_path:connector_operator",
         "Clear external app or SaaS connector action request; prepare provider, auth, target, payload, confirmation, and observed-result boundaries without scoring every workflow.",
@@ -4801,17 +4517,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
         (
             "live info operator",
             "live information",
-            "weather today",
-            "current weather",
-            "weather forecast",
-            "stock price",
-            "crypto price",
-            "btc price",
-            "exchange rate",
-            "sports score",
-            "game score",
-            "time zone",
-            "timezone",
+            *_policy._LIVE_INFO_WEATHER_TO_TIME_PHRASES,
             "time in",
             "map directions",
             "directions to",
@@ -4821,14 +4527,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "현재 날씨",
             "날씨 예보",
             "주가",
-            "코인 가격",
-            "환율",
-            "스포츠 점수",
-            "경기 결과",
-            "시간대",
-            "현재 시간",
-            "지도",
-            "길찾기",
+            *_policy._LIVE_INFO_KOREAN_MARKET_TO_MAP_PHRASES,
         ),
         "operator_surface_fast_path:live_info",
         "Clear live information lookup request; prepare provider, freshness, units, source-quality, and observed-result boundaries without scoring every workflow.",
@@ -4836,40 +4535,10 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "content-operator",
         (
-            "content operator",
-            "content workflow",
-            "writing workflow",
-            "publish-ready writing",
-            "publish ready writing",
-            "release notes",
-            "release note draft",
-            "newsletter draft",
-            "customer announcement",
-            "customer copy",
-            "product copy",
-            "landing page copy",
-            "social post draft",
+            *_policy._CONTENT_PUBLISHING_PHRASES,
             "linkedin launch post",
             "linkedin post",
-            "email draft",
-            "draft an email",
-            "rewrite for executives",
-            "summarize for customers",
-            "style guide rewrite",
-            "audience and tone",
-            "tone of voice",
-            "콘텐츠 오퍼레이터",
-            "글쓰기 워크플로",
-            "릴리즈 노트",
-            "릴리즈노트",
-            "뉴스레터 초안",
-            "고객 공지문",
-            "고객 공지",
-            "고객용 요약",
-            "메일 초안",
-            "이메일 초안",
-            "채널별 톤",
-            "문체 가이드",
+            *_policy._CONTENT_EDITING_PHRASES,
         ),
         "operator_surface_fast_path:content_operator",
         "Clear quality-controlled content request; prepare source scope, audience, tone, review, hallucination, and output-evidence boundaries without scoring every workflow.",
@@ -4877,70 +4546,10 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "media-input-operator",
         (
-            "media input operator",
-            "media input",
-            "audio transcription",
-            "audio transcript",
-            "transcribe audio",
-            "transcribe this audio",
-            "meeting recording",
-            "recording transcript",
-            "video transcript",
-            "youtube summary",
-            "youtube video",
-            "summarize youtube",
-            "summarize this youtube",
-            "video summary",
-            "summarize this video",
-            "ocr image",
-            "image ocr",
-            "photo ocr",
-            "picture ocr",
-            "graphic ocr",
-            "screenshot ocr",
-            "ocr this image",
-            "ocr receipt image",
-            "ocr this receipt image",
-            "receipt ocr",
-            "receipt image ocr",
+            *_policy._MEDIA_TRANSCRIPTION_PHRASES,
+            *_policy._MEDIA_RECORDING_AND_OCR_PHRASES,
             "receipt text from image",
-            "receipt fields from image",
-            "receipt image extraction",
-            "receipt image text",
-            "receipt image fields",
-            "parse receipt image",
-            "receipt image parse",
-            "receipt image into fields",
-            "image text extraction",
-            "extract text from image",
-            "extract text from this image",
-            "screenshot text extraction",
-            "extract text from screenshot",
-            "extract text from this screenshot",
-            "screenshot to text",
-            "with timestamps",
-            "clip summary",
-            "podcast summary",
-            "webinar summary",
-            "오디오 전사",
-            "음성 전사",
-            "회의 녹음",
-            "녹음 요약",
-            "영상 요약",
-            "유튜브 요약",
-            "youtube 요약",
-            "이미지 ocr",
-            "이미지 OCR",
-            "이미지 텍스트 추출",
-            "이미지에서 텍스트 추출",
-            "영수증 ocr",
-            "영수증 OCR",
-            "영수증 이미지 ocr",
-            "영수증 이미지 OCR",
-            "스크린샷 텍스트 추출",
-            "스크린샷에서 텍스트 추출",
-            "타임스탬프",
-            "타임라인 요약",
+            *_policy._MEDIA_EXTRACTION_AND_SUMMARY_PHRASES,
         ),
         "operator_surface_fast_path:media_input",
         "Clear media input request; prepare source, permission, extraction, transcript, timestamp, and observed-result boundaries without scoring every workflow.",
@@ -5089,24 +4698,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "session inventory",
             "session adapter",
             "session adapters",
-            "mcp inventory",
-            "mcp config inventory",
-            "mcp drift",
-            "harness drift",
-            "connector drift",
-            "worktree inventory",
-            "worktree lifecycle",
-            "operator inventory",
-            "control pane inventory",
-            "codex session inventory",
-            "claude code session inventory",
-            "세션 인벤토리",
-            "하네스 세션",
-            "하네스 드리프트",
-            "mcp 인벤토리",
-            "mcp 설정 드리프트",
-            "워크트리 인벤토리",
-            "커넥터 드리프트",
+            *_policy._HARNESS_INVENTORY_AND_DRIFT_PHRASES,
         ),
         "operator_surface_fast_path:harness_inventory",
         "Clear harness/session/MCP inventory request; prepare the drift-aware inventory without scoring every workflow.",
@@ -5135,24 +4727,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "instinct-ledger",
         (
-            "instinct-ledger",
-            "instinct ledger",
-            "project instincts",
-            "project-scoped instincts",
-            "project scoped instincts",
-            "global instincts",
-            "instinct review",
-            "instinct candidate",
-            "instinct candidates",
-            "instinct promotion",
-            "promote instinct",
-            "promote learning",
-            "confidence scored learning",
-            "confidence-scored learning",
-            "project learning patterns",
-            "cross-project learning",
-            "export instincts",
-            "import instincts",
+            *_cues.INSTINCT_LEDGER,
             "학습 본능",
             "프로젝트별 학습",
             "프로젝트 스코프 학습",
@@ -5221,41 +4796,16 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "skill-scout",
         (
-            "skill-scout",
-            "skill scout",
-            "skill candidate",
-            "skill candidate search",
-            "skill discovery",
-            "find a skill",
-            "find skills",
-            "top skills",
-            "popular skills",
-            "famous hermes skills",
-            "useful hermes skills",
-            "hermes skills/plugin",
-            "skills/plugin",
-            "agentskills.io top skills",
-            *SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES,
+            *_cues.SKILL_SCOUT,
+            *_SKILL_SCOUT_DISCOVERY_PHRASES,
             "markdown skill",
-            "is there a skill",
-            "existing skill",
-            "fork a skill",
-            "extend a skill",
-            "create skill after search",
-            "new skill search",
-            "skill adoption",
+            *_cues.SKILL_ADOPTION,
             "스킬 스카우트",
             "스킬 후보",
             "스킬 찾기",
             "스킬 검색",
             "스킬 만들기 전",
-            "유명한 hermes skills",
-            "유명한 hermes skill",
-            "유용한 hermes skills",
-            "스킬 플러그인 후보",
-            "플러그인 찾아",
-            "플러그인 비교",
-            "없는 것 설치할지 비교",
+            *_SKILL_SCOUT_DISCOVERY_PHRASES_KO,
             "기존 스킬",
         ),
         "operator_surface_fast_path:skill_scout",
@@ -5340,13 +4890,8 @@ def _operator_surface_fast_path_decision(
     query: RoutingQuery,
     source: str,
     min_confidence: str,
-    allow_explicit_skill: bool = False,
     only_skill: str | None = None,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if not allow_explicit_skill and explicit_skill_invocation(routing_message):
-        return None
     if _is_narration_not_request(routing_message):
         return None
     match = _ai_usability_research_fast_path_match(routing_message) if only_skill is None else None
@@ -5526,8 +5071,11 @@ def _operator_surface_fast_path_match(
 ) -> tuple[str, str, str, str] | None:
     text = _fast_path_text(message)
     compact = _fast_path_compact(text)
-    for skill, phrase, normalized_pattern, normalized_compact, marker, reason in _operator_surface_fast_path_patterns():
-        if only_skill is not None and skill != only_skill:
+    for skill, phrase, normalized_pattern, normalized_compact, marker, reason in _operator_surface_fast_path_patterns(only_skill):
+        if marker == "operator_surface_fast_path:memory_recall_incident":
+            if not contains_cue_phrase(message, (phrase,)):
+                continue
+        elif normalized_pattern not in text and not (normalized_compact and normalized_compact in compact):
             continue
         if skill == "live-info-operator" and normalized_pattern == "환율" and "전환율" in text:
             continue
@@ -5538,16 +5086,11 @@ def _operator_surface_fast_path_match(
             continue
         if skill == "instinct-ledger" and not _instinct_ledger_history_phrase_spoken(text, phrase):
             continue
-        if marker == "operator_surface_fast_path:memory_recall_incident":
-            if contains_cue_phrase(message, (phrase,)):
-                return skill, phrase, marker, reason
-            continue
-        if normalized_pattern in text or (normalized_compact and normalized_compact in compact):
-            return skill, phrase, marker, reason
+        return skill, phrase, marker, reason
     skill, phrase = _screen_design_match(text)
     if not skill or only_skill not in (None, skill):
         return None
-    return next((skill, phrase, row[4], row[5]) for row in _operator_surface_fast_path_patterns() if row[0] == skill)
+    return next((skill, phrase, row[4], row[5]) for row in _operator_surface_fast_path_patterns(None) if row[0] == skill)
 
 
 def _screen_design_match(text: str) -> tuple[str, str]:
@@ -5641,10 +5184,14 @@ def _is_skill_scout_candidate_alias_intent(query: str) -> bool:
     )
 
 
-@lru_cache(maxsize=1)
-def _operator_surface_fast_path_patterns() -> tuple[tuple[str, str, str, str, str, str], ...]:
+@lru_cache(maxsize=3)
+def _operator_surface_fast_path_patterns(
+    only_skill: str | None = None,
+) -> tuple[tuple[str, str, str, str, str, str], ...]:
     patterns: list[tuple[str, str, str, str, str, str]] = []
     for skill, phrases, marker, reason in _OPERATOR_SURFACE_FAST_PATH_RULES:
+        if only_skill is not None and skill != only_skill:
+            continue
         for phrase in phrases:
             normalized_phrase = _fast_path_text(phrase)
             if normalized_phrase:
@@ -5652,62 +5199,43 @@ def _operator_surface_fast_path_patterns() -> tuple[tuple[str, str, str, str, st
     return tuple(patterns)
 
 
+_OPERATOR_GUARD_MARKERS = {
+    "img-summary": ("guard:img_summary",),
+    "paper-learning": ("guard:paper_learning",),
+    "long-document-reading": ("guard:long_document_reading",),
+    "doctor": ("guard:doctor_health", "guard_fast_path:doctor_health_before_skill_catalog"),
+    "github-event-ops": ("guard:github_event_ops",),
+    "github-issue-intake": ("guard:github_issue_intake",),
+    "memory-new": ("guard:memory_new", "guard_fast_path:memory_new_before_existing_memory_curation"),
+    "memory-sync": ("guard:memory_curation", "guard_fast_path:memory_curation_before_generic_clarification"),
+    "external-connector-readiness": (
+        "guard:memory_provider_lifecycle",
+        "guard_fast_path:memory_provider_lifecycle_before_toggle_or_file_operation",
+    ),
+    "executor-runtime-readiness": ("guard:executor_runtime_readiness",),
+    "harness-session-inventory": ("guard:harness_session_inventory",),
+    "workspace-file-operator": ("guard:workspace_file_operator",),
+    "command-operator": ("guard:command_operator",),
+    "connector-operator": ("guard:connector_operator",),
+    "live-info-operator": ("guard:live_info_operator",),
+    "content-operator": ("guard:content_operator",),
+    "media-input-operator": ("guard:media_input",),
+    "data-analysis": ("guard:data_analysis",),
+    "context-budget-review": ("guard:context_budget",),
+    "agent-debug": ("guard:agent_debug",),
+    "instinct-ledger": ("guard:instinct_ledger",),
+    "skill-scout": ("guard:skill_scout",),
+    "skill-health": ("guard:skill_health",),
+}
+
+
 def _operator_surface_extra_markers(skill: str, phrase: str) -> tuple[str, ...]:
     normalized = _fast_path_text(phrase)
     if skill == "ultrawork":
         if any(marker in normalized for marker in ("friren", "프리렌", "author", "merge", "머지", "커밋")):
             return ("guard:coding_handoff_status", "guard:merge_author_constraint")
-    if skill == "img-summary":
-        return ("guard:img_summary",)
-    if skill == "paper-learning":
-        return ("guard:paper_learning",)
-    if skill == "long-document-reading":
-        return ("guard:long_document_reading",)
-    if skill == "doctor":
-        return ("guard:doctor_health", "guard_fast_path:doctor_health_before_skill_catalog")
-    if skill == "github-event-ops":
-        return ("guard:github_event_ops",)
-    if skill == "github-issue-intake":
-        return ("guard:github_issue_intake",)
-    if skill == "memory-new":
-        return ("guard:memory_new", "guard_fast_path:memory_new_before_existing_memory_curation")
-    if skill == "memory-sync":
-        return ("guard:memory_curation", "guard_fast_path:memory_curation_before_generic_clarification")
-    if skill == "external-connector-readiness":
-        return (
-            "guard:memory_provider_lifecycle",
-            "guard_fast_path:memory_provider_lifecycle_before_toggle_or_file_operation",
-        )
-    if skill == "executor-runtime-readiness":
-        return ("guard:executor_runtime_readiness",)
-    if skill == "harness-session-inventory":
-        return ("guard:harness_session_inventory",)
-    if skill == "workspace-file-operator":
-        return ("guard:workspace_file_operator",)
-    if skill == "command-operator":
-        return ("guard:command_operator",)
-    if skill == "connector-operator":
-        return ("guard:connector_operator",)
-    if skill == "live-info-operator":
-        return ("guard:live_info_operator",)
-    if skill == "content-operator":
-        return ("guard:content_operator",)
-    if skill == "media-input-operator":
-        return ("guard:media_input",)
-    if skill == "data-analysis":
-        return ("guard:data_analysis",)
-    if skill == "context-budget-review":
-        return ("guard:context_budget",)
-    if skill == "agent-debug":
-        return ("guard:agent_debug",)
-    if skill == "instinct-ledger":
-        return ("guard:instinct_ledger",)
-    if skill == "skill-scout":
-        return ("guard:skill_scout",)
-    if skill == "skill-health":
-        return ("guard:skill_health",)
     if skill != "ralplan":
-        return ()
+        return _OPERATOR_GUARD_MARKERS.get(skill, ())
     if any(marker in normalized for marker in ("safe", "safely", "안전", "सुरक्षित")):
         markers = ["guard:safe_feature_change"]
         if "안전" in normalized:
@@ -5835,32 +5363,7 @@ def _is_command_operator_failure_or_coding_request(message: str) -> bool:
     normalized = _fast_path_text(message)
     if command_request_is_failure_or_agent_question(normalized_phrase(message), routing_tokens(normalized_phrase(message))):
         return True
-    return any(
-        marker in normalized
-        for marker in (
-            "failed with",
-            "failure log",
-            "stack trace",
-            "root cause",
-            "find root cause",
-            "fix the failing",
-            "fix failing",
-            "fix test",
-            "fix tests",
-            "test failed",
-            "tests failed",
-            "build failed",
-            "ci failed",
-            "lint failed",
-            "typecheck failed",
-            "고쳐",
-            "수정",
-            "실패 원인",
-            "실패 로그",
-            "스택 트레이스",
-            "원인 찾아",
-        )
-    )
+    return any(marker in normalized for marker in _policy._COMMAND_FAST_PATH_BLOCKERS)
 
 
 def _app_work_or_meeting_issues_applies(message: str) -> bool:
@@ -5941,112 +5444,37 @@ def _is_gateway_delivery_policy_request(normalized: str) -> bool:
 
 def _is_live_info_operator_setup_or_research_request(message: str) -> bool:
     normalized = _fast_path_text(message)
-    return any(
-        marker in normalized
-        for marker in (
-            "web search",
-            "web research",
-            "source backed",
-            "with citations",
-            "citations",
-            "sources",
-            "best practices",
-            "api best practices",
-            "plugin is missing",
-            "plugin missing",
-            "provider setup",
-            "setup needed",
-            "what setup",
-            "connector is missing",
-            "connector missing",
-            "create calendar event",
-            "calendar event",
-            "calendar invite",
-            "웹서치",
-            "웹 리서치",
-            "출처",
-            "근거",
-            "셋업",
-            "설정 필요",
-            "캘린더 초대",
-        )
-    )
+    return any(marker in normalized for marker in _policy._LIVE_INFO_OPERATOR_BLOCKERS)
 
 
 def _is_content_operator_research_connector_or_materials_request(message: str) -> bool:
     normalized = _fast_path_text(message)
-    return any(
-        marker in normalized
-        for marker in (
-            "web search",
-            "web research",
-            "with citations",
-            "citations",
-            "source finder",
-            "find sources",
-            "find a skill",
-            "find skills",
-            "is there a skill",
-            "skill for",
-            "skill candidate",
-            "skill discovery",
-            "existing skill",
-            "before building one",
-            "before creating one",
-            "ops review",
-            "weekly ops review",
-            "operating review",
-            "customer feedback",
-            "release risks",
-            "image card",
-            "summary card",
-            "announcement card",
-            "release notes image",
-            "release notes card",
-            "release notes thumbnail",
-            "thumbnail",
-            "poster",
-            "visual",
-            "image",
-            "send email",
-            "send an email",
-            "send the email",
-            "send slack",
-            "post to slack",
-            "post to discord",
-            "create linear ticket",
-            "export pdf",
-            "export to pdf",
-            "export to ppt",
-            "make a ppt",
-            "make slides",
-            "turn into slides",
-            "웹서치",
-            "웹 리서치",
-            "출처 찾아",
-            "스킬 찾아",
-            "스킬 있어",
-            "스킬이 있어",
-            "스킬 후보",
-            "기존 스킬",
-            "ops 리뷰",
-            "운영 리뷰",
-            "고객 피드백",
-            "릴리즈 리스크",
-            "이미지",
-            "사진",
-            "카드",
-            "썸네일",
-            "포스터",
-            "메일 보내",
-            "이메일 보내",
-            "이메일 발송",
-            "pdf로",
-            "ppt로",
-            "피피티",
-            "슬라이드",
-        )
-    )
+    return any(marker in normalized for marker in _policy._CONTENT_FAST_PATH_BLOCKERS)
+
+
+_OPERATOR_PHRASE_MARKERS = {
+    "operator_surface_fast_path:visual": "phrase:visual_request",
+    "operator_surface_fast_path:paper": "phrase:paper_learning_request",
+    "operator_surface_fast_path:long_document": "phrase:long_document_request",
+    "operator_surface_fast_path:web_research": "phrase:web_research_request",
+    "operator_surface_fast_path:source": "phrase:source_request",
+    "operator_surface_fast_path:delivery": "phrase:delivery_request",
+    "operator_surface_fast_path:doctor": "phrase:doctor_health",
+    "operator_surface_fast_path:github_event": "phrase:github_event",
+    "operator_surface_fast_path:memory": "phrase:memory_curation",
+    "operator_surface_fast_path:executor": "phrase:executor_request",
+    "operator_surface_fast_path:materials": "phrase:materials_request",
+    "operator_surface_fast_path:command_operator": "phrase:command_operator_request",
+    "operator_surface_fast_path:connector_operator": "phrase:connector_operator_request",
+    "operator_surface_fast_path:live_info": "phrase:live_info_request",
+    "operator_surface_fast_path:content_operator": "phrase:content_request",
+    "operator_surface_fast_path:media_input": "phrase:media_input_request",
+    "operator_surface_fast_path:data_analysis": "phrase:data_analysis_request",
+    "operator_surface_fast_path:workspace_file": "phrase:workspace_file_request",
+    "operator_surface_fast_path:harness_inventory": "phrase:harness_inventory_request",
+    "operator_surface_fast_path:automation": "phrase:automation_request",
+    "operator_surface_fast_path:agent_board": "phrase:agent_topology_request",
+}
 
 
 def _operator_surface_phrase_marker(marker: str, phrase: str) -> str:
@@ -6055,49 +5483,7 @@ def _operator_surface_phrase_marker(marker: str, phrase: str) -> str:
         if any(value in normalized for value in ("risk", "risky", "위험")):
             return "phrase:planning_risk"
         return "phrase:planning_safe_change"
-    if marker == "operator_surface_fast_path:visual":
-        return "phrase:visual_request"
-    if marker == "operator_surface_fast_path:paper":
-        return "phrase:paper_learning_request"
-    if marker == "operator_surface_fast_path:long_document":
-        return "phrase:long_document_request"
-    if marker == "operator_surface_fast_path:web_research":
-        return "phrase:web_research_request"
-    if marker == "operator_surface_fast_path:source":
-        return "phrase:source_request"
-    if marker == "operator_surface_fast_path:delivery":
-        return "phrase:delivery_request"
-    if marker == "operator_surface_fast_path:doctor":
-        return "phrase:doctor_health"
-    if marker == "operator_surface_fast_path:github_event":
-        return "phrase:github_event"
-    if marker == "operator_surface_fast_path:memory":
-        return "phrase:memory_curation"
-    if marker == "operator_surface_fast_path:executor":
-        return "phrase:executor_request"
-    if marker == "operator_surface_fast_path:materials":
-        return "phrase:materials_request"
-    if marker == "operator_surface_fast_path:command_operator":
-        return "phrase:command_operator_request"
-    if marker == "operator_surface_fast_path:connector_operator":
-        return "phrase:connector_operator_request"
-    if marker == "operator_surface_fast_path:live_info":
-        return "phrase:live_info_request"
-    if marker == "operator_surface_fast_path:content_operator":
-        return "phrase:content_request"
-    if marker == "operator_surface_fast_path:media_input":
-        return "phrase:media_input_request"
-    if marker == "operator_surface_fast_path:data_analysis":
-        return "phrase:data_analysis_request"
-    if marker == "operator_surface_fast_path:workspace_file":
-        return "phrase:workspace_file_request"
-    if marker == "operator_surface_fast_path:harness_inventory":
-        return "phrase:harness_inventory_request"
-    if marker == "operator_surface_fast_path:automation":
-        return "phrase:automation_request"
-    if marker == "operator_surface_fast_path:agent_board":
-        return "phrase:agent_topology_request"
-    return "phrase:operator_surface"
+    return _OPERATOR_PHRASE_MARKERS.get(marker, "phrase:operator_surface")
 
 
 def _operator_surface_score(skill: str, extra_markers: tuple[str, ...]) -> int:
@@ -6198,19 +5584,13 @@ def _guarded_operator_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if explicit_skill_invocation(routing_message):
-        return None
     if is_skill_catalog_question(routing_message):
         return None
     if _is_fast_plain_direct_answer_question(routing_message):
         return None
     if _guarded_operator_fast_path_blocked(routing_message):
         return None
-    if _ecosystem_identity_connector_fast_path_signal(routing_message):
-        return None
-    if classify_task(message):
+    if _ecosystem_identity_connector_fast_path_signal(routing_message) or classify_task(message):
         return None
     routing_text = prepare_routing_text(routing_message)
     normalized_query = normalized_phrase(routing_text.scoring_text)
@@ -6304,22 +5684,16 @@ def _guarded_fast_path_dispatch(
     if blocked_fn(fast_text) or not signal_fn(fast_text):
         return None
     selected_harness = primary_harness_for_skill(selected_skill)
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=matched,
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=matched,
     )
 
 
@@ -6356,22 +5730,16 @@ def _specialist_domain_fast_path_decision(
     selected_harness = primary_harness_for_skill(selected_skill)
     reason = "Matched a complete specialist-domain trigger or a normalized domain cue pair."
     score = 54
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=tuple(f"domain:{cue}" for cue in matched_cues),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=tuple(f"domain:{cue}" for cue in matched_cues),
     )
 
 
@@ -6420,38 +5788,24 @@ def _multiple_complete_domain_intents_decision(
     )
 
 
+@lru_cache(maxsize=256)
+def _compact_fast_path_term(term: str) -> str:
+    """Cache only fixed vocabulary, never a request or its normalized text."""
+    return _fast_path_compact(term)
+
+
+def _has_fast_path_term(text: str, terms: tuple[str, ...], compact: str | None = None) -> bool:
+    if compact is None:
+        compact = _fast_path_compact(text)
+    return any(term in text or _compact_fast_path_term(term) in compact for term in terms)
+
+
 def _feedback_triage_fast_path_signal(text: str) -> bool:
-    compact = _fast_path_compact(text)
-    return any(term in text or _fast_path_compact(term) in compact for term in _FEEDBACK_TRIAGE_FAST_PATH_TERMS)
+    return _has_fast_path_term(text, _FEEDBACK_TRIAGE_FAST_PATH_TERMS)
 
 
 def _ecosystem_identity_connector_fast_path_signal(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(
-        term in text or _fast_path_compact(term) in compact
-        for term in (
-            "agentchat connector",
-            "agentchat peer-to-peer",
-            "peer-to-peer agent messaging",
-            "peer to peer agent messaging",
-            "websocket identity",
-            "websocket connector",
-            "clawsocial connector",
-            "social discovery connector",
-            "windy pairing",
-            "windymail mailbox",
-            "matrix chat identity",
-            "antigravity cli connector",
-            "agy cli bridge",
-            "agy bridge connector",
-            "macos keychain oauth",
-            "oracle oci connector",
-            "oracle genai connector",
-            "miniverse bridge",
-            "crustocean platform connector",
-        )
-    )
+    return _has_fast_path_term(_fast_path_text(message), _cues.IDENTITY_CONNECTORS)
 
 
 # Which OMH capability family a request names. Keys are the canonical family
@@ -6548,7 +5902,6 @@ def _capability_toggle_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
@@ -6556,10 +5909,8 @@ def _capability_toggle_fast_path_decision(
 
     Strict conjunction -- a named family AND an on/off verb AND no blocker --
     so it stays out of the coding lane. An explicitly invoked workflow always
-    wins, matching the guard `_operator_surface_fast_path_decision` uses.
+    wins, just as it does for the operator routes.
     """
-    if _has_explicit_invocation_prefix(routing_message) or explicit_skill_invocation(routing_message, query=query):
-        return None
     if contains_cue_phrase(routing_message, _CAPABILITY_TOGGLE_BLOCKERS):
         return None
     family_id = _capability_toggle_family(routing_message)
@@ -6577,22 +5928,16 @@ def _capability_toggle_fast_path_decision(
         f"{'disable' if wants_off else 'enable'} verb; route to capability policy before scoring workflows."
     )
     score = 58
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=(f"capability_family:{family_id}", "capability_state:off" if wants_off else "capability_state:on"),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=(f"capability_family:{family_id}", "capability_state:off" if wants_off else "capability_state:on"),
     )
 
 
@@ -6710,27 +6055,21 @@ def _ulw_owner_choice_fast_path_decision(
         "show executor readiness and let the user's choice select the coding owner."
     )
     score = 30
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=(
-            "ulw_owner_choice:named_cli",
-            "guard:executor_runtime_readiness",
-            "operator_surface_fast_path:owner_choice",
-            "guard_fast_path:ulw_owner_choice_before_engine_route",
-        ),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=(
+            "ulw_owner_choice:named_cli",
+            "guard:executor_runtime_readiness",
+            "operator_surface_fast_path:owner_choice",
+            "guard_fast_path:ulw_owner_choice_before_engine_route",
+        ),
     )
 
 
@@ -6742,8 +6081,6 @@ def _coding_status_board_fast_path_decision(
     min_confidence: str,
 ) -> ChatRouteDecision | None:
     """Claim the "what is running" phrasings that reach no owner today."""
-    if _has_explicit_invocation_prefix(routing_message) or explicit_skill_invocation(routing_message):
-        return None
     if contains_cue_phrase(routing_message, _CODING_STATUS_BOARD_BLOCKERS):
         return None
     if not contains_cue_phrase(routing_message, _CODING_STATUS_BOARD_CUES):
@@ -6752,22 +6089,16 @@ def _coding_status_board_fast_path_decision(
     selected_harness = primary_harness_for_skill(selected_skill)
     reason = "Asked what is running with no other owner; show the observed coding status board."
     score = 34
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=("status_board:running_question",),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("status_board:running_question",),
     )
 
 
@@ -6801,8 +6132,7 @@ def _product_shaping_fast_path_decision(
 
 
 def _product_shaping_fast_path_signal(text: str) -> bool:
-    compact = _fast_path_compact(text)
-    return any(term in text or _fast_path_compact(term) in compact for term in _PRODUCT_SHAPING_FAST_PATH_TERMS)
+    return _has_fast_path_term(text, _PRODUCT_SHAPING_FAST_PATH_TERMS)
 
 
 def _workflow_learning_feedback_fast_path_decision(
@@ -6887,22 +6217,15 @@ def _workflow_learning_fast_path_signal(text: str) -> bool:
     compact = _fast_path_compact(text)
     if not text:
         return False
-    if _explicit_missed_route_learning_request(text):
-        return True
-    has_learning_subject = any(
-        term in text or _fast_path_compact(term) in compact for term in _WORKFLOW_LEARNING_FAST_PATH_TERMS
-    )
-    if not has_learning_subject:
-        return False
-    return any(
-        term in text or _fast_path_compact(term) in compact for term in _WORKFLOW_LEARNING_FAST_PATH_ACTION_TERMS
+    return _explicit_missed_route_learning_request(text) or (
+        _has_fast_path_term(text, _WORKFLOW_LEARNING_FAST_PATH_TERMS, compact)
+        and _has_fast_path_term(text, _WORKFLOW_LEARNING_FAST_PATH_ACTION_TERMS, compact)
     )
 
 
 def _explicit_missed_route_learning_request(text: str) -> bool:
     if not is_missed_route_feedback(text):
         return False
-    compact = _fast_path_compact(text)
     explicit_markers = (
         "missed route",
         "missed workflow",
@@ -6917,7 +6240,7 @@ def _explicit_missed_route_learning_request(text: str) -> bool:
         "라우터가 잘못",
         "워크플로 잘못",
     )
-    return any(marker in text or _fast_path_compact(marker) in compact for marker in explicit_markers)
+    return _has_fast_path_term(text, explicit_markers)
 
 
 def _workflow_learning_fast_path_next_action(message: str) -> str:
@@ -6970,15 +6293,11 @@ def _guarded_operator_fast_path_blocked(message: str) -> bool:
 
 
 def _feedback_triage_fast_path_blocked(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(blocker in text or _fast_path_compact(blocker) in compact for blocker in _FEEDBACK_TRIAGE_FAST_PATH_BLOCKERS)
+    return _has_fast_path_term(_fast_path_text(message), _FEEDBACK_TRIAGE_FAST_PATH_BLOCKERS)
 
 
 def _product_shaping_fast_path_blocked(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(blocker in text or _fast_path_compact(blocker) in compact for blocker in _PRODUCT_SHAPING_FAST_PATH_BLOCKERS)
+    return _has_fast_path_term(_fast_path_text(message), _PRODUCT_SHAPING_FAST_PATH_BLOCKERS)
 
 
 def _first_guarded_operator_fast_path_index(guards: tuple[Any, ...]) -> int | None:
@@ -7018,9 +6337,7 @@ def _trivial_message_fast_path_decision(
     and `explicit_skill_invocation` already knows every name and alias.
     """
     text = routing_message.strip()
-    if not text:
-        return None
-    if explicit_skill_invocation(text, query=query) is not None:
+    if not text or explicit_skill_invocation(text, query=query) is not None:
         return None
     # A leading @mention is addressing, not content: on Slack the observed bug
     # message was literally "@mikument-harness?".
@@ -7143,11 +6460,11 @@ def _bounded_direct_task_fast_path_decision(
     message: str,
     *,
     routing_message: str,
-    query: RoutingQuery,
+    invoked: str | None,
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    scoped = _bounded_direct_blocker_scope(routing_message, query)
+    scoped = _bounded_direct_blocker_scope(routing_message, invoked)
     if not contains_cue_phrase(scoped, _BOUNDED_DIRECT_TASK_TERMS):
         return None
     if contains_cue_phrase(scoped, _BOUNDED_DIRECT_TASK_BLOCKERS):
@@ -7160,16 +6477,14 @@ def _bounded_direct_task_fast_path_decision(
     return _direct_answer_decision(message, source=source, min_confidence=min_confidence)
 
 
-def _bounded_direct_blocker_scope(routing_message: str, query: RoutingQuery) -> str:
+def _bounded_direct_blocker_scope(routing_message: str, invoked: str | None) -> str:
     """Blocker matching must ignore an explicitly invoked workflow name.
 
     Workflow names such as `idea-to-deploy` contain blocker tokens
     (`deploy`); the guard should judge the requested task, not the name."""
-    invoked = explicit_skill_invocation(routing_message, routable_definitions(), query)
     if not invoked:
         return routing_message
-    scoped = normalized_phrase(routing_message).replace(normalized_phrase(invoked), " ")
-    return scoped
+    return normalized_phrase(routing_message).replace(normalized_phrase(invoked), " ")
 
 
 @message_cache(maxsize=1)
@@ -7292,9 +6607,7 @@ def _router_direct_answer_recommendation(query: str) -> dict[str, object]:
 
 def _generic_omh_catalog_question(message: str) -> bool:
     text = message.strip().lower()
-    if is_native_entrypoint_question(message):
-        return True
-    if _is_broad_capability_catalog_question(text):
+    if is_native_entrypoint_question(message) or _is_broad_capability_catalog_question(text):
         return True
     has_omh_context = any(marker in text for marker in ("omh", "oh-my-hermes", "oh my hermes"))
     if not has_omh_context:
@@ -7535,16 +6848,13 @@ def explicit_skill_invocation(
     message = executable_routing_text(message)
     definitions = definitions or routable_definitions()
     names = {definition.name for definition in definitions}
-    selected = (
-        explicit_skill_name(message, names, query)
-        or _verb_invoked_skill_name(message, names)
-        or _verb_invoked_public_display_name(message, names)
-    )
+    selected = explicit_skill_name(message, names, query) or _verb_invoked_skill_name(message, names)
     # Explicit naming cannot turn employer work into candidate work. This
     # consumer also feeds the fast path, which bypasses recommendation guards.
-    normalized = normalized_phrase(message)
-    if selected == "ai-job-search" and employer_hiring_intent(normalized, routing_tokens(normalized)):
-        return None
+    if selected == "ai-job-search":
+        normalized = normalized_phrase(message)
+        if employer_hiring_intent(normalized, routing_tokens(normalized)):
+            return None
     return selected
 
 
@@ -7556,25 +6866,6 @@ _VERB_INVOCATION_CUES = frozenset({"use", "run", "invoke", "apply"})
 # Politeness or sequencing openers that may precede the verb without changing
 # the imperative reading.
 _VERB_INVOCATION_LEADING_FILLERS = frozenset({"please", "pls", "kindly", "ok", "okay", "now", "first", "then"})
-
-
-def _verb_invoked_public_display_name(message: str, names: set[str]) -> str | None:
-    """Resolve an imperative public label that intentionally remains uncanonicalized."""
-
-    public_names = {
-        display_name: canonical_name
-        for display_name, canonical_name in _canonical_skill_by_display_name().items()
-        if canonical_name in names and display_name != canonical_name
-    }
-    display_name = _verb_invocation_candidate(message)
-    canonical_name = public_names.get(display_name)
-    if (
-        canonical_name is not None
-        and _verb_invocation_name_is_distinctive(display_name)
-        and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
-    ):
-        return canonical_name
-    return None
 
 
 def _verb_invocation_candidate(message: str) -> str:
@@ -7602,14 +6893,24 @@ def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
       rollout" never promotes `plan`.
     """
     candidate = _verb_invocation_candidate(message)
+    if not _verb_invocation_name_is_distinctive(candidate):
+        return None
     if (
         candidate in names
-        and _verb_invocation_name_is_distinctive(candidate)
         and candidate not in SKILL_INVOCATION_MARKERS
         and candidate not in OMH_INVOCATION_MARKERS
         and not _explicit_skill_candidate_is_negated(message, candidate)
     ):
         return candidate
+    # A public label may have intentionally survived the display-name rewrite.
+    canonical = _canonical_skill_by_display_name().get(candidate)
+    if (
+        canonical is not None
+        and canonical in names
+        and canonical != candidate
+        and not _explicit_skill_candidate_is_negated(message, candidate, canonical)
+    ):
+        return canonical
     return None
 
 
@@ -8132,9 +7433,7 @@ def _heavy_lane_vagueness_reason(message: str, skill: str) -> str:
     filler/deictic references are stripped, names nothing else at all.
     """
     trigger_stems = _HEAVY_LANE_TRIGGER_TOKEN_STEMS.get(skill)
-    if trigger_stems is None:
-        return ""
-    if len(message.split()) > _HEAVY_LANE_VAGUENESS_MAX_WORDS:
+    if trigger_stems is None or len(message.split()) > _HEAVY_LANE_VAGUENESS_MAX_WORDS:
         return ""
     if _heavy_lane_has_concrete_anchor(message):
         return ""
@@ -8233,6 +7532,10 @@ def _is_heavy_lane_vagueness_reason(reason: str) -> bool:
 def _is_plain_direct_answer_question(message: str, *, candidate_score: int) -> bool:
     if candidate_score > 4:
         return False
+    return _plain_answer_matches(message, fast=False)
+
+
+def _plain_answer_matches(message: str, *, fast: bool) -> bool:
     text = message.strip().lower()
     if not text:
         return False
@@ -8251,7 +7554,11 @@ def _is_plain_direct_answer_question(message: str, *, candidate_score: int) -> b
         return True
     if _contains_direct_answer_blocker(text) or _contains_direct_answer_blocker(direct_text):
         return False
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_STARTERS):
+    if fast:
+        if not direct_text.startswith(("please explain", "explain ", "describe ", "tell me ")):
+            return False
+        return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS + _DIRECT_ANSWER_SETUP_KEYWORDS)
+    if direct_text.startswith(_DIRECT_ANSWER_STARTERS):
         return True
     return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS) and "?" in text
 
@@ -8397,9 +7704,7 @@ def _is_narration_not_request(message: str) -> bool:
     if contains_cue_phrase(normalized, _NARRATION_REQUEST_PHRASES + _MEMORY_RECALL_INCIDENT_CUES):
         return False
     words = normalized.split()
-    if not words:
-        return False
-    if words[0] in _NARRATION_AMBIGUOUS_REQUEST_VERBS:
+    if not words or words[0] in _NARRATION_AMBIGUOUS_REQUEST_VERBS:
         return False
     tokens = routing_tokens(normalized)
     if tokens & _NARRATION_REQUEST_VERBS:
@@ -8421,36 +7726,7 @@ def _is_domain_lane_concept_question(message: str) -> bool:
 
 
 def _is_fast_plain_direct_answer_question(message: str) -> bool:
-    text = message.strip().lower()
-    if not text:
-        return False
-    direct_text = _strip_direct_answer_soft_prefix(text)
-    if _is_plain_setup_how_to_question(direct_text):
-        return True
-    if _is_plain_conversational_turn(direct_text):
-        return True
-    if _is_plain_simple_answerable_request(text, direct_text):
-        return True
-    if _is_direct_answer_concept_question(text, direct_text):
-        return True
-    if _is_plain_text_transform_question(text, direct_text):
-        return True
-    if _is_plain_error_or_log_help_question(text, direct_text):
-        return True
-    if _contains_direct_answer_blocker(text) or _contains_direct_answer_blocker(direct_text):
-        return False
-    if not any(
-        direct_text.startswith(starter)
-        for starter in (
-            "please explain",
-            "explain ",
-            "describe ",
-            "tell me ",
-        )
-    ):
-        return False
-    keywords = _DIRECT_ANSWER_KEYWORDS + _DIRECT_ANSWER_SETUP_KEYWORDS
-    return any(keyword in direct_text for keyword in keywords)
+    return _plain_answer_matches(message, fast=True)
 
 
 def _strip_direct_answer_soft_prefix(text: str) -> str:
@@ -8461,7 +7737,7 @@ def _strip_direct_answer_soft_prefix(text: str) -> str:
 
 
 def _is_plain_setup_how_to_question(text: str) -> bool:
-    if not any(text.startswith(starter) for starter in _DIRECT_ANSWER_HOW_TO_STARTERS):
+    if not text.startswith(_DIRECT_ANSWER_HOW_TO_STARTERS):
         return False
     if _contains_marker(text, _DIRECT_ANSWER_HARD_BLOCKERS):
         return False
@@ -8528,7 +7804,7 @@ _DIRECT_ANSWER_TIME_MARKERS = (
 
 
 def _is_plain_regex_snippet_request(direct_text: str) -> bool:
-    return any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_REGEX_STARTERS)
+    return direct_text.startswith(_DIRECT_ANSWER_REGEX_STARTERS)
 
 
 def _is_plain_time_question(text: str) -> bool:
@@ -8543,12 +7819,9 @@ def _is_plain_simple_answerable_request(text: str, direct_text: str) -> bool:
 
 
 def _is_plain_error_or_log_help_question(text: str, direct_text: str) -> bool:
-    if _contains_marker(text, _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS) or _contains_marker(
-        direct_text,
-        _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS,
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS, direct_text):
         return False
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_ERROR_HELP_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_ERROR_HELP_STARTERS):
         return True
     if any(subject in direct_text for subject in _DIRECT_ANSWER_KOREAN_ERROR_HELP_SUBJECTS):
         return any(action in direct_text for action in _DIRECT_ANSWER_KOREAN_ERROR_HELP_ACTIONS)
@@ -8558,12 +7831,9 @@ def _is_plain_error_or_log_help_question(text: str, direct_text: str) -> bool:
 def _is_plain_text_transform_question(text: str, direct_text: str) -> bool:
     if _is_single_word_translation_request(direct_text):
         return True
-    if _contains_marker(text, _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS) or _contains_marker(
-        direct_text,
-        _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS,
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS, direct_text):
         return False
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS):
         return True
     if any(subject in direct_text for subject in _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_SUBJECTS):
         return any(action in direct_text for action in _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_ACTIONS)
@@ -8590,19 +7860,17 @@ def _is_single_word_translation_request(direct_text: str) -> bool:
 def _is_direct_answer_concept_question(text: str, direct_text: str) -> bool:
     if _is_blocked_term_definition_question(direct_text):
         return True
-    if _contains_marker(text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS) or _contains_marker(
-        direct_text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS, direct_text):
         return False
     stripped = direct_text.strip(" \t\r\n.!?¿¡。！？")
-    if any(stripped.startswith(marker) for marker in _DIRECT_ANSWER_MULTILINGUAL_CONTEXT_QUESTIONS):
+    if stripped.startswith(_DIRECT_ANSWER_MULTILINGUAL_CONTEXT_QUESTIONS):
         return False
     if _is_what_means_concept_question(direct_text):
         return True
     has_concept_keyword = _contains_concept_keyword(direct_text)
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_CONCEPT_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_CONCEPT_STARTERS):
         return has_concept_keyword or _is_short_generic_concept_question(direct_text)
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_MULTILINGUAL_CONCEPT_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_MULTILINGUAL_CONCEPT_STARTERS):
         return _is_short_generic_multilingual_concept_question(direct_text)
     if any(marker in direct_text for marker in _DIRECT_ANSWER_KOREAN_CONCEPT_MARKERS):
         return has_concept_keyword or _is_short_generic_korean_concept_question(direct_text)
@@ -8615,11 +7883,9 @@ def _is_direct_answer_concept_question(text: str, direct_text: str) -> bool:
         and _is_short_generic_concept_question(direct_text)
     ):
         return True
-    if has_concept_keyword and any(
-        direct_text.startswith(starter) for starter in _DIRECT_ANSWER_CONCEPT_EXPLAIN_STARTERS
-    ):
+    if has_concept_keyword and direct_text.startswith(_DIRECT_ANSWER_CONCEPT_EXPLAIN_STARTERS):
         return True
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_MULTILINGUAL_EXPLAIN_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_MULTILINGUAL_EXPLAIN_STARTERS):
         return _is_short_generic_multilingual_concept_question(direct_text)
     if any(marker in direct_text for marker in _DIRECT_ANSWER_KOREAN_EXPLAIN_MARKERS):
         return has_concept_keyword or _is_short_generic_korean_concept_question(direct_text)
@@ -8721,16 +7987,27 @@ def _contains_direct_answer_blocker(text: str) -> bool:
 
 @message_cache(maxsize=0)
 def _marker_words(text: str) -> str:
-    return f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+    return f" {' '.join(_word_tokens(text))} "
 
 
-def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
-    word_text = _marker_words(text)
+@lru_cache(maxsize=8)
+def _marker_patterns(markers: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Compile the fixed blocker lists once. Only ASCII words need token boundaries."""
+    words, fragments = [], []
     for marker in markers:
         if marker.isascii() and marker.replace("-", "").replace(" ", "").isalnum():
-            if f" {marker} " in word_text:
-                return True
-        elif marker in text:
+            words.append(f" {marker} ")
+        else:
+            fragments.append(marker)
+    return tuple(words), tuple(fragments)
+
+
+def _contains_marker(text: str, markers: tuple[str, ...], direct_text: str | None = None) -> bool:
+    words, fragments = _marker_patterns(markers)
+    variants = (text,) if direct_text is None or direct_text == text else (text, direct_text)
+    for variant in variants:
+        padded = _marker_words(variant)
+        if any(word in padded for word in words) or any(fragment in variant for fragment in fragments):
             return True
     return False
 
@@ -8954,21 +8231,6 @@ def _not_evidence_from_boundary(boundary: str) -> list[str]:
     return ["completion claim without observed evidence"]
 
 
-def _int_value(value: object, default: int = 0) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
-
-
 def _resolved_reasoning_demand(item: dict[str, object]) -> str:
     value = item.get("reasoning_demand")
     if value in {"light", "standard", "heavy"}:
@@ -8978,9 +8240,3 @@ def _resolved_reasoning_demand(item: dict[str, object]) -> str:
         (definition.reasoning_demand for definition in routable_definitions() if definition.name == skill),
         "standard",
     )
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]

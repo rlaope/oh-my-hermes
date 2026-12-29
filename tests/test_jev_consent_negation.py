@@ -15,9 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.jev_ask_client import TransportReply  # noqa: E402
 from omh.plugin_bundle.omh.jev_ask_store import forget_answered_asks  # noqa: E402
 from omh.plugin_bundle.omh.jev_consent import (  # noqa: E402

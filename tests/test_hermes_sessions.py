@@ -9,9 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.paths import OmhPaths
 from omh.surfaces.hermes_sessions import HERMES_SESSION_SCHEMA_VERSION, LIVE_WINDOW_SECONDS, observe_hermes_sessions
 
@@ -30,6 +29,13 @@ create table sessions (
     token_count integer
 )
 """
+
+
+def _assert_current_model(case, payload, value, *, effort, provider, label):
+    return case.assertEqual(
+        payload["current_model"],
+        {"observed": True, "value": value, "effort": effort, "provider": provider, "label": label},
+    )
 
 
 class HermesSessionObservationTests(unittest.TestCase):
@@ -81,29 +87,19 @@ class HermesSessionObservationTests(unittest.TestCase):
             self.assertTrue(all("title" not in statement.lower() for statement in statements))
             self.assertTrue(all("token" not in statement.lower() for statement in statements))
             self.assertEqual(payload["schema_version"], HERMES_SESSION_SCHEMA_VERSION)
-            self.assertTrue(payload["observed"])
-            self.assertEqual(payload["reason"], "")
+            assert_field_checks(self, payload, observed=TRUTHY, reason="")
             # Two rows are open, but only the one touched within the live
             # window counts as live; the other is open and idle.
-            self.assertEqual(payload["live"], 1)
-            self.assertEqual(payload["open"], 2)
-            self.assertEqual(payload["stale"], 1)
+            assert_fields(self, payload, live=1, open=2, stale=1)
             self.assertEqual(payload["live_window_seconds"], LIVE_WINDOW_SECONDS)
             self.assertEqual(payload["total"], 3)
-            self.assertEqual(
-                payload["current_model"],
-                {
-                    "observed": True,
-                    "value": "gpt-5.6-sol",
-                    "effort": "medium",
-                    "provider": "openai-codex",
-                    "label": "gpt-5.6-sol:medium",
-                },
+            _assert_current_model(
+                self, payload, "gpt-5.6-sol", effort="medium", provider="openai-codex",
+                label="gpt-5.6-sol:medium",
             )
             self.assertNotIn("by_source", payload)
             self.assertNotIn("source", payload["current_model"])
-            self.assertNotIn("title", payload)
-            self.assertNotIn("token_count", payload)
+            assert_excludes(self, payload, "title", "token_count")
 
     def test_missing_database_degrades_without_creating_it(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -113,9 +109,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             payload = observe_hermes_sessions(paths)
 
             self.assertFalse(payload["observed"])
-            self.assertEqual(payload["reason"], "state_db_missing")
-            self.assertEqual(payload["live"], 0)
-            self.assertEqual(payload["total"], 0)
+            assert_fields(self, payload, reason="state_db_missing", live=0, total=0)
             self.assertFalse(payload["current_model"]["observed"])
             self.assertFalse((paths.hermes_home / "state.db").exists())
 
@@ -127,8 +121,7 @@ class HermesSessionObservationTests(unittest.TestCase):
 
             payload = observe_hermes_sessions(paths)
 
-            self.assertFalse(payload["observed"])
-            self.assertEqual(payload["reason"], "state_db_unreadable")
+            assert_field_checks(self, payload, observed=FALSY, reason="state_db_unreadable")
             self.assertFalse(payload["current_model"]["observed"])
 
     def test_special_characters_in_hermes_home_use_a_uri_safe_readonly_path(self) -> None:
@@ -163,9 +156,7 @@ class HermesSessionObservationTests(unittest.TestCase):
                 payload = observe_hermes_sessions(paths, now="2026-08-01T00:01:00Z")
 
                 self.assertTrue(payload["observed"])
-                self.assertEqual(payload["reason"], "")
-                self.assertEqual(payload["live"], 1)
-                self.assertEqual(payload["total"], 1)
+                assert_fields(self, payload, reason="", live=1, total=1)
 
     def test_missing_or_malformed_model_config_preserves_the_observed_model(self) -> None:
         for model_config in (None, "not-json", "[]", '{"reasoning_config": []}'):
@@ -184,16 +175,7 @@ class HermesSessionObservationTests(unittest.TestCase):
                 payload = observe_hermes_sessions(paths, now="2026-08-01T00:01:00Z")
 
                 self.assertTrue(payload["observed"])
-                self.assertEqual(
-                    payload["current_model"],
-                    {
-                        "observed": True,
-                        "value": "model-only",
-                        "effort": "",
-                        "provider": "",
-                        "label": "model-only",
-                    },
-                )
+                _assert_current_model(self, payload, "model-only", effort="", provider="", label="model-only")
 
     def test_open_sessions_without_recent_activity_are_idle_not_live(self) -> None:
         # The owner's state.db held 53 rows with no `ended_at` (crashes,
@@ -219,8 +201,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             payload = observe_hermes_sessions(paths, now=datetime.fromtimestamp(now, tz=timezone.utc))
 
             self.assertEqual((payload["live"], payload["open"], payload["stale"], payload["total"]), (1, 4, 3, 4))
-            self.assertEqual(payload["current_model"]["value"], "fresh")
-            self.assertEqual(payload["current_model"]["provider"], "og")
+            assert_fields(self, payload, "current_model", value="fresh", provider="og")
 
             nothing_recent = observe_hermes_sessions(paths, now=datetime.fromtimestamp(now + 86_400, tz=timezone.utc))
             self.assertEqual((nothing_recent["live"], nothing_recent["stale"]), (0, 4))

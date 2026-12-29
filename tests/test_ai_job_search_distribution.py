@@ -14,6 +14,7 @@ from unittest.mock import patch
 import zipfile
 
 from _platform_support import requires_posix, requires_secure_dir_io, requires_symlinks
+from _distribution_helpers import build_distributions
 from _local_package import load_local_package
 load_local_package()
 
@@ -35,9 +36,7 @@ LABEL = 'omh-ai-job-search'
 
 class AiJobSearchDistributionTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
         for key in ('HOME', 'TMPDIR', 'OMH_HOME', 'HERMES_HOME'):
             target = self.root / key.lower()
@@ -230,12 +229,8 @@ print('inert discovery, routing, install/update and doctor observed')
 
     @requires_secure_dir_io
     def test_package_only_helper(self):
-        result = self.run_command(['uv', 'build', '--out-dir', str(self.root / 'dist')], cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        wheels = list((self.root / 'dist').glob('*.whl'))
-        sdists = list((self.root / 'dist').glob('*.tar.gz'))
-        self.assertEqual((len(wheels), len(sdists)), (1, 1))
-        with zipfile.ZipFile(wheels[0]) as wheel, tarfile.open(sdists[0]) as sdist:
+        built, source = build_distributions(self.root / 'dist', env=self.env)
+        with zipfile.ZipFile(built) as wheel, tarfile.open(source) as sdist:
             for relative, data in self.expected.items():
                 name = relative.removeprefix('toolkit/')
                 self.assertEqual(wheel.read('omh/skills/ai_job_search_toolkit/' + name), data)
@@ -243,7 +238,7 @@ print('inert discovery, routing, install/update and doctor observed')
                 self.assertEqual(len(entries), 1)
                 self.assertEqual(sdist.extractfile(entries[0]).read(), data)
         python = self.root / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-        for command in (['uv', 'venv', '--offline', '--python', sys.executable, str(self.root / 'venv')], ['uv', 'pip', 'install', '--offline', '--python', str(python), '--no-deps', str(wheels[0])]):
+        for command in (['uv', 'venv', '--offline', '--python', sys.executable, str(self.root / 'venv')], ['uv', 'pip', 'install', '--offline', '--python', str(python), '--no-deps', str(built)]):
             result = self.run_command(command)
             self.assertEqual(result.returncode, 0, result.stderr)
         code = r'''

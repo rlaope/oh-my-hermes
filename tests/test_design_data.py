@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.design_data import (
     DESIGN_DATA_CONTEXTS,
@@ -77,8 +78,7 @@ class DesignDataQueryTests(unittest.TestCase):
         payload = query_design_data("palette", "fintech")
 
         self.assertEqual(payload["schema_version"], DESIGN_DATA_SCHEMA_VERSION)
-        self.assertEqual(payload["kind"], "palette")
-        self.assertEqual(payload["context"], "fintech")
+        assert_fields(self, payload, kind="palette", context="fintech")
         self.assertEqual(payload["available_contexts"], list(DESIGN_DATA_CONTEXTS))
         self.assertEqual(payload["count"], len(payload["rows"]))
         self.assertTrue(payload["rows"])
@@ -111,8 +111,7 @@ class DesignDataCliTests(unittest.TestCase):
     def test_design_command_is_wired_into_root_help(self) -> None:
         help_text = build_parser().format_help()
 
-        self.assertIn("design", help_text)
-        self.assertIn("Query curated local design reference data", help_text)
+        assert_contains(self, help_text, "design", "Query curated local design reference data")
 
     def test_cli_json_matches_the_query_payload(self) -> None:
         status, stdout, _ = run_cli(["design", "data", "--kind", "font", "--context", "mobile", "--json"])
@@ -134,8 +133,7 @@ class DesignDataCliTests(unittest.TestCase):
         status, _, stderr = run_cli(["design", "data", "--kind", "ux", "--context", "spaceship"])
 
         self.assertEqual(status, 2)
-        self.assertIn("unknown design context: spaceship", stderr)
-        self.assertIn("fintech", stderr)
+        assert_contains(self, stderr, "unknown design context: spaceship", "fintech")
 
     def test_cli_summary_without_context_covers_every_row(self) -> None:
         status, stdout, _ = run_cli(["design", "data", "--kind", "ux"], output_json=False)

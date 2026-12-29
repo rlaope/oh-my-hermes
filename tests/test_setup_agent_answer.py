@@ -11,10 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import tr  # noqa: E402
@@ -137,9 +134,7 @@ class AskAgentTests(unittest.TestCase):
 
 class SetupEndsWithTheMessageTests(unittest.TestCase):
     def setUp(self) -> None:
-        holder = TemporaryDirectory()
-        self.addCleanup(holder.cleanup)
-        self.root = Path(holder.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.base = ["setup", "--no-menubar"]
         homes = {"HOME": str(self.root), "OMH_HOME": str(self.root / ".omh"), "HERMES_HOME": str(self.root / ".hermes")}
         environment = patch.dict(os.environ, homes)
@@ -233,8 +228,7 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
         targets.write_text(json.dumps(registry), encoding="utf-8")
         damaged = {**json.loads(profile.read_text(encoding="utf-8")), "default_executor": ["bad"], "selected_categories": "bad", "parallelism": "bad"}
         profile.write_text(json.dumps(damaged), encoding="utf-8")
-        exit_code, stdout, stderr = run_cli(self.base)
-        self.assertEqual(exit_code, 0, stderr)
+        assert_cli_ok(self, run_cli(self.base))
         self.assertEqual({type(row) for row in json.loads(targets.read_text(encoding="utf-8"))["targets"].values()}, {dict})
         repaired = json.loads(profile.read_text(encoding="utf-8"))
         self.assertEqual((repaired["default_executor"], repaired["selected_categories"]), ("choose", ["safety-first"]))
@@ -246,8 +240,7 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
             for as_json in (True, False):
                 with self.subTest(flags=flags, json=as_json), patch.dict(os.environ, {"PATH": str(self.root)}), patch(
                     "omh.commands.setup._wizard_has_terminal", return_value=True):
-                    exit_code, stdout, stderr = run_cli([*self.base, *flags], output_json=as_json, agent=ask)
-                    self.assertEqual(exit_code, 0, stderr)
+                    stdout = assert_cli_ok(self, run_cli([*self.base, *flags], output_json=as_json, agent=ask))
                     if as_json:
                         self.assertEqual(json.loads(stdout)["ok"], True)
                         self.assertEqual(json.loads(stdout)["agent_answer"], {"status": "not_tested", "message": tr("en", "agent_no_hermes")})

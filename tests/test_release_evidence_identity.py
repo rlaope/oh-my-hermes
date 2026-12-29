@@ -8,13 +8,15 @@ verdict across the origin taxonomy (`git_checkout`, `source_archive`,
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_project_from_name
+from _assertions import assert_contains_at, assert_fields
 import hashlib
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 
+from _release_identity_fixture import OTHER_COMMIT, OTHER_TREE, fake_git_runner
 from omh.maintenance.release import release_evidence_bundle
 from omh.maintenance.release_identity import (
     build_input_manifest,
@@ -23,30 +25,10 @@ from omh.maintenance.release_identity import (
 )
 from omh.paths import OmhPaths
 
-COMMIT = "a" * 40
-TREE = "b" * 40
-OTHER_COMMIT = "c" * 40
-OTHER_TREE = "d" * 40
 ARCHIVE_DIGEST = "sha256:" + "1" * 64
 OTHER_ARCHIVE_DIGEST = "sha256:" + "2" * 64
 ARTIFACT_DIGEST = "sha256:" + "3" * 64
 OTHER_ARTIFACT_DIGEST = "sha256:" + "4" * 64
-
-
-def fake_git_runner(*, commit: str = COMMIT, tree: str = TREE, porcelain: str = "", fail: bool = False):
-    def runner(command, **kwargs):
-        if fail:
-            raise OSError("git is not available")
-        args = list(command)
-        if args[-2:] == ["rev-parse", "HEAD"]:
-            return SimpleNamespace(returncode=0, stdout=commit + "\n", stderr="")
-        if args[-2:] == ["rev-parse", "HEAD^{tree}"]:
-            return SimpleNamespace(returncode=0, stdout=tree + "\n", stderr="")
-        if "status" in args:
-            return SimpleNamespace(returncode=0, stdout=porcelain, stderr="")
-        return SimpleNamespace(returncode=1, stdout="", stderr="unexpected command")
-
-    return runner
 
 
 def git_bundle(paths: OmhPaths, *, artifact: Path | None = None) -> dict:
@@ -74,6 +56,10 @@ def digest_bundle(digest: str, *, kind: str, paths: OmhPaths) -> dict:
 
 def make_paths(tmp: str) -> OmhPaths:
     return OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+
+
+def _verify_repo_bundle(bundle, paths, **options):
+    return verify_release_evidence_bundle(bundle, repo_root="/repo", paths=paths, **options)
 
 
 class ReleaseEvidenceIdentityTests(unittest.TestCase):
@@ -118,19 +104,16 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertEqual(payload["status"], "ready")
         # A source binding alone does not establish curated publication notes.
         self.assertFalse(payload["publication_ready"])
-        self.assertIn("source_revision_bound", payload["claims"])
-        self.assertIn("input_manifest_digest_recorded", payload["claims"])
+        assert_contains_at(self, payload, ("claims",), "source_revision_bound", "input_manifest_digest_recorded")
 
     def test_verify_matching_on_unchanged_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             verdict = verify_release_evidence_bundle(bundle, repo_root="/repo", paths=paths, runner=fake_git_runner())
         self.assertEqual(verdict["verification"], "matching")
 
     def test_dirty_tree_blocks_ready_and_verifies_dirty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             payload = release_evidence_bundle(
                 version="v1.0.1",
                 paths=paths,
@@ -138,31 +121,21 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
                 write=True,
                 runner=fake_git_runner(porcelain=" M README.md\n"),
             )
-            self.assertEqual(payload["source_identity"]["dirty"], True)
-            self.assertEqual(payload["source_identity"]["dirty_file_count"], 1)
+            assert_fields(self, payload, "source_identity", dirty=True, dirty_file_count=1)
             # A dirty-but-identifiable checkout is still bound; dirtiness is a
             # verifier verdict, not an identity failure.
             self.assertEqual(payload["source_identity"]["identity_status"], "available")
 
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(porcelain=" M README.md\n"),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, runner=fake_git_runner(porcelain=" M README.md\n"))
         self.assertEqual(verdict["verification"], "dirty")
         self.assertIn("uncommitted", " ".join(verdict["reasons"]))
 
     def test_same_version_new_commit_is_mismatched_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(commit=OTHER_COMMIT, tree=OTHER_TREE),
+            verdict = _verify_repo_bundle(
+                bundle, paths, runner=fake_git_runner(commit=OTHER_COMMIT, tree=OTHER_TREE),
             )
         self.assertEqual(verdict["verification"], "mismatched_revision")
 
@@ -184,49 +157,31 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             bundle = git_bundle(paths, artifact=artifact)
             artifact.write_bytes(b"rebuilt-wheel-bytes")
 
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                artifact=artifact,
-                runner=fake_git_runner(),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, artifact=artifact, runner=fake_git_runner())
             self.assertEqual(verdict["verification"], "stale")
 
     def test_committed_gate_definition_change_changes_tree(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             # Same commit, different tree: a committed gate-definition change is
             # exactly the case the tree comparison exists for.
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(tree=OTHER_TREE),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, runner=fake_git_runner(tree=OTHER_TREE))
         self.assertEqual(verdict["verification"], "stale")
         self.assertIn("tree", " ".join(verdict["reasons"]))
 
     def test_generated_file_drift_uncommitted_is_dirty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(porcelain=" M skills/ultrawork/SKILL.md\n"),
+            verdict = _verify_repo_bundle(
+                bundle, paths, runner=fake_git_runner(porcelain=" M skills/ultrawork/SKILL.md\n"),
             )
         self.assertEqual(verdict["verification"], "dirty")
 
     def test_source_archive_without_digest_is_unavailable(self) -> None:
         identity = probe_source_identity("/not-a-repo", runner=fake_git_runner(fail=True))
-        self.assertEqual(identity["origin"], "unknown")
-        self.assertEqual(identity["identity_status"], "unavailable")
+        assert_fields(self, identity, origin="unknown", identity_status="unavailable")
 
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             payload = release_evidence_bundle(
                 version="v1.0.1",
                 paths=paths,
@@ -248,11 +203,9 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertEqual(verdict["verification"], "unverifiable")
 
     def test_source_archive_with_digest_binds_and_verifies(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = digest_bundle(ARCHIVE_DIGEST, kind="source_archive", paths=paths)
-            self.assertEqual(bundle["source_identity"]["origin"], "source_archive")
-            self.assertEqual(bundle["source_identity"]["identity_status"], "available")
+            assert_fields(self, bundle, "source_identity", origin="source_archive", identity_status="available")
 
             matching = verify_release_evidence_bundle(bundle, paths=paths, archive_digest=ARCHIVE_DIGEST)
             self.assertEqual(matching["verification"], "matching")
@@ -264,8 +217,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             self.assertEqual(changed["verification"], "stale")
 
     def test_installed_package_without_artifact_digest_is_unverifiable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = digest_bundle(ARTIFACT_DIGEST, kind="installed_package", paths=paths)
             self.assertEqual(bundle["source_identity"]["origin"], "installed_package")
 
@@ -287,8 +239,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
 
     def test_missing_bundle_reports_missing(self) -> None:
         verdict = verify_release_evidence_bundle(None, version="1.0.1", repo_root="/repo", runner=fake_git_runner())
-        self.assertEqual(verdict["verification"], "missing")
-        self.assertEqual(verdict["version"], "1.0.1")
+        assert_fields(self, verdict, verification="missing", version="1.0.1")
 
     def test_verify_never_writes(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -358,27 +309,20 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             artifact.write_bytes(b"wheel-bytes")
             bundle = git_bundle(paths, artifact=artifact)
 
-            without_artifact = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, runner=fake_git_runner()
-            )
+            without_artifact = _verify_repo_bundle(bundle, paths, runner=fake_git_runner())
             self.assertEqual(without_artifact["verification"], "unverifiable")
 
-            with_artifact = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, artifact=artifact, runner=fake_git_runner()
-            )
+            with_artifact = _verify_repo_bundle(bundle, paths, artifact=artifact, runner=fake_git_runner())
             self.assertEqual(with_artifact["verification"], "matching")
 
             digest = "sha256:" + hashlib.sha256(b"wheel-bytes").hexdigest()
-            with_digest = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, artifact_digest=digest, runner=fake_git_runner()
-            )
+            with_digest = _verify_repo_bundle(bundle, paths, artifact_digest=digest, runner=fake_git_runner())
             self.assertEqual(with_digest["verification"], "matching")
 
     def test_probe_rejects_malformed_git_output_and_bad_digests(self) -> None:
         short_hash_runner = fake_git_runner(commit="abc123", tree="def456")
         identity = probe_source_identity("/repo", runner=short_hash_runner)
-        self.assertEqual(identity["identity_status"], "unavailable")
-        self.assertEqual(identity["origin"], "unknown")
+        assert_fields(self, identity, identity_status="unavailable", origin="unknown")
 
         identity = probe_source_identity(None, archive_digest="not-a-digest")
         self.assertEqual(identity["identity_status"], "unavailable")

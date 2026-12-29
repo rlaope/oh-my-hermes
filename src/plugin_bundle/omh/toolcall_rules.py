@@ -211,9 +211,7 @@ def matched_toolcall_rule(
         return None
     match_text = _match_text(name, tool_input)
     for rule in rules:
-        if rule.tools and name not in rule.tools:
-            continue
-        if rule.pattern.search(match_text) is None:
+        if (rule.tools and name not in rule.tools) or rule.pattern.search(match_text) is None:
             continue
         if rule.repeat == "once" and not _claim_fire(path, session_id, rule.name):
             continue

@@ -3,9 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.common_request_coverage import (
     build_common_request_coverage_demo,

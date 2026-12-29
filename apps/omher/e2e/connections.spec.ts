@@ -2,26 +2,10 @@
 // by itself, one that hangs holds back its own rows only, nothing that starts a bot is sent, and the page works by
 // keyboard and at 320 px.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 const asked = async () => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === "connections.status");
 
 const app = (id: string, live: string, more = {}) => ({ id, config: "installed", live, live_why: "", needs_auth: false, disabled: false, ...more });
@@ -42,15 +26,12 @@ async function open(page: Page, seed?: object) {
   const names = await bots();
   if (seed) await mock("mock.connections", { bots: { [names[0]]: seed, [names[1]]: { plugins: OFF, managers: OFF } } });
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-connections").click();
+  for (const id of ["nav-settings", "settings-nav-connections"]) await page.getByTestId(id).click();
   await expect(page_(page)).toBeVisible();
   return names;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("what needs you comes first, no service twice, and each has its own view", async ({ page }) => {
   await open(page, SEED);
@@ -81,8 +62,7 @@ test("by keyboard: / finds, arrows move, Enter opens, Escape comes back to the r
   await expect(page.getByTestId("cn-detail")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(slack).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Escape");
+  for (const key of ["ArrowUp", "Escape"]) await page.keyboard.press(key);
   await expect(page.getByTestId("cn-search")).toHaveValue("");
 });
 
