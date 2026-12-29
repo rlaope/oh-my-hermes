@@ -49,7 +49,8 @@ class CategoryProtocolCatalogTests(unittest.TestCase):
             "gemini-4-neon",
             "grok-4.7",
             "kimi-k3.1-pro",
-            "glm-5.3-flash",
+            "glm-5.3",
+            "deepseek-flash",
             "unknown-model-x",
         )
         for (cat, _fam), hint in category_protocol.CATEGORY_FAMILY_HINTS.items():

@@ -89,6 +89,17 @@ class CoverageMatrixTests(unittest.TestCase):
         self.assertEqual(rows["anthropic/claude-opus-5"]["status"], "missing")
         self.assertEqual(rows["openai/gpt-5.6-sol"]["status"], "missing")
 
+    def test_helium_is_an_api_key_quick_option_with_a_documented_minimal_floor(self) -> None:
+        report = build_model_contract_coverage(_inventory(("google/gemini-helium",)))
+        row = report["comparison"]["models"][0]
+        self.assertEqual(row["status"], "exact")
+        dimensions = row["dimensions"]
+        self.assertEqual(dimensions["effort"]["floor"], "minimal")
+        self.assertEqual(dimensions["provider_eligibility"]["families"], ["google", "gemini"])
+        self.assertEqual(dimensions["category_projection"]["categories"], ["quick"])
+        self.assertEqual(dimensions["price"]["status"], "documented_list")
+        self.assertEqual(dimensions["docs"]["status"], "covered")
+
     def test_deepseek_pointer_inherits_the_exact_contract_and_routed_legacy_ids_stay_missing(self) -> None:
         inventory = _inventory(
             (
@@ -112,7 +123,7 @@ class CoverageMatrixTests(unittest.TestCase):
         # joined on 2026-10-28 with it at the head.
         self.assertEqual(
             pointer["dimensions"]["category_projection"]["categories"],
-            ["simple-work", "swarm", "unspecified-low"],
+            ["quick", "simple-work", "swarm", "unspecified-low"],
         )
         self.assertEqual(
             pointer["dimensions"]["provider_eligibility"]["families"],
@@ -570,7 +581,7 @@ class CoverageCliTests(unittest.TestCase):
         self.assertEqual(astra63["dimensions"]["provider_eligibility"]["status"], "covered")
         self.assertEqual(
             astra63["dimensions"]["category_projection"]["categories"],
-            ["architect", "deep-work", "forensics", "ultrabrain"],
+            ["architect", "deep-work", "forensics", "ultrabrain", "visual-engineering"],
         )
         self.assertEqual(astra63["dimensions"]["price"]["status"], "documented_list")
         self.assertEqual(astra63["dimensions"]["docs"]["status"], "covered")

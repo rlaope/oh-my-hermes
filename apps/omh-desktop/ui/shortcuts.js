@@ -46,10 +46,10 @@ export function shortcutSheet(offline = false) {
   /** @type {[string, string[][]][]} */
   const groups = [
     ["Conversations", [
-      ["New conversation", keys.new], ["New tab in this project", keys.newTab],
-      ["Close tab or window", keys.closeTab], ["Reopen closed tab", keys.reopenTab],
-      ["Next tab", keys.nextTab], ["Previous tab", keys.previousTab],
-      ["Go to tab", mod + "1–8"], ["Last tab", mod + "9"],
+      ["New conversation", keys.new], ["New conversation here", keys.newTab],
+      ["Close conversation or window", keys.closeTab], ["Reopen closed conversation", keys.reopenTab],
+      ["Next conversation", keys.nextTab], ["Previous conversation", keys.previousTab],
+      ["Go to conversation", mod + "1–8"], ["Last conversation", mod + "9"],
     ]],
     ["Workspace", [
       ["Inbox", keys.attention], ["Choose project", keys.project], ["Find files", keys.files],

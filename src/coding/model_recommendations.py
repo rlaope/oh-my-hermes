@@ -104,10 +104,6 @@ _OPUS_56 = _candidate(
     reasoning="Editorial strong-tier Claude recommendation; not a benchmark claim.",
 )
 # Opus 5.6 took every Opus 5.5 slot at unchanged effort on 2026-12-22.
-# The Claude vendor order inside every chain is Opus -> Fable (owner
-# decision, 2026-10-13), reversing the 2026-09-06 Fable -> Opus rule, with two
-# explicit exceptions: Fable heads `ultrabrain` (owner decision, 2026-11-09)
-# and `visual-engineering` (owner decision, 2026-11-10; see those chains).
 # Claude Fable 5.2 took every Fable 5.1 slot at the same effort on 2026-11-10
 # (owner decision), and Fable 5.1 left the shipped chains under the same
 # rule. Claude Mythos 5.2 (like Mythos 5.1) is the same model as its Fable
@@ -124,19 +120,12 @@ _FABLE_52 = _candidate(
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial most-capable Claude recommendation; not a benchmark claim.",
 )
-# Sonnet 5.6 took both Sonnet 5.5 slots on 2026-12-22, preserving effort:
-# the tail of `unspecified-low` and second in `writing`. Families match every other
-# Claude entry, so the entitlement vocabulary does not widen.
 _SONNET_56 = _candidate(
     "claude-sonnet-5-6",
     "claude",
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial standard-tier Claude recommendation; not a benchmark claim.",
 )
-# Claude Haiku 5.5 (2026-10-07) takes the slot Claude Haiku 4.5 held in
-# `simple-work` and the Claude entry of `quick` (owner decision, 2026-10-13).
-# Its ladder is low through max, so `low` is a documented rung. Haiku 4.5
-# left the shipped chains under the superseded-generation rule.
 _HAIKU_55 = _candidate(
     "claude-haiku-5-5",
     "claude",
@@ -196,11 +185,11 @@ _GLM_53 = _candidate(
     ("zai", "openrouter", "opencode"),
     reasoning="Editorial low-cost work recommendation; not a benchmark claim.",
 )
-_GLM_53_FLASH = _candidate(
-    "glm-5.3-flash",
-    "glm",
-    ("zai", "openrouter", "opencode"),
-    reasoning="Editorial fast alternative; not a benchmark claim.",
+_GEMINI_HELIUM = _candidate(
+    "gemini-helium",
+    "gemini",
+    ("google", "gemini"),
+    reasoning="Quick fallback on a Gemini API key.",
 )
 # Grok Build 0.1 holds the X-platform slot Grok Code Fast held (owner
 # decision, 2026-10-01). xAI retired Grok Code Fast on 2026-05-15 and lists
@@ -306,7 +295,7 @@ _LUNA = _candidate(
     "gpt-6-luna",
     "gpt",
     ("openai-codex", "openai"),
-    reasoning="Editorial fast GPT-tier quick candidate; not a benchmark claim.",
+    reasoning="Editorial fast GPT-tier candidate; not a benchmark claim.",
 )
 # Qwen3-Coder (2025) left `writing`, its only slot, on 2026-10-13 with no Qwen
 # successor; Claude Haiku 4.5 left `simple-work` behind Haiku 5.5 the same
@@ -342,42 +331,13 @@ def _candidate_chain(effort: str, *candidates: Mapping[str, object]) -> list[dic
 # category IS the model+effort pair; a per-lane override still wins.
 SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
     "schema_version": MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION,
-    # The categories below are the 2026-10-13 table (owner decision), set in
-    # one pass; editorial and unmeasured unless a comment cites a measurement.
-    #
-    # Two chain heads share a (model, effort) pair, and `mixture_category_for`
-    # labels a child by the first category in canonical order whose head
-    # matches. The owner accepted the collision (2026-10-13):
-    #   (claude-opus-5-6, medium) heads writing and capable -> "writing"
-    # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
-    # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10.
-    # Routing is unaffected, and so is a lane routed through
-    # `omh_delegate_route`: its route-provenance record overrides the
-    # projection, so that row keeps the lane's own category. Only a child with
-    # no matching record is labelled by projection.
-    # Non-head entries move the same way: (claude-opus-5-6, medium) projects
-    # to writing, which covers unspecified-high's second entry and the
-    # last_resort head; (kimi-k3.1-pro, high) from visual-engineering and
-    # artistry projects to x-search since 2026-10-28 (to deep before), where
-    # it sits second; (gpt-6-luna, low) and (claude-haiku-5-5, low) reached
-    # through quick project to simple-work.
+    # For unrecorded routes the first matching head in canonical order
+    # wins. Astra xhigh projects to ultrabrain before forensics, DeepSeek
+    # Flash low to quick before swarm. Recorded lane provenance wins over both.
     "categories": {
-        # Fable heads ultrabrain ahead of Astra (owner decision,
-        # 2026-11-09, for Fable 5.1; Fable 5.2 took the head on 2026-11-10).
-        # The chain was Astra alone, so a user without OpenAI access fell
-        # straight back to the parent model, against the 2026-08-19
-        # cross-ecosystem rule. An explicit choice for this category: it does
-        # not change the 2026-10-13 Opus -> Fable order elsewhere
-        # (visual-engineering is the other exception, 2026-11-10).
-        # Claude Mythos stays out of every shipped chain.
-        # Projection: (claude-fable-5-2, xhigh) labels "ultrabrain", and Astra
-        # at xhigh labels "forensics" (GPT-6.3 Astra since 2026-12-12, GPT-6.2
-        # Astra before; both retired Astra ids now label nothing).
-        # Gemini 4 Carbon sits just before the last non-Google entry
-        # (owner decision, 2026-12-10) at `high`, its top rung.
         "ultrabrain": [
-            _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
+            _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_OPUS_56, "xhigh"),
         ],
@@ -418,49 +378,14 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_OPUS_56, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
         ],
-        # Owner rule (2026-08-19): a chain that would otherwise sit in one
-        # provider ecosystem ends with a comparable-tier candidate from
-        # another, so one rejected ecosystem cannot exhaust the whole chain
-        # (observed live: a Codex-billed account 400'd every GLM child and
-        # quick fell straight to inherit). GLM 5.3 leads (owner decision,
-        # 2026-08-31). Opus 5.5 left the tail on 2026-10-13: a frontier model
-        # at the end of a cheap lane inverts cost order, so Sonnet 5.6 closes
-        # it one tier down. Gemini 3.5 Flash-Lite sits second here, in quick
-        # and in simple-work (owner decision, 2026-12-10).
-        "unspecified-low": _candidate_chain(
-            "low", _GLM_53, _GEMINI_FLASH_LITE, _DEEPSEEK_FLASH, _SOL, _SONNET_56
-        ),
-        # Fable left the tail for the same cost-order reason; Haiku 5.5
-        # is the Claude entry at this tier.
-        "quick": _candidate_chain("low", _GLM_53_FLASH, _GEMINI_FLASH_LITE, _LUNA, _HAIKU_55, _KIMI_K31_PRO),
-        # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
-        # canonical order than capable, whose head is the same pair.
-        "writing": _candidate_chain("medium", _OPUS_56, _SONNET_56, _KIMI_K31_PRO, _GEMINI),
-        # Fable heads visual-engineering ahead of Opus (owner decision,
-        # 2026-11-10), the second exception to Opus before Fable after
-        # ultrabrain. Projection: (claude-fable-5-2,
-        # high) heads no other chain and labels "visual-engineering". Gemini 4
-        # Hydrogen replaced Argon as its Gemini entry, second (owner decision,
-        # 2026-12-10).
-        "visual-engineering": _candidate_chain("high", _FABLE_52, _GEMINI_HYDROGEN, _OPUS_56, _KIMI_K31_PRO),
+        "unspecified-low": _candidate_chain("low", _GLM_53, _GEMINI_FLASH_LITE, _DEEPSEEK_FLASH, _SOL, _SONNET_56),
+        "quick": _candidate_chain("low", _DEEPSEEK_FLASH, _SONNET_56, _GEMINI_HELIUM),
+        "writing": _candidate_chain("medium", _GEMINI_NEON, _OPUS_56, _KIMI_K31_PRO),
+        "visual-engineering": _candidate_chain("high", _OPUS_56, _GEMINI_NEON, _ASTRA),
         # Gemini leads artistry (owner pick); Gemini 4 Neon replaced Argon as
         # that entry (owner decision, 2026-12-10).
         "artistry": _candidate_chain("high", _GEMINI_NEON, _OPUS_56, _FABLE_52, _KIMI_K31_PRO),
-        # The three categories below are appended rather than interleaved
-        # (owner request, 2026-09-11). Position is not cosmetic: canonical
-        # order breaks head and chain-position ties in `mixture_category_for`,
-        # so a name inserted earlier would take an existing model's label.
-        #
-        # capable: the strong general-work lane, one rung under the frontier
-        # categories, spanning three provider ecosystems. Labelled "writing"
-        # by projection: its head is writing's (collision above). Gemini 4
-        # Hydrogen sits second (owner decision, 2026-12-10).
         "capable": _candidate_chain("medium", _OPUS_56, _GEMINI_HYDROGEN, _SOL, _FABLE_52, _KIMI_K31_PRO),
-        # simple-work: cheap models for work that is small rather than fast.
-        # It differs from quick in what leads — quick leads with the
-        # cheapest-available GLM tier, simple-work leads with a GPT-family
-        # small model — so a user who wants GPT behavior on a trivial task
-        # has somewhere to ask for it. Low throughout, matching quick.
         "simple-work": _candidate_chain("low", _LUNA, _GEMINI_FLASH_LITE, _HAIKU_55, _DEEPSEEK_FLASH),
         # deep-work: a long task at frontier depth. Effort is `max` so that
         # its label survives (owner choice, 2026-10-13): at `high` the head
@@ -484,20 +409,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # the 2026-08-19 owner rule holds. Editorial and unmeasured. They are
         # opt-in: no role or scale names them.
         #
-        # One of the six heads repeats an earlier category's head, and since a
-        # head match resolves in canonical order the earlier one keeps the
-        # projection label (accepted collision, 2026-10-28):
-        #   (claude-opus-5-6, xhigh) heads architect and synthesize  -> "architect"
-        # A synthesize lane routed through `omh_delegate_route` keeps its own
-        # label through its route-provenance record; only an unrecorded child
-        # is labelled by projection. Six other projections moved with these
-        # chains; hermes_delegation.py lists them. Astra at xhigh also
-        # collided with ultrabrain's head until Fable took it on
-        # 2026-11-09; it now labels "forensics". Since 2026-12-12 the Astra
-        # entries are (gpt-6.3-astra, max) in deep-work and (gpt-6.3-astra,
-        # xhigh) in forensics/ultrabrain/architect; (gpt-6.2-astra, xhigh)
-        # retired to "" and gpt-6.2-sol pairs keep their labels from 2026-11-18.
-        #
+        # Unrecorded Opus xhigh projects to architect before synthesize.
         # google-search: research grounded in Google Search. No Google AI
         # Ultra plan model joins it: the plan does not serve Google Search
         # grounding (Hermes guide), so Argon on a Gemini API key keeps the
@@ -521,9 +433,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # swarm: many parallel workers on separate slices, so cost leads. No
         # plan model (owner decision, 2026-12-10): parallel workers would hit
         # the plan's per-minute limit and its pooled 429 together.
-        "swarm": _candidate_chain("low", _DEEPSEEK_FLASH, _GLM_53_FLASH, _LUNA),
-        # forensics: root-causing a live symptom or a captured trace. Its
-        # head labels "forensics" since 2026-11-09 (no collision).
+        "swarm": _candidate_chain("low", _DEEPSEEK_FLASH, _LUNA),
         "forensics": _candidate_chain("xhigh", _ASTRA, _OPUS_56, _KIMI_K31_PRO),
         # synthesize: merging many results into one answer. Gemini closes it
         # at `high`, the rung it carries in every other chain that names it

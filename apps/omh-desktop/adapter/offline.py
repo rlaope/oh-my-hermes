@@ -10,7 +10,7 @@ from omh.tui import profile_sessions as stores
 
 from chat_media import Media
 from environment import project_fields
-from protocol import history, text
+from protocol import history, session_label, text
 
 
 # Exclude external origins even when the current row was saved by a local client.
@@ -81,7 +81,8 @@ class LocalHistory:
         for index, (sid, title, source, updated, count, cwd) in enumerate(records[:500]):
             handle = "history-" + secrets.token_hex(16)
             inventory._targets[handle] = (self.details["profile"], self.home, sid, identity)
-            result.append({"id": handle, "title": title or f"Conversation {index + 1}", "source": source,
+            result.append({"id": handle, "title": session_label(title) or f"Conversation {index + 1}",
+                           "source": source,
                            "updated": updated, "message_count": count, "resumable": False, "status": "idle",
                            **project_fields(self.env, cwd)})
         self.inventory = inventory

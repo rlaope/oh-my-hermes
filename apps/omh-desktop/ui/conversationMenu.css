@@ -1,0 +1,79 @@
+nav .conversationRow { position: relative; }
+nav .threadMenu {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 27px;
+  height: 26px;
+  padding: 4px;
+  color: var(--dim);
+  opacity: 0;
+  pointer-events: none;
+}
+nav .conversationRow:is(:hover, :focus-within, :has([aria-expanded=true])) .threadMenu {
+  opacity: 1;
+  pointer-events: auto;
+}
+nav .conversationRow:is(:hover, :focus-within, :has([aria-expanded=true])) .thread {
+  padding-right: 36px;
+}
+nav .threadMenu:is(:hover, [aria-expanded=true]) { background: var(--hover-fill); color: var(--ink); }
+nav .threadMenu:focus-visible { outline-offset: 0; }
+@media (hover: none) {
+  nav .threadMenu { opacity: 1; pointer-events: auto; }
+  nav .conversationRow .thread { padding-right: 36px; }
+}
+
+.conversationMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(224px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  color: var(--body);
+  background: var(--pop);
+  box-shadow: 0 6px 24px var(--shadow);
+  font-size: 13px;
+}
+.conversationMenu::backdrop { background: transparent; }
+.conversationMenu [role=menuitem] {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 9px;
+  min-height: 32px;
+  gap: 10px;
+  border-radius: 5px;
+  font-size: inherit;
+}
+.conversationMenu [role=menuitem] svg { color: var(--dim); width: 16px; height: 16px; }
+.conversationMenu [role=menuitem] svg.end { width: 13px; color: var(--faint); }
+.conversationMenu [role=menuitem]:focus-visible {
+  background: var(--hover-fill);
+  color: var(--ink);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+}
+.conversationMenu [role=menuitem]:focus-visible svg { color: var(--pink); }
+.conversationMenu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
+.conversationMenu:has(form) { width: min(277px, calc(100vw - 16px)); }
+.conversationMenu form { padding: 8px 9px 9px; }
+.conversationMenu form label { display: block; color: var(--ink); font-weight: 560; }
+.conversationMenu input {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  margin: 9px 0;
+  font-weight: 400;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.conversationMenu form small { display: block; line-height: 1.45; }
+.conversationMenu form .row { margin-top: 14px; gap: 4px; }
+.conversationMenu form button { font-size: 12px; }

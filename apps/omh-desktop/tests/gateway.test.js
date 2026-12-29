@@ -129,6 +129,53 @@ test("the directory identifies same-named bots and filters by status, host, mode
   assert.match(botHeader(g, roster[3]), /No verified process/)
 })
 
+test("the bot overview separates connected platforms from archived conversations and links only its own data", () => {
+  const [main, atlas] = bots()
+  atlas.files = ["SOUL.md", "USER.md"]
+  atlas.platforms.push({name:"telegram", state:"reconnecting"})
+  const threads = [
+    {id:"m", profile:"main", platform:"discord", title:"Other bot"},
+    ...Array.from({length:5}, (_, i) => ({
+      id:"s" + i, profile:"atlas", platform:i ? "slack" : "discord", title:"<thread " + i + ">",
+    })),
+  ]
+  const g = {bots:[main,atlas],threads}
+  const overview = documentText(g, atlas)
+  assert.match(overview, /data-gw="filter" data-key="slack" data-profile="atlas"[^]*?Connected[^]*?<small>4<\/small>/)
+  assert.match(overview, /data-key="telegram" data-profile="atlas" disabled/)
+  assert.match(overview, /data-key="discord" data-profile="atlas"[^]*?History only/)
+  assert.equal(overview.match(/data-gw="thread"/g).length, 4)
+  assert.match(overview, /&lt;thread 0&gt;/)
+  assert.doesNotMatch(overview, /Other bot|data-key="s4"|<thread /)
+  assert.match(botHeader(g, atlas), /data-gw="routes"[^>]+data-key="atlas"/)
+  assert.match(documentText({threads:[]}, {...main, files:[]}), /No platforms reported.*No profile documents found/s)
+})
+
+test("bot filters reflect the search and avoid a redundant status filter for a single state", () => {
+  const g = {bots:bots(), tab:"bots", query:"atlas"}
+  assert.equal(filters(g), "")
+  assert.match(filters({...g, botState:"online"}), /Online<span>0<\/span>/)
+  assert.match(filters({...g, botState:"shared"}), /All<span>1<\/span>/)
+  assert.equal(filters({...g, query:"", bots:[g.bots[0]]}), "")
+})
+
+test("the conversation reader groups days, labels authors safely and tolerates missing or invalid message times", () => {
+  const at = new Date(2026, 5, 16, 12).getTime() / 1000
+  const history = {profile:"atlas", before:"page", messages:[
+    {id:"a", role:"assistant", at, text:"Hello"},
+    {id:"b", author:"<guest>", at:at+1, text:"Good afternoon"},
+    {id:"c", role:"assistant", at:at+86400, text:"Next day"},
+    {id:"d", at:1e20, text:"No date"},
+  ]}
+  const html = transcript({history})
+  assert.equal(html.match(/class="gw-day"/g).length, 2)
+  assert.ok(html.includes(botMark("atlas")))
+  assert.match(html, /Load earlier messages/)
+  assert.match(html, /&lt;guest&gt;/)
+  assert.doesNotMatch(html, /<guest>/)
+  assert.match(html, /Unknown time/)
+})
+
 test("the profile library lists only available files and preserves Hermes separators in raw mode", () => {
   const doc = {text:"First note\n§\nSecond § note\n```\n§\n```"}
   const library = documentText({file:"", doc}, {files:["USER.md", "MEMORY.md"]})
@@ -141,7 +188,7 @@ test("the profile library lists only available files and preserves Hermes separa
   assert.ok(documentText({file:"MEMORY.md", doc, raw:true}).includes(doc.text))
 })
 
-test("Gateway starts on Bots and discards a document that finishes loading after Files is clicked", async t => {
+test("Gateway starts on Bots and discards a document that finishes loading after returning to the overview", async t => {
   const previous = {document:globalThis.document, window:globalThis.window}
   const nodes = new Map()
   const panel = key => {
@@ -181,6 +228,9 @@ test("Gateway starts on Bots and discards a document that finishes loading after
   resolveFile({text:"Private user preference"})
   await pending
   assert.doesNotMatch(panel(".gw-reading").innerHTML, /Private user preference/)
+  await click("routes", "atlas")
+  assert.match(panel(".gw-panel").innerHTML, /value="atlas" selected/)
+  assert.doesNotMatch(panel(".gw-panel").innerHTML, /Private conversation/)
   await click("tab", "conversations")
   assert.equal(calls.at(-1)[0], "gateway.history")
 })

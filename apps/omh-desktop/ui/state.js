@@ -4,12 +4,17 @@ import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
 import { trackCompression } from "./conversationFold.js"
+import { clearTodoSpark, observeTodos, settleTodos } from "./todoSpark.js"
 
 export function conversation(data = {}) {
   return {
     id: data.session_id,
     stored: data.stored_id || data.session_id,
-    info: data.info ?? {},
+    // A new chat always sends an explicit private-workspace request. Never infer
+    // a folder from the launcher or assign an origin to a resumed session.
+    info: data.session_id || data.readOnly || data.info?.project || data.info?.cwd
+      ? data.info ?? {}
+      : { ...data.info, project: "none", cwd: "" },
     title: data.title || "",
     tasks: data.tasks || {},
     messages: historyRows(data.history),
@@ -141,9 +146,12 @@ export function observe(c, event, p) {
     (p.turn_id && c.streamId && p.turn_id !== c.streamId)
   switch (event) {
     case "tasks.updated":
+      if (stale) return false
+      observeTodos(c, p)
       c.tasks = p
       break
     case "decision":
+      clearTodoSpark(c)
       if (!c.decisions.some((d) => d.request_id === p.request_id)) c.decisions.push(p)
       break
     case "decision.resolved":
@@ -158,6 +166,7 @@ export function observe(c, event, p) {
     }
     case "message.start":
       if ((turn && turn === c.turn) || (p.turn_id && p.turn_id === c.streamId)) return false
+      clearTodoSpark(c)
       c.streamId = p.turn_id
       c.sealed = -1
       endTools(c)
@@ -185,17 +194,19 @@ export function observe(c, event, p) {
       c.activity = ""
       if (row?.streaming) {
         row.streaming = false
+        row.interim = true
         // The adapter can hold an ambiguous fence until the segment is sealed.
         if (p.text || (p.images?.length && p.text != null)) row.text = textOf(p.text)
         if (p.images?.length) row.images = imageList(p.images)
         replyMetadata(row, p, c.timingLive)
       } else if (!p.already_streamed && (p.text || p.images?.length))
-        rows.push(replyMetadata({ role: "assistant", text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
+        rows.push(replyMetadata({ role: "assistant", interim: true, text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
       break
     case "message.complete":
     case "error": {
       if (stale) return false
       const failed = failedTurn(event, p)
+      settleTodos(c, p, failed)
       if (turn || c.turn || p.turn_id || c.streamId)
         c.settled = [{ admission: turn || c.turn, stream: p.turn_id || c.streamId }, ...(c.settled || []).slice(0, 15)]
       settlePrompt(c, event, p)

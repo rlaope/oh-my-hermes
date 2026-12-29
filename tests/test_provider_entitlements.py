@@ -92,6 +92,8 @@ class ParityTests(unittest.TestCase):
         "deepseek-v3.2": ("deepseek", "openrouter", "opencode"),
         "glm-5.2": ("zai", "openrouter", "opencode"),
         "glm-5.2-ultrafast": ("zai", "openrouter", "opencode"),
+        # Kept for explicit routes after leaving quick and swarm.
+        "glm-5.3-flash": ("zai", "openrouter", "opencode"),
         # Retired 2026-12-22 when each 5.6 successor took all its old slots.
         "claude-sonnet-5-5": ("ccapi", "anthropic", "openrouter"),
         "claude-opus-5-5": ("ccapi", "anthropic", "openrouter"),
@@ -124,8 +126,6 @@ class ParityTests(unittest.TestCase):
         "grok-4.3": ("xai", "openrouter"),
         "gemini-3.8-flash": ("google", "gemini", "openrouter"),
         "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-        # Gemini API only; recognition does not put Helium in a chain.
-        "gemini-helium": ("google", "gemini"),
         # gemini-3.5-flash-lite, gemini-4-carbon, gemini-4-hydrogen, and
         # gemini-4-neon left this table on 2026-12-10, when the Google AI
         # Ultra plan placement put each in shipped chains.

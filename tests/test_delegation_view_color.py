@@ -415,9 +415,9 @@ class HudCommandTests(unittest.TestCase):
             now = time.time()
             home.session(PARENT, "claude-opus-5-5", effort="high")
             for index, title in enumerate(("Refresh HUD docs", "Polish HUD CLI")):
-                route(home, "quick", "glm-5.3-flash", "low", written_at=now - 5 + index)
+                route(home, "quick", "deepseek-flash", "low", written_at=now - 5 + index)
                 start(home, f"child-{index}", f"sa-{index}", title, now=now - 4 + index)
-                home.session(f"child-{index}", "glm-5.3-flash", parent=PARENT, effort="low")
+                home.session(f"child-{index}", "deepseek-flash", parent=PARENT, effort="low")
             dispatched(home, ["sa-0", "sa-1"], now=now)
             truecolor = {"COLORTERM": "truecolor", "TERM": "xterm-256color"}
             plain = self.run_hud(home, {**truecolor, "NO_COLOR": "1", "COLORFGBG": "15;0"})

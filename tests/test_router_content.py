@@ -3990,13 +3990,9 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("## Compatibility / Rollout", pr_template)
         self.assertIn("## Follow-Up", pr_template)
         assert_contains(self, site, "OMH", "Oh My Hermes")
-        # The home introduces the products in one order: omher, its bots, its
-        # themes, OMH Desktop, the OMH plugin, then the install and phone parts.
-        order = [
-            site.index(f'id="{mark}"')
-            for mark in ("omher", "products", "faces", "themes", "desktop", "omh", "lanes", "skills", "install", "mobile", "community")
-        ]
-        self.assertEqual(order, sorted(order))
+        # Scroll tracking must activate the same product as the visible section.
+        header = Path("site/home.js").read_text(encoding="utf-8").split("const PARTS = ", 1)[1].split(".map(", 1)[0]
+        self.assertEqual(re.findall(r'\["#([^"]+)"', header)[:3], ["desktop", "products", "omher"])
         hero = site.split('id="omher"', 1)[1].split("</section>", 1)[0]
         for build in ("mac", "win-exe", "linux"):
             self.assertIn(f'data-dl-k="{build}"', hero)
@@ -4023,6 +4019,21 @@ class RouterContentTests(unittest.TestCase):
             card = home.split('class="pn pn--desk"', 1)[1].split("</article>", 1)[0]
             menu = home.split('class="dl__m"', 1)[1].split("</details>", 1)[0]
             with self.subTest(homepage=locale or "en", product="OMH Desktop"):
+                order = [
+                    home.index(f'id="{mark}"')
+                    for mark in (
+                        "desktop", "products", "omher", "faces", "themes", "omh", "lanes",
+                        "skills", "install", "mobile", "community",
+                    )
+                ]
+                self.assertEqual(order, sorted(order))
+                self.assertEqual(re.findall(r"<h1\b[^>]*>(.*?)</h1>", home), ["OMH Desktop"])
+                self.assertLess(
+                    home.index('href="#desktop" data-p="desk" aria-current="true"'),
+                    home.index('href="#omher" data-p="her"'),
+                )
+                self.assertLess(home.index('class="pn pn--desk"'), home.index('class="pn pn--her"'))
+                self.assertLess(menu.index('href="#desktop"'), menu.index("data-dl-main"))
                 self.assertIn('href="#desktop"', card)
                 self.assertIn('href="#desktop"><b>OMH Desktop</b>', menu)
                 self.assertIn('data-i18n="home.foot.desk">OMH Desktop</a>', home)

@@ -356,18 +356,12 @@ class DelegationRouteWriterTest(unittest.TestCase):
                 self.assertEqual(self.config.read_bytes(), before)
 
 
-def _assert_fallbacks(case, result, *, first, first_effort, second, second_effort):
-    return case.assertEqual(
+def _assert_fallbacks(case, result, *candidates):
+    case.assertEqual(
         result["fallback_candidates"],
         [
-            {"alias": first, "provider": "", "model": first, "reasoning_effort": first_effort},
-            {"alias": second, "provider": "", "model": second, "reasoning_effort": second_effort},
-            {
-                "alias": "kimi-k3.1-pro",
-                "provider": "",
-                "model": "kimi-k3.1-pro",
-                "reasoning_effort": second_effort,
-            },
+            {"alias": alias, "provider": "", "model": alias, "reasoning_effort": effort}
+            for alias, effort in candidates
         ],
     )
 
@@ -462,14 +456,14 @@ class DelegateRouteToolTest(unittest.TestCase):
     def test_a_routed_alias_dispatches_the_providers_own_model_name(self):
         self._record_providers("gateway")
         self._write_provider_routes(
-            {"claude-fable-5-2": {"provider": "gateway", "model": "vendor/claude-fable-5-2"}}
+            {"gpt-6.3-astra": {"provider": "gateway", "model": "vendor/gpt-6.3-astra"}}
         )
         result = self._call(action="set", category="ultrabrain")
         self.assertEqual(
             result["applied"],
             {
-                "alias": "claude-fable-5-2",
-                "model": "vendor/claude-fable-5-2",
+                "alias": "gpt-6.3-astra",
+                "model": "vendor/gpt-6.3-astra",
                 "provider": "gateway",
                 "reasoning_effort": "xhigh",
             },
@@ -500,7 +494,7 @@ class DelegateRouteToolTest(unittest.TestCase):
             {"some-other-model": {"provider": "gateway", "model": "vendor/other"}}
         )
         result = self._call(action="set", category="ultrabrain")
-        _assert_applied_model(self, result["applied"], "claude-fable-5-2", "xhigh")
+        _assert_applied_model(self, result["applied"], "gpt-6.3-astra", "xhigh")
 
     def test_an_explicit_provider_outranks_a_stored_route(self):
         self._record_providers("direct")
@@ -755,12 +749,12 @@ class DelegateRouteToolTest(unittest.TestCase):
     def test_setting_a_category_routes_to_the_chain_head(self):
         result = self._call(action="set", category="ultrabrain")
         self.assertEqual(result["status"], "routed")
-        _assert_applied_model(self, result["applied"], "claude-fable-5-2", "xhigh")
+        _assert_applied_model(self, result["applied"], "gpt-6.3-astra", "xhigh")
         self.assertEqual(result["category"], "ultrabrain")
         self.assertIn("Prepared route only", result["evidence_boundary"])
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "claude-fable-5-2", "reasoning_effort": "xhigh"},
+            {"model": "gpt-6.3-astra", "reasoning_effort": "xhigh"},
         )
 
     def test_every_category_now_routes_an_explicit_effort(self):
@@ -768,10 +762,10 @@ class DelegateRouteToolTest(unittest.TestCase):
         # quick and friends declared no effort and every routed lane silently
         # inherited the parent's level ("everything runs medium").
         result = self._call(action="set", category="quick")
-        _assert_applied_model(self, result["applied"], "glm-5.3-flash", "low")
+        _assert_applied_model(self, result["applied"], "deepseek-flash", "low")
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "glm-5.3-flash", "reasoning_effort": "low"},
+            {"model": "deepseek-flash", "reasoning_effort": "low"},
         )
 
     def test_an_explicit_model_override_wins_over_the_chain_head(self):
@@ -783,8 +777,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         # The candidates are the chain behind its head: Gemini 4 Hydrogen at
         # high (second since 2026-12-10), Opus 5.6, then Kimi K3.1 Pro.
         _assert_fallbacks(
-            self, result, first="gemini-4-hydrogen", first_effort="high", second="claude-opus-5-6",
-            second_effort="medium",
+            self, result, ("gemini-4-hydrogen", "high"), ("claude-opus-5-6", "medium"), ("kimi-k3.1-pro", "medium"),
         )
 
     def test_an_unknown_category_fails_with_the_valid_vocabulary(self):
@@ -796,18 +789,11 @@ class DelegateRouteToolTest(unittest.TestCase):
         self._call(action="set", category="quick")
         result = self._call(action="fallback", category="quick")
         assert_fields(self, result, status="fell_back", category="quick")
-        self.assertEqual(result["from"], "glm-5.3-flash")
-        # quick runs the owner-ordered Flash -> Luna -> Haiku 5.5 -> Kimi
-        # sequence (2026-10-13: Fable 5.1 left the tail, a frontier model at
-        # the end of a cheap lane), with Gemini 3.5 Flash-Lite second since
-        # 2026-12-10, so a rejected ecosystem cannot exhaust the chain.
-        _assert_fallbacks(
-            self, result, first="gpt-6-luna", first_effort="low", second="claude-haiku-5-5",
-            second_effort="low",
-        )
+        self.assertEqual(result["from"], "deepseek-flash")
+        _assert_fallbacks(self, result, ("gemini-helium", "low"))
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "gemini-3.5-flash-lite", "reasoning_effort": "low"},
+            {"model": "claude-sonnet-5-6", "reasoning_effort": "low"},
         )
 
     def test_an_exhausted_chain_clears_the_route_to_parent_inheritance(self):
@@ -816,11 +802,12 @@ class DelegateRouteToolTest(unittest.TestCase):
         # fallback past the end restores inheritance instead of routing one
         # more rejection.
         self._call(action="set", category="quick")
-        for _ in range(4):
-            self._call(action="fallback", category="quick")
+        for alias in ("claude-sonnet-5-6", "gemini-helium"):
+            step = self._call(action="fallback", category="quick")
+            self.assertEqual(step["applied"]["alias"], alias)
         result = self._call(action="fallback", category="quick")
         assert_fields(self, result, status="exhausted_to_inherit", category="quick")
-        self.assertEqual(result["from"], "kimi-k3.1-pro")
+        self.assertEqual(result["from"], "gemini-helium")
         self.assertEqual(read_delegation_route(self.home), {})
 
     def test_fallback_without_a_route_is_an_error(self):
@@ -903,16 +890,18 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertEqual(result["applied"]["alias"], "claude-opus-5-6")
 
     def test_an_explicit_category_disambiguates_a_shared_model(self):
-        # claude-opus-5-6:medium heads both writing and capable (accepted
-        # label collision, 2026-10-13); the caller who routed writing passes
-        # the category so fallback advances inside writing.
-        self._call(action="set", category="writing")
-        result = self._call(action="fallback", category="writing")
-        self.assertEqual(result["status"], "fell_back")
-        self.assertEqual(
-            read_delegation_route(self.home),
-            {"model": "claude-sonnet-5-6", "reasoning_effort": "medium"},
-        )
+        # DeepSeek heads both quick and swarm. An explicit category keeps
+        # each fallback inside its own chain even with the same model and effort.
+        for category, successor in (("swarm", "gpt-6-luna"), ("quick", "claude-sonnet-5-6")):
+            with self.subTest(category=category):
+                head = self._call(action="set", category=category)
+                self.assertEqual(head["applied"]["alias"], "deepseek-flash")
+                result = self._call(action="fallback", category=category)
+                self.assertEqual(result["status"], "fell_back")
+                self.assertEqual(
+                    read_delegation_route(self.home),
+                    {"model": successor, "reasoning_effort": "low"},
+                )
 
     def test_clear_then_status_shows_an_inherited_route(self):
         self._call(action="set", category="deep")
@@ -1058,7 +1047,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
     def test_set_fallback_and_exhaustion_each_record_their_origin(self):
         first = self._call(action="set", category="quick", host_session="s1")
         self.assertEqual(first["route_provenance"], "recorded")
-        for _ in range(4):
+        for _ in range(2):
             self._call(action="fallback", category="quick", host_session="s1")
         last = self._call(action="fallback", category="quick", host_session="s1")
         assert_fields(self, last, status="exhausted_to_inherit", route_provenance="recorded")
@@ -1066,12 +1055,13 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         records = load_delegation_route_provenance(self.omh_home)
         self.assertEqual(
             [record["origin"] for record in records],
-            ["head", *["fallback"] * 4, "exhausted_to_inherit"],
+            ["head", "fallback", "fallback", "exhausted_to_inherit"],
         )
-        self.assertEqual(records[0]["alias"], "glm-5.3-flash")
-        assert_fields(self, records, 1, from_alias="glm-5.3-flash", alias="gemini-3.5-flash-lite")
+        self.assertEqual(records[0]["alias"], "deepseek-flash")
+        assert_fields(self, records, 1, from_alias="deepseek-flash", alias="claude-sonnet-5-6")
+        assert_fields(self, records, 2, from_alias="claude-sonnet-5-6", alias="gemini-helium")
         self.assertEqual(records[-1]["category"], "quick")
-        self.assertEqual(records[-1]["from_alias"], "kimi-k3.1-pro")
+        self.assertEqual(records[-1]["from_alias"], "gemini-helium")
 
     def test_clear_records_a_superseding_cleared_origin(self):
         # Without this record, a later child on a coincidentally matching

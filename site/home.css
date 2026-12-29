@@ -22,7 +22,7 @@ code { font: inherit; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid currentColor; outline-offset: 3px; border-radius: 8px; }
-h2 { font-weight: 600; font-size: clamp(36px, 5.6vw, 76px); line-height: 1; letter-spacing: -.045em; text-wrap: balance; }
+h1, h2 { font-weight: 600; font-size: clamp(36px, 5.6vw, 76px); line-height: 1; letter-spacing: -.045em; text-wrap: balance; }
 h3 { font: 600 21px/1.25 var(--sans); letter-spacing: -.015em; }
 :lang(ja) :is(h1, h2, h3, .say) { word-break: auto-phrase; }
 :lang(ko) h2, :lang(ja) h2, :lang(zh-Hans) h2 { font-size: clamp(32px, 4.7vw, 64px); line-height: 1.12; letter-spacing: -.03em; }
@@ -39,7 +39,7 @@ section { position: relative; padding: 150px var(--edge); }
 .b:focus-visible { border-radius: 26px; }
 
 /* header: the tint follows the section behind it, the underline marks the product */
-.topbar--glass { position: fixed; inset: 0 0 auto; z-index: 20; display: flex; align-items: center; gap: 26px; height: 72px; padding: 0 var(--edge); background: var(--hb, #ec8fba); color: var(--hc, #2a0f2c); transition: background-color .35s, color .35s; }
+.topbar--glass { --hb: var(--night); --hc: #fbeaff; position: fixed; inset: 0 0 auto; z-index: 20; display: flex; align-items: center; gap: 26px; height: 72px; padding: 0 var(--edge); background: var(--hb, #ec8fba); color: var(--hc, #2a0f2c); transition: background-color .35s, color .35s; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; white-space: nowrap; }
 .brand img { width: 36px; height: 36px; flex: none; }
 .prod { display: flex; align-items: center; gap: 26px; margin-right: auto; }
@@ -78,7 +78,7 @@ section { position: relative; padding: 150px var(--edge); }
 .hero { padding: 0; background: linear-gradient(var(--sky) 0 130px, var(--m) 640px); color: var(--plum); overflow: clip; }
 .hero .film { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent); }
 .hero__in { position: relative; z-index: 2; padding: clamp(84px, 6.4vw, 120px) 24px 0; text-align: center; }
-.word { font: 600 clamp(110px, 16.2vw, 290px) / .92 var(--big); letter-spacing: -.035em; }
+.hero .word { font: 600 clamp(110px, 16.2vw, 290px) / .92 var(--big); letter-spacing: -.035em; }
 .hero .say { margin: clamp(10px, 1.4vw, 26px) auto 0; font-size: clamp(20px, 2.1vw, 29px); line-height: 1.25; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 .go { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
 .win { border-radius: 14px; overflow: hidden; background: #0a0810; }
@@ -145,10 +145,10 @@ section { position: relative; padding: 150px var(--edge); }
 .how b { display: block; color: var(--pink); font-weight: 600; }
 
 /* OMH Desktop */
-.desk { background: linear-gradient(#170c1c, #2a0f2c 30%, #5c2c63 72%, #a86bab 88%, var(--m)); text-align: center; overflow: clip; padding: 150px var(--edge) 330px; }
+.desk { background: linear-gradient(var(--night), var(--plum) 30%, #5c2c63 60%, var(--night)); text-align: center; overflow: clip; padding: clamp(108px, 9vw, 144px) var(--edge) 80px; }
 .desk canvas { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-mask-image: linear-gradient(#000 25%, transparent 48%); mask-image: linear-gradient(#000 25%, transparent 48%); }
 .desk > *:not(canvas) { position: relative; }
-.desk__i { width: 150px; margin: 0 auto 30px; border-radius: 34px; }
+.desk__i { width: clamp(96px, 8.6vw, 134px); margin: 0 auto 24px; border-radius: 23%; }
 .desk .lead { margin: 22px auto 0; color: var(--m2); }
 .desk-dl { display: flex; justify-content: center; margin: 40px auto 26px; }
 .desk-dl > div { display: grid; grid-template-columns: repeat(2, auto); gap: 14px 8px; padding: 0 clamp(22px, 3vw, 44px); }
@@ -343,7 +343,7 @@ section { position: relative; padding: 150px var(--edge); }
   .fc > div:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 900px) {
-  .desk { padding-top: 86px; }
+  .desk { padding: 90px 24px 48px; }
   .desk__i { width: 104px; border-radius: 24px; margin-bottom: 24px; }
   .desk-dl { display: grid; max-width: 420px; gap: 20px; margin: 30px auto 22px; }
   .desk-dl > div { gap: 10px 8px; padding: 0; }

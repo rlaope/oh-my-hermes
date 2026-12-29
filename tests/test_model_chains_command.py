@@ -24,8 +24,8 @@ from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.commands.main import main
 
-from omh.commands.model_chains import _parsechain_text, _ultrafast_variant
-from omh.plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from omh.commands.model_chains import _ULTRAFAST_SWAPS, _parsechain_text, _ultrafast_variant
+from omh.plugin_bundle.omh.hermes_delegation import APPROX_PRICE_PER_MTOK, HERMES_MIXTURE_CATEGORY_CHAINS
 from omh.commands import setup as setup_module
 from omh.paths import OmhPaths
 
@@ -160,22 +160,22 @@ class ModelChainsInterviewTests(unittest.TestCase):
             self.assertFalse(_chains_path(root).exists())
 
     def test_interview_applies_numbered_choices_and_custom_entry(self) -> None:
-        # Category order is the shipped dict order. Without an override the
-        # options are 1) keep, [2) Ultrafast when the chain has a swappable
-        # member], last) custom. Keep everything except `unspecified-low`
-        # (Ultrafast: GLM 5.3 has a priced tier; `quick` lost its swappable
-        # member when Kimi K3.1 Pro replaced K3 on 2026-10-24) and `writing`
-        # (custom entry).
+        # The custom chain offers keep, shipped, Ultrafast, and custom.
+        # Writing has no swap or existing override, so custom is second.
         answers = []
-        for name, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
-            has_ultrafast = _ultrafast_variant(tuple(chain)) is not None
+        for name in HERMES_MIXTURE_CATEGORY_CHAINS:
             if name == "unspecified-low":
-                answers.append("2" if has_ultrafast else "1")
+                answers.append("3")
             elif name == "writing":
-                answers.extend(["3" if has_ultrafast else "2", "qwen3-coder:high, kimi-k3:high"])
+                answers.extend(["2", "qwen3-coder:high, kimi-k3:high"])
             else:
                 answers.append("")
         with temporary_root() as root:
+            status, _, stderr = run_cli(
+                _base(root) + ["model-chains", "set", "unspecified-low", "deepseek-v4.1-flash:low, glm-5.3:low"],
+                output_json=False,
+            )
+            self.assertEqual((status, stderr), (0, ""))
             responses = iter(answers)
             with (
                 patch("omh.commands.model_chains._stdin_is_tty", return_value=True),
@@ -188,8 +188,8 @@ class ModelChainsInterviewTests(unittest.TestCase):
             document = json.loads(_chains_path(root).read_text(encoding="utf-8"))
             self.assertEqual(set(document["categories"]), {"unspecified-low", "writing"})
             low_models = [entry["model"] for entry in document["categories"]["unspecified-low"]]
-            self.assertIn("glm-5.3-ultrafast", low_models)
-            self.assertNotIn("glm-5.3", low_models)
+            self.assertEqual(low_models, ["deepseek-v4.1-flash-ultrafast", "glm-5.3"])
+            self.assertNotIn("glm-5.3-ultrafast", stdout)
             self.assertEqual(
                 document["categories"]["writing"],
                 [
@@ -198,23 +198,39 @@ class ModelChainsInterviewTests(unittest.TestCase):
                 ],
             )
 
+    def test_interview_does_not_offer_retired_tiers_or_rewrite_explicit_models(self) -> None:
+        with temporary_root() as root:
+            with (
+                patch("omh.commands.model_chains._stdin_is_tty", return_value=True),
+                patch("builtins.input", return_value=""),
+            ):
+                status, stdout, stderr = run_cli(_base(root) + ["model-chains", "interview"], output_json=False)
+                self.assertEqual((status, stderr), (0, ""))
+                self.assertNotIn("glm-5.3-ultrafast", stdout)
+                self.assertNotIn("glm-5.3-flash", stdout)
+                self.assertFalse(_chains_path(root).exists())
+
+                model = "private/glm-5.3-ultrafast:low"
+                status, _, stderr = run_cli(_base(root) + ["model-chains", "set", "quick", model], output_json=False)
+                self.assertEqual((status, stderr), (0, ""))
+                before = _chains_path(root).read_bytes()
+                status, stdout, stderr = run_cli(_base(root) + ["model-chains", "interview"], output_json=False)
+                self.assertEqual((status, stderr), (0, ""))
+                self.assertIn(f"keep current: {model}", stdout)
+                self.assertEqual(_chains_path(root).read_bytes(), before)
+
     def test_ultrafast_option_never_invents_an_unknown_variant(self) -> None:
-        # The offer follows the -ultrafast suffix only when that token is a known
-        # model (shipped chains or price table). No shipped chain names an
-        # Ultrafast tier, so the offer rests on the price rows: the retained
-        # `glm-5.2-ultrafast` / `kimi-k3-ultrafast` and, since 2026-09-24,
-        # `glm-5.3-ultrafast`. deepseek-v3.2-ultrafast exists in neither source,
-        # so no swap is offered; the chains name the `deepseek-flash` pointer,
-        # whose `-ultrafast` spelling is deliberately unpriced, so it stays put;
-        # an already-suffixed member never re-swaps.
+        # A historical price can inform a receipt without authorizing a new route.
+        self.assertIn("glm-5.3-ultrafast", APPROX_PRICE_PER_MTOK)
+        for model, variant in _ULTRAFAST_SWAPS.items():
+            self.assertEqual(variant, f"{model}-ultrafast")
+            self.assertIn(variant, APPROX_PRICE_PER_MTOK)
         self.assertEqual(
             _ultrafast_variant((("glm-5.2", "low"), ("kimi-k3", "high"))),
             (("glm-5.2-ultrafast", "low"), ("kimi-k3-ultrafast", "high")),
         )
-        self.assertEqual(
-            _ultrafast_variant((("glm-5.3", "low"), ("deepseek-flash", "low"))),
-            (("glm-5.3-ultrafast", "low"), ("deepseek-flash", "low")),
-        )
+        self.assertIsNone(_ultrafast_variant((("glm-5.3", "low"), ("deepseek-flash", "low"))))
+        self.assertIsNone(_ultrafast_variant((("glm-5.3-flash", "low"),)))
         self.assertIsNone(_ultrafast_variant((("deepseek-v3.2", "high"),)))
         self.assertIsNone(_ultrafast_variant((("glm-5.2-ultrafast", "low"),)))
 

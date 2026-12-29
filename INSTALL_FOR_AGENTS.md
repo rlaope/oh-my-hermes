@@ -508,8 +508,9 @@ category written there governs routing, fallback, and HUD labels. Example:
   "schema_version": "mixture_chain_overrides/v1",
   "categories": {
     "quick": [
-      {"model": "glm-5.3-flash", "reasoning_effort": "low"},
-      {"model": "kimi-k3.1-pro", "reasoning_effort": "low"}
+      {"model": "deepseek-flash", "reasoning_effort": "low"},
+      {"model": "claude-sonnet-5-6", "reasoning_effort": "low"},
+      {"model": "gemini-helium", "reasoning_effort": "low"}
     ]
   }
 }
@@ -594,7 +595,7 @@ of every command below (`omh --scope project model-chains show`):
    (chain order plus origin: `default` or `override`).
 2. For each category the user wants to adjust, offer numbered options:
    `1` keep current, `2` shipped default (when overridden), `3` provider speed
-   variant (for example an Ultrafast tier) when one exists for the chain,
+   variant (for example an Ultrafast tier) only when the interview offers it,
    `4` custom entry the user types.
 3. Apply choices with `omh model-chains set <category> "model[:effort], ..."`,
    or edit `~/.omh/routing/model-chains.json` directly — both write the same

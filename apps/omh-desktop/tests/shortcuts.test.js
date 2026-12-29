@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "../ui/shortcuts.js"
 import { conversation } from "../ui/state.js"
-import { adjacent, allChats, newChat, removeTab, showChat, tabStrip } from "../ui/tabs.js"
+import { draftRows } from "../ui/sidebar.js"
+import { adjacent, allChats, newChat, removeTab, showChat } from "../ui/tabs.js"
 
 test("desktop commands work with non-Latin keyboards and leave editing and composition alone", () => {
   const command = (key, options = {}) => shortcutFor({ key, metaKey: true, ...options }, true)
@@ -39,7 +40,7 @@ test("native menu dispatch is allowlisted and respects dialogs and offline mode"
   assert.equal(shortcutAllowed({ ...s, busy: true }, "settings"), false)
   assert.equal(shortcutAllowed({ ...s, offline: true }, "project"), false)
   assert.equal(shortcutAllowed({ ...s, offline: true }, "search"), true)
-  assert.match(shortcutSheet(), /Reopen closed tab/)
+  assert.match(shortcutSheet(), /Reopen closed conversation/)
   assert.doesNotMatch(shortcutSheet(true), /Choose project/)
 })
 
@@ -54,16 +55,22 @@ test("new tabs inherit only a chosen project, never local approvals, draft files
   assert.equal(next.nextYolo, false)
   assert.deepEqual(next.files, [])
   assert.equal(next.draft, "")
-  assert.deepEqual(newChat(s, false).info, s.defaults)
+  assert.deepEqual(newChat(s, false).info, { ...s.defaults, project: "none", cwd: "" })
   showChat(s, next, true)
   assert.equal(adjacent(s, -1), current)
   assert.equal(adjacent(s, 1), current)
-  assert.match(tabStrip(s), /&lt;draft&gt;/)
-  assert.doesNotMatch(tabStrip(s), /<draft>/)
+  assert.match(draftRows(s), /&lt;draft&gt;/)
+  assert.doesNotMatch(draftRows(s), /<draft>/)
+  assert.match(draftRows(s), /data-action="tab:0"/)
+  current.draft = ""
+  assert.match(draftRows(s), /1 attachment/)
+  showChat(s, current)
+  assert.equal(draftRows(s), "")
+  showChat(s, next)
   next.info = { project: "none", cwd: "/private/hermes/session" }
   assert.deepEqual(newChat(s, true).info, { project: "none", cwd: "", model: "default" })
   next.info = { cwd: "/inferred" }
-  assert.deepEqual(newChat(s, true).info, s.defaults)
+  assert.deepEqual(newChat(s, true).info, { ...s.defaults, project: "none", cwd: "" })
 })
 
 test("close and reopen reuse the live object, keep inactive work, and bound closed draft retention", () => {

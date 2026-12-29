@@ -18,28 +18,66 @@ nav .threadGroup.hasRequests:not(.byFolder) .groupCount {
 
 nav .profile {
   flex: none;
-  gap: 4px;
-  margin-top: 4px;
+  gap: 3px;
+  margin: 4px -2px 0;
   padding-top: 6px;
 }
 nav .profileSwitch {
-  gap: 7px;
-  padding: 6px 8px;
-  height: 32px;
+  gap: 6px;
+  padding: 4px 3px;
+  height: 34px;
   font-size: 13px;
   font-weight: 500;
 }
-.profileSwitch .mini { display: flex; color: var(--dim); }
-.profileSwitch .mini svg.i { width: 13px; height: 13px; }
-.profileSwitch .status { width: 6px; height: 6px; }
-.profileSwitch .online { color: var(--green); }
-.profileSwitch .offline { background: none; border: 1px solid var(--dim); }
-nav .runtimeVersion {
-  max-width: 40%;
-  color: var(--faint);
-  line-height: 1.4;
+.profileSwitch .mini { display: flex; flex: none; color: var(--dim); }
+.profileSwitch .mini svg.i { width: 12px; height: 12px; }
+.profileSwitch .avatar {
+  position: relative;
+  width: 25px;
+  height: 25px;
   font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  background: color-mix(in srgb, var(--violet) 16%, var(--side));
+  color: color-mix(in srgb, var(--violet) 60%, var(--ink));
+  border: 0;
+}
+.profileSwitch .status {
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 1.5px var(--side);
+}
+.profileSwitch .online { color: var(--green); }
+.profileSwitch .reconnecting { color: var(--amber); }
+.profileSwitch .offline { background: var(--side); border: 1px solid var(--dim); }
+nav .runtimeVersion {
+  flex: none;
+  max-width: 34%;
+  font: 550 10.5px/1.4 ui-monospace, monospace;
+  letter-spacing: -.025em;
+  color: var(--dim);
+}
+/* Match the two Spectrum inks in the OMH Native TUI, including its light pair. */
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  @media (forced-colors: none) {
+    nav .runtimeVersion {
+      background-image: linear-gradient(105deg, #f778ba, #b79cff);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    [data-palette="light"] nav .runtimeVersion {
+      background-image: linear-gradient(105deg, #b53c80, #6b3fd0);
+    }
+  }
+}
+nav .profile > .icon { width: 28px; height: 28px; padding: 0; flex: none; }
+nav .profile > .icon svg.i { width: 16px; height: 16px; }
+@media (max-width: 1150px) {
+  .profile:has(.sidebarUpdate) .profileSwitch .mini { display: none; }
 }
 
 /* A few grains lift off the lower corners, away from the text and controls.

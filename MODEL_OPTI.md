@@ -60,7 +60,7 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `claude` | `claude-`; design-qualified alias `anthropic-claude-`; bare tiers `opus`/`sonnet`/`haiku`/`fable`/`mythos` | `claude-fable-5-2`, `claude-mythos-5-2`, `claude-fable-5-1`, `digitalocean/anthropic-claude-opus-5` |
 | `gemini` | `gemini-` | `gemini-4-argon`, `google/gemini-4-argon`, `gemini-3.1-pro` |
 | `kimi` | `kimi-` | `kimi-k3`, `kimi-k3-ultrafast`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `moonshotai/kimi-k3.1-pro` |
-| `glm` | `glm-` | `glm-5.3`, `glm-5.3-flash`, `glm-5.2-ultrafast` |
+| `glm` | `glm-` | `glm-5.3`, `glm-5.2-ultrafast` |
 | `grok` | `grok-` | `grok-build-0.1` |
 | `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.`; Ollama `qwen3:<tag>` / `qwen4:<tag>` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview`, `qwen4-35b-a3b`, `qwen4:35b-a3b`, `qwen3:8b` |
 | `deepseek` | `deepseek-` | `deepseek-v4.1-flash`, `deepseek-flash` (the first-party pointer), `deepseek/deepseek-v4.1-flash` |
@@ -561,7 +561,7 @@ pairing so a benchmark claim can never mix in other prompt changes.
 - **GPT-6 Luna: documented traits, no counter shipped.** `gpt-6-luna` has
   an exact contract (`src/coding/model_contracts.py`) but no exact
   calibration, so it receives this family block. The reason is placement,
-  not an absence of traits: the shipped chains run Luna at `low` in `quick`
+  not an absence of traits: the shipped chains run Luna at `low` in `swarm`
   and `simple-work`, and the subagent calibration fires only at `high`,
   `xhigh`, or `max` (`HIGH_EFFORT_TIER` in
   `src/coding/unit_prompt_protocol.py`), so a shipped Luna unit never
@@ -732,8 +732,8 @@ pairing so a benchmark claim can never mix in other prompt changes.
   effort (see `gpt-6.2-astra` and `gpt-6.2-sol`). GPT-6 Astra keeps its
   contract, override, declared aliases, price, and Codex option row for a
   machine-level override.
-- **Routing:** heads `ultrabrain` and the GPT slot of `architect` in both
-  lanes. GPT-5.6 Sol trailed it as fall-through until 2026-09-11, when the
+- **Historical routing.** GPT-6 Astra headed `ultrabrain` and the GPT slot of
+  `architect` in both lanes. GPT-5.6 Sol trailed it as fall-through until 2026-09-11, when the
   superseded generations left every shipped chain (owner decision). Since
   2026-09-23 GPT-6 Sol holds every slot GPT-5.6 Sol and GPT-5.6 Terra held
   (the shared last resort, the head of `deep`, the `main` suggestion, and
@@ -743,7 +743,7 @@ pairing so a benchmark claim can never mix in other prompt changes.
   the Hermes lane: Opus 5.5 heads `deep` with GPT-6.1 Sol second, GPT-6.1
   Sol heads `unspecified-high` and the `main` suggestion, and `deep-work`
   moved from Astra at `high` to Opus 5.5 then GPT-6.1 Sol at `max`, so Astra
-  now sits only in `ultrabrain`, `architect`, and `main` there; the Maestro
+  then sat only in `ultrabrain`, `architect`, and `main` there. The Maestro
   `codex` rows are unchanged. The Luna lane is a cost-tier
   pick and stays as it was. An
   account the staged rollout has not reached gets a provider rejection and
@@ -914,13 +914,13 @@ pairing so a benchmark claim can never mix in other prompt changes.
   instructions). That wording violates `docs/MODEL-ONBOARDING.md` §2/§3 and
   matches the pattern the 2026-09-05 Astra measurement cut (+5,419 tokens per
   instance for the same pass set).
-- **Routing (owner decision, 2026-12-12):** takes every shipped slot
-  `gpt-6.2-astra` held (`forensics` head at `xhigh`, `ultrabrain` second at
-  `xhigh`, `architect` second at `xhigh`, `role_suggestions.main` fourth, and
-  the Maestro `codex` frontier slots) and moves to the head of `deep-work` at
-  `max` ahead of `claude-opus-5-5:max`. Projection labels: `(gpt-6.3-astra, max)`
-  labels `deep-work`, `(gpt-6.3-astra, xhigh)` labels `forensics`, and
-  `(claude-opus-5-5, max)` keeps `deep-work` from second place. `gpt-6.2-astra`
+- **Routing (owner decision, 2026-12-29).** Astra heads `ultrabrain` and
+  `forensics` at `xhigh` and `deep-work` at `max`. It is second in
+  `architect` at `xhigh`, third in `visual-engineering` at `high` and fourth
+  in `role_suggestions.main`. It also holds the Maestro `codex` frontier
+  slots. Without a recorded route, `xhigh` projects to `ultrabrain` by
+  category order. A recorded `forensics` route keeps its own label.
+  The previous generation `gpt-6.2-astra`
   leaves every shipped chain under the superseded-generation rule (its
   `mixture_category_for` projection is now `""`) while keeping its contract,
   override, price, provider row, and Codex option row.
@@ -1318,10 +1318,8 @@ effort, in both lanes, the shared final order included.
   through Anthropic's verification programs, such as the Cyber Verification
   Program), on the same terms.
 - **Fable 5.2 (2026-11-10): no new counter, family blocks byte-stable.**
-  Claude Fable 5.2 takes every Fable 5.1 slot at the same effort, heads
-  `ultrabrain` at `xhigh` (and, by a separate owner decision the same day,
-  the Hermes-lane `visual-engineering` chain at `high`, ahead of Opus 5.5),
-  and gets its own exact contract; the `claude`
+  Claude Fable 5.2 replaced Fable 5.1 and has its own exact contract.
+  It follows GPT-6.3 Astra in `ultrabrain` at `xhigh`. The `claude`
   family blocks above apply to it unchanged. Documented traits, all
   official (the Fable 5.2 what's-new page, migration guide, and prompting
   guide, read 2026-11-10): at `high` and above it thinks before almost
@@ -1464,10 +1462,10 @@ effort, in both lanes, the shared final order included.
   `between_tools`, is a request neither Hermes nor Claude Code sends, so
   `off` / `none` / `minimal` are raised to `low` on record and
   `omh_delegate_route` refuses a no-thinking effort for it.
-- **Placement:** none from 2026-10-01 (owner decision) until the
-  2026-10-13 table, which closes `unspecified-low` with it at `low` and puts
-  it second in `writing` at `medium`. Neither rung reaches the high-effort
-  tier, so the subagent block does not fire on a shipped Sonnet unit.
+- **Historical placement.** Sonnet 5.5 left the shipped chains when Sonnet
+  5.6 replaced it on 2026-12-22. Sonnet 5.6 now follows DeepSeek in
+  `quick` and closes `unspecified-low`. Both use `low`, below the worker
+  calibration threshold.
   Anthropic lowered its cache reads from $0.20 to $0.10 per MTok on
   2026-10-07 (the Haiku 5.5 launch post, read 2026-10-13), and the contract
   and the approximation ratio follow. The Maestro Claude Code rows `unspecified-low`
@@ -1538,9 +1536,8 @@ effort, in both lanes, the shared final order included.
   `low`. Sources: Anthropic's models overview, pricing, model-deprecations,
   Haiku 5.5 migration and prompting guides, and the launch post, read
   2026-10-13.
-- **Placement:** the 2026-10-13 table (owner decision) puts it at `low` in
-  `quick` (third) and `simple-work` (second), taking Claude Haiku 4.5's
-  slot. Editorial and unmeasured. The Maestro Claude Code `haiku` rows are
+- **Placement:** Haiku 5.5 is third in `simple-work` at `low`.
+  Editorial and unmeasured. The Maestro Claude Code `haiku` rows are
   an alias the client resolves to Haiku 5.5 on the Anthropic API from
   v2.1.293 and to Haiku 4.5 elsewhere; that alias carries no contract.
 - **Documented traits, no counter shipped.** Official (Haiku 5.5 prompting
@@ -1617,18 +1614,12 @@ effort, in both lanes, the shared final order included.
   `bf0203a794`) sends them as `thinkingLevel: high` and, on direct Google
   endpoints only, adds a long-decode budget of 262,144 tokens at `xhigh` and
   1,048,576 at `max`. No shipped slot names a rung above `high`.
-- **Placement (owner decision, 2026-10-28):** `gemini-4-argon` took every
-  Gemini 3.1 Pro slot at the effort each carried: `writing` and
-  `google-search` at `medium`; `visual-engineering`, `artistry`,
-  `x-search`, and `synthesize` at `high`; and the `x_platform_data`
-  affinity. Gemini 3.1 Pro left the shipped chains under the
-  superseded-generation rule. It stays recognized, priced (2/12), and
-  provider-mapped, so an operator override that names it still resolves.
-  On Hermes, 3.1 Pro at `medium` was sent as `low`, because Hermes allows
-  only `low` and `high` for a Gemini 3 Pro id (observed). Argon's `medium`
-  goes on the wire as `medium`, so the two `medium` slots now run the rung
-  they name. Provider families: `google`, `gemini`, `openrouter`
-  (OpenRouter lists `google/gemini-4-argon`). Editorial and unmeasured.
+- **Placement.** Argon leads `google-search` at `medium`, closes
+  `synthesize` at `high` and remains in the `x_platform_data` affinity.
+  It replaced Gemini 3.1 Pro on 2026-10-28. Hermes sends Argon's `medium`
+  as requested, where 3.1 Pro mapped that rung to `low`. The supported
+  provider families are `google`, `gemini` and `openrouter`.
+  The placement is editorial and unmeasured.
 - **Price:** 2/10 through 2026-11-30 and 4/20 from 2026-12-01, cache read
   0.05 of input in both periods. The approximation table carries the
   current card, so re-read the page after the step-up.
@@ -1645,6 +1636,23 @@ effort, in both lanes, the shared final order included.
   `benchmarks/live-model-tools/v1`. No served route existed on the
   onboarding machine (no Gemini, Google, or OpenRouter key), so neither the
   served probe nor the pair has run.
+
+### `gemini-helium` (Gemini API key, `gemini` family calibration)
+
+- **Placement.** Helium is the third `quick` option at `low`, after
+  DeepSeek V4.1 Flash and Claude Sonnet 5.6. Use `gemini-helium` for the
+  direct API and `google/gemini-helium` where the gateway lists that ID.
+  The Google AI Ultra plan does not include Helium.
+- **Effort.** The [Hermes guide](https://github.com/NousResearch/hermes-agent/blob/d22452b026fb52a82755eed0e3084674f88faf89/apps/docs/content/en/guides/google-gemini.md)
+  lists `minimal`, `low`, `medium`, `high` (default) and `xhigh`.
+  Hermes maps disabled thinking to `minimal` with thoughts hidden and
+  `max` or `ultra` to `xhigh`. The lower floor distinguishes the contract
+  from Neon. At `low` OMH adds no high-effort worker guidance. At higher
+  efforts the existing Gemini calibration applies.
+- **Evidence.** Hermes' [price table](https://github.com/NousResearch/hermes-agent/blob/d22452b026fb52a82755eed0e3084674f88faf89/agent/usage_pricing.py)
+  matches the existing OMH estimates of $1.50 input, $0.075 cached input
+  and $7.50 output per million tokens. The owner selected the placement.
+  A catalog entry establishes neither a successful call nor a benchmark result.
 
 ### Google AI Ultra plan models (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`; exact contracts, `gemini` family calibration)
 
@@ -1683,27 +1691,13 @@ effort, in both lanes, the shared final order included.
   `omh model-chains show --sensitive` excludes them as
   `documented_default_trains_on_input`. Google Search grounding, Deep
   Research, File Search, image generation, and TTS need a Gemini API key.
-- **Placement (owner decision, 2026-12-10; editorial and unmeasured):**
-  Gemini 4 Neon then Carbon lead `deep` at `high`, ahead of the unchanged
-  Opus, Sol, Kimi run. Carbon at `high` also sits just before the last
-  non-Google entry of `ultrabrain`, third in `architect`, and second in
-  `deep-work` and `synthesize`. Hydrogen sits second in `unspecified-high`
-  and `visual-engineering` at `high` and in `capable` at `medium`, and
-  replaced Argon in `x-search` at `high` (ahead of Kimi). Neon replaced
-  Argon at the head of `artistry`. Flash-Lite at `low` sits second in
-  `quick`, `simple-work`, and `unspecified-low`. `google-search` (no Search
-  grounding on the plan) and `swarm` (parallel workers would hit the
-  per-minute limit and the pooled 429 together) name no plan model;
-  `writing`, `forensics`, and `review` (now `review-deep`) name none
-  either; the later `review-wide` lane is led by Neon (see Review split
-  below). The pool rule is
-  pinned in `tests/test_model_recommendations.py`: every plan model has a
-  non-Google entry somewhere behind it. Argon keeps `google-search`,
-  `writing`, `synthesize`, and the `x_platform_data` affinity. Projection
-  labels: (gemini-4-neon, high) heads both `deep` and `artistry`, a new
-  head collision that `deep` wins, so (claude-opus-5-5, high) labels
-  `artistry` from second place; (gemini-4-argon, high) labels `synthesize`
-  and (kimi-k3.1-pro, medium) `writing`.
+- **Placement (owner decision, 2026-12-29).** Neon leads `writing` at
+  `medium`. It follows Opus 5.6 in `visual-engineering` at `high`, with
+  GPT-6.3 Astra as the next fallback. Neon also leads `deep`, `artistry`
+  and `review-wide` at `high`. Carbon is third in `ultrabrain` at `high`.
+  Flash-Lite stays in `simple-work` and `unspecified-low`. The [generated
+  chains](docs/INSTALLATION.md) list the full ordering. Every plan entry
+  has a non-Google fallback for shared quota exhaustion.
   Provider families: `google-ai-ultra`, `google`, `gemini`, `openrouter`,
   plan first, because the plan is the default Google route. The plugin's API key provider lists Neon, Hydrogen, and Carbon
   among its own models, so a Gemini API key serves them too (Paid Services
@@ -1818,8 +1812,9 @@ effort, in both lanes, the shared final order included.
   never projects onto a chain entry that names the base model, so a chain
   that wants Highspeed has to name it.
 - **Placement (owner decision, 2026-10-24):** `kimi-k3.1-pro` took every
-  Kimi K3 slot at the effort each carried. That covers eight categories, the
-  `main` role suggestion, and the `x_platform_data` affinity. K3 left the
+  Kimi K3 slot at the effort each carried. K3.1 Pro now closes `writing`
+  after Neon and Opus, and remains in the `main` role suggestion and
+  `x_platform_data` affinity. K3 left the
   shipped chains under the superseded-generation rule. It stays recognized,
   priced, and provider-mapped, so an operator override that names it still
   resolves. The `medium` and `xhigh` slots are off-ladder for this model, as
@@ -1845,7 +1840,12 @@ effort, in both lanes, the shared final order included.
   2026-10-24 neither can run on the maintainer host: OpenGateway lists no
   K3.1 id, and no Moonshot or OpenRouter key is configured.
 
-### `glm` (GLM 5.3, 5.3 Flash, 5.2, speed tiers)
+### `glm` (GLM 5.3, 5.2, speed tiers)
+
+- **Routing.** The old Flash route was retired on the gateway while the
+  shipped tables still recommended it for `quick` and `swarm`. Both now
+  start with DeepSeek V4.1 Flash. The earlier measurement below remains
+  evidence about the prompt on the recorded provider only.
 
 - **Model trait:** an interleaved-reasoning style — thinking woven between
   tool calls. That style genuinely improves tool-result interpretation, but
@@ -1854,10 +1854,8 @@ effort, in both lanes, the shared final order included.
   be disabled (depth moves through the provider's reasoning-effort levels
   instead), and the coding endpoint preserves reasoning across tool calls by
   default — expecting the preserved blocks returned complete, unmodified,
-  and in order, or cache effectiveness and continuity are lost. GLM 5.3
-  Flash is a separately trained smaller MoE, not a speed tier, but it is the
-  same `glm-` family and receives the same calibration; the served 5.3
-  speed tier is `glm-5.3-highspeed`. Community harness evidence (Cline's
+  and in order, or cache effectiveness and continuity are lost.
+  Community harness evidence (Cline's
   GLM system-prompt rework) adds two family sensitivities: short,
   mechanically explicit prompts with strict tool-invocation rules outperform
   narrative ones, and tool-call formatting decays in very long contexts.
@@ -1890,7 +1888,7 @@ effort, in both lanes, the shared final order included.
   benchmark harness so its effect is measurable.
 - **Surfaces (official-client):** Z.ai's own harness, ZCode 3.18.2
   (zai-org/ZCode `v3.18.2`, `fec97590`), carries only an id → display map
-  for 22 GLM ids, from `glm-5.3`, `glm-5.3-flash` and `glm-5v-turbo` back to
+  for 22 GLM ids, from `glm-5.3` and `glm-5v-turbo` back to
   `glm-4-flash-250414`. There is no static context or effort table in its
   core or provider sources. Qwen Code 0.28.0's Qwen Cloud preset lists
   `glm-5.3` with a 1M window and no effort ladder (a third-party host).
@@ -2269,21 +2267,17 @@ effort, in both lanes, the shared final order included.
   byte-identical preamble was removed on 2026-10-04: it restated the
   universal prompt-cache discipline printed beside it, and
   `build_unit_prompt` already places the shared head first.
-- **Routing:** took the slots DeepSeek V3.2 held — the reasoning-capable
-  budget fall-through on `deep` at `high` and the DeepSeek entry on
-  `unspecified-low` at `low` — and joined `simple-work` at `low` on
-  2026-09-11. The 2026-10-13 table (owner decision) removed it from `deep`:
-  a Flash budget model does not fit the strong tier, and Opus 5.5 and Kimi
-  K3 carry that chain's cross-ecosystem fallback. It now sits at `low` in
-  `unspecified-low` and `simple-work`, a documented rung. The chain alias is `deepseek-flash`, the id the vendor's API
+- **Routing.** DeepSeek V4.1 Flash heads `quick` and `swarm` at `low` and
+  remains a fallback in `unspecified-low` and `simple-work` at the same
+  effort. The chain alias is `deepseek-flash`, the id the vendor's API
   serves and Hermes forwards: the first-party endpoint rejects the
   versioned spelling `deepseek-v4.1-flash` with HTTP 400 (observed in the
   Hermes DeepSeek provider profile, 2026-09-11), so a shipped chain naming
   the versioned id would 400 out of the box on the one provider that is
   never a gateway. The versioned contract sits behind the pointer as the
   declared projection; a child observed under the gateway spelling
-  `deepseek/deepseek-v4.1-flash` still labels `unspecified-low`
-  because `mixture_category_for` projects an exact id onto its declared
+  `deepseek/deepseek-v4.1-flash` at `low` projects to `quick` without
+  recorded route provenance because `mixture_category_for` projects an exact id onto its declared
   *pointer* aliases (`EXACT_CONTRACT_POINTER_ALIASES` — the same model at
   the contract's own mode and tier) as well as the other way round; a
   `-pro` / `-fast` / `-flex` variant never labels its base id. V3.2 left the shipped chains
@@ -2580,10 +2574,8 @@ gate requires a completed paired run on the intended execution surface.
   match), and therefore exactly the same calibration — only serving speed
   differs. A `-ultrafast`/`-highspeed`/`-fast` variant the chains do not
   name still projects onto its base model's category for HUD labels
-  (`mixture_category_for`), so speed tiers never unlabel a lane. GLM 5.3
-  Flash is the one lookalike that is NOT a tier — a separately trained
-  smaller model — which is why the chains name `glm-5.3-flash` explicitly
-  instead of relying on projection.
+  (`mixture_category_for`). A separately trained Flash model gets its own
+  ID and cannot inherit a category by speed-tier projection.
 - **Cost approximation** — `APPROX_PRICE_PER_MTOK` in
   `src/plugin_bundle/omh/hermes_delegation.py` supplies `~$` estimates only
   when the host recorded no cost — no per-call figure at all, or Hermes' own
@@ -2869,7 +2861,7 @@ choose models by, not a guarantee for another persona or skill.
 | `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, inherited Astra composer and separate workers for Astra and Sol | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); held every former GPT-6 Astra / GPT-6.1 Sol slot from 2026-11-18 (`gpt-6.2-astra` retired from shipped chains 2026-12-12 behind `gpt-6.3-astra`; `gpt-6.2-sol` keeps its slots); paired Sol worker comparison above. The Astra worker comparison and both `family` vs `optimized` pairs remain open |
 | `gpt-6.3-astra` (exact-model override) | yes → `gpt` | yes, compact worker and inherited Astra composer, resolved before the family block | exact documented API contract (`low`-floor fixed ladder, no `none`, persistent reasoning recorded as a mode, 8/40 and 5% cache reads); holds every former GPT-6.2 Astra slot plus the `deep-work` head at `max` since 2026-12-12; paired worker comparison above, `family` vs `optimized` and `gpt-6.2-astra` vs `gpt-6.3-astra` are the named follow-ups |
 | `gpt-6-sol` (exact contract, no exact calibration; retired from the shipped chains 2026-10-01) | yes → `gpt` | yes, through the family block | exact documented contract (the API `none`-to-`max` ladder; the Codex client's ladder recorded beside it without `none` and without the Codex-only `ultra`); no exact counter: while it held `deep@high` and `main` (until 2026-10-01) those slots reached the calibrated tiers, and none was added because the Codex Sol prompt's keep-working sentence is not importable and no `family` vs `optimized` pair has run; the three generation pairs are the named follow-up |
-| `claude-fable-5-2` (exact contract, no exact calibration) | yes → `claude` | yes, through the family block | exact documented contract (Fable 5.1's request shape: always-on thinking, `low` floor, `high` default, no prefill, sampling parameters, or forced tool choice; $8 / $40 and 0.025x cache reads); heads `ultrabrain` and holds every former Fable 5.1 slot since 2026-11-10; `claude-fable-5.2` is a declared projection; Claude Code needs v2.1.290 or newer for it (observed); `claude-mythos-5-2` is recognized and priced without a contract and in no shipped chain; the 5.1-vs-5.2 pair is the named, unrun follow-up |
+| `claude-fable-5-2` (exact contract, no exact calibration) | yes → `claude` | yes, through the family block | exact documented contract (Fable 5.1's request shape: always-on thinking, `low` floor, `high` default, no prefill, sampling parameters, or forced tool choice; $8 / $40 and 0.025x cache reads); follows GPT-6.3 Astra at `xhigh` in `ultrabrain`; `claude-fable-5.2` is a declared projection; Claude Code needs v2.1.290 or newer for it (observed); `claude-mythos-5-2` is recognized and priced without a contract and in no shipped chain; the 5.1-vs-5.2 pair is the named, unrun follow-up |
 | `gpt-6-luna`, `claude-opus-5-5` (exact contracts, no exact calibration) | yes → `gpt` / `claude` | yes, through the family block | exact documented contracts (Luna's `none`-to-`max` ladder; Opus 5.5's always-on thinking, forced-`tool_choice` 400, and 0.05x cache reads); no exact counter because neither shipped placement reaches the high-effort tier on the subagent side and the Opus composer block is kept byte-stable per the vendor's Opus 5.5 prompting guide; the old-vs-new generation pairs are the named follow-up |
 | `gpt-6.1-terra` (exact contract, no exact calibration) | yes → `gpt` | yes, through the family block | exact documented contract (Luna's `none`-to-`max` ladder, `-pro` projection, 5% cache reads); recognized, priced, and provider-mapped but in no shipped chain; Hermes' Codex route clamps its `max` to `xhigh` until Hermes adds the id to its GPT-6 tier tables |
 | `gpt-6-cyber` (exact-model override, access-gated) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (its own limits, endpoints, and price; Astra's `low`-floor ladder inherited and labeled `effort_ladder_source`); Daybreak Red only, in no shipped chain; editorial and unmeasured, because no route this repo can reach serves it |
@@ -2879,7 +2871,8 @@ choose models by, not a guarantee for another persona or skill.
 | `openai-gpt-`, `anthropic-claude-` (design-qualified aliases) | yes → `gpt` / `claude` | yes, through the design family | concrete models.dev/OpenCode serving ids carry these sub-prefixes; their catalog `base_model` fields establish the underlying design family |
 | other `openai-`, `anthropic-` vendor-qualified ids | recognized as model targets, family `unknown` | no → `generic` | vendor qualification alone does not establish a design; O-series, image, and emerging ids remain uncalibrated |
 | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` (exact contracts, no exact calibration) | yes → `kimi` | yes, through the family block | exact documented contracts (three-rung `low`/`high`/`max` ladder with `max` as default, every other rung raised on record; Highspeed has its own rate card); K3.1 Pro holds every former Kimi K3 slot since 2026-10-24, Highspeed is recognition-only; the K3-vs-K3.1 pair is the named follow-up, blocked on a served route |
-| `gemini-4-argon` (exact contract, no exact calibration) | yes → `gemini` | yes, through the family block | exact documented contract (`low`/`medium`/`high` ladder with `medium` as default and no off switch; `off` and `minimal` raised on record, rungs above `high` passed through); holds every former Gemini 3.1 Pro slot since 2026-10-28; the 3.1-Pro-vs-Argon pair is the named follow-up, blocked on a served route |
+| `gemini-helium` (exact contract) | yes → `gemini` | yes, through the family block | API key route with a `minimal` floor and `high` default. The `quick` chain requests `low`. Role performance remains unmeasured. |
+| `gemini-4-argon` (exact contract, no exact calibration) | yes → `gemini` | yes, through the family block | exact documented contract (`low`/`medium`/`high` ladder with `medium` as default and no off switch; `off` and `minimal` raised on record, rungs above `high` passed through); heads `google-search` at `medium` and closes `synthesize` at `high`; the 3.1-Pro-vs-Argon pair is the named follow-up, blocked on a served route |
 | `qwen4-max` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (`low`/`high`/`xhigh` ladder, `high` default, the vendor's mapping table for every other rung, so nothing is raised); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain (placement is an open owner decision); editorial and unmeasured, the 3.8-Max-vs-4-Max and `family` vs `optimized` pairs are the named follow-up. `qwen4-max-preview` is recognized only and keeps the family block |
 | `qwen4-35b-a3b` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (the card's `off`/`low`/`high`/`xhigh` ladder, `high` default, `off` a rung, `minimal` and `medium` raised on record because no vendor mapping is published for this id); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain; editorial and unmeasured, the `family` vs `optimized` pair is the named follow-up |
 | `jev` (non-generative) | yes | no, and none applies → no calibration pair | recognized, contracted (`jev-1.13.0`, with `jev-latest` and `jev-preview` as declared aliases), priced with a free output side, and in no chain by decision; the route answers `model_refused` and both chain editors refuse it. The coverage audit reports `effort`, `category_projection`, and `provider_eligibility` as `missing`, which is the honest reading for a model with no effort parameter and no chain membership — greening any of them would need an invented rung or an invented chain entry |
