@@ -810,6 +810,12 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
         )
 
 
+def _search(case, tool_input):
+    return pre_tool_call(
+        tool_name="search_files", tool_input=tool_input, session_id="session-a", omh_home=str(case.home)
+    )
+
+
 class ResultAwareRepeatGuardTest(CycleAndResultHarness):
     """#1706: identical arguments say nothing about whether anything moved."""
 
@@ -853,20 +859,10 @@ class ResultAwareRepeatGuardTest(CycleAndResultHarness):
         """
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
             self.assertIsNone(
-                pre_tool_call(
-                    tool_name="search_files",
-                    tool_input=BURN_ARGS,
-                    session_id="session-a",
-                    omh_home=str(self.home),
-                )
+                _search(self, BURN_ARGS)
             )
 
-        directive = pre_tool_call(
-            tool_name="search_files",
-            tool_input=BURN_ARGS,
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        directive = _search(self, BURN_ARGS)
 
         self.assertEqual(directive["action"], "block")
         self.assertIn("compares arguments, not results", str(directive["message"]))
@@ -1070,12 +1066,7 @@ class BatchedDispatchTest(CycleAndResultHarness):
                 )
             )
 
-        directive = pre_tool_call(
-            tool_name="search_files",
-            tool_input=BURN_ARGS,
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        directive = _search(self, BURN_ARGS)
 
         self.assertEqual(directive["action"], "block")
         self.assertFalse(self.streak()["results_compared"])
@@ -1496,12 +1487,7 @@ class LedgerPrivacyTest(unittest.TestCase):
         args = {"pattern": f"{marker}|{BURN_PATTERN}", "path": f"/private/{marker}/src"}
 
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD + 2):
-            pre_tool_call(
-                tool_name="search_files",
-                tool_input=args,
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            _search(self, args)
 
         # Asserted against the file's bytes, not the returned object: the
         # question is what landed on disk.

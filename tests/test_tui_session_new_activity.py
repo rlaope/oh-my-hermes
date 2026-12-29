@@ -163,6 +163,18 @@ def insert_message(
     return int(cur.lastrowid)
 
 
+def _resumed_dialogue(session, role, text, answer):
+    return {
+        "session_id": session,
+        "stored_session_id": "s1",
+        "info": {"profile_name": "default"},
+        "messages": [
+            {"role": role, "text": text, "row_id": 1},
+            {"role": "assistant", "text": answer, "row_id": 2},
+        ],
+    }
+
+
 class SessionNewActivityTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = self.enterContext(make_test_tempdir(".test-session-new-"))
@@ -434,15 +446,7 @@ class SessionNewActivityTests(unittest.TestCase):
             insert_message(db, "s1", "assistant", "raced reply", msg_id=3, timestamp=250)
             db.commit()
 
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1-b",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [
-                {"role": "user", "text": "q1", "row_id": 1},
-                {"role": "assistant", "text": "a1", "row_id": 2},
-            ],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1-b", "user", "q1", "a1"))
         # Prepaint: ack must not fire before _render() writes the frame.
         self.assertIsNone(app.last_seen_ack)
         app._render()
@@ -566,12 +570,7 @@ class SessionNewActivityTests(unittest.TestCase):
             db.commit()
         app, _ = self._make_app()
         app.launch_profile = "default"
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [{"role": "user", "text": "q1", "row_id": 1}, {"role": "assistant", "text": "a1", "row_id": 2}],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1", "user", "q1", "a1"))
         app._render()
         self.assertTrue(app.last_seen_ack.result(5))
 
@@ -819,15 +818,7 @@ class SessionNewActivityTests(unittest.TestCase):
 
         env = dict(self.env, HERMES_TUI_RESUME="s1")
         app, client = self._make_app(environ=env)
-        resume_answer = {
-            "session_id": "live-start",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [
-                {"role": "user", "text": "q1", "row_id": 1},
-                {"role": "assistant", "text": "a1", "row_id": 2},
-            ],
-        }
+        resume_answer = _resumed_dialogue("live-start", "user", "q1", "a1")
         client.call = lambda method, params, **_kw: resume_answer  # type: ignore[attr-defined]
         app.startup()
         # Prepaint: must NOT have acked yet.
@@ -851,12 +842,7 @@ class SessionNewActivityTests(unittest.TestCase):
         app, _ = self._make_app()
         app.launch_profile = "default"
         app._open_pager("Other", [()])
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [{"role": "assistant", "text": "a1", "row_id": 1}, {"role": "assistant", "text": "a2", "row_id": 2}],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1", "assistant", "a1", "a2"))
         app._render()  # paints pager only, not transcript
         self.assertIsNone(app.last_seen_ack)
         self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s1").unseen)

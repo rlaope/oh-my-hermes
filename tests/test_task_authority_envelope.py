@@ -1066,6 +1066,28 @@ class OrdinaryCodingWorkIsNotDeniedTests(unittest.TestCase):
                 build_coding_delegation_record(coding_delegation_record_payload(payload, message))
 
 
+def _prepared_action(revision):
+    return evaluate_action_gate(
+        message=_MESSAGE,
+        delegation_action="delegate",
+        intent="coding",
+        review_required=False,
+        work_owner_mode="external_executor",
+        selected_executor_profile="codex",
+        dispatch_policy="ask_before_dispatch",
+        dispatchable=True,
+        choice_required=False,
+        executor_selection_status="handoff_prepared",
+        isolation_plan={"strategy": "same_workspace_ok"},
+        safety_preflight=_ALLOW_VERDICT,
+        live_safety_profile_revision=revision,
+    )
+
+
+def _absolute_target_error(name, target):
+    return (name, target, "target_paths_bounded", "target_paths[0]", "target_path_absolute")
+
+
 class WhatThePreflightStillDeniesTests(unittest.TestCase):
     """Every rule branch that can fire on this lane, with the request that fires it.
 
@@ -1086,26 +1108,11 @@ class WhatThePreflightStillDeniesTests(unittest.TestCase):
         long_path = "src/" + "a" * (MAX_PATH_CHARS + 10) + ".py"
         many_paths = " ".join(f"src/mod{index}/thing.py" for index in range(MAX_TARGET_PATHS + 5))
         for label, message, rule_id, field, reason_code in (
-            (
-                "posix absolute",
-                "implement a loader for /etc/passwd.py and add unit tests",
-                "target_paths_bounded",
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
-                "home anchored",
-                "implement caching in ~/legacy_module.py and add unit tests",
-                "target_paths_bounded",
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
+            _absolute_target_error("posix absolute", "implement a loader for /etc/passwd.py and add unit tests"),
+            _absolute_target_error("home anchored", "implement caching in ~/legacy_module.py and add unit tests"),
+            _absolute_target_error(
                 "windows drive",
                 "implement caching in C:\\Windows\\system32\\loader.py and add unit tests",
-                "target_paths_bounded",
-                "target_paths[0]",
-                "target_path_absolute",
             ),
             (
                 "escapes the project",
@@ -1194,21 +1201,7 @@ class WhatThePreflightStillDeniesTests(unittest.TestCase):
 
 class SafetyProfileRevisionRecheckTests(unittest.TestCase):
     def test_gate_rechecks_the_revision_before_arbitrating_a_confirmation(self) -> None:
-        verdict = evaluate_action_gate(
-            message=_MESSAGE,
-            delegation_action="delegate",
-            intent="coding",
-            review_required=False,
-            work_owner_mode="external_executor",
-            selected_executor_profile="codex",
-            dispatch_policy="ask_before_dispatch",
-            dispatchable=True,
-            choice_required=False,
-            executor_selection_status="handoff_prepared",
-            isolation_plan={"strategy": "same_workspace_ok"},
-            safety_preflight=_ALLOW_VERDICT,
-            live_safety_profile_revision="rev-moved",
-        )
+        verdict = _prepared_action("rev-moved")
         self.assertEqual(verdict["outcome"], "deny")
         self.assertEqual(verdict["denial"]["rule_id"], "safety_profile_revision_drift")
         self.assertEqual(verdict["denial"]["field"], "safety_profile_revision")
@@ -1217,21 +1210,7 @@ class SafetyProfileRevisionRecheckTests(unittest.TestCase):
         self.assertFalse(verdict["dispatchable"])
 
     def test_matching_revision_keeps_the_verdict(self) -> None:
-        verdict = evaluate_action_gate(
-            message=_MESSAGE,
-            delegation_action="delegate",
-            intent="coding",
-            review_required=False,
-            work_owner_mode="external_executor",
-            selected_executor_profile="codex",
-            dispatch_policy="ask_before_dispatch",
-            dispatchable=True,
-            choice_required=False,
-            executor_selection_status="handoff_prepared",
-            isolation_plan={"strategy": "same_workspace_ok"},
-            safety_preflight=_ALLOW_VERDICT,
-            live_safety_profile_revision="rev-frozen",
-        )
+        verdict = _prepared_action("rev-frozen")
         self.assertEqual(verdict["outcome"], "allow")
         self.assertEqual(verdict["confirmation"]["ladder"], "operator_confirmation")
 

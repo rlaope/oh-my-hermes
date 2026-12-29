@@ -351,6 +351,28 @@ def _require_fast_path(subject: str):
         yield
 
 
+def _clarification_candidate(message, skill, description):
+    return build_candidate_handoff(
+        {
+            "action": "clarify",
+            "confidence": "low",
+            "recommendations": [
+                {"skill": skill, "description": description, "score": 5, "confidence": "low"}
+            ],
+        },
+        message,
+    )
+
+
+def _delivery_sequence(first_stage, first_skill, plan_skill):
+    return [
+        (first_stage, first_skill),
+        ("plan", plan_skill),
+        ("deliver", "ulw-work"),
+        ("review", "code-review"),
+    ]
+
+
 class ChatRouterTests(unittest.TestCase):
     def test_bounded_direct_tasks_do_not_auto_escalate_to_heavy_workflows(self) -> None:
         for message in (
@@ -3641,12 +3663,7 @@ selected_workflow=ultraprocess
         # decision's own `selected_skill` above stays the catalog key.
         self.assertEqual(
             [(step["stage"], step["skill"]) for step in route_plan["steps"]],
-            [
-                ("research", "ulw-research"),
-                ("plan", "ulw-plan"),
-                ("deliver", "ulw-work"),
-                ("review", "code-review"),
-            ],
+            _delivery_sequence("research", "ulw-research", "ulw-plan"),
         )
         self.assertIn("routing guidance only", route_plan["claim_boundary"])
         self.assertTrue(all(step["status"] == "prepared_not_observed" for step in route_plan["steps"]))
@@ -3668,12 +3685,7 @@ selected_workflow=ultraprocess
         self.assertEqual(decision["selected_skill"], "feedback-triage")
         self.assertEqual(
             [(step["stage"], step["skill"]) for step in route_plan["steps"]],
-            [
-                ("triage", "feedback-triage"),
-                ("plan", "plan"),
-                ("deliver", "ulw-work"),
-                ("review", "code-review"),
-            ],
+            _delivery_sequence("triage", "feedback-triage", "plan"),
         )
         self.assertIn("not a roadmap decision", route_plan["steps"][0]["evidence_boundary"])
         self.assertIn("not dispatch", route_plan["steps"][2]["evidence_boundary"])
@@ -3689,12 +3701,7 @@ selected_workflow=ultraprocess
         self.assertEqual(decision["selected_skill"], "ralplan")
         self.assertEqual(
             [(step["stage"], step["skill"]) for step in route_plan["steps"]],
-            [
-                ("research", "ulw-research"),
-                ("plan", "ulw-plan"),
-                ("deliver", "ulw-work"),
-                ("review", "code-review"),
-            ],
+            _delivery_sequence("research", "ulw-research", "ulw-plan"),
         )
         self.assertLess(
             [step["skill"] for step in route_plan["steps"]].index("ulw-plan"),
@@ -4202,21 +4209,7 @@ selected_workflow=ultraprocess
 
         for message, forbidden_skill in cases:
             with self.subTest(message=message, forbidden_skill=forbidden_skill):
-                handoff = build_candidate_handoff(
-                    {
-                        "action": "clarify",
-                        "confidence": "low",
-                        "recommendations": [
-                            {
-                                "skill": forbidden_skill,
-                                "description": "Unrelated scored candidate",
-                                "score": 5,
-                                "confidence": "low",
-                            }
-                        ],
-                    },
-                    message,
-                )
+                handoff = _clarification_candidate(message, forbidden_skill, "Unrelated scored candidate")
 
                 assert handoff is not None
                 self.assertIn(
@@ -4238,21 +4231,7 @@ selected_workflow=ultraprocess
 
         for message, skill in cases:
             with self.subTest(message=message, skill=skill):
-                handoff = build_candidate_handoff(
-                    {
-                        "action": "clarify",
-                        "confidence": "low",
-                        "recommendations": [
-                            {
-                                "skill": skill,
-                                "description": "Canonical domain candidate",
-                                "score": 5,
-                                "confidence": "low",
-                            }
-                        ],
-                    },
-                    message,
-                )
+                handoff = _clarification_candidate(message, skill, "Canonical domain candidate")
 
                 assert handoff is not None
                 self.assertEqual(handoff["selection_mode"], "candidate_selection")

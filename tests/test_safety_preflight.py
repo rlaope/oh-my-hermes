@@ -326,6 +326,10 @@ class SafetyPreflightDeterminismTests(unittest.TestCase):
             self.assertIn(term, boundary)
 
 
+def _bounded_target_error(name, path, message):
+    return (name, request(target_paths=[path]), RULE_TARGET_PATHS_BOUNDED, "target_paths[0]", message)
+
+
 class SafetyPreflightDenialTests(unittest.TestCase):
     def denials(self) -> list[tuple[str, object, str, str, str]]:
         long_paths = [f"src/p{index}.py" for index in range(MAX_TARGET_PATHS + 1)]
@@ -412,27 +416,9 @@ class SafetyPreflightDenialTests(unittest.TestCase):
                 "target_paths",
                 "target_path_count_exceeded",
             ),
-            (
-                "absolute path",
-                request(target_paths=["/etc/passwd"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
-                "windows absolute path",
-                request(target_paths=["C:\\Windows\\system32"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
-                "escaping path",
-                request(target_paths=["../other-project/a.py"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_escapes_project",
-            ),
+            _bounded_target_error("absolute path", "/etc/passwd", "target_path_absolute"),
+            _bounded_target_error("windows absolute path", "C:\\Windows\\system32", "target_path_absolute"),
+            _bounded_target_error("escaping path", "../other-project/a.py", "target_path_escapes_project"),
             (
                 "remote target without a ref key",
                 request(remote_targets=[{"kind": "git_remote"}]),

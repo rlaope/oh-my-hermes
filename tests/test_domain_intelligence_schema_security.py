@@ -42,6 +42,29 @@ _SYNTHETIC_AWS_ACCESS_KEY = "AKIA" + "0" * 16
 _SYNTHETIC_JWT = "eyJhbGciOiJYIn0.eyJzdWIiOiJYIn0." + "A" * 20
 
 
+def _refund_profile(overrides):
+    return {
+        "scope_kind": "user",
+        "scope_ref": "user:123",
+        "domain_id": "sales:triage",
+        "mappings": [("refund reason", "refund-reason")],
+        "workflow_hints": ["refund-reason"],
+        "source_ref": "ticket-123",
+        **overrides,
+    }
+
+
+def _retire_profile(paths, scope_kind, scope_ref, domain):
+    return retire_domain_profile(
+        paths,
+        scope_kind=scope_kind,
+        scope_ref=scope_ref,
+        domain_id=domain,
+        retired_by="operator-2",
+        reason="superseded",
+    )
+
+
 class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_allowed_fields_cannot_launder_injection_or_noncanonical_contract_values(self) -> None:
@@ -71,14 +94,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             approved = approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             self.assertEqual(approved["candidate"]["reviewed_at"], approved["review"]["reviewed_at"])
             self.assertEqual(approved["profile"]["approved_at"], approved["review"]["reviewed_at"])
-            retired = retire_domain_profile(
-                paths,
-                scope_kind="user",
-                scope_ref="user-contract-values",
-                domain_id="support",
-                retired_by="operator-2",
-                reason="superseded",
-            )
+            retired = _retire_profile(paths, "user", "user-contract-values", "support")
             self.assertEqual(retired["profile"]["retired_at"], retired["review"]["reviewed_at"])
 
             review_path = _files(root, "reviews")[-1]
@@ -190,14 +206,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                     mapping=(phrase, phrase),
                 )["candidate"]
                 approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
-            retired = retire_domain_profile(
-                paths,
-                scope_kind="organization",
-                scope_ref="org-retired-chain",
-                domain_id="sales",
-                retired_by="operator-2",
-                reason="superseded",
-            )
+            retired = _retire_profile(paths, "organization", "org-retired-chain", "sales")
             self.assertEqual(retired["profile"]["revision"], 3)
             self.assertEqual(len(list_domain_profiles(paths, include_retired=True)["profiles"]), 1)
 
@@ -232,14 +241,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
         with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_user_support(paths, "user-retired-lineage")["candidate"]
             approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
-            retired = retire_domain_profile(
-                paths,
-                scope_kind="user",
-                scope_ref="user-retired-lineage",
-                domain_id="support",
-                retired_by="operator-2",
-                reason="superseded",
-            )
+            retired = _retire_profile(paths, "user", "user-retired-lineage", "support")
             self.assertEqual(retired["review"]["candidate_id"], "")
             _files(root, "candidates")[0].unlink()
 
@@ -496,15 +498,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             with self.subTest(surface="api", field=label), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                kwargs = {
-                    "scope_kind": "user",
-                    "scope_ref": "user:123",
-                    "domain_id": "sales:triage",
-                    "mappings": [("refund reason", "refund-reason")],
-                    "workflow_hints": ["refund-reason"],
-                    "source_ref": "ticket-123",
-                    **overrides,
-                }
+                kwargs = _refund_profile(overrides)
                 with self.assertRaises(ValueError):
                     capture_domain_candidate(paths, **kwargs)
                 self.assertEqual(list((root / ".omh").rglob("*.json")), [])
@@ -607,15 +601,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             with self.subTest(case=label), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                kwargs = {
-                    "scope_kind": "user",
-                    "scope_ref": "user:123",
-                    "domain_id": "sales:triage",
-                    "mappings": [("refund reason", "refund-reason")],
-                    "workflow_hints": ["refund-reason"],
-                    "source_ref": "ticket-123",
-                    **overrides,
-                }
+                kwargs = _refund_profile(overrides)
                 with self.assertRaises(ValueError):
                     capture_domain_candidate(paths, **kwargs)
                 self.assertEqual(list((root / ".omh").rglob("*.json")), [])
@@ -633,15 +619,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 with self.subTest(surface=surface, credential=credential[:4]), TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    kwargs = {
-                        "scope_kind": "user",
-                        "scope_ref": "user:123",
-                        "domain_id": "sales:triage",
-                        "mappings": [("refund reason", "refund-reason")],
-                        "workflow_hints": ["refund-reason"],
-                        "source_ref": "ticket-123",
-                        **overrides,
-                    }
+                    kwargs = _refund_profile(overrides)
                     with self.assertRaises(ValueError):
                         capture_domain_candidate(paths, **kwargs)
                     self.assertEqual(list((root / ".omh").rglob("*.json")), [])

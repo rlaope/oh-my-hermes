@@ -338,6 +338,16 @@ class NativeStatusIsADeclarationTest(_NativeTodoHomeTest):
         self.assertEqual(todo["counts"]["skipped"], 1)
 
 
+def _set_accepted_plan(case, text, state):
+    return case.omh_todo(
+        {
+            "action": "set",
+            "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": text, "state": state}],
+            "plan_stage": PLAN_STAGE_ACCEPTED,
+        }
+    )
+
+
 class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
     """What only `omh_todo` records survives a native write, or is not touched by one."""
 
@@ -532,16 +542,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
     def test_an_open_accepted_plan_keeps_its_record_for_the_team_lane(self):
         # A checked team lane runs this session's plan with plan_stage=accepted
         # and its `check:` items, so a todo_list write must not replace it while it is open.
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [
-                    {"text": "options and tradeoffs", "state": "done"},
-                    {"text": "lane a check: `make test`", "state": "active"},
-                ],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "lane a check: `make test`", "active")
         before = self.stored()
 
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
@@ -556,13 +557,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
     def test_a_finished_accepted_plan_is_held_until_stale_and_still_binds(self):
         # A finished accepted plan still holds its `check:` items, so a
         # native write must not replace it while it is fresh.
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": "lane a check: `make test`", "state": "done"}],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "lane a check: `make test`", "done")
         before = self.stored()
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
         self.assertEqual(self.stored(), before)
@@ -700,13 +695,7 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertIn("s5", native_todo._HELD_NOTES)
 
     def test_a_stale_accepted_plan_is_replaced_and_its_acceptance_does_not_transfer(self):
-        _ = self.omh_todo(
-            {
-                "action": "set",
-                "items": [{"text": "options and tradeoffs", "state": "done"}, {"text": "go", "state": "done"}],
-                "plan_stage": PLAN_STAGE_ACCEPTED,
-            }
-        )
+        _ = _set_accepted_plan(self, "go", "done")
         self.age(minutes=25 * 60)
         self.write_native([native("1", "write the code", "in_progress")])
 

@@ -120,6 +120,44 @@ def _release_recovery(commit_sha, recovered_at, connection_epoch):
     )
 
 
+def _project_recovery(base, commit_sha, recovered_at, epoch):
+    return project_initiatives(
+        previous=base, recoveries=(_release_recovery(commit_sha, recovered_at, epoch),)
+    )
+
+
+def _unread_entry(entry, session, job, *, title, timestamp, preview):
+    return InboxEntry(
+        id=entry,
+        session_id=session,
+        job_id=job,
+        job_name=title,
+        delivered_at=timestamp,
+        preview=preview,
+        unread=True,
+        running=False,
+    )
+
+
+def _completed_sync(execution, delivery):
+    return ExecutionRecord(
+        execution_id=execution,
+        job_id="sync",
+        status="completed",
+        source="cron",
+        started_at=1750000250.0,
+        ended_at=1750000300.0,
+        delivery_outcome=delivery,
+        commit_sha="sha-a",
+    )
+
+
+def _project_default(signals, previous, epoch, lineage):
+    return project_initiatives(
+        signals, previous=previous, profile="default", connection_epoch=epoch, canonical_lineage=lineage
+    )
+
+
 class TestPlacesInitiatives(unittest.TestCase):
     def test_deterministic_and_inert_replay(self) -> None:
         signals = SignalsProjection(
@@ -183,20 +221,8 @@ class TestPlacesInitiatives(unittest.TestCase):
             connection_epoch="epoch-1",
             canonical_lineage="principal-1",
         )
-        second = project_initiatives(
-            signals,
-            previous=first,
-            profile="default",
-            connection_epoch="epoch-1",
-            canonical_lineage="principal-1",
-        )
-        third = project_initiatives(
-            signals,
-            previous=second,
-            profile="default",
-            connection_epoch="epoch-1",
-            canonical_lineage="principal-1",
-        )
+        second = _project_default(signals, first, "epoch-1", "principal-1")
+        third = _project_default(signals, second, "epoch-1", "principal-1")
 
         self.assertEqual(first, second)
         self.assertEqual(second, third)
@@ -311,58 +337,27 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(base[0].status, "active")
 
         # 1. Wrong SHA
-        wrong_sha = project_initiatives(
-            previous=base,
-            recoveries=(
-                _release_recovery("cafebabe", 1_750_000_300.0, "e1"),
-            ),
-        )
+        wrong_sha = _project_recovery(base, "cafebabe", 1_750_000_300.0, "e1")
         self.assertEqual(wrong_sha[0].status, "active")
 
         # 2. Missing SHA on recovery when incident is pinned to a SHA
-        missing_sha = project_initiatives(
-            previous=base,
-            recoveries=(
-                _release_recovery("", 1_750_000_300.0, "e1"),
-            ),
-        )
+        missing_sha = _project_recovery(base, "", 1_750_000_300.0, "e1")
         self.assertEqual(missing_sha[0].status, "active")
 
         # 3. Stale green (matching SHA, but recovered_at < last_seen_at)
-        stale_green = project_initiatives(
-            previous=base,
-            recoveries=(
-                _release_recovery("deadbeef", 1_750_000_199.0, "e1"),
-            ),
-        )
+        stale_green = _project_recovery(base, "deadbeef", 1_750_000_199.0, "e1")
         self.assertEqual(stale_green[0].status, "active")
 
         # 4. Wrong scope (epoch or lineage or profile)
-        wrong_epoch = project_initiatives(
-            previous=base,
-            recoveries=(
-                _release_recovery("deadbeef", 1_750_000_300.0, "e2"),
-            ),
-        )
+        wrong_epoch = _project_recovery(base, "deadbeef", 1_750_000_300.0, "e2")
         self.assertEqual(wrong_epoch[0].status, "active")
 
         # 5. Matching SHA, matching scope, newer timestamp -> resolves
-        valid_recovery = project_initiatives(
-            previous=base,
-            recoveries=(
-                _release_recovery("deadbeef", 1_750_000_250.0, "e1"),
-            ),
-        )
+        valid_recovery = _project_recovery(base, "deadbeef", 1_750_000_250.0, "e1")
         self.assertEqual(valid_recovery[0].status, "resolved")
 
         # Replaying same incident signal must NOT resurrect the resolved card.
-        replayed = project_initiatives(
-            signals,
-            previous=valid_recovery,
-            profile="default",
-            connection_epoch="e1",
-            canonical_lineage="lin-1",
-        )
+        replayed = _project_default(signals, valid_recovery, "e1", "lin-1")
         self.assertEqual(replayed[0].status, "resolved")
         self.assertEqual(replayed[0].occurrences, 1)
 
@@ -399,16 +394,7 @@ class TestPlacesInitiatives(unittest.TestCase):
                     ended_at=1_750_000_150.0,
                     commit_sha="sha-a",
                 ),
-                ExecutionRecord(
-                    execution_id="exec-bad-delivery",
-                    job_id="sync",
-                    status="completed",
-                    source="cron",
-                    started_at=1_750_000_250.0,
-                    ended_at=1_750_000_300.0,
-                    delivery_outcome="FAILED",
-                    commit_sha="sha-a",
-                ),
+                _completed_sync("exec-bad-delivery", "FAILED"),
             ),
             source_states=(SourceState(source="cron_executions", status="ok"),),
         )
@@ -421,16 +407,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         resolving = SignalsProjection(
             executions=(
                 failed,
-                ExecutionRecord(
-                    execution_id="exec-green",
-                    job_id="sync",
-                    status="completed",
-                    source="cron",
-                    started_at=1_750_000_250.0,
-                    ended_at=1_750_000_300.0,
-                    delivery_outcome="delivered",
-                    commit_sha="sha-a",
-                ),
+                _completed_sync("exec-green", "delivered"),
             ),
             source_states=(SourceState(source="cron_executions", status="ok"),),
         )
@@ -766,26 +743,8 @@ class TestPlacesInitiatives(unittest.TestCase):
         )
         inbox = InboxProjection(
             items=(
-                InboxEntry(
-                    id="in-old",
-                    session_id="s1",
-                    job_id="j1",
-                    job_name="Old",
-                    delivered_at=1_750_000_010.0,
-                    preview="old",
-                    unread=True,
-                    running=False,
-                ),
-                InboxEntry(
-                    id="in-new",
-                    session_id="s2",
-                    job_id="j2",
-                    job_name="New",
-                    delivered_at=1_750_000_050.0,
-                    preview="new",
-                    unread=True,
-                    running=False,
-                ),
+                _unread_entry("in-old", "s1", "j1", title="Old", timestamp=1_750_000_010.0, preview="old"),
+                _unread_entry("in-new", "s2", "j2", title="New", timestamp=1_750_000_050.0, preview="new"),
             ),
             unread_count=2,
             source_state=SourceState(source="inbox_rpc", status="ok"),

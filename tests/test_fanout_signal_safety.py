@@ -225,6 +225,19 @@ class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):
             os.killpg(seen["pid"], 0)
 
 
+def _dispatch_concurrent(paths, contract, repo, sha, runner, *, concurrency):
+    return dispatch_fanout(
+        paths,
+        contract,
+        goal_text=_GOAL,
+        repo_root=repo,
+        base_sha=sha,
+        concurrency=concurrency,
+        runner=runner,
+        readiness=_ready,
+    )
+
+
 class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
     def _fixture(self, tmp: str):
         root = Path(tmp)
@@ -241,16 +254,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
                     return subprocess.run(argv, **kwargs)
                 raise KeyboardInterrupt
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                concurrency=1,
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=1)
 
             self.assertTrue(summary["interrupted"])
             statuses = {entry["unit_id"]: entry["status"] for entry in summary["units"]}
@@ -277,16 +281,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
                 raise SystemExit(143)
 
             with self.assertRaises(SystemExit):
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    concurrency=1,
-                    runner=runner,
-                    readiness=_ready,
-                )
+                _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=1)
             # The stored summary was written before the re-raise: a
             # supervisor observes the death it asked for AND the record
             # says the batch was cut short.
@@ -345,16 +340,7 @@ class AsyncSignalTests(InterruptFlagIsolatedTestCase):
             killer.start()
             started = time.monotonic()
             with self.assertRaises(SystemExit) as caught:
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    concurrency=2,
-                    runner=runner,
-                    readiness=_ready,
-                )
+                _dispatch_concurrent(paths, contract, repo, sha, runner, concurrency=2)
             elapsed = time.monotonic() - started
             killer.join(timeout=10)
             self.assertEqual(caught.exception.code, 143)

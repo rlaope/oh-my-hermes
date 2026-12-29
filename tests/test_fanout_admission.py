@@ -406,23 +406,22 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
         self.assertEqual(runner.attempts["b-pressure"], 2)
 
 
+def _write_codex_unit(paths, unit, title, path):
+    return write_fanout_contract(
+        paths,
+        build_fanout_contract(
+            _GOAL, [{"unit_id": unit, "title": title, "owner": "codex", "file_scope": [path]}]
+        ),
+    )
+
+
 class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
     def test_interrupt_cleanup_observes_a_collected_clean_completion_once(self) -> None:
         with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
-            contract = write_fanout_contract(
-                paths,
-                build_fanout_contract(
-                    _GOAL,
-                    [
-                        {
-                            "unit_id": "completed-during-interrupt",
-                            "title": "Completed during interrupt",
-                            "owner": "codex",
-                            "file_scope": ["src/completed-during-interrupt/"],
-                        }
-                    ],
-                ),
+            contract = _write_codex_unit(
+                paths, "completed-during-interrupt", "Completed during interrupt",
+                "src/completed-during-interrupt/",
             )
 
             def interrupt_after_completion(futures, **_kwargs):
@@ -502,20 +501,7 @@ class AdaptiveAdmissionDryRunTests(unittest.TestCase):
     def test_dry_run_receipt_makes_no_observed_execution_or_pressure_claim(self) -> None:
         with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
-            contract = write_fanout_contract(
-                paths,
-                build_fanout_contract(
-                    _GOAL,
-                    [
-                        {
-                            "unit_id": "dry-run",
-                            "title": "Dry run",
-                            "owner": "codex",
-                            "file_scope": ["src/dry-run/"],
-                        }
-                    ],
-                ),
-            )
+            contract = _write_codex_unit(paths, "dry-run", "Dry run", "src/dry-run/")
             runner = _ControlledRunner()
 
             summary = dispatch_fanout(

@@ -95,6 +95,21 @@ def _wait_and_step(app, *, timeout: float = 2.0) -> None:
     app._take_dag_resume()
 
 
+def _resume_dag(app, home, session, *, live_id, message, call_id, run_id):
+    return app._on_session_resumed(
+        session,
+        _resume_payload(
+            home,
+            live_id,
+            session,
+            [
+                {"role": "user", "text": message},
+                _dag_tool_msg(call_id, "define", run_id, owner_session_id=session),
+            ],
+        ),
+    )
+
+
 class DagResumeAppTests(unittest.TestCase):
     def test_startup_resume_restores_two_runs_once_each_and_preserves_markdown_table(self) -> None:
         with homes() as home:
@@ -180,23 +195,11 @@ class DagResumeAppTests(unittest.TestCase):
             )
             try:
                 # Enter session A with slow/gated read.
-                app._on_session_resumed(
-                    sess_a,
-                    _resume_payload(home, "live-a", sess_a, [
-                        {"role": "user", "text": "Session A"},
-                        _dag_tool_msg("tc-a", "define", "r-a", owner_session_id=sess_a),
-                    ]),
-                )
+                _resume_dag(app, home, sess_a, live_id="live-a", message="Session A", call_id="tc-a", run_id="r-a")
                 self.assertTrue(started_a.wait(timeout=2.0))
 
                 # Switch to session B while A's read is blocked.
-                app._on_session_resumed(
-                    sess_b,
-                    _resume_payload(home, "live-b", sess_b, [
-                        {"role": "user", "text": "Session B"},
-                        _dag_tool_msg("tc-b", "define", "r-b", owner_session_id=sess_b),
-                    ]),
-                )
+                _resume_dag(app, home, sess_b, live_id="live-b", message="Session B", call_id="tc-b", run_id="r-b")
                 gate_a.set()
                 _wait_and_step(app)
 
@@ -290,12 +293,9 @@ class DagResumeAppTests(unittest.TestCase):
             _write_dag_record(home.omh, PARENT, "r-live", name="LiveRun")
             app, _client = _resume_app(home)
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    _resume_payload(home, "live-resumed-1", PARENT, [
-                        {"role": "user", "text": "Turn 1"},
-                        _dag_tool_msg("tc-1", "define", "r-live", owner_session_id=PARENT),
-                    ]),
+                _resume_dag(
+                    app, home, PARENT, live_id="live-resumed-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-live",
                 )
                 # Hold behind pager first.
                 app.pager = Pager("help", ["line"])
@@ -351,12 +351,9 @@ class DagResumeAppTests(unittest.TestCase):
                 clock=clock, build_graph=slow_build
             )
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    _resume_payload(home, "live-resumed-1", PARENT, [
-                        {"role": "user", "text": "Turn 1"},
-                        _dag_tool_msg("tc-1", "define", "r-slow", owner_session_id=PARENT),
-                    ]),
+                _resume_dag(
+                    app, home, PARENT, live_id="live-resumed-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-slow",
                 )
                 self.assertTrue(started.wait(timeout=2.0))
                 t0 = time.monotonic()
@@ -403,12 +400,9 @@ class DagResumeAppTests(unittest.TestCase):
 
             app, _client = _resume_app(home)
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    _resume_payload(home, "live-view-1", PARENT, [
-                        {"role": "user", "text": "Turn 1"},
-                        _dag_tool_msg("tc-1", "define", "r-view", owner_session_id=PARENT),
-                    ]),
+                _resume_dag(
+                    app, home, PARENT, live_id="live-view-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-view",
                 )
                 assert app.dag_resume_reader is not None
                 app.viewing = object()

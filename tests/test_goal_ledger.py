@@ -413,6 +413,10 @@ class GoalLedgerTests(unittest.TestCase):
         self.assertIn("objective_storage must be sha256", validation["errors"])
 
 
+def _durable_goal(paths, goal_id):
+    return create_goal_ledger(paths, "Finish the durable goal", ["Criterion one"], goal_id=goal_id)
+
+
 class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
     # A live Slack session once rendered goal checkpoints as a markdown
     # table (| ID | 이름 | 상태 | 증거 |), which messenger surfaces (Slack,
@@ -420,12 +424,7 @@ class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
     # pre-renders dash lines and tells the caller never to use a table.
     def test_checkpoint_lines_are_pre_rendered_dash_bullets(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-checkpoint-lines",
-            )
+            _durable_goal(paths, "goal-checkpoint-lines")
             record_goal_checkpoint(paths, "goal-checkpoint-lines", "Wrote the ledger module", evidence_refs=["unit"])
             record_goal_checkpoint(paths, "goal-checkpoint-lines", "Drafted the design notes")
 
@@ -440,12 +439,7 @@ class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
 
     def test_checkpoint_lines_is_empty_list_not_missing_key_when_no_checkpoints(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-no-checkpoints",
-            )
+            _durable_goal(paths, "goal-no-checkpoints")
 
             status_card = build_goal_status_card(paths, "goal-no-checkpoints")
 
@@ -454,12 +448,7 @@ class GoalStatusCardCheckpointRenderingTests(unittest.TestCase):
 
     def test_safe_copy_carries_checkpoint_format_hint(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            create_goal_ledger(
-                paths,
-                "Finish the durable goal",
-                ["Criterion one"],
-                goal_id="goal-format-hint",
-            )
+            _durable_goal(paths, "goal-format-hint")
 
             status_card = build_goal_status_card(paths, "goal-format-hint")
 

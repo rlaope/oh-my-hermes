@@ -1300,6 +1300,64 @@ def _child_sessions(home, **options):
     return read_hermes_native_subagents(home, now=NOW, omh_home=home / ".omh", **options)
 
 
+def _subscription_usage(*, inputs, outputs, billed, cost_status, source, included_inputs, included_outputs):
+    return [
+        {
+            "input_tokens": inputs,
+            "output_tokens": outputs,
+            "actual_cost_usd": billed,
+            "cost_status": cost_status,
+            "cost_source": source,
+            "first_seen": NOW - 55,
+            "last_seen": NOW - 30,
+        },
+        {
+            "input_tokens": included_inputs,
+            "output_tokens": included_outputs,
+            "actual_cost_usd": 0.0,
+            "cost_status": "included",
+            "cost_source": "subscription",
+            "first_seen": NOW - 25,
+            "last_seen": NOW - 5,
+        },
+    ]
+
+
+def _single_manifest(case, run, goal, started):
+    return _write_manifest(case.home, run, [goal], started=started, log_mtime=NOW - 5)
+
+
+def _fable_history(child, *, first_last_seen, model, tokens, last_seen):
+    return _usage_history(
+        child,
+        "claude-fable-5-1",
+        [
+            {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": first_last_seen},
+            {"model": model, "output_tokens": tokens, "last_seen": last_seen},
+        ],
+        prompt_model="claude-fable-5-1",
+    )
+
+
+def _seed_fable(case, child):
+    return _build_state_db(
+        case.home,
+        [
+            _recent_child(
+                child,
+                "claude-fable-5-1",
+                prompt_model="claude-fable-5-1",
+                usage=_answer_usage("claude-fable-5-1"),
+            )
+        ],
+        include_prompt_columns=True,
+    )
+
+
+def _attest_usage(case, child, model, usage_model):
+    return case._attest_recent(child, model, prompt_model=model, usage=_answer_usage(usage_model))
+
+
 class HermesNativeSubagentReaderTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1478,13 +1536,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             output_tokens=4_000,
             cache_read_tokens=30_000,
         )
-        _write_manifest(
-            self.home,
-            "deleg_test1",
-            ["구현 lane"],
-            started=NOW - 305,
-            log_mtime=NOW - 5,
-        )
+        _single_manifest(self, "deleg_test1", "구현 lane", NOW - 305)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         assert_fields(self, payload, status="observed", running=1)
         row = payload["rows"][0]
@@ -1524,13 +1576,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 "last_seen": NOW - 5,
             },
         )
-        _write_manifest(
-            self.home,
-            "deleg_pricebase",
-            ["price provenance lane"],
-            started=NOW - 65,
-            log_mtime=NOW - 5,
-        )
+        _single_manifest(self, "deleg_pricebase", "price provenance lane", NOW - 65)
 
         row = read_hermes_native_subagents(
             self.home,
@@ -1549,13 +1595,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             output_tokens=5_000,
             cache_read_tokens=10_000,
         )
-        _write_manifest(
-            self.home,
-            "deleg_solar",
-            ["solar lane"],
-            started=NOW - 305,
-            log_mtime=NOW - 5,
-        )
+        _single_manifest(self, "deleg_solar", "solar lane", NOW - 305)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         assert_fields(self, payload, status="observed", running=1)
         row = payload["rows"][0]
@@ -1585,13 +1625,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             output_tokens=3_000,
             cache_read_tokens=0,
         )
-        _write_manifest(
-            self.home,
-            "deleg_grok",
-            ["grok lane"],
-            started=NOW - 305,
-            log_mtime=NOW - 5,
-        )
+        _single_manifest(self, "deleg_grok", "grok lane", NOW - 305)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         row = payload["rows"][0]
         assert_fields(self, row, model="some-unlisted-model", tokens=15_000)
@@ -1605,26 +1639,10 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             self.home,
             [_usage_history(
                 "mixed001", "gpt-5.6-sol",
-                [
-                    {
-                        "input_tokens": 100_000,
-                        "output_tokens": 20_000,
-                        "actual_cost_usd": 12.50,
-                        "cost_status": "billed",
-                        "cost_source": "gateway",
-                        "first_seen": NOW - 55,
-                        "last_seen": NOW - 30,
-                    },
-                    {
-                        "input_tokens": 10_000,
-                        "output_tokens": 4_000,
-                        "actual_cost_usd": 0.0,
-                        "cost_status": "included",
-                        "cost_source": "subscription",
-                        "first_seen": NOW - 25,
-                        "last_seen": NOW - 5,
-                    },
-                ],
+                _subscription_usage(
+                    inputs=100_000, outputs=20_000, billed=12.50, cost_status="billed", source="gateway",
+                    included_inputs=10_000, included_outputs=4_000,
+                ),
             )],
         )
         _write_manifest(self.home, "deleg_mixed", ["mixed lane"], started=NOW - 65, log_mtime=NOW - 5)
@@ -1727,26 +1745,10 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             self.home,
             [_usage_history(
                 "mixedsen", "gpt-5.6-sol",
-                [
-                    {
-                        "input_tokens": 10_000,
-                        "output_tokens": 4_000,
-                        "actual_cost_usd": 0.0,
-                        "cost_status": "unknown",
-                        "cost_source": "none",
-                        "first_seen": NOW - 55,
-                        "last_seen": NOW - 30,
-                    },
-                    {
-                        "input_tokens": 5_000,
-                        "output_tokens": 1_000,
-                        "actual_cost_usd": 0.0,
-                        "cost_status": "included",
-                        "cost_source": "subscription",
-                        "first_seen": NOW - 25,
-                        "last_seen": NOW - 5,
-                    },
-                ],
+                _subscription_usage(
+                    inputs=10_000, outputs=4_000, billed=0.0, cost_status="unknown", source="none",
+                    included_inputs=5_000, included_outputs=1_000,
+                ),
             )],
         )
         _write_manifest(self.home, "deleg_ms", ["mixed lane"], started=NOW - 65, log_mtime=NOW - 5)
@@ -1920,9 +1922,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 "last_seen": NOW - 5,
             },
         )
-        _write_manifest(
-            self.home, "deleg_paid", ["paid lane"], started=NOW - 65, log_mtime=NOW - 5
-        )
+        _single_manifest(self, "deleg_paid", "paid lane", NOW - 65)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"][0]
         self.assertEqual(row["cost_usd"], 0.5)
         self.assertNotIn("cost_approximate", row)
@@ -2005,9 +2005,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             ],
             delegation_states={"deleg_done1": "completed"},
         )
-        _write_manifest(
-            self.home, "deleg_done1", ["끝난 lane"], started=NOW - 65, log_mtime=NOW - 5
-        )
+        _single_manifest(self, "deleg_done1", "끝난 lane", NOW - 65)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(payload["rows"][0]["state"], "done")
         self.assertEqual(payload["completed"], 1)
@@ -2045,9 +2043,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             ],
             delegation_states={"deleg_fail1": "failed"},
         )
-        _write_manifest(
-            self.home, "deleg_fail1", ["실패 lane"], started=NOW - 65, log_mtime=NOW - 5
-        )
+        _single_manifest(self, "deleg_fail1", "실패 lane", NOW - 65)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(payload["rows"][0]["state"], "failed")
         assert_fields(self, payload, blocked=1, active=1)
@@ -2090,11 +2086,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         }])
 
     def test_an_attested_request_the_answer_matches_attests_agreement(self):
-        attestation = self._attest_recent(
-            "agree1", "claude-fable-5-1",
-            prompt_model="claude-fable-5-1",
-            usage=_answer_usage("claude-fable-5-1"),
-        )
+        attestation = _attest_usage(self, "agree1", "claude-fable-5-1", "claude-fable-5-1")
         assert_fields(self, attestation,
             verdict="agreement", basis="resolved_match", requested="claude-fable-5-1", answering="claude-fable-5-1",
             requested_source="prompt_identity",
@@ -2237,17 +2229,7 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_schema_without_message_activity_attests_nothing(self):
         # Without `messages.active` an in-place compaction cannot be seen, so
         # no stored prompt is read as a request.
-        _build_state_db(
-            self.home,
-            [
-                _recent_child(
-                    "noactiv", "claude-fable-5-1",
-                    prompt_model="claude-fable-5-1",
-                    usage=_answer_usage("claude-fable-5-1"),
-                )
-            ],
-            include_prompt_columns=True,
-        )
+        _seed_fable(self, "noactiv")
         connection = sqlite3.connect(self.home / "state.db")
         connection.execute("ALTER TABLE messages DROP COLUMN active")
         connection.commit()
@@ -2353,14 +2335,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # a trap for a verdict: an empty answering side must never read as a
         # match against the request.
         attestation = self._attestation(
-            _usage_history(
-                "switch", "claude-fable-5-1",
-                [
-                    {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 20},
-                    {"model": "gpt-6-astra", "output_tokens": 10, "last_seen": NOW - 5},
-                ],
-                prompt_model="claude-fable-5-1",
-            )
+            _fable_history("switch", first_last_seen=NOW - 20, model="gpt-6-astra", tokens=10, last_seen=NOW - 5)
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
         self.assertNotIn("answering", attestation)
@@ -2499,14 +2474,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # The task filter drops auxiliary rows only: two models on the
         # child's own turns are still a mid-run switch.
         attestation = self._attestation(
-            _usage_history(
-                "ownswch", "claude-fable-5-1",
-                [
-                    {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 20},
-                    {"model": "gpt-6-astra", "output_tokens": 10, "last_seen": NOW - 5},
-                ],
-                prompt_model="claude-fable-5-1",
-            ),
+            _fable_history("ownswch", first_last_seen=NOW - 20, model="gpt-6-astra", tokens=10, last_seen=NOW - 5),
             include_usage_task=True,
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
@@ -2515,14 +2483,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # A state.db from before Hermes split auxiliary calls out has no way
         # to tell one, so every row still counts toward the answer.
         attestation = self._attestation(
-            _usage_history(
-                "notask1", "claude-fable-5-1",
-                [
-                    {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-                    {"model": "gemini-3-flash", "output_tokens": 3, "last_seen": NOW - 4},
-                ],
-                prompt_model="claude-fable-5-1",
-            )
+            _fable_history("notask1", first_last_seen=NOW - 5, model="gemini-3-flash", tokens=3, last_seen=NOW - 4)
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
 
@@ -2530,22 +2491,14 @@ class ServedModelAttestationTest(unittest.TestCase):
         # `deepseek-flash` is DeepSeek's served pointer for the exact contract
         # id a gateway reports. Two spellings, one model: a disagreement here
         # would be a false alarm on every gateway route.
-        attestation = self._attest_recent(
-            "pointer", "deepseek-flash",
-            prompt_model="deepseek-flash",
-            usage=_answer_usage("deepseek/deepseek-v4.1-flash"),
-        )
+        attestation = _attest_usage(self, "pointer", "deepseek-flash", "deepseek/deepseek-v4.1-flash")
         self.assertEqual(attestation["verdict"], "agreement")
         assert_fields(self, attestation, requested="deepseek-v4.1-flash", answering="deepseek-v4.1-flash")
 
     def test_a_dated_snapshot_of_the_requested_model_agrees(self):
         # `<base>-YYYY-MM-DD` is the base pinned to a release date, so a
         # snapshot answering the base is the same model, not a substitution.
-        attestation = self._attest_recent(
-            "snapsho", "gpt-6-astra",
-            prompt_model="gpt-6-astra",
-            usage=_answer_usage("gpt-6-astra-2026-07-09"),
-        )
+        attestation = _attest_usage(self, "snapsho", "gpt-6-astra", "gpt-6-astra-2026-07-09")
         assert_fields(self, attestation, verdict="agreement", requested="gpt-6-astra", answering="gpt-6-astra")
 
     def test_a_new_pointer_alias_moves_the_verdict_through_the_shared_table(self):
@@ -2587,11 +2540,7 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_shared_identity_neither_side_spells_is_named_on_its_own(self):
         # Two speed tiers of one model: the sides agree on `glm-5.3`, and
         # neither the requested nor the answering spelling says so.
-        attestation = self._attest_recent(
-            "tiers11", "glm-5.3-ultrafast",
-            prompt_model="glm-5.3-ultrafast",
-            usage=_answer_usage("glm-5.3-fast"),
-        )
+        attestation = _attest_usage(self, "tiers11", "glm-5.3-ultrafast", "glm-5.3-fast")
         assert_fields(self, attestation,
             verdict="agreement", requested="glm-5.3-ultrafast", answering="glm-5.3-fast", resolved="glm-5.3",
         )
@@ -2675,17 +2624,7 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_the_payload_states_what_the_verdict_covers(self):
         # The coverage limit is in the output, not left to the reader: every
         # row carries the scope token, and the payload carries the sentence.
-        _build_state_db(
-            self.home,
-            [
-                _recent_child(
-                    "cover11", "claude-fable-5-1",
-                    prompt_model="claude-fable-5-1",
-                    usage=_answer_usage("claude-fable-5-1"),
-                )
-            ],
-            include_prompt_columns=True,
-        )
+        _seed_fable(self, "cover11")
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(
             payload["rows"][0]["model_attestation"]["coverage"], "delegation_child"

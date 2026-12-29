@@ -30,27 +30,25 @@ def _delegate_args(*options: str) -> list[str]:
     return ["coding", "delegate", "--record", "--executor", "codex", *options]
 
 
+def _observed_display(connection, *, agents, processes, live):
+    return _display(
+        {"omh_connection": {"value": connection}},
+        {"observed": True, "agent_count": agents, "process_count": processes},
+        {"observed": True, "live": live, "total": 4},
+        {},
+        {},
+    )
+
+
 class MenubarStatusTests(unittest.TestCase):
     def test_menu_bar_title_is_count_only_when_processes_and_sessions_are_observed(self) -> None:
-        display = _display(
-            {"omh_connection": {"value": "ready"}},
-            {"observed": True, "agent_count": 2, "process_count": 3},
-            {"observed": True, "live": 1, "total": 4},
-            {},
-            {},
-        )
+        display = _observed_display("ready", agents=2, processes=3, live=1)
 
         self.assertEqual(display["menu_bar_title"], "2·1")
         self.assertNotIn("omh ✓", display["menu_bar_title"])
 
     def test_menu_bar_title_uses_only_attention_mark_when_connection_is_not_ready(self) -> None:
-        display = _display(
-            {"omh_connection": {"value": "stale"}},
-            {"observed": True, "agent_count": 2, "process_count": 3},
-            {"observed": True, "live": 1, "total": 4},
-            {},
-            {},
-        )
+        display = _observed_display("stale", agents=2, processes=3, live=1)
 
         self.assertEqual(display["menu_bar_title"], "!")
         self.assertNotIn("omh ✓", display["menu_bar_title"])
@@ -136,21 +134,9 @@ class MenubarStatusTests(unittest.TestCase):
         self.assertEqual([row["left"] for row in quiet["rows"]], ["live", "total"])
 
     def test_summary_line_pluralizes_agents_and_processes(self) -> None:
-        one = _display(
-            {"omh_connection": {"value": "ready"}},
-            {"observed": True, "agent_count": 1, "process_count": 1},
-            {"observed": True, "live": 0, "total": 4},
-            {},
-            {},
-        )
+        one = _observed_display("ready", agents=1, processes=1, live=0)
         self.assertEqual(one["summary_line"], "1 agent · 1 process · sessions live 0 / total 4")
-        many = _display(
-            {"omh_connection": {"value": "ready"}},
-            {"observed": True, "agent_count": 2, "process_count": 3},
-            {"observed": True, "live": 1, "total": 4},
-            {},
-            {},
-        )
+        many = _observed_display("ready", agents=2, processes=3, live=1)
         self.assertEqual(many["summary_line"], "2 agents · 3 processes · sessions live 1 / total 4")
 
     def test_models_card_lists_the_delegation_model_after_main(self) -> None:

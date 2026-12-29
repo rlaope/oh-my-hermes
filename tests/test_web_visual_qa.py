@@ -79,6 +79,37 @@ def _checkout_package(package_id, **options):
     return build_web_visual_qa_package(package_id=package_id, target="Checkout page", **options)
 
 
+def _blocking_result(criterion, status, evidence, checker, summary):
+    return [
+        {
+            "criterion_id": criterion,
+            "status": status,
+            "evidence_refs": [evidence],
+            "checked_by": checker,
+            "summary": summary,
+            "blocking": True,
+        }
+    ]
+
+
+def _desktop_review():
+    return [
+        {
+            "review_id": "vision-review",
+            "status": "observed",
+            "reviewer": "host_supplied_vision",
+            "cost_tier": "low",
+            "confidence": "medium",
+            "evidence_refs": ["desktop"],
+            "summary": "Observed host vision review found no desktop overlap.",
+        }
+    ]
+
+
+def _blocking_criterion(key, label, rule):
+    return {"criterion_id": key, "label": label, "pass_rule": rule, "severity": "blocking"}
+
+
 class WebVisualQaTests(unittest.TestCase):
     def test_prepared_preview_exposes_the_validator_blocker_ids(self) -> None:
         preview = build_prepared_web_visual_qa_chat_state()
@@ -204,12 +235,10 @@ class WebVisualQaTests(unittest.TestCase):
             risk_level="high",
             estimated_cost_tier="low",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits at desktop and mobile widths",
-                    "pass_rule": "No text overlaps or clipped controls",
-                    "severity": "blocking",
-                }
+                _blocking_criterion(
+                    "layout", "Text fits at desktop and mobile widths",
+                    "No text overlaps or clipped controls",
+                )
             ],
             captures=[
                 {
@@ -229,27 +258,11 @@ class WebVisualQaTests(unittest.TestCase):
                     "evidence_summary": "Mobile checkout viewport captured after login boundary.",
                 },
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "hold",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "wrapper",
-                    "summary": "Desktop is captured; mobile still needs human review before PASS.",
-                    "blocking": True,
-                }
-            ],
-            multimodal_reviews=[
-                {
-                    "review_id": "vision-review",
-                    "status": "observed",
-                    "reviewer": "host_supplied_vision",
-                    "cost_tier": "low",
-                    "confidence": "medium",
-                    "evidence_refs": ["desktop"],
-                    "summary": "Observed host vision review found no desktop overlap.",
-                }
-            ],
+            criteria_results=_blocking_result(
+                "layout", "hold", "desktop", "wrapper",
+                "Desktop is captured; mobile still needs human review before PASS.",
+            ),
+            multimodal_reviews=_desktop_review(),
             verdict="hold",
         )
 
@@ -268,28 +281,16 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(validate_web_visual_qa_package(package), [])
 
         blocked = dict(package)
-        blocked["criteria_results"] = [
-            {
-                "criterion_id": "layout",
-                "status": "hold",
-                "evidence_refs": ["desktop"],
-                "checked_by": "operator",
-                "summary": "Needs mobile review.",
-                "blocking": True,
-            }
-        ]
+        blocked["criteria_results"] = _blocking_result(
+            "layout", "hold", "desktop", "operator", "Needs mobile review.",
+        )
         errors = validate_web_visual_qa_package(blocked)
         self.assertIn("PASS requires every blocking criterion result to pass", errors)
 
         missing_result = dict(package)
         missing_result["criteria"] = [
             *package["criteria"],
-            {
-                "criterion_id": "mobile-layout",
-                "label": "Mobile text fits",
-                "pass_rule": "No mobile overlap",
-                "severity": "blocking",
-            },
+            _blocking_criterion("mobile-layout", "Mobile text fits", "No mobile overlap"),
         ]
         errors = validate_web_visual_qa_package(missing_result)
         self.assertIn("PASS requires every blocking criterion result to pass", errors)
@@ -315,32 +316,13 @@ class WebVisualQaTests(unittest.TestCase):
             target="Checkout page",
             risk_level="low",
             criteria=[
-                {
-                    "criterion_id": "desktop-layout",
-                    "label": "Desktop text fits",
-                    "pass_rule": "No desktop overlap",
-                    "severity": "blocking",
-                },
-                {
-                    "criterion_id": "mobile-layout",
-                    "label": "Mobile text fits",
-                    "pass_rule": "No mobile overlap",
-                    "severity": "blocking",
-                },
+                _blocking_criterion("desktop-layout", "Desktop text fits", "No desktop overlap"),
+                _blocking_criterion("mobile-layout", "Mobile text fits", "No mobile overlap"),
             ],
             captures=[
                 _desktop_capture()
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "desktop-layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
-            ],
+            criteria_results=_blocking_result("desktop-layout", "pass", "desktop", "operator", "Desktop passed."),
         )
 
         self.assertEqual(package["routing"]["route"], "request_operator_review")
@@ -386,17 +368,7 @@ class WebVisualQaTests(unittest.TestCase):
             "captures": [
                 _desktop_capture()
             ],
-            "multimodal_reviews": [
-                {
-                    "review_id": "vision-review",
-                    "status": "observed",
-                    "reviewer": "host_supplied_vision",
-                    "cost_tier": "low",
-                    "confidence": "medium",
-                    "evidence_refs": ["desktop"],
-                    "summary": "Observed host vision review found no desktop overlap.",
-                }
-            ],
+            "multimodal_reviews": _desktop_review(),
         }
 
         critical = build_web_visual_qa_package(
@@ -528,16 +500,7 @@ class WebVisualQaTests(unittest.TestCase):
                     "evidence_summary": "",
                 }
             ],
-            criteria_results=[
-                {
-                    "criterion_id": "missing",
-                    "status": "pass",
-                    "evidence_refs": ["unknown-capture"],
-                    "checked_by": "operator",
-                    "summary": "Wrong ref.",
-                    "blocking": True,
-                }
-            ],
+            criteria_results=_blocking_result("missing", "pass", "unknown-capture", "operator", "Wrong ref."),
             verdict="hold",
         )
 

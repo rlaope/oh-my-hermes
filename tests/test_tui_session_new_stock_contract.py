@@ -323,6 +323,16 @@ def _append_user_message(db, session_id, content, timestamp, **options):
     return stock_append_message(db, session_id, role="user", content=content, timestamp=timestamp, **options)
 
 
+def _append_user_image(db, session, text, url, timestamp):
+    return stock_append_message(
+        db,
+        session,
+        role="user",
+        content=[{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}],
+        timestamp=timestamp,
+    )
+
+
 class StockContractRedTests(unittest.TestCase):
     def test_f1_ack_rendered_rows_accepts_stock_blob_display_identity(self) -> None:
         with temporary_root() as tmp:
@@ -460,16 +470,7 @@ class StockContractRedTests(unittest.TestCase):
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
                 stock_create_session(db, "sess-mm", title="Multimodal Chat")
-                id1, _, _ = stock_append_message(
-                    db,
-                    "sess-mm",
-                    role="user",
-                    content=[
-                        {"type": "text", "text": "Inspect this"},
-                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-                    ],
-                    timestamp=1000.0,
-                )
+                id1, _, _ = _append_user_image(db, "sess-mm", "Inspect this", "data:image/png;base64,AAAA", 1000.0)
                 id2, _, _ = stock_append_message(db, "sess-mm", role="assistant", content="Looks good", timestamp=1001.0)
 
             acked = ack_default_rows(
@@ -599,15 +600,8 @@ class StockContractRedTests(unittest.TestCase):
             lit_json_str = "\x00json:[{\"type\": \"text\", \"text\": \"spoof\"}]"
             lit_nonstock_str = "\x00hermes_content_v1:[{\"type\": \"text\", \"text\": \"literal\"}]"
             with closing(sqlite3.connect(db_path)) as db:
-                id3, _, _ = stock_append_message(
-                    db,
-                    "sess-mm-resume",
-                    role="user",
-                    content=[
-                        {"type": "text", "text": "Look at this"},
-                        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
-                    ],
-                    timestamp=2000.0,
+                id3, _, _ = _append_user_image(
+                    db, "sess-mm-resume", "Look at this", "https://example.com/a.png", 2000.0,
                 )
                 id4, _, _ = stock_append_message(db, "sess-mm-resume", role="assistant", content="Saw your image", timestamp=2001.0)
 

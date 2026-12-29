@@ -115,6 +115,25 @@ def _write_v3_principal_record(
     return rec
 
 
+def _project_note(case, key, text, approved_at):
+    return _record(key, text, approved_at=approved_at, scope_ref=case.project_identity)
+
+
+def _recall_checkout(case, snapshot, now):
+    return select_memory_recall(
+        list(snapshot.records),
+        "checkout-api",
+        allowed_scopes=[{"kind": "project", "ref": case.project_identity}],
+        required_scope_kinds=("project",),
+        review_resolver=snapshot.reviews,
+        operation_states=snapshot.operation_states,
+        now=now,
+        memory_dirs=snapshot.memory_dirs,
+        record_memory_dirs=dict(snapshot.record_memory_dirs),
+        write_cache=False,
+    )
+
+
 class LiveGraphSyncAndRecallTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-live-graph-"))).resolve()
@@ -234,18 +253,11 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         foreign_scope_ref = "repo:foreign-secret-proj"
 
         specs = [
-            _record(
-                "rec_seed",
-                "checkout-api depends on redis-primary for locks.",
-                approved_at="2026-05-01T10:00:00Z",
-                scope_ref=self.project_identity,
+            _project_note(
+                self, "rec_seed", "checkout-api depends on redis-primary for locks.",
+                "2026-05-01T10:00:00Z",
             ),
-            _record(
-                "rec_valid_hop",
-                "redis-primary is deployed to seoul-az1.",
-                approved_at="2026-05-02T10:00:00Z",
-                scope_ref=self.project_identity,
-            ),
+            _project_note(self, "rec_valid_hop", "redis-primary is deployed to seoul-az1.", "2026-05-02T10:00:00Z"),
             _record(
                 "rec_expired_hop",
                 "redis-primary is owned by legacy-ops.",
@@ -345,18 +357,11 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         _write_fixture_records(
             self.omh_home,
             [
-                _record(
-                    "rec_a",
-                    "checkout-api depends on redis-primary for locks.",
-                    approved_at="2026-05-01T10:00:00Z",
-                    scope_ref=self.project_identity,
+                _project_note(
+                    self, "rec_a", "checkout-api depends on redis-primary for locks.",
+                    "2026-05-01T10:00:00Z",
                 ),
-                _record(
-                    "rec_b",
-                    "redis-primary is deployed to seoul-az1.",
-                    approved_at="2026-05-02T10:00:00Z",
-                    scope_ref=self.project_identity,
-                ),
+                _project_note(self, "rec_b", "redis-primary is deployed to seoul-az1.", "2026-05-02T10:00:00Z"),
             ],
         )
         snapshot = read_record_store_snapshot((self.omh_home,), write_cache=False)
@@ -390,18 +395,11 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         records = _write_fixture_records(
             self.omh_home,
             [
-                _record(
-                    "rec_a",
-                    "checkout-api depends on redis-primary for locks.",
-                    approved_at="2026-05-01T10:00:00Z",
-                    scope_ref=self.project_identity,
+                _project_note(
+                    self, "rec_a", "checkout-api depends on redis-primary for locks.",
+                    "2026-05-01T10:00:00Z",
                 ),
-                _record(
-                    "rec_b",
-                    "redis-primary is deployed to seoul-az1.",
-                    approved_at="2026-05-02T10:00:00Z",
-                    scope_ref=self.project_identity,
-                ),
+                _project_note(self, "rec_b", "redis-primary is deployed to seoul-az1.", "2026-05-02T10:00:00Z"),
             ],
         )
         mem_dir = self.omh_home / "memory"
@@ -415,18 +413,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
 
         before_db_bytes = db_path.read_bytes()
         snapshot = read_record_store_snapshot((self.omh_home,), write_cache=False)
-        sel = select_memory_recall(
-            list(snapshot.records),
-            "checkout-api",
-            allowed_scopes=[{"kind": "project", "ref": self.project_identity}],
-            required_scope_kinds=("project",),
-            review_resolver=snapshot.reviews,
-            operation_states=snapshot.operation_states,
-            now=now,
-            memory_dirs=snapshot.memory_dirs,
-            record_memory_dirs=dict(snapshot.record_memory_dirs),
-            write_cache=False,
-        )
+        sel = _recall_checkout(self, snapshot, now)
         self.assertEqual([r["record_id"] for r in sel.pack["included_records"]], ["rec_a", "rec_b"])
         self.assertFalse(wal_path.exists())
         self.assertFalse(shm_path.exists())
@@ -435,18 +422,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         # Warm -wal sidecar present: recall MUST NOT create -shm and degrades cleanly to lexical.
         wal_path.write_bytes(b"warm-wal-marker")
         try:
-            warm_sel = select_memory_recall(
-                list(snapshot.records),
-                "checkout-api",
-                allowed_scopes=[{"kind": "project", "ref": self.project_identity}],
-                required_scope_kinds=("project",),
-                review_resolver=snapshot.reviews,
-                operation_states=snapshot.operation_states,
-                now=now,
-                memory_dirs=snapshot.memory_dirs,
-                record_memory_dirs=dict(snapshot.record_memory_dirs),
-                write_cache=False,
-            )
+            warm_sel = _recall_checkout(self, snapshot, now)
             self.assertEqual([r["record_id"] for r in warm_sel.pack["included_records"]], ["rec_a"])
             self.assertFalse(shm_path.exists())
             self.assertEqual(db_path.read_bytes(), before_db_bytes)
@@ -480,18 +456,11 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         _write_fixture_records(
             self.omh_home,
             [
-                _record(
-                    "rec_bg_1",
-                    "worker-api depends on kafka-main for events.",
-                    approved_at="2026-05-01T10:00:00Z",
-                    scope_ref=self.project_identity,
+                _project_note(
+                    self, "rec_bg_1", "worker-api depends on kafka-main for events.",
+                    "2026-05-01T10:00:00Z",
                 ),
-                _record(
-                    "rec_bg_2",
-                    "kafka-main is deployed to us-east-1.",
-                    approved_at="2026-05-02T10:00:00Z",
-                    scope_ref=self.project_identity,
-                ),
+                _project_note(self, "rec_bg_2", "kafka-main is deployed to us-east-1.", "2026-05-02T10:00:00Z"),
             ],
         )
         mem_dir = self.omh_home / "memory"

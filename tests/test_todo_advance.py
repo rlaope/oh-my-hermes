@@ -170,17 +170,18 @@ class ByteEqualityTest(_TodoHomeTest):
         assert_fields(self, third, phase="II. Evidence", depth=1, text="watch CI", state="active")
 
 
+def _two_step_plan(case, fix_state, pr_state):
+    return case.write_plan(
+        [{"text": "land the fix", "state": fix_state}, {"text": "open the PR", "state": pr_state}]
+    )
+
+
 class RefusalTest(_TodoHomeTest):
     """Every way a call is refused, and the field each refusal names."""
 
     def setUp(self) -> None:
         super().setUp()
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ]
-        )
+        _ = _two_step_plan(self, "done", "active")
 
     def _refusal(self, **kwargs) -> str:
         with self.assertRaises(TodoValidationError) as caught:
@@ -217,9 +218,7 @@ class RefusalTest(_TodoHomeTest):
                 self.assertIn("state must be one of", message)
 
     def test_a_finished_plan_is_refused_and_names_the_action_that_reopens_it(self):
-        _ = self.write_plan(
-            [{"text": "land the fix", "state": "done"}, {"text": "open the PR", "state": "done"}]
-        )
+        _ = _two_step_plan(self, "done", "done")
 
         message = self._refusal(item=1, item_text="land the fix", state="active")
 
@@ -318,9 +317,7 @@ class SharedValidatorTest(_TodoHomeTest):
         # Everything keyed on "the plan changed" reads `updated_at`: the
         # reconciliation turn budget, the HUD's unchanged duration, the
         # turn-end nudge budget. A single-item write is a write.
-        _ = self.write_plan(
-            [{"text": "land the fix", "state": "active"}, {"text": "open the PR", "state": "pending"}]
-        )
+        _ = _two_step_plan(self, "active", "pending")
         before = self.stored()["updated_at"]
 
         _ = self.advance(item=1, item_text="land the fix", state="done")
@@ -334,12 +331,7 @@ class BlockedReasonTest(_TodoHomeTest):
 
     def setUp(self) -> None:
         super().setUp()
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ]
-        )
+        _ = _two_step_plan(self, "done", "active")
 
     def test_a_reason_sent_with_the_state_is_recorded_on_that_item(self):
         _ = self.advance(
@@ -493,12 +485,7 @@ class ContentionRefusalTest(_TodoHomeTest):
         self._env_patch = patch.dict(os.environ, {"OMH_HOME": str(self.home)})
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
     def _held(self):
         """Hold the record's own lock, the way another process would."""
@@ -788,12 +775,7 @@ class ReadersSeeItTest(_TodoHomeTest):
         self.addCleanup(nudge_budget.reset_nudge_budget)
         hermes = Path(self._tmp.name) / "hermes"
         hermes.mkdir(parents=True, exist_ok=True)
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
         def context() -> str:
             payload = pre_llm_call(
@@ -815,12 +797,7 @@ class ReadersSeeItTest(_TodoHomeTest):
     def test_the_hud_projection_reads_the_advanced_record(self):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_todo
 
-        _ = self.write_plan(
-            [
-                {"text": "land the fix", "state": "active"},
-                {"text": "open the PR", "state": "pending"},
-            ]
-        )
+        _ = _two_step_plan(self, "active", "pending")
 
         _ = self.advance(item=1, item_text="land the fix", state="done")
         _ = self.advance(item=2, item_text="open the PR", state="active")

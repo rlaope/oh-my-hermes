@@ -91,6 +91,21 @@ def _local_ultrawork(profile, *, parent_handoff_dispatchable):
     )
 
 
+def _prepared_handoff(paths):
+    return create_prepared_coding_delegation_run(
+        paths,
+        {
+            "skill": "coding",
+            "harness": "delegate",
+            "trigger": "test",
+            "privacy": "metadata_only",
+            "inputs_summary": "prepared handoff",
+            "outputs_summary": "prepared",
+            "verification_summary": "prepared_not_observed",
+        },
+    )
+
+
 class RuntimeArtifactTests(unittest.TestCase):
     def test_executor_local_workflow_round_trips_all_handoff_lanes(self) -> None:
         cases = (
@@ -1084,18 +1099,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_delegated_status_uses_journal_lifecycle_for_runtime_observation_projection(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {
-                    "skill": "coding",
-                    "harness": "delegate",
-                    "trigger": "test",
-                    "privacy": "metadata_only",
-                    "inputs_summary": "prepared handoff",
-                    "outputs_summary": "prepared",
-                    "verification_summary": "prepared_not_observed",
-                },
-            )
+            run = _prepared_handoff(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
@@ -1122,18 +1126,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_rejects_out_of_order_journal_lifecycle_events(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {
-                    "skill": "coding",
-                    "harness": "delegate",
-                    "trigger": "test",
-                    "privacy": "metadata_only",
-                    "inputs_summary": "prepared handoff",
-                    "outputs_summary": "prepared",
-                    "verification_summary": "prepared_not_observed",
-                },
-            )
+            run = _prepared_handoff(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")

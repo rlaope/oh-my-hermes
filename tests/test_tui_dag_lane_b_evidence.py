@@ -163,6 +163,19 @@ def _seed_api_run(home, session_id, **details):
     return _seed_record(home, session_id, "r1", node_id="api", **details)
 
 
+def _accepted_handoff(reason, token):
+    return [
+        {
+            "n": 1,
+            "outcome": "accepted",
+            "reason": reason,
+            "token": token,
+            "handoff_checked": True,
+            "criteria": {"c1": "met"},
+        }
+    ]
+
+
 class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
     def test_three_tier_parity_in_basic_catalog_and_markdown_fallback(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -175,16 +188,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 "r1",
                 node_id="api",
                 criteria=[{"id": "c1", "text": "API schema matches spec"}],
-                attempts=[
-                    {
-                        "n": 1,
-                        "outcome": "accepted",
-                        "reason": "tests passed",
-                        "token": "tok999",
-                        "handoff_checked": True,
-                        "criteria": {"c1": "met"},
-                    }
-                ],
+                attempts=_accepted_handoff("tests passed", "tok999"),
             )
             step = read_step_evidence(omh_home, "sess-1", "d:r1:api", hermes_home=hermes_home)
             self.assertIsInstance(step, StepEvidence)
@@ -438,16 +442,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
         )
         for row in record["nodes"]:
             if row["id"] == "api":
-                row["attempts"] = [
-                    {
-                        "n": 1,
-                        "outcome": "accepted",
-                        "reason": "api complete",
-                        "token": "tok1",
-                        "handoff_checked": True,
-                        "criteria": {"c1": "met"},
-                    }
-                ]
+                row["attempts"] = _accepted_handoff("api complete", "tok1")
             elif row["id"] == "ui":
                 row["attempts"] = [{"n": 1, "outcome": "", "token": "tok2"}]
         record_path = dag_run.record_path(omh_home, "sess-1", "r1")

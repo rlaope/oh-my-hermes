@@ -335,6 +335,16 @@ _JEV_ROUTE_SPELLINGS = (
 )
 
 
+def _low_effort_choice(model, family, provider, reasoning):
+    return {
+        "model_alias": model,
+        "model_family": family,
+        "preferred_provider_families": [provider],
+        "reasoning_effort": "low",
+        "reasoning": reasoning,
+    }
+
+
 class NonGenerativeModelTests(unittest.TestCase):
     """The first model class that cannot own a coding handoff.
 
@@ -470,20 +480,8 @@ class NonGenerativeModelTests(unittest.TestCase):
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
                 "quick": [
-                    {
-                        "model_alias": "jev-1.13.0",
-                        "model_family": "jev",
-                        "preferred_provider_families": ["typesafe"],
-                        "reasoning_effort": "low",
-                        "reasoning": "Operator-selected head.",
-                    },
-                    {
-                        "model_alias": "kimi-k3",
-                        "model_family": "kimi",
-                        "preferred_provider_families": ["apitopia"],
-                        "reasoning_effort": "low",
-                        "reasoning": "Operator-selected runner-up.",
-                    },
+                    _low_effort_choice("jev-1.13.0", "jev", "typesafe", "Operator-selected head."),
+                    _low_effort_choice("kimi-k3", "kimi", "apitopia", "Operator-selected runner-up."),
                 ]
             },
         }
@@ -521,13 +519,7 @@ class NonGenerativeModelTests(unittest.TestCase):
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
                 "quick": [
-                    {
-                        "model_alias": "jev-1.13.0",
-                        "model_family": "jev",
-                        "preferred_provider_families": ["typesafe"],
-                        "reasoning_effort": "low",
-                        "reasoning": "Operator-selected head.",
-                    }
+                    _low_effort_choice("jev-1.13.0", "jev", "typesafe", "Operator-selected head.")
                 ]
             },
         }

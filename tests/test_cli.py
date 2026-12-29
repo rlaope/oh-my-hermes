@@ -320,6 +320,17 @@ def _menubar_update_args(omh_home: str | None, hermes_home: str | None) -> Names
     )
 
 
+def _project_update(item_id, key, value, summary):
+    return {
+        "op": "update",
+        "item_id": item_id,
+        "scope": {"kind": "project", "ref": "default"},
+        "key": key,
+        "value": value,
+        "summary": summary,
+    }
+
+
 class CliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -3806,14 +3817,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             write_json_fixture(batch_path, {
                 "schema_version": "memory_update_batch/v1",
                 "updates": [
-                    {
-                        "op": "update",
-                        "item_id": "executor-pref",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "key": "default_executor",
-                        "value": "codex",
-                        "summary": "Use Codex by default",
-                    }
+                    _project_update("executor-pref", "default_executor", "codex", "Use Codex by default")
                 ],
             })
 
@@ -3876,22 +3880,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             write_json_fixture(batch_path, {
                 "schema_version": "memory_update_batch/v1",
                 "updates": [
-                    {
-                        "op": "update",
-                        "item_id": "remembered",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "key": "remembered",
-                        "value": "safe remembered value",
-                        "summary": "Remember this value",
-                    },
-                    {
-                        "op": "update",
-                        "item_id": "deferred",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "key": "deferred",
-                        "value": "safe deferred value",
-                        "summary": "Defer this value",
-                    },
+                    _project_update("remembered", "remembered", "safe remembered value", "Remember this value"),
+                    _project_update("deferred", "deferred", "safe deferred value", "Defer this value"),
                 ],
             })
             base = ["--omh-home", str(omh_home), "memory"]

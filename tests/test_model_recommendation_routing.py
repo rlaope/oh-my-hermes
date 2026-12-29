@@ -61,6 +61,18 @@ def _active_runtime_model(provider, model_id):
     }
 
 
+def _recommendation(model, family, *, provider, effort, reasoning):
+    return [
+        {
+            "model_alias": model,
+            "model_family": family,
+            "preferred_provider_families": [provider],
+            "reasoning_effort": effort,
+            "reasoning": reasoning,
+        }
+    ]
+
+
 class HermesRecommendationRoutingTests(unittest.TestCase):
     def test_a_plan_model_on_both_google_routes_follows_the_gemini_route(self) -> None:
         # The plan is first in each plan model's families, so unset it
@@ -368,15 +380,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "deep": [
-                    {
-                        "model_alias": "qwen3-coder",
-                        "model_family": "qwen",
-                        "preferred_provider_families": ["qwen-oauth"],
-                        "reasoning_effort": "high",
-                        "reasoning": "Operator-selected deep coding route.",
-                    }
-                ]
+                "deep": _recommendation(
+                    "qwen3-coder", "qwen", provider="qwen-oauth", effort="high",
+                    reasoning="Operator-selected deep coding route.",
+                )
             },
         }
         route = resolve_model_route(
@@ -433,15 +440,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "ultrabrain": [
-                    {
-                        "model_alias": "jev-1.13.0",
-                        "model_family": "jev",
-                        "preferred_provider_families": ["typesafe"],
-                        "reasoning_effort": "low",
-                        "reasoning": "Operator-selected head.",
-                    }
-                ]
+                "ultrabrain": _recommendation(
+                    "jev-1.13.0", "jev", provider="typesafe", effort="low",
+                    reasoning="Operator-selected head.",
+                )
             },
         }
         jev = _active("jev-1.13.0", "typesafe", "jev")
@@ -466,15 +468,9 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         assert_fields(self, kimi, status="model_unrouted", provenance="executor_default")
 
     def test_without_a_deep_candidate_the_ultrabrain_resolution_stands(self) -> None:
-        dead = [
-            {
-                "model_alias": "qwen3-coder",
-                "model_family": "qwen",
-                "preferred_provider_families": ["qwen-oauth"],
-                "reasoning_effort": "high",
-                "reasoning": "Inactive on purpose.",
-            }
-        ]
+        dead = _recommendation(
+            "qwen3-coder", "qwen", provider="qwen-oauth", effort="high", reasoning="Inactive on purpose.",
+        )
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {"ultrabrain": dead, "deep": dead},
@@ -513,15 +509,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "deep": [
-                    {
-                        "model_alias": "qwen3-coder",
-                        "model_family": "qwen",
-                        "preferred_provider_families": ["qwen-oauth"],
-                        "reasoning_effort": "high",
-                        "reasoning": "Operator-selected deep coding route.",
-                    }
-                ]
+                "deep": _recommendation(
+                    "qwen3-coder", "qwen", provider="qwen-oauth", effort="high",
+                    reasoning="Operator-selected deep coding route.",
+                )
             },
         }
         qwen = _active("qwen3-coder", "qwen-oauth", "qwen")

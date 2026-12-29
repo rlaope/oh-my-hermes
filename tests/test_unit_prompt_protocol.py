@@ -43,6 +43,16 @@ def _contract_unit(units: list[dict], unit_id: str) -> dict:
     return {unit["unit_id"]: unit for unit in contract["units"]}[unit_id]
 
 
+def _paired_contract(unit, title, owner, scope, *, aux_owner, aux_scope, selected):
+    return _contract_unit(
+        [
+            {"unit_id": unit, "title": title, "owner": owner, "file_scope": [scope], "role": unit},
+            {"unit_id": "aux", "title": "Aux", "owner": aux_owner, "file_scope": [aux_scope]},
+        ],
+        selected,
+    )
+
+
 class ProtocolContentTests(unittest.TestCase):
     def test_prompt_carries_echo_criteria_and_stop_protocol(self) -> None:
         unit = _contract_unit(
@@ -140,20 +150,14 @@ class ProtocolContentTests(unittest.TestCase):
         self.assertTrue(any("committed" in criterion for criterion in criteria))
 
     def test_review_role_gets_criterion_bound_review_protocol(self) -> None:
-        review = _contract_unit(
-            [
-                {"unit_id": "review", "title": "Review", "owner": "codex", "file_scope": ["src/r/"], "role": "review"},
-                {"unit_id": "aux", "title": "Aux", "owner": "claude-code", "file_scope": ["docs/"]},
-            ],
-            "review",
+        review = _paired_contract(
+            "review", "Review", "codex", "src/r/", aux_owner="claude-code", aux_scope="docs/",
+            selected="review",
         )
         self.assertIn(REVIEW_ROLE_PROTOCOL, build_unit_prompt(review, _GOAL))
-        aux = _contract_unit(
-            [
-                {"unit_id": "review", "title": "Review", "owner": "codex", "file_scope": ["src/r/"], "role": "review"},
-                {"unit_id": "aux", "title": "Aux", "owner": "claude-code", "file_scope": ["docs/"]},
-            ],
-            "aux",
+        aux = _paired_contract(
+            "review", "Review", "codex", "src/r/", aux_owner="claude-code", aux_scope="docs/",
+            selected="aux",
         )
         self.assertNotIn(REVIEW_ROLE_PROTOCOL, build_unit_prompt(aux, _GOAL))
 
@@ -327,12 +331,9 @@ class CalibrationSelectionTests(unittest.TestCase):
                          HIGH_EFFORT_CALIBRATIONS["gpt"])
 
     def test_high_effort_codex_brain_gets_gpt_calibration(self) -> None:
-        unit = _contract_unit(
-            [
-                {"unit_id": "brain", "title": "Brain", "owner": "codex", "file_scope": ["src/d/"], "role": "brain"},
-                {"unit_id": "aux", "title": "Aux", "owner": "claude-code", "file_scope": ["docs/"]},
-            ],
-            "brain",
+        unit = _paired_contract(
+            "brain", "Brain", "codex", "src/d/", aux_owner="claude-code", aux_scope="docs/",
+            selected="brain",
         )
         prompt = build_unit_prompt(unit, _GOAL)
         # Older Astra and Sol blocks used to match byte for byte. Check the
@@ -343,23 +344,17 @@ class CalibrationSelectionTests(unittest.TestCase):
         self.assertNotIn(HIGH_EFFORT_CALIBRATIONS["gpt"], prompt)
 
     def test_high_effort_claude_brain_gets_claude_calibration(self) -> None:
-        unit = _contract_unit(
-            [
-                {"unit_id": "brain", "title": "Brain", "owner": "claude-code", "file_scope": ["src/d/"], "role": "brain"},
-                {"unit_id": "aux", "title": "Aux", "owner": "codex", "file_scope": ["docs/"]},
-            ],
-            "brain",
+        unit = _paired_contract(
+            "brain", "Brain", "claude-code", "src/d/", aux_owner="codex", aux_scope="docs/",
+            selected="brain",
         )
         prompt = build_unit_prompt(unit, _GOAL)
         self.assertIn(HIGH_EFFORT_CALIBRATIONS["claude"], prompt)
 
     def test_low_or_absent_effort_gets_no_calibration(self) -> None:
-        unit = _contract_unit(
-            [
-                {"unit_id": "docs", "title": "Docs", "owner": "codex", "file_scope": ["docs/a/"], "role": "docs"},
-                {"unit_id": "aux", "title": "Aux", "owner": "claude-code", "file_scope": ["docs/b/"]},
-            ],
-            "docs",
+        unit = _paired_contract(
+            "docs", "Docs", "codex", "docs/a/", aux_owner="claude-code", aux_scope="docs/b/",
+            selected="docs",
         )
         prompt = build_unit_prompt(unit, _GOAL)
         for block in HIGH_EFFORT_CALIBRATIONS.values():
@@ -580,12 +575,9 @@ class PromptBudgetPolicyTests(unittest.TestCase):
         self.assertLess(worst, UNIT_PROMPT_MAX_BYTES, f"worst-case unit prompt {worst}B")
 
     def test_protocol_lines_are_deterministic(self) -> None:
-        unit = _contract_unit(
-            [
-                {"unit_id": "brain", "title": "Brain", "owner": "codex", "file_scope": ["src/d/"], "role": "brain"},
-                {"unit_id": "aux", "title": "Aux", "owner": "claude-code", "file_scope": ["docs/"]},
-            ],
-            "brain",
+        unit = _paired_contract(
+            "brain", "Brain", "codex", "src/d/", aux_owner="claude-code", aux_scope="docs/",
+            selected="brain",
         )
         self.assertEqual(_assembled(unit), _assembled(unit))
         self.assertEqual(build_unit_prompt(unit, _GOAL), build_unit_prompt(unit, _GOAL))

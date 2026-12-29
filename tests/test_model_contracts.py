@@ -788,6 +788,13 @@ class JevContractTests(unittest.TestCase):
 _LUNA_FORMS = ("gpt-6-luna", "openai/gpt-6-luna", "openai-codex/gpt-6-luna", "GPT-6-Luna")
 
 
+def _assert_token_limits(case, contract, *, context, input_limit, output_limit):
+    return case.assertEqual(
+        (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
+        (context, input_limit, output_limit),
+    )
+
+
 class Gpt6LunaContractTests(unittest.TestCase):
     """The GPT-6 Luna exact contract (2026-09-23): the first contract whose
     documented ladder carries `none` as a rung rather than rejecting it."""
@@ -816,10 +823,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
         self.assertEqual(contract["reasoning_efforts"], ("none", "low", "medium", "high", "xhigh", "max"))
         assert_fields(self, contract, effort_floor="none", effort_default="medium")
         self.assertEqual(set(contract["unsupported_efforts"]), {"minimal"})
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_050_000, 922_000, 128_000),
-        )
+        _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
         self.assertEqual(contract["tool_calling"]["api"], "responses")
         self.assertIn("reasoning effort `none`", contract["tool_calling"]["note"])
         self.assertEqual(contract["unsupported_parameters"], ("temperature", "top_p", "top_logprobs"))
@@ -1010,10 +1014,7 @@ class Gpt6SolContractTests(unittest.TestCase):
         assert_fields(self, contract, effort_floor="none", effort_default="medium")
         self.assertEqual(set(contract["unsupported_efforts"]), {"minimal"})
         assert_fields(self, contract, released="2026-09-22", knowledge_cutoff="2026-04-20")
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_050_000, 922_000, 128_000),
-        )
+        _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
         self.assertEqual(contract["tool_calling"]["api"], "responses")
         self.assertIn("reasoning effort `none`", contract["tool_calling"]["note"])
         self.assertEqual(contract["unsupported_parameters"], ("temperature", "top_p", "top_logprobs"))
@@ -1219,10 +1220,7 @@ class Gpt61SolContractTests(unittest.TestCase):
         assert_fields(self, contract, effort_floor="low", effort_default="medium")
         self.assertEqual(set(contract["unsupported_efforts"]), {"off", "minimal"})
         assert_fields(self, contract, generation="gpt-6.1", released="2026-09-29")
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_050_000, 922_000, 128_000),
-        )
+        _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
         self.assertEqual(contract["surface_efforts"], {"codex": ("low", "medium", "high", "xhigh", "max")})
         self.assertNotIn("ultra", contract["reasoning_efforts"])
         self.assertIn("`low` default", contract["surface_notes"]["codex"])
@@ -1354,10 +1352,7 @@ class Gpt62ContractTests(unittest.TestCase):
             with self.subTest(model=model):
                 assert_fields(self, contract, released="2026-11-17", generation="gpt-6.2")
                 self.assertEqual(contract["knowledge_cutoff"], cutoff)
-                self.assertEqual(
-                    (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-                    (1_050_000, 922_000, 128_000),
-                )
+                _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
                 self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "xhigh", "max"))
                 assert_fields(self, contract, effort_floor="low", effort_default="")
                 self.assertEqual(set(contract["unsupported_efforts"]), {"off", "minimal"})
@@ -1552,10 +1547,7 @@ class Gpt61TerraContractTests(unittest.TestCase):
         self.assertEqual(set(contract["unsupported_efforts"]), {"minimal"})
         self.assertEqual((contract["generation"], contract["released"]), ("gpt-6.1", "2026-10-26"))
         self.assertEqual(contract["knowledge_cutoff"], "2026-06-01")
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_050_000, 922_000, 128_000),
-        )
+        _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
         self.assertEqual(contract["surface_efforts"], {"codex": ("low", "medium", "high", "xhigh", "max")})
         self.assertIn("`low` default", contract["surface_notes"]["codex"])
         self.assertIn("clamps `max` to `xhigh`", contract["surface_notes"]["hermes"])
@@ -1652,10 +1644,7 @@ class Gpt6CyberContractTests(unittest.TestCase):
         assert_contains_at(self, contract, ("access",), "Daybreak Red", "Critical in Cybersecurity")
         self.assertIn("HTTP 400", contract["rollout"])
         self.assertEqual((contract["generation"], contract["released"]), ("gpt-6", "2026-11-05"))
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_050_000, 922_000, 128_000),
-        )
+        _assert_token_limits(self, contract, context=1_050_000, input_limit=922_000, output_limit=128_000)
         pricing = contract["pricing_usd_per_mtok"]
         self.assertEqual(
             (pricing["input"], pricing["cached_input"], pricing["cache_write"], pricing["output"]),
@@ -2273,10 +2262,7 @@ class GeminiArgonContractTests(unittest.TestCase):
         self.assertEqual((contract["effort_floor"], contract["effort_default"]), ("low", "medium"))
         self.assertEqual(set(contract["unsupported_efforts"]), {"off", "minimal"})
         self.assertEqual((contract["generation"], contract["released"]), ("gemini-4", "2026-10-13"))
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_048_576, 1_048_576, 65_536),
-        )
+        _assert_token_limits(self, contract, context=1_048_576, input_limit=1_048_576, output_limit=65_536)
         self.assertIn("32,768", contract["limits_note"])
         self.assertEqual(contract["unsupported_parameters"], ("temperature", "top_p", "top_k"))
         self.assertIn("observed in the Hermes source", contract["surface_notes"]["hermes"])
@@ -2537,10 +2523,7 @@ class Qwen4MaxContractTests(unittest.TestCase):
         )
         assert_contains_at(self, mapping, ("note",), "`none`", "4097-131072 to `high`")
         self.assertEqual((contract["generation"], contract["released"]), ("qwen4", "2026-11-16"))
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_000_000, 983_616, 131_072),
-        )
+        _assert_token_limits(self, contract, context=1_000_000, input_limit=983_616, output_limit=131_072)
         assert_contains_at(self, contract, ("limits_note",), "262,144", "991,808")
         self.assertEqual(contract["served_ids"], {"first_party": "qwen4-max", "openrouter": "qwen/qwen4-max"})
         self.assertIn("reasoning_content", contract["tool_calling"]["note"])
@@ -2669,10 +2652,7 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
         self.assertNotIn("effort_mapping", contract)
         self.assertIn("Thinking Control", contract["effort_ladder_source"])
         self.assertEqual((contract["generation"], contract["released"]), ("qwen4", "2026-12-04"))
-        self.assertEqual(
-            (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
-            (1_000_000, 983_000, 131_072),
-        )
+        _assert_token_limits(self, contract, context=1_000_000, input_limit=983_000, output_limit=131_072)
         assert_contains_at(self, contract, ("limits_note",), "991K", "256K with thinking")
         self.assertEqual(contract["served_ids"]["huggingface"], "Qwen/Qwen4-35B-A3B")
         self.assertIn("never in `content`", contract["tool_calling"]["note"])

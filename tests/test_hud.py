@@ -1810,6 +1810,15 @@ class TodoSessionScopeTests(_TodoSessionFixture, unittest.TestCase):
         self.assertTrue(record["session_ref"].startswith("s9"))
 
 
+def _two_session_state(case, *, last_a, start_b):
+    return case._build_state_db(
+        [
+            (case.TUI_A, case._epoch(-600), case._epoch(last_a)),
+            (case.TUI_B, case._epoch(start_b), case._epoch(-5)),
+        ]
+    )
+
+
 class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
     """One plan per declaring session, read back only by that session.
 
@@ -1902,12 +1911,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # used to answer for both. With the widget naming its own session,
         # A reads A's plan and B reads B's, and neither write clobbered the
         # other.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-120)),
-                (self.TUI_B, self._epoch(-300), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-120, start_b=-300)
         self.assertEqual(self._declare(self.TUI_A, "Alpha")["status"], "written")
         self.assertEqual(self._declare(self.TUI_B, "Beta")["status"], "written")
 
@@ -1960,12 +1964,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # owner's two-TUI report. The host's own lease registry pairs the two
         # names, so each transport id now resolves to the session that holds
         # it and reads that session's plan and no other's.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-120)),
-                (self.TUI_B, self._epoch(-300), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-120, start_b=-300)
         self._write_lease_registry([(self.TUI_A, "3f9a1c2b"), (self.TUI_B, "c7d10e44")])
         self._declare(self.TUI_A, "Alpha")
         self._declare(self.TUI_B, "Beta")
@@ -2000,12 +1999,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # over a machine's history and the registry can hold a spent lease
         # naming it. The scan claims the session someone is looking at wins,
         # not whichever lease was written into the file first.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-120)),
-                (self.TUI_B, self._epoch(-300), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-120, start_b=-300)
         self._write_lease_registry([(self.TUI_A, "3f9a1c2b"), (self.TUI_B, "3f9a1c2b")])
         self._declare(self.TUI_A, "Alpha")
         self._declare(self.TUI_B, "Beta")
@@ -2073,12 +2067,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # legitimately current plan from the only reader there is. Removing
         # this after reading the PR that removed the widget fallback is the
         # mistake this case exists to fail.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-120)),
-                (self.TUI_B, self._epoch(-300), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-120, start_b=-300)
         self._declare(self.TUI_A, "Alpha")
         self._declare(self.TUI_B, "Beta")
 
@@ -2102,12 +2091,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # operator CLI) is answered by the most recent TUI, because it is the
         # only reader there is. A caller whose mechanism produced nothing keeps
         # its own identity and reads no private record at all.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-120)),
-                (self.TUI_B, self._epoch(-300), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-120, start_b=-300)
         self._declare(self.TUI_A, "Alpha")
         self._declare(self.TUI_B, "Beta")
 
@@ -2126,12 +2110,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         # against the reading session's own start, so a plan written before a
         # session began belongs to an earlier one. Neither session declared
         # it, and they do not get the same answer.
-        self._build_state_db(
-            [
-                (self.TUI_A, self._epoch(-600), self._epoch(-5)),
-                (self.TUI_B, self._epoch(-60), self._epoch(-5)),
-            ]
-        )
+        _two_session_state(self, last_a=-5, start_b=-60)
         self._write_lease_registry([(self.TUI_A, "3f9a1c2b"), (self.TUI_B, "c7d10e44")])
         self._write_todo(self._record(title="Operator", source="cli", updated_at=self._stamp(-300)))
 

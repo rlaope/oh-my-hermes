@@ -31,6 +31,17 @@ def _refactor_delegation(target, **options):
     return build_coding_delegation_payload("risky refactor src/example.py", executor_target=target, **options)
 
 
+def _hermes_workflow(message, workflow, model):
+    return build_coding_delegation_payload(
+        message,
+        executor_target="hermes",
+        preferred_workflow=workflow,
+        preferred_workflow_score=10,
+        force_coding_handoff=True,
+        main_agent_model=model,
+    )
+
+
 class ExecutorPromptingTests(unittest.TestCase):
     def test_observed_codex_candidate_is_ask_before_dispatch(self) -> None:
         # Given: an exact observed-available Codex workflow snapshot.
@@ -240,14 +251,7 @@ class ExecutorPromptingTests(unittest.TestCase):
         assert_fields(self, overlay, mode="gpt_sol_codex_handoff", eval_strategy="single_cell_internal_parallel")
 
     def test_gpt_sol_hermes_ulw_handoff_adds_parallel_execution_overlay(self) -> None:
-        payload = build_coding_delegation_payload(
-            "Run this goal to completion.",
-            executor_target="hermes",
-            preferred_workflow="ultrawork",
-            preferred_workflow_score=10,
-            force_coding_handoff=True,
-            main_agent_model="openai/gpt-5.6-sol",
-        )
+        payload = _hermes_workflow("Run this goal to completion.", "ultrawork", "openai/gpt-5.6-sol")
         handoff = payload["runtime_handoff"]
 
         self.assertEqual(payload["delegation"]["recommended_workflow"], "ultrawork")
@@ -266,25 +270,11 @@ class ExecutorPromptingTests(unittest.TestCase):
                 "claude Codex handoff",
             ),
             (
-                build_coding_delegation_payload(
-                    "Review src/example.py.",
-                    executor_target="hermes",
-                    preferred_workflow="code-review",
-                    preferred_workflow_score=10,
-                    force_coding_handoff=True,
-                    main_agent_model="gpt-5.6-sol",
-                )["runtime_handoff"],
+                _hermes_workflow("Review src/example.py.", "code-review", "gpt-5.6-sol")["runtime_handoff"],
                 "GPT Hermes non-ULW handoff",
             ),
             (
-                build_coding_delegation_payload(
-                    "Run this goal to completion.",
-                    executor_target="hermes",
-                    preferred_workflow="ultrawork",
-                    preferred_workflow_score=10,
-                    force_coding_handoff=True,
-                    main_agent_model="claude-fable-5",
-                )["runtime_handoff"],
+                _hermes_workflow("Run this goal to completion.", "ultrawork", "claude-fable-5")["runtime_handoff"],
                 "Claude Hermes ULW handoff",
             ),
         )

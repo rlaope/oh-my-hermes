@@ -29,6 +29,20 @@ def _compile_for_hermes(spec: dict):
     return compile_dag_to_kanban(spec, board="default", profile="hermes")
 
 
+def _auth_flow(title, test_arg):
+    return {
+        "dag_id": "auth-flow",
+        "nodes": [
+            {
+                "node_id": "A",
+                "title": title,
+                "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", test_arg]}],
+            },
+            {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
+        ],
+    }
+
+
 class DagToKanbanCompileTests(unittest.TestCase):
     def test_dkc1_diamond_dag_deterministic_topo_and_link_order(self) -> None:
         dag_spec = {
@@ -178,17 +192,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), expected)
 
     def test_dkc3_idempotency_key_replay_stability_and_spec_invalidation(self) -> None:
-        base_spec = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-q"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
+        base_spec = _auth_flow("Build auth", "-q")
         first = _compile_for_hermes(base_spec)
         replay = _compile_for_hermes(base_spec)
         self.assertEqual(first, replay)
@@ -201,33 +205,13 @@ class DagToKanbanCompileTests(unittest.TestCase):
         self.assertNotEqual(key_a1, key_b1)
 
         # Modify node A's verify_commands -> A's idempotency_key changes, B's stays identical
-        modified_cmd = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-v"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
+        modified_cmd = _auth_flow("Build auth", "-v")
         second = _compile_for_hermes(modified_cmd)
         self.assertNotEqual(second[0]["arguments"]["idempotency_key"], key_a1)
         self.assertEqual(second[1]["arguments"]["idempotency_key"], key_b1)
 
         # Modify node A's title -> A's idempotency_key changes
-        modified_title = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth v2",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-q"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
+        modified_title = _auth_flow("Build auth v2", "-q")
         third = _compile_for_hermes(modified_title)
         self.assertNotEqual(third[0]["arguments"]["idempotency_key"], key_a1)
 

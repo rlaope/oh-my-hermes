@@ -65,6 +65,19 @@ def _optional_gates() -> dict:
     }
 
 
+def _progress_observation(work_id, summary):
+    return build_work_observation_summary(
+        work_id=work_id,
+        title="PR #259",
+        report_kind="progress",
+        status="in_progress",
+        safe_summary=summary,
+        progress_events=[{"event_type": "status_update", "status": "observed", "summary": summary}],
+        evidence_refs=["https://github.example/checks/tests"],
+        next_action="record_review_evidence",
+    )
+
+
 class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
     def test_plain_text_reports_are_default_and_not_json_or_code_fences(self) -> None:
         summary = build_work_observation_summary(
@@ -836,22 +849,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertNoLinkOrFakeCitation(rendered)
 
     def test_friendly_korean_progress_report_uses_channel_voice(self) -> None:
-        summary = build_work_observation_summary(
-            work_id="run-ko-friendly",
-            title="PR #259",
-            report_kind="progress",
-            status="in_progress",
-            safe_summary="CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.",
-            progress_events=[
-                {
-                    "event_type": "status_update",
-                    "status": "observed",
-                    "summary": "CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.",
-                }
-            ],
-            evidence_refs=["https://github.example/checks/tests"],
-            next_action="record_review_evidence",
-        )
+        summary = _progress_observation("run-ko-friendly", "CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.")
 
         rendered = render_progress_report(summary, locale="ko", voice="friendly")
 
@@ -862,22 +860,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         assert_excludes(self, rendered, "Progress:", "Next:", "Evidence boundary", "한다")
 
     def test_korean_progress_report_voice_is_explicit_and_deterministic(self) -> None:
-        summary = build_work_observation_summary(
-            work_id="run-ko-voice",
-            title="PR #259",
-            report_kind="progress",
-            status="in_progress",
-            safe_summary="CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.",
-            progress_events=[
-                {
-                    "event_type": "status_update",
-                    "status": "observed",
-                    "summary": "CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.",
-                }
-            ],
-            evidence_refs=["https://github.example/checks/tests"],
-            next_action="record_review_evidence",
-        )
+        summary = _progress_observation("run-ko-voice", "CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.")
 
         friendly = render_progress_report(summary, locale="ko", voice="friendly")
         polite = render_progress_report(summary, locale="ko", voice="polite")

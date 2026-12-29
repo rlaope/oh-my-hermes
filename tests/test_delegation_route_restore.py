@@ -290,6 +290,12 @@ class OwnershipCheckTest(RouteRestoreTestCase):
                 self.assertEqual(self.config.read_text(encoding="utf-8"), routed)
 
 
+def _assert_liveness(case, session, now, expected):
+    return case.assertEqual(
+        writer_session_liveness(session, hermes_home=case.hermes_home, written_at=0.0, now=now), expected
+    )
+
+
 class OrphanedRouteTest(RouteRestoreTestCase):
     """The session-start path: a killed TUI never reaches `on_session_end`.
 
@@ -409,31 +415,13 @@ class OrphanedRouteTest(RouteRestoreTestCase):
         # No state.db at all: the host surface is silent, and the silence is
         # never read as "the writer is gone". Only the age bound decides, and
         # the returned value says which answered.
-        self.assertEqual(
-            writer_session_liveness(
-                "w", hermes_home=self.hermes_home, written_at=0.0,
-                now=LIVE_TUI_SESSION_FRESH_SECONDS - 1,
-            ),
-            "unknown_within_age_bound",
-        )
-        self.assertEqual(
-            writer_session_liveness(
-                "w", hermes_home=self.hermes_home, written_at=0.0,
-                now=LIVE_TUI_SESSION_FRESH_SECONDS + 1,
-            ),
-            "not_live_by_age",
-        )
+        _assert_liveness(self, "w", LIVE_TUI_SESSION_FRESH_SECONDS - 1, "unknown_within_age_bound")
+        _assert_liveness(self, "w", LIVE_TUI_SESSION_FRESH_SECONDS + 1, "not_live_by_age")
 
     def test_an_unusable_activity_stamp_is_not_read_as_recent(self) -> None:
         self._write_state_db(("odd", "acp", None, None))
 
-        self.assertEqual(
-            writer_session_liveness(
-                "odd", hermes_home=self.hermes_home, written_at=0.0,
-                now=LIVE_TUI_SESSION_FRESH_SECONDS + 1,
-            ),
-            "unclosed_and_stale_by_age",
-        )
+        _assert_liveness(self, "odd", LIVE_TUI_SESSION_FRESH_SECONDS + 1, "unclosed_and_stale_by_age")
 
     def test_a_route_inside_the_age_bound_is_not_restored_without_a_liveness_row(self) -> None:
         self.route(session_id="unknown-writer", now=100.0)

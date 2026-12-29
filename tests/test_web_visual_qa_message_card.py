@@ -24,6 +24,35 @@ def _package_checkout(base: list[str], *fields: str):
     ])
 
 
+def _checkout_capture(*, risk, summary, redaction):
+    return build_web_visual_qa_package(
+        package_id="checkout-qa",
+        target="Checkout page",
+        source="discord",
+        risk_level=risk,
+        estimated_cost_tier="low",
+        criteria=[
+            {
+                "criterion_id": "layout",
+                "label": "Layout fits",
+                "pass_rule": "No overlap",
+                "severity": "blocking",
+            }
+        ],
+        captures=[
+            {
+                "capture_id": "desktop",
+                "role": "desktop",
+                "path_or_uri": "/tmp/desktop.png",
+                "mime_type": "image/png",
+                "viewport": "desktop-1440",
+                "evidence_summary": summary,
+                "redaction_status": redaction,
+            }
+        ],
+    )
+
+
 class WebVisualQaMessageCardTests(unittest.TestCase):
     def test_message_card_projects_discord_package_without_delivery_claim(self) -> None:
         package = _reviewed_package("/tmp/desktop.png")
@@ -76,31 +105,8 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertIn("route.routing_basis[0].id is unsupported", errors)
 
     def test_low_cost_unresolved_capture_keeps_operator_route_with_multimodal_suggestion(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-qa",
-            target="Checkout page",
-            source="discord",
-            risk_level="medium",
-            estimated_cost_tier="low",
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Layout fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop checkout viewport captured.",
-                    "redaction_status": "not_needed",
-                }
-            ],
+        package = _checkout_capture(
+            risk="medium", summary="Desktop checkout viewport captured.", redaction="not_needed",
         )
 
         card = build_web_visual_qa_message_card(package)
@@ -116,31 +122,9 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertEqual(validate_web_visual_qa_message_card(card), [])
 
     def test_sensitive_capture_is_blocked_from_message_attachments(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-qa",
-            target="Checkout page",
-            source="discord",
-            risk_level="low",
-            estimated_cost_tier="low",
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Layout fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop checkout viewport captured with account details visible.",
-                    "redaction_status": "contains_sensitive_content",
-                }
-            ],
+        package = _checkout_capture(
+            risk="low", summary="Desktop checkout viewport captured with account details visible.",
+            redaction="contains_sensitive_content",
         )
 
         card = build_web_visual_qa_message_card(package)

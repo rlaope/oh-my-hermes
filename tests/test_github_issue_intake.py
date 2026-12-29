@@ -260,25 +260,29 @@ class DirectionCheckTests(unittest.TestCase):
         self.assertTrue(intake.direction_check_complete(artifact))
 
 
+def _vague_report(intake):
+    return intake.prepare_issue_intake(
+        source_boundary="public_support_chat",
+        classification="unclear",
+        user_visible_problem="",
+        source_summary="Vague public support-chat report.",
+        desired_outcome="",
+        scope_included=(),
+        scope_excluded=(),
+        observed_evidence=(),
+        inference=(),
+        repository="rlaope/oh-my-hermes",
+        title="something is broken",
+        body="",
+        labels=(),
+    )
+
+
 class ConfirmationGateTests(unittest.TestCase):
     def test_confirmation_fails_when_direction_check_incomplete(self) -> None:
         # Given: a duplicate-searched artifact that is still unclear
         intake = _intake_module()
-        artifact = intake.prepare_issue_intake(
-            source_boundary="public_support_chat",
-            classification="unclear",
-            user_visible_problem="",
-            source_summary="Vague public support-chat report.",
-            desired_outcome="",
-            scope_included=(),
-            scope_excluded=(),
-            observed_evidence=(),
-            inference=(),
-            repository="rlaope/oh-my-hermes",
-            title="something is broken",
-            body="",
-            labels=(),
-        )
+        artifact = _vague_report(intake)
         artifact = intake.record_duplicate_search(artifact, ())
         # When/Then: confirmation is refused until the direction check is complete
         self.assertFalse(intake.direction_check_complete(artifact))
@@ -437,21 +441,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
     def test_missing_evidence_stops_with_specific_request(self) -> None:
         # Given: an unclear report with no observed evidence
         intake = _intake_module()
-        artifact = intake.prepare_issue_intake(
-            source_boundary="public_support_chat",
-            classification="unclear",
-            user_visible_problem="",
-            source_summary="Vague public support-chat report.",
-            desired_outcome="",
-            scope_included=(),
-            scope_excluded=(),
-            observed_evidence=(),
-            inference=(),
-            repository="rlaope/oh-my-hermes",
-            title="something is broken",
-            body="",
-            labels=(),
-        )
+        artifact = _vague_report(intake)
         # When: the workflow asks for what is missing
         request = intake.missing_evidence_request(artifact)
         # Then: it names specific evidence instead of filing a vague issue

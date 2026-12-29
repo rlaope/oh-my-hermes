@@ -81,6 +81,16 @@ def _bump(current: dict[str, object]) -> dict[str, object]:
 _bump_record = partial(guarded_record_update, mutate=_bump, operation="probe", lock_name="record.json")
 
 
+def _guarded_bump(path, *, operation, lock, mutation):
+    return guarded_record_update(
+        path, mutate=_bump, operation=operation, lock_name=lock, mutation_id=mutation, default={}
+    )
+
+
+def _observe_item(paths, loop_id, queue_id, evidence, mutation):
+    return _observe_queue(paths, loop_id, queue_id, evidence_refs=[evidence], mutation_id=mutation)
+
+
 class RecordRevisionHelperTests(unittest.TestCase):
     def test_revision_starts_at_one_and_increments_once_per_mutation(self) -> None:
         with temporary_path("record.json") as path:
@@ -292,22 +302,8 @@ class RecordRevisionHelperTests(unittest.TestCase):
             first_path = Path(tmp) / "first.json"
             second_path = Path(tmp) / "second.json"
 
-            first = guarded_record_update(
-                first_path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="first.json",
-                mutation_id="turn-1",
-                default={},
-            )
-            second = guarded_record_update(
-                second_path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="second.json",
-                mutation_id="turn-1",
-                default={},
-            )
+            first = _guarded_bump(first_path, operation="probe", lock="first.json", mutation="turn-1")
+            second = _guarded_bump(second_path, operation="probe", lock="second.json", mutation="turn-1")
 
             self.assertNotIsInstance(second, DuplicateMutationReplay)
             self.assertEqual(first["value"], 1)
@@ -363,14 +359,7 @@ class OperationScopedMutationTests(unittest.TestCase):
     def test_the_same_mutation_id_under_two_operations_both_apply(self) -> None:
         with temporary_path("record.json") as path:
 
-            blocked = guarded_record_update(
-                path,
-                mutate=_bump,
-                operation="record_goal_blocker",
-                lock_name="record.json",
-                mutation_id="turn-4711",
-                default={},
-            )
+            blocked = _guarded_bump(path, operation="record_goal_blocker", lock="record.json", mutation="turn-4711")
             cancelled = guarded_record_update(
                 path,
                 mutate=_bump,
@@ -392,14 +381,7 @@ class OperationScopedMutationTests(unittest.TestCase):
 
     def test_the_same_operation_and_id_replays_and_reports_it(self) -> None:
         with temporary_path("record.json") as path:
-            guarded_record_update(
-                path,
-                mutate=_bump,
-                operation="record_goal_blocker",
-                lock_name="record.json",
-                mutation_id="turn-4711",
-                default={},
-            )
+            _guarded_bump(path, operation="record_goal_blocker", lock="record.json", mutation="turn-4711")
             before = path.read_bytes()
 
             replay = guarded_record_update(
@@ -1242,14 +1224,8 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, loop_id)
             queue_id = str(ticked["runtime"]["queue"][0]["queue_id"])
 
-            first = _observe_queue(
-                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
-                mutation_id="observe-retry",
-            )
-            second = _observe_queue(
-                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
-                mutation_id="observe-retry",
-            )
+            first = _observe_item(paths, loop_id, queue_id, "wrapper:queue-observation:1", "observe-retry")
+            second = _observe_item(paths, loop_id, queue_id, "wrapper:queue-observation:1", "observe-retry")
 
             self.assertEqual(first[RECORD_REVISION_KEY], second[RECORD_REVISION_KEY])
             item = second["runtime"]["queue"][0]
@@ -1263,20 +1239,14 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
             queue_id = str(ticked["runtime"]["queue"][0]["queue_id"])
-            _observe_queue(
-                paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
-                mutation_id="observe-retry",
-            )
+            _observe_item(paths, loop_id, queue_id, "wrapper:queue-observation:1", "observe-retry")
             path = loop_cycle_path(paths, loop_id)
             before = path.read_bytes()
 
             # Same id, different evidence: two different observations sharing
             # one id, so replaying would silently drop the second one.
             with self.assertRaises(ConflictingMutationReplay) as caught:
-                _observe_queue(
-                    paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:2"],
-                    mutation_id="observe-retry",
-                )
+                _observe_item(paths, loop_id, queue_id, "wrapper:queue-observation:2", "observe-retry")
 
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(caught.exception.mutation_id, "observe-retry")
@@ -1320,10 +1290,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             before = path.read_bytes()
 
             with self.assertRaisesRegex(ValueError, "only prepared_not_observed"):
-                _observe_queue(
-                    paths, loop_id, queue_id, evidence_refs=["wrapper:queue-observation:1"],
-                    mutation_id="observe-evict",
-                )
+                _observe_item(paths, loop_id, queue_id, "wrapper:queue-observation:1", "observe-evict")
             with self.assertRaisesRegex(ValueError, "observed loop queue items cannot be blocked"):
                 block_loop_queue_item(paths, loop_id, queue_id, reason="late", mutation_id="block-evict")
 

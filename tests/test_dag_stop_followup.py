@@ -31,6 +31,15 @@ def failed(home):
     assert result["state"] == "needs_repair"
 
 
+def _define_verification_run(run, *, fast, build, scope, verify, label):
+    return call(
+        action="define",
+        run=run,
+        fast=fast,
+        nodes=[node(build, scope=(scope,)), node(verify, role="verify", depends_on=(build,), label=label)],
+    )
+
+
 class DagStopTests(unittest.TestCase):
     def setUp(self):
         nudge_budget.reset_nudge_budget()
@@ -140,14 +149,9 @@ class DagStopTests(unittest.TestCase):
 
     def test_fast_parent_verify_handed_to_parent_follows_up_with_zero_slots_and_stops_when_done(self):
         with homes(with_slots=True) as home:
-            call(
-                action="define",
-                run="feat",
-                fast=True,
-                nodes=[
-                    node("build", scope=("src/app.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify build"),
-                ],
+            _define_verification_run(
+                "feat", fast=True, build="build", scope="src/app.py", verify="verify",
+                label="Verify build",
             )
             settled = accept_handoff(home, "build")
             assert_fields(self, settled, calls=[], for_parent=["verify"])
@@ -192,14 +196,9 @@ class DagStopTests(unittest.TestCase):
             # Run 1 holds the parent lane right away.
             call(action="define", run="first", fast=True, nodes=[node("check1", role="verify", label="Verify first")])
             # Run 2's build settles accepted while run 1 holds the parent lane, leaving verify2 `ready`.
-            call(
-                action="define",
-                run="second",
-                fast=True,
-                nodes=[
-                    node("build2", scope=("src/second.py",)),
-                    node("verify2", role="verify", depends_on=("build2",), label="Verify second"),
-                ],
+            _define_verification_run(
+                "second", fast=True, build="build2", scope="src/second.py", verify="verify2",
+                label="Verify second",
             )
             handoff(home, "second", "build2")
             settled = call(action="settle", run="second", node="build2", outcome="accepted")
@@ -221,14 +220,9 @@ class DagStopTests(unittest.TestCase):
     def test_fast_parent_verify_negative_controls_worker_pause_cancel_and_budget(self):
         # 1. Real outstanding non-fast verify worker: negative control returns None.
         with homes(with_slots=True) as home:
-            call(
-                action="define",
-                run="nonfast",
-                fast=False,
-                nodes=[
-                    node("build", scope=("src/a.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify nonfast"),
-                ],
+            _define_verification_run(
+                "nonfast", fast=False, build="build", scope="src/a.py", verify="verify",
+                label="Verify nonfast",
             )
             handoff(home, "nonfast", "build")
             settled = call(action="settle", run="nonfast", node="build", outcome="accepted")
@@ -260,14 +254,8 @@ class DagStopTests(unittest.TestCase):
         # 3. Late pause, late cancel, exhausted oneshot budget, and spend cap all block parent verify follow-up.
         def fast_stranded(home):
             slots_table(home)
-            call(
-                action="define",
-                run="feat",
-                fast=True,
-                nodes=[
-                    node("build", scope=("src/a.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify"),
-                ],
+            _define_verification_run(
+                "feat", fast=True, build="build", scope="src/a.py", verify="verify", label="Verify",
             )
             accept_handoff(home, "build")
 

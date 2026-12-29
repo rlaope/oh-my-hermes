@@ -90,6 +90,22 @@ def _project_preference(item_id, key, value, summary):
     }
 
 
+def _project_batch(item_id, key, value, summary):
+    return {
+        "schema_version": "memory_update_batch/v1",
+        "updates": [
+            {
+                "op": "update",
+                "item_id": item_id,
+                "scope": {"kind": "project", "ref": "default"},
+                "key": key,
+                "value": value,
+                "summary": summary,
+            }
+        ],
+    }
+
+
 class MemoryContractTests(unittest.TestCase):
     def test_project_memory_capture_review_approve_and_recall_are_local_and_typed(self) -> None:
         with temporary_memory_paths() as paths:
@@ -1200,19 +1216,7 @@ class MemoryContractTests(unittest.TestCase):
                 self.assertFalse(result["applied"])
                 self.assertFalse(paths.memory_dir.exists())
 
-            secret_batch = {
-                "schema_version": "memory_update_batch/v1",
-                "updates": [
-                    {
-                        "op": "update",
-                        "item_id": "private-note",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "key": "note",
-                        "value": "raw-secret-token-123",
-                        "summary": "Private note",
-                    }
-                ],
-            }
+            secret_batch = _project_batch("private-note", "note", "raw-secret-token-123", "Private note")
             with self.assertRaisesRegex(ValueError, "unsafe"):
                 stage_memory_update_batch(paths, secret_batch)
             self.assertFalse(paths.memory_dir.exists())
@@ -1506,19 +1510,10 @@ class MemoryContractTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             staged = stage_memory_update_batch(
                 paths,
-                {
-                    "schema_version": "memory_update_batch/v1",
-                    "updates": [
-                        {
-                            "op": "update",
-                            "item_id": "unreviewed-scope-item",
-                            "scope": {"kind": "project", "ref": "default"},
-                            "key": "release_command",
-                            "value": "uv run python -m unittest",
-                            "summary": "Run unit tests before release",
-                        }
-                    ],
-                },
+                _project_batch(
+                    "unreviewed-scope-item", "release_command", "uv run python -m unittest",
+                    "Run unit tests before release",
+                ),
             )
 
             pending_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"

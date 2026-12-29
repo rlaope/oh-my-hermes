@@ -335,6 +335,29 @@ class CategoryPropagationTests(unittest.TestCase):
         self.assertEqual(payload["executor_handoff"]["model_route_category"], "writing")
 
 
+def _hermes_resolution(*, schema, source, model, provider, recommendation, alias, binding):
+    return {
+        "schema_version": schema,
+        "owner": "hermes",
+        "status": "resolved",
+        "source": source,
+        "selected": {
+            "model_alias": model,
+            "provider": provider,
+            "model_id": model,
+            "recommendation_source": recommendation,
+        },
+        "projection": {
+            "kind": "hermes_native_binding",
+            "alias": alias,
+            "provider": provider,
+            "model_id": model,
+            "binding": binding,
+            "apply_state": "approval_required",
+        },
+    }
+
+
 class HermesNativeModelBindingTests(unittest.TestCase):
     def _hermes_payload(self, recommendation: dict) -> dict:
         return build_coding_delegation_payload(
@@ -344,26 +367,11 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         )
 
     def test_resolved_recommendation_binds_native_alias_kanban_and_delegate_metadata(self) -> None:
-        recommendation = {
-            "schema_version": "model_recommendation_resolution/v2",
-            "owner": "hermes",
-            "status": "resolved",
-            "source": "recommendation_chain",
-            "selected": {
-                "model_alias": "qwen3-coder",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "recommendation_source": "shipped_catalog",
-            },
-            "projection": {
-                "kind": "hermes_native_binding",
-                "alias": "deep",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "binding": "qwen-oauth/qwen3-coder",
-                "apply_state": "approval_required",
-            },
-        }
+        recommendation = _hermes_resolution(
+            schema="model_recommendation_resolution/v2", source="recommendation_chain",
+            model="qwen3-coder", provider="qwen-oauth", recommendation="shipped_catalog", alias="deep",
+            binding="qwen-oauth/qwen3-coder",
+        )
 
         payload = self._hermes_payload(recommendation)
 
@@ -385,26 +393,11 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         self.assertIn("runtime observation", binding["claim_boundary"].casefold())
 
     def test_last_resort_resolution_provenance_reaches_native_handoff(self) -> None:
-        recommendation = {
-            "schema_version": "model_recommendation_resolution/v3",
-            "owner": "hermes",
-            "status": "resolved",
-            "source": "last_resort_chain",
-            "selected": {
-                "model_alias": "claude-opus-5",
-                "provider": "ccapi",
-                "model_id": "claude-opus-5",
-                "recommendation_source": "shipped_editorial",
-            },
-            "projection": {
-                "kind": "hermes_native_binding",
-                "alias": "quick",
-                "provider": "ccapi",
-                "model_id": "claude-opus-5",
-                "binding": "ccapi/claude-opus-5",
-                "apply_state": "approval_required",
-            },
-        }
+        recommendation = _hermes_resolution(
+            schema="model_recommendation_resolution/v3", source="last_resort_chain",
+            model="claude-opus-5", provider="ccapi", recommendation="shipped_editorial", alias="quick",
+            binding="ccapi/claude-opus-5",
+        )
 
         payload = self._hermes_payload(recommendation)
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]

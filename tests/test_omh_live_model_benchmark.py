@@ -38,6 +38,27 @@ def _load_omh_live():
     return module
 
 
+def _selected_model(model, effort, family):
+    return {"selected_model": model, "selected_reasoning_effort": effort, "model_family": family}
+
+
+def _current_trial(module, omh, hermes, workspace, condition):
+    return module.run_current_session_trial(
+        omh_executable=str(omh),
+        hermes_executable=str(hermes),
+        workspace=workspace,
+        task="Read TARGET.txt and return its exact contents.",
+        model="glm-5",
+        provider="zai",
+        effort="high",
+        condition=condition,
+        parent_run_id="parent-current",
+        run_id="current-run",
+        timeout=30,
+        confirmed=True,
+    )
+
+
 class OmhLiveAdapterTests(unittest.TestCase):
     def test_route_argv_uses_omh_model_route_surface(self) -> None:
         module = _load_omh_live()
@@ -101,11 +122,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
             "omh",
             hermes_executable="/tmp/fake-hermes",
             workspace=Path("/tmp/workspace"),
-            route={
-                "selected_model": "glm-5",
-                "selected_reasoning_effort": "high",
-                "model_family": "glm",
-            },
+            route=_selected_model("glm-5", "high", "glm"),
             provider="zai",
             parent_run_id="parent",
             run_id="child",
@@ -118,11 +135,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
         module = _load_omh_live()
         argv = module.current_session_argv(
             "/tmp/fake-hermes",
-            route={
-                "selected_model": "glm-5",
-                "selected_reasoning_effort": "high",
-                "model_family": "glm",
-            },
+            route=_selected_model("glm-5", "high", "glm"),
             provider="zai",
             usage_file=Path("/tmp/usage.json"),
             prompt="do the task",
@@ -157,11 +170,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
         module = _load_omh_live()
         argv = module.current_session_argv(
             "/tmp/fake-hermes",
-            route={
-                "selected_model": "moonshotai/kimi-k3-ultrafast",
-                "selected_reasoning_effort": "medium",
-                "model_family": "kimi",
-            },
+            route=_selected_model("moonshotai/kimi-k3-ultrafast", "medium", "kimi"),
             provider="kimi_k3",
             usage_file=Path("/tmp/usage.json"),
             prompt="do the task",
@@ -173,11 +182,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
     def test_prompt_pair_changes_only_omh_calibration(self) -> None:
         module = _load_omh_live()
         task = "Read TARGET.txt and return its exact contents."
-        route = {
-            "selected_model": "deepseek-v4-pro",
-            "selected_reasoning_effort": "high",
-            "model_family": "deepseek",
-        }
+        route = _selected_model("deepseek-v4-pro", "high", "deepseek")
         baseline, optimized = module.prompt_pair(task, route)
         self.assertIn(task, baseline)
         self.assertIn(task, optimized)
@@ -191,11 +196,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
     def test_family_condition_sends_the_inherited_block_without_the_override(self) -> None:
         module = _load_omh_live()
         task = "Read TARGET.txt and return its exact contents."
-        route = {
-            "selected_model": "gpt-6-astra",
-            "selected_reasoning_effort": "xhigh",
-            "model_family": "gpt",
-        }
+        route = _selected_model("gpt-6-astra", "xhigh", "gpt")
         override = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"]
         family = HIGH_EFFORT_CALIBRATIONS["gpt"]
         prompts = {name: module.prompt_for_condition(task, route, name) for name in ("baseline", "optimized", "family")}
@@ -212,11 +213,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
     def test_unit_condition_sends_the_product_head_before_the_optimized_prompt(self) -> None:
         module = _load_omh_live()
         task = "Read TARGET.txt and return its exact contents."
-        route = {
-            "selected_model": "gpt-6-astra",
-            "selected_reasoning_effort": "xhigh",
-            "model_family": "gpt",
-        }
+        route = _selected_model("gpt-6-astra", "xhigh", "gpt")
         head = "\n".join(shared_unit_preamble_lines(module.UNIT_HEAD_GOAL))
         baseline = module.prompt_for_condition(task, route, "baseline")
         unit = module.prompt_for_condition(task, route, "unit")
@@ -252,11 +249,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
     def test_unit_lean_omits_exactly_the_declared_head_blocks(self) -> None:
         module = _load_omh_live()
         task = "Read TARGET.txt and return its exact contents."
-        route = {
-            "selected_model": "deepseek-v4-pro",
-            "selected_reasoning_effort": "high",
-            "model_family": "deepseek",
-        }
+        route = _selected_model("deepseek-v4-pro", "high", "deepseek")
         blocks = {
             block.name: block.text
             for block in assemble_unit_prompt({"unit_id": "benchmark"}, module.UNIT_HEAD_GOAL, route=route).blocks
@@ -393,20 +386,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
             executable = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
             omh.chmod(omh.stat().st_mode | executable)
             hermes.chmod(hermes.stat().st_mode | executable)
-            trial = module.run_current_session_trial(
-                omh_executable=str(omh),
-                hermes_executable=str(hermes),
-                workspace=workspace,
-                task="Read TARGET.txt and return its exact contents.",
-                model="glm-5",
-                provider="zai",
-                effort="high",
-                condition="optimized",
-                parent_run_id="parent-current",
-                run_id="current-run",
-                timeout=30,
-                confirmed=True,
-            )
+            trial = _current_trial(module, omh, hermes, workspace, "optimized")
         self.assertEqual(trial["execution_path"], "hermes_current_session")
         self.assertEqual(trial["observation"], {"status": "completed", "tools": 3, "tokens": 41, "cost_usd": 0.25})
 
@@ -435,20 +415,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
             executable = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
             omh.chmod(omh.stat().st_mode | executable)
             hermes.chmod(hermes.stat().st_mode | executable)
-            trial = module.run_current_session_trial(
-                omh_executable=str(omh),
-                hermes_executable=str(hermes),
-                workspace=workspace,
-                task="Read TARGET.txt and return its exact contents.",
-                model="glm-5",
-                provider="zai",
-                effort="high",
-                condition="baseline",
-                parent_run_id="parent-current",
-                run_id="current-run",
-                timeout=30,
-                confirmed=True,
-            )
+            trial = _current_trial(module, omh, hermes, workspace, "baseline")
         self.assertEqual(trial["observation"], {"status": "failed", "tools": None, "tokens": None, "cost_usd": None})
         self.assertEqual(trial["failure_receipt"], {"classification": "authentication_failed", "kind": "process_exit", "exit_code": 23})
         self.assertNotIn("secret", json.dumps(trial))

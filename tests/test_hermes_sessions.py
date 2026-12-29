@@ -31,6 +31,13 @@ create table sessions (
 """
 
 
+def _assert_current_model(case, payload, value, *, effort, provider, label):
+    return case.assertEqual(
+        payload["current_model"],
+        {"observed": True, "value": value, "effort": effort, "provider": provider, "label": label},
+    )
+
+
 class HermesSessionObservationTests(unittest.TestCase):
     def test_observes_visible_sessions_and_latest_live_model_with_two_selects(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -86,15 +93,9 @@ class HermesSessionObservationTests(unittest.TestCase):
             assert_fields(self, payload, live=1, open=2, stale=1)
             self.assertEqual(payload["live_window_seconds"], LIVE_WINDOW_SECONDS)
             self.assertEqual(payload["total"], 3)
-            self.assertEqual(
-                payload["current_model"],
-                {
-                    "observed": True,
-                    "value": "gpt-5.6-sol",
-                    "effort": "medium",
-                    "provider": "openai-codex",
-                    "label": "gpt-5.6-sol:medium",
-                },
+            _assert_current_model(
+                self, payload, "gpt-5.6-sol", effort="medium", provider="openai-codex",
+                label="gpt-5.6-sol:medium",
             )
             self.assertNotIn("by_source", payload)
             self.assertNotIn("source", payload["current_model"])
@@ -174,16 +175,7 @@ class HermesSessionObservationTests(unittest.TestCase):
                 payload = observe_hermes_sessions(paths, now="2026-08-01T00:01:00Z")
 
                 self.assertTrue(payload["observed"])
-                self.assertEqual(
-                    payload["current_model"],
-                    {
-                        "observed": True,
-                        "value": "model-only",
-                        "effort": "",
-                        "provider": "",
-                        "label": "model-only",
-                    },
-                )
+                _assert_current_model(self, payload, "model-only", effort="", provider="", label="model-only")
 
     def test_open_sessions_without_recent_activity_are_idle_not_live(self) -> None:
         # The owner's state.db held 53 rows with no `ended_at` (crashes,

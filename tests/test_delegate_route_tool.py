@@ -356,6 +356,52 @@ class DelegationRouteWriterTest(unittest.TestCase):
                 self.assertEqual(self.config.read_bytes(), before)
 
 
+def _assert_fallbacks(case, result, *, first, first_effort, second, second_effort):
+    return case.assertEqual(
+        result["fallback_candidates"],
+        [
+            {"alias": first, "provider": "", "model": first, "reasoning_effort": first_effort},
+            {"alias": second, "provider": "", "model": second, "reasoning_effort": second_effort},
+            {
+                "alias": "kimi-k3.1-pro",
+                "provider": "",
+                "model": "kimi-k3.1-pro",
+                "reasoning_effort": second_effort,
+            },
+        ],
+    )
+
+
+def _assert_applied_model(case, selection, model, effort):
+    return case.assertEqual(selection, {"alias": model, "model": model, "reasoning_effort": effort})
+
+
+def _quick_pair(case, primary, fallback):
+    return case._write_overrides(
+        {
+            "quick": [
+                {"model": primary, "reasoning_effort": "low"},
+                {"model": fallback, "reasoning_effort": "low"},
+            ]
+        }
+    )
+
+
+def _explicit_route(case, alias, model, provider, written_at):
+    return append_delegation_route_provenance(
+        {
+            "origin": "explicit",
+            "alias": alias,
+            "wire_model": model,
+            "provider": provider,
+            "reasoning_effort": "low",
+            "session_id": "host-session",
+            "written_at": written_at,
+        },
+        case.omh_home,
+    )
+
+
 class DelegateRouteToolTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -431,10 +477,7 @@ class DelegateRouteToolTest(unittest.TestCase):
 
     def test_named_provider_mapping_survives_set_fallback_and_clear(self):
         self._record_providers("custom:cli-proxy")
-        self._write_overrides({"quick": [
-            {"model": "first", "reasoning_effort": "low"},
-            {"model": "second", "reasoning_effort": "low"},
-        ]})
+        _quick_pair(self, "first", "second")
         self._write_provider_routes({
             "first": {"provider": "custom:cli-proxy", "model": "vendor/first"},
             "second": {"provider": "custom:cli-proxy", "model": "vendor/second"},
@@ -457,14 +500,7 @@ class DelegateRouteToolTest(unittest.TestCase):
             {"some-other-model": {"provider": "gateway", "model": "vendor/other"}}
         )
         result = self._call(action="set", category="ultrabrain")
-        self.assertEqual(
-            result["applied"],
-            {
-                "alias": "claude-fable-5-2",
-                "model": "claude-fable-5-2",
-                "reasoning_effort": "xhigh",
-            },
-        )
+        _assert_applied_model(self, result["applied"], "claude-fable-5-2", "xhigh")
 
     def test_an_explicit_provider_outranks_a_stored_route(self):
         self._record_providers("direct")
@@ -492,14 +528,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         """
 
         self._record_providers("gateway")
-        self._write_overrides(
-            {
-                "quick": [
-                    {"model": "first-model", "reasoning_effort": "low"},
-                    {"model": "second-model", "reasoning_effort": "low"},
-                ]
-            }
-        )
+        _quick_pair(self, "first-model", "second-model")
         self._write_provider_routes(
             {
                 "first-model": {"provider": "gateway", "model": "vendor/first"},
@@ -623,18 +652,7 @@ class DelegateRouteToolTest(unittest.TestCase):
             provider="wrong-provider",
             reasoning_effort="low",
         )
-        append_delegation_route_provenance(
-            {
-                "origin": "explicit",
-                "alias": "shared",
-                "wire_model": "vendor/shared",
-                "provider": "wrong-provider",
-                "reasoning_effort": "low",
-                "session_id": "host-session",
-                "written_at": 3.0,
-            },
-            self.omh_home,
-        )
+        _explicit_route(self, "shared", "vendor/shared", "wrong-provider", 3.0)
         before = self.config.read_bytes()
         wrong = self._call(action="fallback", category="quick")
         assert_fields(self, wrong, status="error", position_source="provenance")
@@ -648,32 +666,14 @@ class DelegateRouteToolTest(unittest.TestCase):
                 "next": {"provider": "gateway", "model": "vendor/next"},
             }
         )
-        self._write_overrides(
-            {
-                "quick": [
-                    {"model": "head", "reasoning_effort": "low"},
-                    {"model": "next", "reasoning_effort": "low"},
-                ]
-            }
-        )
+        _quick_pair(self, "head", "next")
         self.config.write_text(
             "delegation:\n  model: head\n  reasoning_effort: low\n",
             encoding="utf-8",
         )
         # Same reason as above: the position has to be one this
         # conversation recorded before `fallback` will advance from it.
-        append_delegation_route_provenance(
-            {
-                "origin": "explicit",
-                "alias": "head",
-                "wire_model": "head",
-                "provider": "",
-                "reasoning_effort": "low",
-                "session_id": "host-session",
-                "written_at": 1.0,
-            },
-            self.omh_home,
-        )
+        _explicit_route(self, "head", "head", "", 1.0)
         before = self.config.read_bytes()
 
         result = self._call(action="fallback", category="quick")
@@ -683,14 +683,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), before)
 
     def test_fallback_aborts_when_active_route_changes_after_selection(self):
-        self._write_overrides(
-            {
-                "quick": [
-                    {"model": "head", "reasoning_effort": "low"},
-                    {"model": "next", "reasoning_effort": "low"},
-                ]
-            }
-        )
+        _quick_pair(self, "head", "next")
         self._call(action="set", category="quick")
 
         def concurrent_write(*args, **kwargs):
@@ -730,31 +723,12 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertIn("invalid:", result["error"])
 
     def test_an_overridden_chain_routes_and_falls_back_on_the_users_order(self):
-        self._write_overrides({
-            "quick": [
-                {"model": "kimi-k3-ultrafast", "reasoning_effort": "low"},
-                {"model": "glm-5.2-ultrafast", "reasoning_effort": "low"},
-            ]
-        })
+        _quick_pair(self, "kimi-k3-ultrafast", "glm-5.2-ultrafast")
         result = self._call(action="set", category="quick")
-        self.assertEqual(
-            result["applied"],
-            {
-                "alias": "kimi-k3-ultrafast",
-                "model": "kimi-k3-ultrafast",
-                "reasoning_effort": "low",
-            },
-        )
+        _assert_applied_model(self, result["applied"], "kimi-k3-ultrafast", "low")
         fallback = self._call(action="fallback")
         self.assertEqual(fallback["status"], "fell_back")
-        self.assertEqual(
-            fallback["applied"],
-            {
-                "alias": "glm-5.2-ultrafast",
-                "model": "glm-5.2-ultrafast",
-                "reasoning_effort": "low",
-            },
-        )
+        _assert_applied_model(self, fallback["applied"], "glm-5.2-ultrafast", "low")
 
     def test_status_reports_the_override_state_and_path(self):
         result = self._call(action="status")
@@ -781,14 +755,7 @@ class DelegateRouteToolTest(unittest.TestCase):
     def test_setting_a_category_routes_to_the_chain_head(self):
         result = self._call(action="set", category="ultrabrain")
         self.assertEqual(result["status"], "routed")
-        self.assertEqual(
-            result["applied"],
-            {
-                "alias": "claude-fable-5-2",
-                "model": "claude-fable-5-2",
-                "reasoning_effort": "xhigh",
-            },
-        )
+        _assert_applied_model(self, result["applied"], "claude-fable-5-2", "xhigh")
         self.assertEqual(result["category"], "ultrabrain")
         self.assertIn("Prepared route only", result["evidence_boundary"])
         self.assertEqual(
@@ -801,14 +768,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         # quick and friends declared no effort and every routed lane silently
         # inherited the parent's level ("everything runs medium").
         result = self._call(action="set", category="quick")
-        self.assertEqual(
-            result["applied"],
-            {
-                "alias": "glm-5.3-flash",
-                "model": "glm-5.3-flash",
-                "reasoning_effort": "low",
-            },
-        )
+        _assert_applied_model(self, result["applied"], "glm-5.3-flash", "low")
         self.assertEqual(
             read_delegation_route(self.home),
             {"model": "glm-5.3-flash", "reasoning_effort": "low"},
@@ -822,28 +782,9 @@ class DelegateRouteToolTest(unittest.TestCase):
         )
         # The candidates are the chain behind its head: Gemini 4 Hydrogen at
         # high (second since 2026-12-10), Opus 5.6, then Kimi K3.1 Pro.
-        self.assertEqual(
-            result["fallback_candidates"],
-            [
-                {
-                    "alias": "gemini-4-hydrogen",
-                    "provider": "",
-                    "model": "gemini-4-hydrogen",
-                    "reasoning_effort": "high",
-                },
-                {
-                    "alias": "claude-opus-5-6",
-                    "provider": "",
-                    "model": "claude-opus-5-6",
-                    "reasoning_effort": "medium",
-                },
-                {
-                    "alias": "kimi-k3.1-pro",
-                    "provider": "",
-                    "model": "kimi-k3.1-pro",
-                    "reasoning_effort": "medium",
-                },
-            ],
+        _assert_fallbacks(
+            self, result, first="gemini-4-hydrogen", first_effort="high", second="claude-opus-5-6",
+            second_effort="medium",
         )
 
     def test_an_unknown_category_fails_with_the_valid_vocabulary(self):
@@ -860,28 +801,9 @@ class DelegateRouteToolTest(unittest.TestCase):
         # sequence (2026-10-13: Fable 5.1 left the tail, a frontier model at
         # the end of a cheap lane), with Gemini 3.5 Flash-Lite second since
         # 2026-12-10, so a rejected ecosystem cannot exhaust the chain.
-        self.assertEqual(
-            result["fallback_candidates"],
-            [
-                {
-                    "alias": "gpt-6-luna",
-                    "provider": "",
-                    "model": "gpt-6-luna",
-                    "reasoning_effort": "low",
-                },
-                {
-                    "alias": "claude-haiku-5-5",
-                    "provider": "",
-                    "model": "claude-haiku-5-5",
-                    "reasoning_effort": "low",
-                },
-                {
-                    "alias": "kimi-k3.1-pro",
-                    "provider": "",
-                    "model": "kimi-k3.1-pro",
-                    "reasoning_effort": "low",
-                },
-            ],
+        _assert_fallbacks(
+            self, result, first="gpt-6-luna", first_effort="low", second="claude-haiku-5-5",
+            second_effort="low",
         )
         self.assertEqual(
             read_delegation_route(self.home),

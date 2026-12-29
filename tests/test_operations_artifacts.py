@@ -38,6 +38,32 @@ from omh.research_department import (
 )
 
 
+def _observed_artifact(artifact_id, surface, kind, title, *, summary, boundary):
+    return validate_operation_artifact(
+        {
+            "schema_version": "omh_operation_artifact/v1",
+            "artifact_id": artifact_id,
+            "surface": surface,
+            "kind": kind,
+            "title": title,
+            "status": "recorded",
+            "observation_status": "observed",
+            "created_at": "2026-06-11T00:00:00Z",
+            "updated_at": "2026-06-11T00:00:00Z",
+            "source": "",
+            "summary": summary,
+            "inputs_summary": "",
+            "sections": [],
+            "decisions": [],
+            "action_items": [],
+            "metrics": [],
+            "references": [],
+            "assumptions": [],
+            "not_evidence_until_observed": [boundary],
+        }
+    )
+
+
 class OperationsArtifactTests(unittest.TestCase):
     def test_scheduled_ops_blueprint_is_projection_not_runtime_evidence(self) -> None:
         blueprint = build_scheduled_ops_blueprint(
@@ -382,28 +408,9 @@ class OperationsArtifactTests(unittest.TestCase):
         assert_fields(self, summary, "counts", sections=2, references=1)
 
     def test_observed_operating_rhythm_requires_supplied_evidence(self) -> None:
-        errors = validate_operation_artifact(
-            {
-                "schema_version": "omh_operation_artifact/v1",
-                "artifact_id": "a",
-                "surface": "operating-rhythm",
-                "kind": "retro",
-                "title": "Sprint retro",
-                "status": "recorded",
-                "observation_status": "observed",
-                "created_at": "2026-06-11T00:00:00Z",
-                "updated_at": "2026-06-11T00:00:00Z",
-                "source": "",
-                "summary": "Looks done.",
-                "inputs_summary": "",
-                "sections": [],
-                "decisions": [],
-                "action_items": [],
-                "metrics": [],
-                "references": [],
-                "assumptions": [],
-                "not_evidence_until_observed": ["meeting_held"],
-            }
+        errors = _observed_artifact(
+            "a", "operating-rhythm", "retro", "Sprint retro", summary="Looks done.",
+            boundary="meeting_held",
         )
 
         self.assertIn("observed or mixed artifacts require supplied source", "; ".join(errors))
@@ -495,28 +502,9 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertIn("report packages must not require reliability evidence links", "; ".join(errors))
 
     def test_observed_reliability_artifact_requires_metric_source_or_reference(self) -> None:
-        errors = validate_operation_artifact(
-            {
-                "schema_version": "omh_operation_artifact/v1",
-                "artifact_id": "rel",
-                "surface": "reliability-review",
-                "kind": "slo-review",
-                "title": "API SLO",
-                "status": "recorded",
-                "observation_status": "observed",
-                "created_at": "2026-06-11T00:00:00Z",
-                "updated_at": "2026-06-11T00:00:00Z",
-                "source": "",
-                "summary": "SLO passed.",
-                "inputs_summary": "",
-                "sections": [],
-                "decisions": [],
-                "action_items": [],
-                "metrics": [],
-                "references": [],
-                "assumptions": [],
-                "not_evidence_until_observed": ["slo_pass"],
-            }
+        errors = _observed_artifact(
+            "rel", "reliability-review", "slo-review", "API SLO", summary="SLO passed.",
+            boundary="slo_pass",
         )
 
         self.assertIn("observed reliability artifacts require source, metric, or reference evidence", "; ".join(errors))

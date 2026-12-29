@@ -362,6 +362,22 @@ class DispatchOutcomeReminderTest(unittest.TestCase):
         )
 
 
+def _failed_fanout(fanout_id, plan_at):
+    return {
+        "schema_version": "fanout_dispatch_summary/v1",
+        "fanout_id": fanout_id,
+        "units": [
+            {
+                "unit_id": "unit-0",
+                "run_ref": f"{fanout_id}-unit-0",
+                "status": "failed",
+                "failure_kind": "crash",
+                "finished_at": (plan_at + timedelta(seconds=30)).isoformat().replace("+00:00", "Z"),
+            }
+        ],
+    }
+
+
 class ContinuationClaimGuardTest(unittest.TestCase):
     """A promise to continue is a finding only when nothing was started."""
 
@@ -467,21 +483,7 @@ class ContinuationClaimGuardTest(unittest.TestCase):
         plan_at = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
         directory = home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(directory / "dispatch_summary.json", {
-            "schema_version": "fanout_dispatch_summary/v1",
-            "fanout_id": fanout_id,
-            "units": [
-                {
-                    "unit_id": "unit-0",
-                    "run_ref": f"{fanout_id}-unit-0",
-                    "status": "failed",
-                    "failure_kind": "crash",
-                    "finished_at": (plan_at + timedelta(seconds=30))
-                    .isoformat()
-                    .replace("+00:00", "Z"),
-                }
-            ],
-        })
+        write_json_fixture(directory / "dispatch_summary.json", _failed_fanout(fanout_id, plan_at))
         return home
 
     def test_pre_llm_call_holds_the_finding_back_on_a_turn_someone_opened(self):
@@ -523,21 +525,7 @@ class ContinuationClaimGuardTest(unittest.TestCase):
             plan_at = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
             directory = home / "coding" / "fanout" / fanout_id
             directory.mkdir(parents=True, exist_ok=True)
-            write_json_fixture(directory / "dispatch_summary.json", {
-                "schema_version": "fanout_dispatch_summary/v1",
-                "fanout_id": fanout_id,
-                "units": [
-                    {
-                        "unit_id": "unit-0",
-                        "run_ref": f"{fanout_id}-unit-0",
-                        "status": "failed",
-                        "failure_kind": "crash",
-                        "finished_at": (plan_at + timedelta(seconds=30))
-                        .isoformat()
-                        .replace("+00:00", "Z"),
-                    }
-                ],
-            })
+            write_json_fixture(directory / "dispatch_summary.json", _failed_fanout(fanout_id, plan_at))
 
             # No inbound message: nobody is owed an answer, so the finding is
             # the only block claiming the turn and it is still delivered.

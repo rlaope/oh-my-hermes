@@ -142,6 +142,15 @@ def _open_observed_session(paths, session_id, external_ref, evidence_refs, **opt
     )
 
 
+def _resume_agent_b(paths, message, shared_event, root):
+    return create_or_resume_wrapper_session(
+        paths,
+        message,
+        source="discord",
+        source_metadata={**shared_event, "agent_ref": "agent-b", "hermes_home": str(root / ".hermes-b")},
+    )
+
+
 class WrapperSessionTests(unittest.TestCase):
     def test_session_delegate_mode_uses_setup_default_codex_executor_when_available(self) -> None:
         with temporary_memory_paths() as paths:
@@ -320,26 +329,8 @@ class WrapperSessionTests(unittest.TestCase):
                     "hermes_home": str(root / ".hermes-a"),
                 },
             )
-            second = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={
-                    **shared_event,
-                    "agent_ref": "agent-b",
-                    "hermes_home": str(root / ".hermes-b"),
-                },
-            )
-            third = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={
-                    **shared_event,
-                    "agent_ref": "agent-b",
-                    "hermes_home": str(root / ".hermes-b"),
-                },
-            )
+            second = _resume_agent_b(paths, message, shared_event, root)
+            third = _resume_agent_b(paths, message, shared_event, root)
 
             self.assertFalse(first["resumed"])
             self.assertFalse(second["resumed"])

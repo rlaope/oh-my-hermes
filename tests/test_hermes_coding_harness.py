@@ -12,6 +12,20 @@ def _hermes_delegation(task: str):
     return build_coding_delegation_payload(task, executor_target="hermes")
 
 
+def _harness_stages():
+    return [
+        "runtime_start",
+        "worktree_creation",
+        "worker_dispatch",
+        "worker_result",
+        "verification",
+        "review",
+        "ci",
+        "merge_readiness",
+        "merge",
+    ]
+
+
 class HermesCodingHarnessTests(unittest.TestCase):
     def test_hermes_runtime_handoff_includes_read_only_harness_projection(self) -> None:
         handoff = _hermes_delegation(
@@ -124,17 +138,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
             "coordinate a safe Hermes coding team for a risky refactor and update docs",
         )["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
-        all_events = [
-            "runtime_start",
-            "worktree_creation",
-            "worker_dispatch",
-            "worker_result",
-            "verification",
-            "review",
-            "ci",
-            "merge_readiness",
-            "merge",
-        ]
+        all_events = _harness_stages()
 
         harness = build_hermes_coding_harness(
             runtime_handoff=handoff,
@@ -161,17 +165,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
             "coordinate a safe Hermes coding team for a risky refactor and update docs",
         )["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
-        all_events = [
-            "runtime_start",
-            "worktree_creation",
-            "worker_dispatch",
-            "worker_result",
-            "verification",
-            "review",
-            "ci",
-            "merge_readiness",
-            "merge",
-        ]
+        all_events = _harness_stages()
         latest = {event: {"summary": f"{event} observed"} for event in all_events}
         latest["verification"] = {
             "summary": "verification and docs generation observed",

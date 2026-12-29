@@ -101,6 +101,16 @@ class _PlanHomeTest(DeferrablePlanHomeTest):
         return self._write_plan([("land the fix", "done"), ("open the PR", "active")])
 
 
+def _stalled_plan():
+    return {
+        "status": "established",
+        "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
+        "items": [{"text": "land the fix", "state": "done"}, {"text": "open the PR", "state": "active"}],
+        "updated_age_seconds": 4000.0,
+        "stall": {"status": "unchanged"},
+    }
+
+
 class MessageOpenedTurnTest(_PlanHomeTest):
     def test_a_message_opening_the_turn_replaces_the_advance_ask(self):
         _ = self._open_plan()
@@ -199,16 +209,7 @@ class MessageOpenedTurnTest(_PlanHomeTest):
         # reader's verdict is patched rather than aged on disk: what is under
         # test is which line a stalled plan renders, not how the verdict is
         # reached.
-        todo = {
-            "status": "established",
-            "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
-            "items": [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ],
-            "updated_age_seconds": 4000.0,
-            "stall": {"status": "unchanged"},
-        }
+        todo = _stalled_plan()
 
         with patch.object(todo_reconciliation, "read_omh_todo", return_value=todo):
             line = self._reminder(A_QUESTION)
@@ -368,16 +369,7 @@ class PlanLineForceTest(_PlanHomeTest):
         # framing lost its own "if nothing is blocking it, move it" in #1730
         # because the drive one sentence earlier is the same ask; what must
         # not happen is the drive going with it.
-        todo = {
-            "status": "established",
-            "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
-            "items": [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ],
-            "updated_age_seconds": 4000.0,
-            "stall": {"status": "unchanged"},
-        }
+        todo = _stalled_plan()
 
         with patch.object(todo_reconciliation, "read_omh_todo", return_value=todo):
             line = self._reminder()

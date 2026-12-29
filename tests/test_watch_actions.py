@@ -90,6 +90,13 @@ def _create_sandbox_hermes_home(root: Path) -> None:
             conn.close()
 
 
+def _watch_process(returncode, stdout):
+    return patch(
+        "omh.tui.watch_actions.subprocess.run",
+        return_value=subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=""),
+    )
+
+
 class WatchActionsTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -184,10 +191,7 @@ class WatchActionsTests(unittest.TestCase):
         json.dumps(res.to_dict())
 
         # Second pause when already disabled -> noop
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="Already paused\n", stderr=""),
-        ):
+        with _watch_process(0, "Already paused\n"):
             noop_res = client.execute("pause", "default", "job123")
         self.assertEqual(noop_res.status, "noop")
         self.assertFalse(noop_res.changed)
@@ -195,26 +199,17 @@ class WatchActionsTests(unittest.TestCase):
     def test_cancel_and_ack_incident_distinguish_noop_from_changed(self) -> None:
         client = WatchActions(self.root, environ=self.base_env)
 
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="Nothing to cancel for job123.\n", stderr=""),
-        ):
+        with _watch_process(0, "Nothing to cancel for job123.\n"):
             cancel_noop = client.execute("cancel", "alpha", "job123")
         self.assertEqual(cancel_noop.status, "noop")
         self.assertFalse(cancel_noop.changed)
 
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="Cancel requested for job123.\n", stderr=""),
-        ):
+        with _watch_process(0, "Cancel requested for job123.\n"):
             cancel_changed = client.execute("cancel", "alpha", "job123")
         self.assertEqual(cancel_changed.status, "changed")
         self.assertTrue(cancel_changed.changed)
 
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="Incident inc-1 not found or already closed.\n", stderr=""),
-        ):
+        with _watch_process(0, "Incident inc-1 not found or already closed.\n"):
             ack_noop = client.execute("ack-incident", "alpha", "job123", incident_id="inc-1")
         self.assertEqual(ack_noop.status, "noop")
         self.assertFalse(ack_noop.changed)
@@ -237,24 +232,13 @@ class WatchActionsTests(unittest.TestCase):
 
     def test_doctor_exit_1_findings_not_a_crash(self) -> None:
         client = WatchActions(self.root, environ=self.base_env)
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess(
-                [],
-                1,
-                stdout="[WARN] job123: stale claimed execution\nReview the findings above.\n",
-                stderr="",
-            ),
-        ):
+        with _watch_process(1, "[WARN] job123: stale claimed execution\nReview the findings above.\n"):
             res = client.execute("doctor", "default")
         self.assertEqual(res.status, "findings")
         self.assertFalse(res.changed)
         assert_attributes(self, res, returncode=1, findings=("[WARN] job123: stale claimed execution",))
 
-        with patch(
-            "omh.tui.watch_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="All checks passed.\n", stderr=""),
-        ):
+        with _watch_process(0, "All checks passed.\n"):
             ok_res = client.execute("doctor", "default")
         assert_attributes(self, ok_res, status="ok", findings=())
 

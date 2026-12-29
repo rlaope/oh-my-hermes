@@ -94,6 +94,22 @@ def _link_api_to_grpc(memory, scope_key, record_id):
     )
 
 
+def _fixture_note(key, text, *, approved_at, scope):
+    return materialize_fixture_record(_record(key, text, approved_at=approved_at, scope_ref=scope))
+
+
+def _global_note(key, text, approved_at):
+    return materialize_fixture_record(
+        _record(key, text, approved_at=approved_at, scope_kind="user-global", scope_ref="default")
+    )
+
+
+def _runtime_edge(case, scope_key, target, record_id, valid_from):
+    return _record_uses_edge(
+        case.memory_dir, scope_key, "runtime", target, record_id=record_id, valid_from=valid_from
+    )
+
+
 class BitemporalEntityGraphTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = TemporaryDirectory(prefix="omh-graph-test-")
@@ -126,16 +142,8 @@ class BitemporalEntityGraphTests(unittest.TestCase):
 
     def test_bitemporal_invalidation_and_as_of_vs_active_query(self) -> None:
         scope_key = "project:repo:demo-app"
-        e1 = _record_uses_edge(
-            self.memory_dir, scope_key, "runtime", "python",
-            record_id="rec_py",
-            valid_from="2026-01-01T00:00:00Z",
-        )
-        e2 = _record_uses_edge(
-            self.memory_dir, scope_key, "runtime", "go",
-            record_id="rec_go",
-            valid_from="2026-03-01T00:00:00Z",
-        )
+        e1 = _runtime_edge(self, scope_key, "python", "rec_py", "2026-01-01T00:00:00Z")
+        e2 = _runtime_edge(self, scope_key, "go", "rec_go", "2026-03-01T00:00:00Z")
         self.assertIsNotNone(e1)
         self.assertIsNotNone(e2)
 
@@ -185,22 +193,10 @@ class BitemporalEntityGraphTests(unittest.TestCase):
 
     def test_out_of_order_insert_subsecond_precision_and_malformed_timestamps(self) -> None:
         scope_key = "project:repo:ooo"
-        e_t1 = _record_uses_edge(
-            self.memory_dir, scope_key, "runtime", "python",
-            record_id="rec_t1",
-            valid_from="2026-01-01T00:00:00.100000Z",
-        )
-        e_t3 = _record_uses_edge(
-            self.memory_dir, scope_key, "runtime", "rust",
-            record_id="rec_t3",
-            valid_from="2026-01-01T00:00:00.900000Z",
-        )
+        e_t1 = _runtime_edge(self, scope_key, "python", "rec_t1", "2026-01-01T00:00:00.100000Z")
+        e_t3 = _runtime_edge(self, scope_key, "rust", "rec_t3", "2026-01-01T00:00:00.900000Z")
         # Out-of-order insert T2 strictly between T1 and T3 (same second, distinct microseconds).
-        e_t2 = _record_uses_edge(
-            self.memory_dir, scope_key, "runtime", "go",
-            record_id="rec_t2",
-            valid_from="2026-01-01T00:00:00.500000Z",
-        )
+        e_t2 = _runtime_edge(self, scope_key, "go", "rec_t2", "2026-01-01T00:00:00.500000Z")
 
         conn = sqlite3.connect(str(graph_db_path(self.memory_dir)))
         try:
@@ -247,37 +243,21 @@ class BitemporalEntityGraphTests(unittest.TestCase):
     def test_one_hop_multihop_expansion_and_korean_extraction(self) -> None:
         scope_key = "project:repo:shop"
         records = [
-            materialize_fixture_record(
-                _record(
-                    "rec_hop_a",
-                    "checkout-api depends on redis-primary for locks.",
-                    approved_at="2026-05-01T10:00:00Z",
-                    scope_ref="repo:shop",
-                )
+            _fixture_note(
+                "rec_hop_a", "checkout-api depends on redis-primary for locks.",
+                approved_at="2026-05-01T10:00:00Z", scope="repo:shop",
             )[0],
-            materialize_fixture_record(
-                _record(
-                    "rec_hop_b",
-                    "redis-primary is deployed to seoul-az1.",
-                    approved_at="2026-05-02T10:00:00Z",
-                    scope_ref="repo:shop",
-                )
+            _fixture_note(
+                "rec_hop_b", "redis-primary is deployed to seoul-az1.",
+                approved_at="2026-05-02T10:00:00Z", scope="repo:shop",
             )[0],
-            materialize_fixture_record(
-                _record(
-                    "rec_ko_1",
-                    "알림서비스는 notif-queue 의존.",
-                    approved_at="2026-05-03T10:00:00Z",
-                    scope_ref="repo:shop",
-                )
+            _fixture_note(
+                "rec_ko_1", "알림서비스는 notif-queue 의존.", approved_at="2026-05-03T10:00:00Z",
+                scope="repo:shop",
             )[0],
-            materialize_fixture_record(
-                _record(
-                    "rec_ko_2",
-                    "notif-queue는 seoul-k8s 배포.",
-                    approved_at="2026-05-04T10:00:00Z",
-                    scope_ref="repo:shop",
-                )
+            _fixture_note(
+                "rec_ko_2", "notif-queue는 seoul-k8s 배포.", approved_at="2026-05-04T10:00:00Z",
+                scope="repo:shop",
             )[0],
         ]
         sync_stats = sync_records_to_graph(self.memory_dir, records, rebuild=True)
@@ -294,21 +274,13 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.assertIn("rec_ko_2", ko_res["expanded_record_ids"])
 
     def test_structured_triples_scope_isolation_and_scoped_rebuild_preserves_other_projects(self) -> None:
-        rec_a = materialize_fixture_record(
-            _record(
-                "rec_scope_a",
-                "Core gateway architecture note.",
-                approved_at="2026-05-01T10:00:00Z",
-                scope_ref="repo:alpha",
-            )
+        rec_a = _fixture_note(
+            "rec_scope_a", "Core gateway architecture note.", approved_at="2026-05-01T10:00:00Z",
+            scope="repo:alpha",
         )[0]
-        rec_b = materialize_fixture_record(
-            _record(
-                "rec_scope_b",
-                "Foreign gateway architecture note.",
-                approved_at="2026-05-02T10:00:00Z",
-                scope_ref="repo:beta",
-            )
+        rec_b = _fixture_note(
+            "rec_scope_b", "Foreign gateway architecture note.", approved_at="2026-05-02T10:00:00Z",
+            scope="repo:beta",
         )[0]
         ingest_record_to_graph(self.memory_dir, rec_a, triples=[("gateway", "uses", "envoy")])
         ingest_record_to_graph(self.memory_dir, rec_b, triples=[("gateway", "uses", "nginx")])
@@ -320,13 +292,9 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.assertEqual(query_entity_neighbors(self.memory_dir, ["gateway"], [], no_disk_writes=True)["record_ids"], [])
 
         # Scoped rebuild for alpha must NOT wipe beta!
-        rec_a2 = materialize_fixture_record(
-            _record(
-                "rec_scope_a2",
-                "gateway uses haproxy.",
-                approved_at="2026-05-05T10:00:00Z",
-                scope_ref="repo:alpha",
-            )
+        rec_a2 = _fixture_note(
+            "rec_scope_a2", "gateway uses haproxy.", approved_at="2026-05-05T10:00:00Z",
+            scope="repo:alpha",
         )[0]
         sync_records_to_graph(
             self.memory_dir,
@@ -534,15 +502,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         )
 
         # Write a principal-bound v3 record in user-global scope (must NOT enter shared reflect/graph!).
-        v3_rec, v3_rev = materialize_fixture_record(
-            _record(
-                "rec_v3_priv",
-                "private-app uses haskell.",
-                approved_at="2026-05-03T10:00:00Z",
-                scope_kind="user-global",
-                scope_ref="default",
-            )
-        )
+        v3_rec, v3_rev = _global_note("rec_v3_priv", "private-app uses haskell.", "2026-05-03T10:00:00Z")
         v3_rec["schema_version"] = PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION
         v3_rec["identity"] = {
             "schema_version": "omh_memory_identity/v1",
@@ -557,26 +517,10 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         write_json_fixture(self.omh_home / "memory" / "reviews" / f"{v3_rev['review_id']}.json", v3_rev)
 
         # Write an unreviewed record (missing review file) and an incomplete-operation record.
-        unrev, _ = materialize_fixture_record(
-            _record(
-                "rec_no_review",
-                "ghost-service uses cobol.",
-                approved_at="2026-05-04T10:00:00Z",
-                scope_kind="user-global",
-                scope_ref="default",
-            )
-        )
+        unrev, _ = _global_note("rec_no_review", "ghost-service uses cobol.", "2026-05-04T10:00:00Z")
         write_json_fixture(self.omh_home / "memory" / "records" / "rec_no_review.json", unrev)
 
-        incomp, incomp_rev = materialize_fixture_record(
-            _record(
-                "rec_incomp_op",
-                "half-baked uses perl.",
-                approved_at="2026-05-05T10:00:00Z",
-                scope_kind="user-global",
-                scope_ref="default",
-            )
-        )
+        incomp, incomp_rev = _global_note("rec_incomp_op", "half-baked uses perl.", "2026-05-05T10:00:00Z")
         incomp["operation_id"] = "op_pending_123"
         write_json_fixture(self.omh_home / "memory" / "records" / "rec_incomp_op.json", incomp)
         write_json_fixture(self.omh_home / "memory" / "reviews" / f"{incomp_rev['review_id']}.json", incomp_rev)

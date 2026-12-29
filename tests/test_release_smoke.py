@@ -29,6 +29,25 @@ from omh.release_smoke_core import CommandResult, subprocess_runner, subprocess_
 from omh.version import __version__ as package_version
 
 
+def _assert_installed_smoke(case, omh_home, hermes_home, command, invocations):
+    return case.assertIn(
+        [
+            command,
+            "--omh-home",
+            omh_home,
+            "--hermes-home",
+            hermes_home,
+            "release",
+            "hermes-smoke",
+            "--install-path",
+            "setup",
+            "--omh-command",
+            command,
+        ],
+        invocations,
+    )
+
+
 class ReleaseSmokeTests(unittest.TestCase):
     def test_release_readiness_checklist_is_plan_only_and_names_required_gates(self) -> None:
         payload = release_readiness_checklist(version="v1.0.0", omh_command="/tmp/omh")
@@ -537,10 +556,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         installed_commands = [step["command"] for step in payload["installed_command_smoke"]["steps"]]
         self.assertEqual(installed_commands[0], ["omh", "--help"])
         self.assertIn(["omh", "release", "skill-content-smoke", "--json"], installed_commands)
-        self.assertIn(
-            ["omh", "--omh-home", omh_home, "--hermes-home", hermes_home, "release", "hermes-smoke", "--install-path", "setup", "--omh-command", "omh"],
-            installed_commands,
-        )
+        _assert_installed_smoke(self, omh_home, hermes_home, "omh", installed_commands)
         self.assertEqual(payload["first_use_status_smoke"]["schema_version"], "first_use_status_smoke/v1")
         self.assertFalse(payload["first_use_status_smoke"]["observed"])
         first_use_commands = [step["command"] for step in payload["first_use_status_smoke"]["steps"]]
@@ -590,22 +606,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         installed_commands = [step["command"] for step in payload["installed_command_smoke"]["steps"]]
         self.assertEqual(installed_commands[0], ["omh-dev", "--help"])
         self.assertIn(["omh-dev", "release", "skill-content-smoke", "--json"], installed_commands)
-        self.assertIn(
-            [
-                "omh-dev",
-                "--omh-home",
-                omh_home,
-                "--hermes-home",
-                hermes_home,
-                "release",
-                "hermes-smoke",
-                "--install-path",
-                "setup",
-                "--omh-command",
-                "omh-dev",
-            ],
-            installed_commands,
-        )
+        _assert_installed_smoke(self, omh_home, hermes_home, "omh-dev", installed_commands)
 
     @requires_posix
     def test_install_script_smoke_plan_is_isolated_and_non_observed(self) -> None:
@@ -814,22 +815,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertTrue(payload["installed_command_smoke"]["observed"])
         assert_field_checks(self, payload, "installed_command_smoke", "path_check", ok=TRUTHY, mode="live")
         assert_contains(self, seen, ["omh-dev", "--help"], ["omh-dev", "release", "skill-content-smoke", "--json"])
-        self.assertIn(
-            [
-                "omh-dev",
-                "--omh-home",
-                omh_home,
-                "--hermes-home",
-                hermes_home,
-                "release",
-                "hermes-smoke",
-                "--install-path",
-                "setup",
-                "--omh-command",
-                "omh-dev",
-            ],
-            seen,
-        )
+        _assert_installed_smoke(self, omh_home, hermes_home, "omh-dev", seen)
 
     def test_installed_command_smoke_failure_marks_release_smoke_failed(self) -> None:
         def runner(command, _timeout, _env):

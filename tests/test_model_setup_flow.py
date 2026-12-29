@@ -139,6 +139,14 @@ def _observed_model(source, provider, model_id):
     }
 
 
+def _hermes_env(bin_dir, call_log, home):
+    return {
+        "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        "HERMES_HOME": str(home),
+        "HERMES_CALL_LOG": str(call_log),
+    }
+
+
 class ModelSetupFlowTests(unittest.TestCase):
     def test_setup_parser_exposes_explicit_model_activation_flags(self) -> None:
         args = build_parser().parse_args(
@@ -663,11 +671,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--no-interactive",
                 "--json",
             ]
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(target),
-                "HERMES_CALL_LOG": str(call_log),
-            }
+            environment = _hermes_env(bin_dir, call_log, target)
             with patch.dict(os.environ, environment), _no_local_models():
                 status, stdout, stderr = run_cli(base, output_json=False)
                 self.assertEqual((status, stderr), (0, ""))
@@ -699,11 +703,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             with self.subTest(run=label), temporary_root(resolve=True) as root:
                 target = root / ".hermes"
                 bin_dir, call_log = self._recording_hermes(root)
-                environment = {
-                    "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                    "HERMES_HOME": str(target),
-                    "HERMES_CALL_LOG": str(call_log),
-                }
+                environment = _hermes_env(bin_dir, call_log, target)
                 with patch.dict(os.environ, environment), _no_local_models():
                     # When: the model step runs, scripted and then for a person.
                     status, stdout, stderr = run_cli(
@@ -781,11 +781,7 @@ class ModelSetupFlowTests(unittest.TestCase):
         with temporary_root(resolve=True) as root:
             target = root / ".hermes"
             bin_dir, call_log = self._recording_hermes(root)
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(target),
-                "HERMES_CALL_LOG": str(call_log),
-            }
+            environment = _hermes_env(bin_dir, call_log, target)
             with patch.dict(os.environ, environment), _no_local_models():
                 status, stdout, stderr = run_cli(
                     [*cli_homes(root / ".omh", target), "setup",
@@ -831,11 +827,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--no-interactive",
                 "--json",
             ]
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(ambient),
-                "HERMES_CALL_LOG": str(call_log),
-            }
+            environment = _hermes_env(bin_dir, call_log, ambient)
             with patch.dict(os.environ, environment), _no_local_models():
                 # When: setup previews, then applies that preview by its digest.
                 status, stdout, stderr = run_cli(base, output_json=False)
@@ -906,11 +898,7 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def _recording_environment(self, root: Path, target: Path) -> tuple[dict[str, str], Path]:
         bin_dir, call_log = self._recording_hermes(root)
-        environment = {
-            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-            "HERMES_HOME": str(target),
-            "HERMES_CALL_LOG": str(call_log),
-        }
+        environment = _hermes_env(bin_dir, call_log, target)
         return environment, call_log
 
     @staticmethod

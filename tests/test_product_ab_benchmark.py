@@ -1119,16 +1119,16 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertTrue((second / "src").is_dir())
 
 
+def _high_effort_gpt(model):
+    return {"selected_model": model, "selected_reasoning_effort": "high", "model_family": "gpt"}
+
+
 class ArmTests(unittest.TestCase):
     def test_both_arms_carry_the_identical_completion_contract(self) -> None:
         unit = arms.benchmark_unit(
             file_scope=["src/"],
             checks=["python -m compileall -q src"],
-            route={
-                "selected_model": "gpt-6-astra",
-                "selected_reasoning_effort": "high",
-                "model_family": "gpt",
-            },
+            route=_high_effort_gpt("gpt-6-astra"),
         )
         bare = arms.base_prompt("Do the thing.")
         delegated = arms.delegation_prompt("Do the thing.", unit)
@@ -1182,11 +1182,7 @@ class ArmTests(unittest.TestCase):
 
     def test_the_delegation_prompt_adds_only_what_omh_owns(self) -> None:
         protocol = arms.prompt_protocol()
-        route = {
-            "selected_model": "gpt-6-astra",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-6-astra")
         unit = arms.benchmark_unit(file_scope=["src/"], checks=["python -m compileall -q src"], route=route)
         delegated = arms.delegation_prompt("Do the thing.", unit)
         self.assertIn(protocol.VERIFICATION_STOP_PROTOCOL, delegated)
@@ -1206,11 +1202,7 @@ class ArmTests(unittest.TestCase):
 
         transport = arms.fanout_transport_criteria()
         self.assertTrue(transport, "the shipped protocol appends at least one")
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=["src/"], checks=["python -m compileall -q src"], route=route
         )
@@ -1229,11 +1221,7 @@ class ArmTests(unittest.TestCase):
         would.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=["src/"], checks=["python -m compileall -q src"], route=route
         )
@@ -1269,11 +1257,7 @@ class ArmTests(unittest.TestCase):
             criteria = list(shipped(unit))
             return [criteria[0], inserted, *criteria[1:]]
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1293,11 +1277,7 @@ class ArmTests(unittest.TestCase):
         a tool call.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1370,11 +1350,7 @@ class ArmTests(unittest.TestCase):
         workspace preamble, which both arms receive.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1703,11 +1679,7 @@ class MatrixTests(unittest.TestCase):
             return {"ran": True, "status": "passed", "checks": [], "failed_count": 0, "seconds": 0.1}
 
         green = {"status": "green", "modules": 1, "ran": 1, "failures": 0, "errors": 0}
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         with TemporaryDirectory() as root, mock.patch.object(
             runner.arms, "resolve_delegation", return_value={}
         ), mock.patch.object(runner.arms, "resolve_route", return_value=route), mock.patch.object(

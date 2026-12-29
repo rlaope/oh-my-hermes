@@ -182,6 +182,52 @@ def _dispatch_codex_session(paths, loop_id, queue_id, *, evidence_refs, summary)
     )
 
 
+def _release_handoff_turns():
+    return [
+        {
+            "turn_index": 3,
+            "session_ref": "hermes-session-release",
+            "from_phase": "research",
+            "to_phase": "handoff",
+            "phase_gate": "research_evidence_observed",
+            "turn_ended_evidence_refs": ["hermes:session-release:turn-3-ended"],
+            "phase_gate_evidence_refs": ["artifact:research:sha256:def456"],
+        },
+        {
+            "turn_index": 4,
+            "session_ref": "hermes-session-release",
+            "from_phase": "handoff",
+            "to_phase": "execution",
+            "phase_gate": "handoff_observed",
+            "turn_ended_evidence_refs": ["hermes:session-release:turn-4-ended"],
+            "phase_gate_evidence_refs": ["wrapper:executor-dispatch:observed"],
+        },
+    ]
+
+
+def _recover_dispatch(paths, cycle, queue_id, first_attempt_id, *, outcome, evidence, summary):
+    return recover_loop_queue_item_dispatch(
+        paths,
+        cycle["loop_id"],
+        queue_id,
+        prior_attempt_id=first_attempt_id,
+        prior_outcome=outcome,
+        outcome_evidence_refs=[evidence],
+        outcome_summary=summary,
+        executor="codex",
+        session_ref="codex-session-2",
+        evidence_refs=["wrapper:dispatch:2"],
+    )
+
+
+def _record_driver_turns(paths, cycle, handoff, turns):
+    return goal_loop_module.record_loop_goal_driver_observation(
+        paths,
+        cycle["loop_id"],
+        _goal_driver_observation(cycle["loop_id"], handoff["goal_command_sha256"], turns=turns),
+    )
+
+
 class GoalLoopTests(unittest.TestCase):
     def test_loop_start_card_redacts_goal_and_exposes_start_contract(self) -> None:
         card = build_loop_start_card(
@@ -690,26 +736,7 @@ class GoalLoopTests(unittest.TestCase):
             turns = observation["turns"]
             assert isinstance(turns, list)
             turns.extend(
-                [
-                    {
-                        "turn_index": 3,
-                        "session_ref": "hermes-session-release",
-                        "from_phase": "research",
-                        "to_phase": "handoff",
-                        "phase_gate": "research_evidence_observed",
-                        "turn_ended_evidence_refs": ["hermes:session-release:turn-3-ended"],
-                        "phase_gate_evidence_refs": ["artifact:research:sha256:def456"],
-                    },
-                    {
-                        "turn_index": 4,
-                        "session_ref": "hermes-session-release",
-                        "from_phase": "handoff",
-                        "to_phase": "execution",
-                        "phase_gate": "handoff_observed",
-                        "turn_ended_evidence_refs": ["hermes:session-release:turn-4-ended"],
-                        "phase_gate_evidence_refs": ["wrapper:executor-dispatch:observed"],
-                    },
-                ]
+                _release_handoff_turns()
             )
 
             with self.assertRaisesRegex(
@@ -921,17 +948,9 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["Dispatch attempt history remains ordered"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recovered = recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_failed",
-                outcome_evidence_refs=["wrapper:delivery-failed:1"],
-                outcome_summary="The executor rejected the dispatch.",
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
+            recovered = _recover_dispatch(
+                paths, cycle, queue_id, first_attempt_id, outcome="delivery_failed",
+                evidence="wrapper:delivery-failed:1", summary="The executor rejected the dispatch.",
             )
 
         session = recovered["runtime"]["queue"][0]["executor_session"]
@@ -1039,17 +1058,9 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["A recorded delivery failure is not reversible by a later observation"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_failed",
-                outcome_evidence_refs=["wrapper:delivery-failed:1"],
-                outcome_summary="The executor rejected the dispatch.",
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
+            _recover_dispatch(
+                paths, cycle, queue_id, first_attempt_id, outcome="delivery_failed",
+                evidence="wrapper:delivery-failed:1", summary="The executor rejected the dispatch.",
             )
 
             with self.assertRaisesRegex(ValueError, "recorded as delivery_failed"):
@@ -1071,17 +1082,10 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["A superseded delivery claim keeps its own evidence"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_unknown",
-                outcome_evidence_refs=["wrapper:ack-timeout:1"],
-                outcome_summary="No acknowledgement arrived within the wrapper timeout.",
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
+            _recover_dispatch(
+                paths, cycle, queue_id, first_attempt_id, outcome="delivery_unknown",
+                evidence="wrapper:ack-timeout:1",
+                summary="No acknowledgement arrived within the wrapper timeout.",
             )
             observed = _observe_completed_codex(
                 paths, cycle["loop_id"], queue_id, dispatch_attempt_id=first_attempt_id,
@@ -1442,26 +1446,7 @@ class GoalLoopTests(unittest.TestCase):
             later = _goal_driver_observation(
                 cycle["loop_id"],
                 handoff["goal_command_sha256"],
-                turns=[
-                    {
-                        "turn_index": 3,
-                        "session_ref": "hermes-session-release",
-                        "from_phase": "research",
-                        "to_phase": "handoff",
-                        "phase_gate": "research_evidence_observed",
-                        "turn_ended_evidence_refs": ["hermes:session-release:turn-3-ended"],
-                        "phase_gate_evidence_refs": ["artifact:research:sha256:def456"],
-                    },
-                    {
-                        "turn_index": 4,
-                        "session_ref": "hermes-session-release",
-                        "from_phase": "handoff",
-                        "to_phase": "execution",
-                        "phase_gate": "handoff_observed",
-                        "turn_ended_evidence_refs": ["hermes:session-release:turn-4-ended"],
-                        "phase_gate_evidence_refs": ["wrapper:executor-dispatch:observed"],
-                    },
-                ],
+                turns=_release_handoff_turns(),
             )
             later["observation_id"] = "native-goal-release-turns-3-4"
             later["summary"] = "Hermes continued the same goal through turns three and four."
@@ -1552,15 +1537,7 @@ class GoalLoopTests(unittest.TestCase):
 
             self.assertTrue(hasattr(goal_loop_module, "record_loop_goal_driver_observation"))
             with self.assertRaisesRegex(ValueError, "expected turn_index 2, got 3"):
-                goal_loop_module.record_loop_goal_driver_observation(
-                    paths,
-                    cycle["loop_id"],
-                    _goal_driver_observation(
-                        cycle["loop_id"],
-                        handoff["goal_command_sha256"],
-                        turns=turns,
-                    ),
-                )
+                _record_driver_turns(paths, cycle, handoff, turns)
 
             self.assertEqual(cycle_path.read_bytes(), before)
 
@@ -1578,15 +1555,7 @@ class GoalLoopTests(unittest.TestCase):
 
             self.assertTrue(hasattr(goal_loop_module, "record_loop_goal_driver_observation"))
             with self.assertRaisesRegex(ValueError, r"turns\[1\].session_ref must match session_ref"):
-                goal_loop_module.record_loop_goal_driver_observation(
-                    paths,
-                    cycle["loop_id"],
-                    _goal_driver_observation(
-                        cycle["loop_id"],
-                        handoff["goal_command_sha256"],
-                        turns=turns,
-                    ),
-                )
+                _record_driver_turns(paths, cycle, handoff, turns)
             with self.assertRaisesRegex(ValueError, "at least two observed turns"):
                 goal_loop_module.record_loop_goal_driver_observation(
                     paths,
@@ -1604,15 +1573,7 @@ class GoalLoopTests(unittest.TestCase):
             assert isinstance(duplicate_turns, list)
             duplicate_turns[1]["turn_index"] = 1
             with self.assertRaisesRegex(ValueError, "expected turn_index 2, got 1"):
-                goal_loop_module.record_loop_goal_driver_observation(
-                    paths,
-                    cycle["loop_id"],
-                    _goal_driver_observation(
-                        cycle["loop_id"],
-                        handoff["goal_command_sha256"],
-                        turns=duplicate_turns,
-                    ),
-                )
+                _record_driver_turns(paths, cycle, handoff, duplicate_turns)
             missing_activation = _goal_driver_observation(
                 cycle["loop_id"],
                 handoff["goal_command_sha256"],

@@ -415,6 +415,12 @@ class PluginHermesAdmissionTests(unittest.TestCase):
         self.assertEqual(observation["registered_hooks"], sorted(PROVIDED_HOOKS))
 
 
+def _run_evidence(evidence_handler, root, command, project):
+    return json.loads(
+        evidence_handler({"commands": [command], "project_root": str(project), "workdir": str(root)})
+    )
+
+
 class PluginDistributionTests(unittest.TestCase):
     def test_manifest_records_spell_nested_paths_with_a_forward_slash_on_every_platform(self) -> None:
         # The record is compared as a string against the packaged tree and
@@ -1305,15 +1311,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 clear=False,
             ), mock.patch.object(evidence_tool.subprocess, "Popen") as run:
                 run.return_value.__enter__.return_value = mock.Mock(returncode=0, communicate=lambda timeout: ("", ""))
-                safe = json.loads(
-                    evidence_handler(
-                        {
-                            "commands": ["python3 -m compileall -q ."],
-                            "project_root": str(root),
-                            "workdir": str(root),
-                        }
-                    )
-                )
+                safe = _run_evidence(evidence_handler, root, "python3 -m compileall -q .", root)
             self.assertTrue(safe["all_pass"])
             child_env = run.call_args.kwargs["env"]
             self.assertEqual(
@@ -1338,30 +1336,14 @@ print(json.dumps(observed, ensure_ascii=False))
                 "DYLD_INSERT_LIBRARIES",
             )
 
-            rejected = json.loads(
-                evidence_handler(
-                    {
-                        "commands": ["python3 -m compileall -q .; echo bad"],
-                        "project_root": str(root),
-                        "workdir": str(root),
-                    }
-                )
-            )
+            rejected = _run_evidence(evidence_handler, root, "python3 -m compileall -q .; echo bad", root)
             self.assertFalse(rejected["all_pass"])
             self.assertEqual(rejected["results"][0]["evidence_type"], "rejected")
             self.assertIn("shell metacharacters", rejected["results"][0]["output_tail"])
 
             bounded_root = root / "inside"
             bounded_root.mkdir()
-            outside_workdir = json.loads(
-                evidence_handler(
-                    {
-                        "commands": ["python3 -m compileall -q ."],
-                        "project_root": str(bounded_root),
-                        "workdir": str(root),
-                    }
-                )
-            )
+            outside_workdir = _run_evidence(evidence_handler, root, "python3 -m compileall -q .", bounded_root)
             self.assertIn("workdir must stay within project_root", outside_workdir["error"])
 
             role_handler = ctx.tools["omh_role"]["args"][2]

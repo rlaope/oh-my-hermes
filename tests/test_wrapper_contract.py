@@ -4269,6 +4269,10 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(card["harness_progress"]["next_step"], "executor_dispatch_observed")
 
 
+def _reuse_expectations(events, required, reuse):
+    return (events, required, {"reuse": reuse, "required": required, "current": "unobserved"})
+
+
 class ContinuityBriefingProjectionTests(unittest.TestCase):
     def test_observed_worktree_creation_alone_reports_isolated_workspace(self) -> None:
         briefing = build_continuity_briefing(
@@ -4286,34 +4290,10 @@ class ContinuityBriefingProjectionTests(unittest.TestCase):
 
     def test_failed_or_blocked_worktree_creation_overrides_observed_isolation(self) -> None:
         cases = (
-            (
-                "blocked_events",
-                "worktree_required",
-                {"reuse": "blocked", "required": "worktree_required", "current": "unobserved"},
-            ),
-            (
-                "failed_events",
-                "worktree_required",
-                {"reuse": "blocked", "required": "worktree_required", "current": "unobserved"},
-            ),
-            (
-                "blocked_events",
-                "worktree_recommended",
-                {
-                    "reuse": "operator_choice",
-                    "required": "worktree_recommended",
-                    "current": "unobserved",
-                },
-            ),
-            (
-                "failed_events",
-                "worktree_recommended",
-                {
-                    "reuse": "operator_choice",
-                    "required": "worktree_recommended",
-                    "current": "unobserved",
-                },
-            ),
+            _reuse_expectations("blocked_events", "worktree_required", "blocked"),
+            _reuse_expectations("failed_events", "worktree_required", "blocked"),
+            _reuse_expectations("blocked_events", "worktree_recommended", "operator_choice"),
+            _reuse_expectations("failed_events", "worktree_recommended", "operator_choice"),
         )
 
         for negative_key, strategy, expected_workspace in cases:

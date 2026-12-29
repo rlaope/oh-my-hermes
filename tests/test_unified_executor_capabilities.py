@@ -24,6 +24,19 @@ from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.wrapper.briefing import build_coding_briefing  # noqa: E402
 
 
+def _prepared_codex(snapshot, session):
+    return {
+        "session_id": session,
+        "status": "prompt_handoff_prepared",
+        "selected_executor_profile": "codex",
+        "prompt_handoff": {
+            "schema_version": "coding_handoff/v1",
+            "selected_executor_profile": "codex",
+            "executor_capability_snapshot": snapshot,
+        },
+    }
+
+
 class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
     def test_prepared_snapshot_identity_is_deterministic_without_observation_time(self) -> None:
         with mock.patch(
@@ -78,16 +91,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
 
     def test_briefing_renders_the_frozen_handoff_snapshot_verbatim(self) -> None:
         snapshot = prepared_executor_capability_snapshot("codex")
-        session = {
-            "session_id": "sess-1",
-            "status": "prompt_handoff_prepared",
-            "selected_executor_profile": "codex",
-            "prompt_handoff": {
-                "schema_version": "coding_handoff/v1",
-                "selected_executor_profile": "codex",
-                "executor_capability_snapshot": snapshot,
-            },
-        }
+        session = _prepared_codex(snapshot, "sess-1")
 
         briefing = build_coding_briefing(session)
         contract = briefing["work_summary"]["handoff_contract"]
@@ -106,16 +110,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
         for snapshot in invalid_snapshots:
             with self.subTest(snapshot=snapshot):
                 briefing = build_coding_briefing(
-                    {
-                        "session_id": "sess-invalid",
-                        "status": "prompt_handoff_prepared",
-                        "selected_executor_profile": "codex",
-                        "prompt_handoff": {
-                            "schema_version": "coding_handoff/v1",
-                            "selected_executor_profile": "codex",
-                            "executor_capability_snapshot": snapshot,
-                        },
-                    }
+                    _prepared_codex(snapshot, "sess-invalid")
                 )
 
                 contract = briefing["work_summary"]["handoff_contract"]

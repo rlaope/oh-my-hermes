@@ -246,6 +246,42 @@ class DistributionMetadataTests(unittest.TestCase):
         self.assertEqual(payload["wheel"], wheel.name)
 
 
+def _bootstrap_with_bad_tree(wheel, root, directory):
+    return run(
+        [
+            sys.executable,
+            "-I",
+            str(PYTHON_BRIDGE),
+            "bootstrap",
+            "--wheel",
+            str(wheel),
+            "--site",
+            str(root / directory / "site"),
+            "--version",
+            PROJECT_VERSION,
+            "--sha256",
+            hashlib.sha256(wheel.read_bytes()).hexdigest(),
+            "--tree-sha256",
+            "0" * 64,
+        ],
+        check=False,
+    )
+
+
+def _stage_wheel(case, output):
+    return run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "tools" / "package_manager" / "stage_npm.py"),
+            "--wheel",
+            str(case.wheel),
+            "--output",
+            str(output),
+        ],
+        check=False,
+    )
+
+
 class PythonBridgeTests(unittest.TestCase):
     def test_bridge_bounds_file_directory_member_collisions(self) -> None:
         cases = (
@@ -260,25 +296,7 @@ class PythonBridgeTests(unittest.TestCase):
                     with ZipFile(wheel, "w") as archive:
                         for member in members:
                             archive.writestr(member, "content")
-                    result = run(
-                        [
-                            sys.executable,
-                            "-I",
-                            str(PYTHON_BRIDGE),
-                            "bootstrap",
-                            "--wheel",
-                            str(wheel),
-                            "--site",
-                            str(root / name / "site"),
-                            "--version",
-                            PROJECT_VERSION,
-                            "--sha256",
-                            hashlib.sha256(wheel.read_bytes()).hexdigest(),
-                            "--tree-sha256",
-                            "0" * 64,
-                        ],
-                        check=False,
-                    )
+                    result = _bootstrap_with_bad_tree(wheel, root, name)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("wheel member collision", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
@@ -293,25 +311,7 @@ class PythonBridgeTests(unittest.TestCase):
                 PYTHON_BRIDGE.is_file(),
                 f"Python wheel bridge is missing: {PYTHON_BRIDGE}",
             )
-            result = run(
-                [
-                    sys.executable,
-                    "-I",
-                    str(PYTHON_BRIDGE),
-                    "bootstrap",
-                    "--wheel",
-                    str(wheel),
-                    "--site",
-                    str(root / "stage" / "site"),
-                    "--version",
-                    PROJECT_VERSION,
-                    "--sha256",
-                    hashlib.sha256(wheel.read_bytes()).hexdigest(),
-                    "--tree-sha256",
-                    "0" * 64,
-                ],
-                check=False,
-            )
+            result = _bootstrap_with_bad_tree(wheel, root, "stage")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unsafe wheel member", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -789,17 +789,7 @@ class NpmBunDistributionTests(WheelTestCase):
         output = self.root / "package-output"
         output.symlink_to(target, target_is_directory=True)
 
-        result = run(
-            [
-                sys.executable,
-                str(PROJECT_ROOT / "tools" / "package_manager" / "stage_npm.py"),
-                "--wheel",
-                str(self.wheel),
-                "--output",
-                str(output),
-            ],
-            check=False,
-        )
+        result = _stage_wheel(self, output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symbolic link", result.stderr)
         self.assertEqual(marker.read_text(), "preserve\n")
@@ -811,17 +801,7 @@ class NpmBunDistributionTests(WheelTestCase):
         marker = output / "marker"
         marker.write_text("preserve\n")
 
-        result = run(
-            [
-                sys.executable,
-                str(PROJECT_ROOT / "tools" / "package_manager" / "stage_npm.py"),
-                "--wheel",
-                str(self.wheel),
-                "--output",
-                str(output),
-            ],
-            check=False,
-        )
+        result = _stage_wheel(self, output)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already exists", result.stderr)
         self.assertEqual(marker.read_text(), "preserve\n")

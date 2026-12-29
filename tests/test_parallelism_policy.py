@@ -266,6 +266,23 @@ class SecurityPostureTests(unittest.TestCase):
             assert_fields(self, resolution, max_retries=0, security_posture="strict")
 
 
+def _dispatch_args(paths, contract, goal, repo):
+    return [
+        "--omh-home",
+        str(paths.omh_home),
+        "--hermes-home",
+        str(paths.hermes_home),
+        "coding",
+        "fanout",
+        "dispatch",
+        contract["fanout_id"],
+        "--goal-file",
+        str(goal),
+        "--repo-root",
+        str(repo),
+    ]
+
+
 class CliWiringTests(unittest.TestCase):
     def test_parser_default_is_none_and_dispatch_receives_the_policy_width(self) -> None:
         # The headline behavior of this change is the CLI moving from a
@@ -302,20 +319,7 @@ class CliWiringTests(unittest.TestCase):
                 check=True,
             )
             args = parser.parse_args(
-                [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    contract["fanout_id"],
-                    "--goal-file",
-                    str(goal),
-                    "--repo-root",
-                    str(repo),
-                ]
+                _dispatch_args(paths, contract, goal, repo)
             )
             self.assertIsNone(args.concurrency)
             captured: dict[str, object] = {}
@@ -345,20 +349,7 @@ class CliWiringTests(unittest.TestCase):
             check=True,
         )
         return build_parser().parse_args(
-            [
-                "--omh-home",
-                str(paths.omh_home),
-                "--hermes-home",
-                str(paths.hermes_home),
-                "coding",
-                "fanout",
-                "dispatch",
-                contract["fanout_id"],
-                "--goal-file",
-                str(goal),
-                "--repo-root",
-                str(repo),
-            ]
+            _dispatch_args(paths, contract, goal, repo)
         )
 
     def test_strict_posture_passes_the_tightened_max_retries_to_dispatch(self) -> None:

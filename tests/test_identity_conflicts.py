@@ -178,6 +178,12 @@ class _InstalledConflicts(DelayedInstallTests):
             yield self.install_fixture(install)
 
 
+def _foreign_notes(fixture, hook):
+    return _write_foreign_plugin(
+        fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,), hooks=(hook,)
+    )
+
+
 class ContractShapeTests(_InstalledConflicts):
     def test_a_clean_report_validates_and_carries_the_declared_vocabulary(self) -> None:
         with self.fixture() as fixture:
@@ -225,12 +231,7 @@ class ContractShapeTests(_InstalledConflicts):
 
     def test_the_report_is_deterministic_across_repeated_scans(self) -> None:
         with self.fixture() as fixture:
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
+            _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
             fixture.add_foreign_skill(CONTESTED_SKILL)
 
             first = fixture.report()
@@ -315,12 +316,7 @@ class VisibleCompetingSourceTests(_InstalledConflicts):
 
     def test_every_covered_kind_can_be_reported_at_once(self) -> None:
         with self.fixture() as fixture:
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
+            _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
             fixture.add_foreign_skill(CONTESTED_SKILL)
 
             report = fixture.report()
@@ -504,12 +500,7 @@ class PrecedenceSeverityTests(_InstalledConflicts):
 
     def test_a_blocking_conflict_outranks_a_warning_one_in_the_report_severity(self) -> None:
         with self.fixture() as fixture:
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_OPTIONAL_HOOK,),
-            )
+            _foreign_notes(fixture, CONTESTED_OPTIONAL_HOOK)
 
             report = fixture.report()
 
@@ -699,12 +690,7 @@ class NoWriteTests(unittest.TestCase):
             # Windows and fail the comparison for the wrong reason.
             atomic_write_text(colliding_skill / "SKILL.md", "# a workflow the user wrote\nkeep me\n")
             fixture.register_skill_dir(foreign_skills)
-            foreign_plugin = _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
+            foreign_plugin = _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
 
             watched = [foreign_skills, foreign_plugin]
             before = {

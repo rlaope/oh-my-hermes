@@ -27,6 +27,21 @@ def _patch_activity(executors):
     return patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity", return_value={"active_executors": executors})
 
 
+def _manifest_turn(message, *, first_turn, session, task, turn, home):
+    return pre_llm_call(
+        user_message=message,
+        is_first_turn=first_turn,
+        session_id=session,
+        task_id=task,
+        turn_id=turn,
+        omh_home=home,
+    )
+
+
+def _first_turn(message, home):
+    return pre_llm_call(user_message=message, is_first_turn=True, omh_home=home)
+
+
 class HookManifestTests(unittest.TestCase):
     def _assert_no_learning_hint(self, message: str) -> None:
         payload = awareness_route_hint(message)
@@ -95,11 +110,7 @@ class HookManifestTests(unittest.TestCase):
     def test_pre_llm_call_records_delivery_in_explicit_omh_home(self) -> None:
         with TemporaryDirectory() as explicit_home, TemporaryDirectory() as env_home:
             with patch.dict(os.environ, {"OMH_HOME": env_home}):
-                result = pre_llm_call(
-                    user_message="prepare a safe feature plan",
-                    is_first_turn=True,
-                    omh_home=explicit_home,
-                )
+                result = _first_turn("prepare a safe feature plan", explicit_home)
 
             self.assertIsNotNone(result)
             self.assertEqual(read_awareness_delivery(explicit_home)["delivery_count"], 1)
@@ -108,13 +119,9 @@ class HookManifestTests(unittest.TestCase):
     def test_pre_llm_call_does_not_rewrite_delivery_ledger_for_idle_turns(self) -> None:
         with TemporaryDirectory() as explicit_home, TemporaryDirectory() as env_home:
             with patch.dict(os.environ, {"OMH_HOME": env_home}):
-                result = pre_llm_call(
-                    user_message="",
-                    is_first_turn=False,
-                    session_id="session-idle",
-                    task_id="task-idle",
-                    turn_id="turn-idle",
-                    omh_home=explicit_home,
+                result = _manifest_turn(
+                    "", first_turn=False, session="session-idle", task="task-idle", turn="turn-idle",
+                    home=explicit_home,
                 )
 
             self.assertIsNone(result)
@@ -127,11 +134,7 @@ class HookManifestTests(unittest.TestCase):
                 _patch_status({"runtime_state_present": True, "runs": []}) as status_read,
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             # What this test is about: a first turn does not pay for the
             # setup-only status and HUD reads. The primer it now carries is
@@ -151,11 +154,7 @@ class HookManifestTests(unittest.TestCase):
                 _patch_status({"runtime_state_present": True, "runs": []}),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="make an image explaining the cron feature",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("make an image explaining the cron feature", omh_home)
 
             self.assertIsNotNone(result)
             self.assertIn("[OMH Awareness]", result["context"])
@@ -172,11 +171,7 @@ class HookManifestTests(unittest.TestCase):
                 _patch_status({"runtime_state_present": True, "runs": []}),
             ):
                 results = [
-                    pre_llm_call(
-                        user_message=message,
-                        is_first_turn=True,
-                        omh_home=omh_home,
-                    )
+                    _first_turn(message, omh_home)
                     for message in ("prepare a safe feature plan", "implement this", "review this PR")
                 ]
 
@@ -188,45 +183,29 @@ class HookManifestTests(unittest.TestCase):
 
     def test_repeated_route_guidance_is_suppressed_within_one_session(self) -> None:
         with TemporaryDirectory() as omh_home:
-            first = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-1",
-                omh_home=omh_home,
+            first = _manifest_turn(
+                "review this PR", first_turn=True, session="session-a", task="task-a", turn="turn-1",
+                home=omh_home,
             )
             with open(
                 os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
             ) as handle:
                 before_suppression = handle.read()
-            second = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-2",
-                omh_home=omh_home,
+            second = _manifest_turn(
+                "review this PR", first_turn=False, session="session-a", task="task-a", turn="turn-2",
+                home=omh_home,
             )
             with open(
                 os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
             ) as handle:
                 after_suppression = handle.read()
-            different_route = pre_llm_call(
-                user_message="make an image explaining the cron feature",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-3",
-                omh_home=omh_home,
+            different_route = _manifest_turn(
+                "make an image explaining the cron feature", first_turn=False, session="session-a",
+                task="task-a", turn="turn-3", home=omh_home,
             )
-            other_session = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-b",
-                task_id="task-b",
-                turn_id="turn-1",
-                omh_home=omh_home,
+            other_session = _manifest_turn(
+                "review this PR", first_turn=True, session="session-b", task="task-b", turn="turn-1",
+                home=omh_home,
             )
 
             self.assertIsNotNone(first)
@@ -317,11 +296,7 @@ class HookManifestTests(unittest.TestCase):
                 ),
                 _patch_status({"runtime_state_present": True, "runs": []}),
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             self.assertIsNotNone(result)
             self.assertEqual(
@@ -344,11 +319,7 @@ class HookManifestTests(unittest.TestCase):
                 ),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             # A completed run is history, so no status block and no HUD read.
             # The first-turn primer is unrelated to run state and rides along.
@@ -381,11 +352,7 @@ class HookManifestTests(unittest.TestCase):
                     return_value={"display": {"line": "[omh] active"}},
                 ) as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="Hello, how are you?",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("Hello, how are you?", omh_home)
 
             self.assertIsNotNone(result)
             self.assertIn("[omh] active", result["context"])
@@ -417,11 +384,7 @@ class HookManifestTests(unittest.TestCase):
                     return_value={"display": {"line": "[omh] active"}},
                 ) as hud_read,
             ):
-                result = pre_llm_call(
-                    user_message="implement this feature",
-                    is_first_turn=True,
-                    omh_home=omh_home,
-                )
+                result = _first_turn("implement this feature", omh_home)
 
             self.assertIsNotNone(result)
             status_read.assert_called_once()

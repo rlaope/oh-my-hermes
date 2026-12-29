@@ -51,6 +51,20 @@ def _operation_digest(operation: dict[str, object]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _retire_payments(paths):
+    return partial(
+        retire_domain_profile,
+        paths,
+        scope_kind="organization",
+        scope_ref="retirement-org",
+        domain_id="payments",
+    )
+
+
+def _first_operation(root, pattern):
+    return next((root / ".omh" / "memory" / "domain-intelligence" / "operations").glob(pattern))
+
+
 @requires_domain_intelligence_store
 class DomainIntelligenceTransactionTests(unittest.TestCase):
     def _replacement(self, root: Path):
@@ -108,11 +122,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "candidate fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
-            operation = next(
-                (root / ".omh" / "memory" / "domain-intelligence" / "operations").glob(
-                    "*.json"
-                )
-            )
+            operation = _first_operation(root, "*.json")
             operation.unlink()
             recovered = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             self.assertEqual(recovered["candidate"]["status"], "approved")
@@ -344,11 +354,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
-                operation_path = next(
-                    (
-                        root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                    ).glob("*.json")
-                )
+                operation_path = _first_operation(root, "*.json")
                 operation = json.loads(operation_path.read_text(encoding="utf-8"))
                 if violation == "schema":
                     operation["unexpected"] = "metadata"
@@ -370,11 +376,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
-                operation_path = next(
-                    (
-                        root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                    ).glob("*.json")
-                )
+                operation_path = _first_operation(root, "*.json")
                 operation = json.loads(operation_path.read_text(encoding="utf-8"))
                 if violation == "timestamp":
                     operation["target_profile"]["approved_at"] = "not-a-time"
@@ -439,11 +441,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(paths, str(candidate["candidate_id"]))
-            operation_path = next(
-                (
-                    root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                ).glob("reject_*.json")
-            )
+            operation_path = _first_operation(root, "reject_*.json")
             operation = json.loads(operation_path.read_text(encoding="utf-8"))
             operation["profile_id"] = "diprofile_tampered"
             operation["operation_digest"] = _operation_digest(operation)
@@ -539,13 +537,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 else:
                     paths, _profile = self._active_profile(root)
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
 
                 target_kind = (
                     "history"
@@ -652,13 +644,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 else:
                     paths, _profile = self._active_profile(root)
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
 
                 boundary = f"delete_{name}_operation"
                 with _interrupt(boundary, "stranded"):
@@ -821,13 +807,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                             / "history"
                             / f"{profile['profile_id']}_r{profile['revision']}.json"
                         )
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
                 conflict.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 conflict.write_text('{"conflict": true}\n', encoding="utf-8")
                 before = _snapshot(root)

@@ -279,6 +279,23 @@ def _writing_runner(
     return runner
 
 
+def _reported_unit_check(contract, sha, status, evidence):
+    return _unit_result_payload(
+        contract,
+        sha,
+        checks=[
+            {
+                "command": "uv run python -m unittest",
+                "status": status,
+                "evidence_ref": evidence,
+                "reported_by": "executor",
+                "observed_by": None,
+                "observation_source": None,
+            }
+        ],
+    )
+
+
 class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
     def _setup(self, tmp: str):
         root = Path(tmp)
@@ -449,20 +466,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
 
     def test_invalid_sidecar_names_the_validator_field_error(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, sidecar, script):
-            payload = _unit_result_payload(
-                contract,
-                sha,
-                checks=[
-                    {
-                        "command": "uv run python -m unittest",
-                        "status": "green",
-                        "evidence_ref": None,
-                        "reported_by": "executor",
-                        "observed_by": None,
-                        "observation_source": None,
-                    }
-                ],
-            )
+            payload = _reported_unit_check(contract, sha, "green", None)
             runner = _sidecar_script_runner(script, "valid", sidecar, payload)
 
             summary = self._dispatch(paths, repo, sha, contract, runner)
@@ -638,20 +642,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
 
     def test_executor_pass_report_stays_reported_not_observed_and_not_ready(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, sidecar, script):
-            payload = _unit_result_payload(
-                contract,
-                sha,
-                checks=[
-                    {
-                        "command": "uv run python -m unittest",
-                        "status": "passed",
-                        "evidence_ref": "executor:test-output",
-                        "reported_by": "executor",
-                        "observed_by": None,
-                        "observation_source": None,
-                    }
-                ],
-            )
+            payload = _reported_unit_check(contract, sha, "passed", "executor:test-output")
             runner = _sidecar_script_runner(script, "valid", sidecar, payload)
 
             summary = self._dispatch(paths, repo, sha, contract, runner)
