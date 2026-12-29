@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_profile_workspace
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
@@ -66,9 +66,7 @@ def _reason(paths: OmhPaths) -> str:
 
 class SubagentGraphReaderAdversarialTests(unittest.TestCase):
     def test_dispatch_summary_identity_roster_and_status_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             valid = _summary(contract)
             cases: list[dict[str, object]] = []
@@ -93,28 +91,21 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
 
             for summary in cases:
                 with self.subTest(summary=summary):
-                    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+                    write_json_fixture(summary_path, summary)
                     self.assertEqual(_reason(paths), "invalid_fanout_status")
 
     def test_invalid_or_unreadable_inflight_markers_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             summary_path.write_text(json.dumps(_summary(contract)), encoding="utf-8")
             fanout_dir = summary_path.parent
             inflight = fanout_dir / "inflight"
             inflight.mkdir()
-            (inflight / "api.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_inflight_marker/v1",
-                        "fanout_id": "fanout-000000000000",
-                        "unit_id": "other",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(inflight / "api.json", {
+                "schema_version": "omh_inflight_marker/v1",
+                "fanout_id": "fanout-000000000000",
+                "unit_id": "other",
+            })
             self.assertEqual(_reason(paths), "invalid_fanout_status")
 
             (inflight / "api.json").write_text("{", encoding="utf-8")
@@ -128,7 +119,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             summary = _summary(contract)
             summary["units"][0]["status"] = "executor_not_ready"
             summary["units"][1]["status"] = "not_selected"
-            summary_path.write_text(json.dumps(summary), encoding="utf-8")
+            write_json_fixture(summary_path, summary)
 
             graph = read_omh_hud(
                 paths.omh_home,
@@ -154,9 +145,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             self.assertEqual(_reason(paths), "unreadable_fanout_status")
 
     def test_managed_fanout_filter_precedes_deterministic_limit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             summary_path.write_text(json.dumps(_summary(contract)), encoding="utf-8")
             fanout_root = summary_path.parent.parent
@@ -182,9 +171,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             self.assertEqual(payload["graph"]["status"], "active")
 
     def test_symlinked_fanout_root_is_an_explicit_read_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             outside = root / "outside"
             outside.mkdir()
             paths.omh_home.mkdir(parents=True)

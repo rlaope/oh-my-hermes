@@ -104,9 +104,7 @@ class ApiWatchTest(unittest.TestCase):
     def setUp(self):
         self.api = FakeApi()
         self.addCleanup(self.api.close)
-        self.tmp = TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name)
+        self.dir = Path(self.enterContext(TemporaryDirectory()))
 
     def config(self, **cfg) -> Path:
         cfg.setdefault("name", "watch-1")

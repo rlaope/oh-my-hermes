@@ -8,11 +8,10 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import runtime_paths as paths
 from omh.plugin_bundle.omh.hooks import llm_hooks, tool_hooks, session_hooks
+from _assertions import assert_excludes, assert_fields
 from _module_patch import patch_modules
 
 
@@ -35,9 +34,7 @@ def native_modules(home, store, *, active=True, multiplex=False, scope_active=Fa
 
 class RuntimeBindingReviewTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home, self.store = self.root / 'profile', self.root / 'state'
         self.enterContext(patch.dict(os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root),
             "HERMES_HOME": str(self.home), "OMH_HOME": str(self.store)}))
@@ -173,8 +170,7 @@ class RuntimeBindingReviewTests(unittest.TestCase):
                         patch.object(tool_hooks, 'observe_plugin_hook_call') as observer:
                     result = tool_hooks.pre_tool_call(tool_name='read_file', session_id='s')
                 observer.assert_not_called()
-                self.assertNotIn('action', result)
-                self.assertNotIn('message', result)
+                assert_excludes(self, result, 'action', 'message')
                 self.assertNotIn('Tool call blocked', json.dumps(result))
                 self.assertTrue(result['omh_degradation']['degraded'])
                 self.assertNotIn('PRIVATE_PATH', json.dumps(result))
@@ -363,8 +359,7 @@ class RuntimeBindingReviewTests(unittest.TestCase):
                     result = getattr(module, name)(tool_name='read_file', host='host', session_id='s')
                 observer.assert_not_called()
                 self.assertTrue(result['omh_degradation']['degraded'])
-                self.assertNotIn('action', result)
-                self.assertNotIn('message', result)
+                assert_excludes(self, result, 'action', 'message')
                 self.assertNotIn('PRIVATE_PATH', json.dumps(result))
 
     def test_gateway_unowned_session_reaches_no_veto(self):
@@ -394,9 +389,7 @@ class RuntimeBindingReviewTests(unittest.TestCase):
             result = tool_hooks.pre_tool_call(tool_name='read_file')
         self.assertIsNone(result)
         record = read_toolcall_rule_faults(str(self.store))
-        self.assertEqual(record['fault_count'], 1)
-        self.assertEqual(record['last_tool'], 'read_file')
-        self.assertEqual(record['last_error_type'], 'RuntimeError')
+        assert_fields(self, record, fault_count=1, last_tool='read_file', last_error_type='RuntimeError')
 
     def test_user_name_expansion_is_rejected_without_os_lookup(self):
         for value in ('~root/file', '~some-user', '~another\\file'):

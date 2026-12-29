@@ -76,3 +76,17 @@ export async function closeFromSidebar(page: Page, id: string) {
   await page.locator(`[data-testid="split-cell"][data-session="${id}"]`).click({ button: "right" });
   await page.getByTestId("session-row-menu").getByTestId("session-menu-close").click();
 }
+
+type Sessions = { startTerminal(a: string, cwd: string): string };
+const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
+export const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
+
+export async function sessions(page: Page, folders: string[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const f of folders) {
+    const id = await start(page, f);
+    await expect(term(page, id).locator(".xterm-rows")).toContainText("(mock)");
+    ids.push(id);
+  }
+  return ids;
+}

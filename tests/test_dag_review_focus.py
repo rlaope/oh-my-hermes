@@ -11,13 +11,11 @@ import time
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
-from test_dag_tool import PROMPT, call, choose, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import PROMPT, call, choose, handoff, node  # noqa: E402
 
 FOCUS_PREFIX = "Review focus (what the parent will check when it reads your work): "
 VERIFY_HEADING = "Review focus the producers were given (judge their work on these too):"
@@ -36,8 +34,7 @@ def context_of(record: dict, node_id: str, home) -> str:
 
 class ReviewFocusFieldTests(unittest.TestCase):
     def test_define_stores_the_focus_as_one_stripped_line(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             result = call(action="define", run="feat", nodes=[
                 focused(node("api", scope=("src/api.py",)), "  the 24px toolbar icon\n  is still recognizable  ")])
             self.assertEqual(result["status"], "ok", result)
@@ -68,8 +65,7 @@ class ReviewFocusFieldTests(unittest.TestCase):
                 self.assertIn("Node api", result["say"])
 
     def test_repair_and_extend_take_it_and_a_repair_inherits_nothing(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[
                 focused(node("api", scope=("a.py",)), "the API keeps its old field names"),
                 node("verify", role="verify", depends_on=("api",), label="Verify")])
@@ -161,8 +157,7 @@ class ReviewFocusLintTests(unittest.TestCase):
         self.assertEqual(found, ["no_review_focus:api"])
 
     def test_the_lint_never_refuses(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             result = call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",))])
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("no_review_focus:api", result["lint"])
@@ -199,8 +194,7 @@ class ExportedBuilderTests(unittest.TestCase):
         nodes = [focused(node("api", scope=("src/api.py",), owner=owner), "preserve the public parser names"),
                  node("ui", scope=("src/ui.py",), owner=owner),
                  node("verify", role="verify", depends_on=("api", "ui"))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, owner)
             call(action="define", run="feat", goal="ship the export feature", nodes=nodes)
             result = call(action="export", run="feat", owner=owner)

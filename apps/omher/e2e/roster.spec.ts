@@ -4,26 +4,10 @@
 // cannot be removed. An ask from a bot outside the list shows in Needs you and opens that bot. The connect block has
 // no Claude sign-in.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, openBotList } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "r1", "checked-result");
 
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op).map((c: any) => c.params);
 const listed = (page: Page) => page.locator(".bot-list button.bot").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
@@ -59,8 +43,7 @@ test("fresh start: only the default bot; + lists the others; Add brings Friren i
   // kami and friren; OMH's own runtime profile (omh-tui) is never offered
   await expect(pop.locator(".ab-row")).toHaveCount(2);
   await expect(page.getByTestId("addbot-default")).toHaveCount(0);
-  await expect(page.getByTestId("addbot-friren")).toContainText("Friren");
-  await expect(page.getByTestId("addbot-friren")).toContainText("Sonnet 5.5");
+  for (const text of ["Friren", "Sonnet 5.5"]) await expect(page.getByTestId("addbot-friren")).toContainText(text);
   await expect(page.getByTestId("addbot-create")).toHaveCount(0);
   await expect(pop).not.toContainText("Soon");
 
@@ -87,8 +70,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
     localStorage.setItem("omher.resume", JSON.stringify(snap));
     localStorage.setItem("omher.hidden", JSON.stringify(["friren"]));
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   expect(await listed(page)).toEqual(["bot-kami"]);
   expect(await roster(page)).toEqual(["kami"]);
 
@@ -126,8 +108,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
 
 test("+ with every bot already listed says so in one line, with where to make another", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami", "friren", "default", "omh-tui"])));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await page.getByTestId("addbot-tab-here").click();
   const empty = page.getByTestId("addbot-empty");
@@ -154,8 +135,7 @@ test("an ask from a bot outside the list shows in Needs you; opening it adds tha
 test("Settings › All bots lists every profile, each In list or Add to list (same action, stays on the page)", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("bot-default")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bots").click();
+  for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
   for (const b of ["kami", "friren", "default", "omh-tui"]) await expect(page.getByTestId(`bot-card-${b}`)).toBeVisible();
   await expect(page.getByTestId("bot-inlist-default")).toHaveText("In list");
   await page.getByTestId("bot-addlist-kami").click();

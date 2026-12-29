@@ -3,9 +3,7 @@ from __future__ import annotations
 import importlib
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import omh.system.local_store as canonical_local_store
 import omh.system.paths as canonical_paths

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, TypeGuard
 
+from ..core.record_values import is_mapping as _object
 from .lifecycle_growth_artifacts import validate_audience, validate_safety
 from .lifecycle_growth_values import (
     CLAIM_BOUNDARY, MAX_REFERENCES, PREPARED_STATUS, artifact_shape_errors,
@@ -38,10 +39,6 @@ _CHANNEL_COUNTS: Final = ("attempted_count", "delivered_count", "reached_count",
 _CHANNEL_KEYS: Final = frozenset((*_CHANNEL_COUNTS, "channel_ref", "reachability_state", "evidence_refs", "failure_reason_refs"))
 _KEYS: Final = frozenset((*_REFS, *_IDENTITIES, *_COUNTS, *_STATES,
     "schema_version", "status", "claim_boundary", "audience", "safety", "analysis_run_ref", "channels"))
-
-
-def _object(value: object) -> TypeGuard[Mapping[object, object]]:
-    return isinstance(value, Mapping)
 
 
 def _mapping(value: object) -> TypeGuard[Mapping[str, object]]:

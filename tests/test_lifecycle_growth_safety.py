@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes_at, assert_fields
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import (
     build_step_outcome,
     build_throttle_grouping,
@@ -96,8 +95,7 @@ class LifecycleStepOutcomeTests(unittest.TestCase):
         context = build_step_outcome(step_ref="step_one", outcome="skipped", reason_code='{"subscriber": {"email": "a@b.c"}, "tenant": "acme"}')
 
         for record in (secret, context):
-            self.assertNotIn("sk-live", record["reason_code"])
-            self.assertNotIn("subscriber", record["reason_code"])
+            assert_excludes_at(self, record, ("reason_code",), "sk-live", "subscriber")
             self.assertTrue(str(record["reason_code"]).startswith("ref-"))
             self.assertEqual(set(record), {"step_ref", "outcome", "status", "reason_code", "evaluated_values_state"})
 
@@ -123,8 +121,7 @@ class LifecycleStepOutcomeTests(unittest.TestCase):
     def test_given_recorded_trace_without_provider_delivery_when_read_out_then_trace_is_not_delivery_evidence(self) -> None:
         result = readout_lifecycle_growth(_readout(delivered_count=0, displayed_count=0, acted_count=0, outcome_count=0, provider_evidence_refs=(), actual_exposure_evidence_refs=()))
 
-        self.assertEqual(result["delivery_count"], 0)
-        self.assertEqual(result["disposition"], "insufficient_data")
+        assert_fields(self, result, delivery_count=0, disposition="insufficient_data")
 
 
 class LifecycleWorkflowMutationTests(unittest.TestCase):
@@ -137,8 +134,7 @@ class LifecycleWorkflowMutationTests(unittest.TestCase):
         route = route_lifecycle_workflow_mutation(self._safety(workflow_content_state="production_read_only"))
 
         self.assertEqual(route["verdict"], "HOLD")
-        self.assertEqual(route["content_view_state"], "view_only")
-        self.assertEqual(route["mutation_target"], "development_draft")
+        assert_fields(self, route, content_view_state="view_only", mutation_target="development_draft")
         self.assertIn("production workflow content is view-only; route the edit to a development draft", route["reason_codes"])
 
     def test_given_draft_without_promotion_decision_when_routed_then_hold_until_explicit_promotion(self) -> None:
@@ -147,8 +143,7 @@ class LifecycleWorkflowMutationTests(unittest.TestCase):
 
         self.assertEqual(pending["verdict"], "HOLD")
         self.assertIn("promotion decision is not approved", pending["reason_codes"])
-        self.assertEqual(approved["verdict"], "READY")
-        self.assertEqual(approved["promotion_result_state"], "not_observed")
+        assert_fields(self, approved, verdict="READY", promotion_result_state="not_observed")
 
     def test_given_production_or_unpromoted_content_when_prepared_then_launch_holds(self) -> None:
         for name, overrides in (

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from _assertions import FALSY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.knowledge_connections import KnowledgeConnectionOptions
 from omh.wiki_blueprint import (
     SEED_PAGE_CAP,
@@ -37,13 +36,13 @@ class AudienceTests(unittest.TestCase):
         self.assertEqual(normalize_audience("a handful of robots"), UNKNOWN_AUDIENCE)
 
 
+def _models_for_knowledge(audience, knowledge_type, destination):
+    return select_models(audience=audience, knowledge_types=(knowledge_type,), destination_kind=destination)
+
+
 class ModelSelectionTests(unittest.TestCase):
     def test_knowledge_type_outranks_audience_default(self) -> None:
-        primary, _ = select_models(
-            audience="team",
-            knowledge_types=("decisions we keep relitigating",),
-            destination_kind="notion_knowledge_base",
-        )
+        primary, _ = _models_for_knowledge("team", "decisions we keep relitigating", "notion_knowledge_base")
         self.assertEqual(primary.name, "Decision log (ADR)")
 
     def test_audience_default_applies_without_knowledge_types(self) -> None:
@@ -53,11 +52,7 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertEqual(team.name, "Diátaxis")
 
     def test_repo_destination_pulls_in_docs_as_code(self) -> None:
-        _, alternative = select_models(
-            audience="team",
-            knowledge_types=("onboarding",),
-            destination_kind="markdown_folder",
-        )
+        _, alternative = _models_for_knowledge("team", "onboarding", "markdown_folder")
         self.assertEqual(alternative.name, "Docs-as-code")
 
     def test_unstated_destination_is_not_a_repository_signal(self) -> None:
@@ -72,21 +67,13 @@ class ModelSelectionTests(unittest.TestCase):
 
     def test_audience_outranks_knowledge_type_when_the_model_does_not_fit(self) -> None:
         """A solo developer documenting a repo matches docs-as-code on content, not on audience."""
-        primary, alternative = select_models(
-            audience="personal",
-            knowledge_types=("code",),
-            destination_kind="markdown_folder",
-        )
+        primary, alternative = _models_for_knowledge("personal", "code", "markdown_folder")
         self.assertNotEqual(primary.name, "Docs-as-code")
         # Demoted, not dropped: its audience note explains what it would cost.
         self.assertEqual(alternative.name, "Docs-as-code")
 
     def test_fallback_alternative_fits_the_audience(self) -> None:
-        _, alternative = select_models(
-            audience="organization",
-            knowledge_types=("procedures",),
-            destination_kind="local_markdown_folder",
-        )
+        _, alternative = _models_for_knowledge("organization", "procedures", "local_markdown_folder")
         self.assertNotEqual(alternative.name, "PARA")
         self.assertIn("organization", wiki_pattern(alternative.name).suits_audiences)
 
@@ -124,14 +111,12 @@ class AgentReaderTests(unittest.TestCase):
 
     def test_a_human_only_wiki_carries_no_agent_rules(self) -> None:
         blueprint = _blueprint(text="a wiki for my teammates", audience_scale="team")
-        self.assertFalse(blueprint["agent_readers"])
-        self.assertEqual(blueprint["agent_reader_rules"], [])
+        assert_field_checks(self, blueprint, agent_readers=FALSY, agent_reader_rules=[])
 
     def test_agent_readers_get_the_requirements_a_person_does_not_need(self) -> None:
         blueprint = _blueprint(text="the agent reads this too", audience_scale="team")
         topics = {row["topic"] for row in blueprint["agent_reader_rules"]}
-        self.assertIn("Stable page identity", topics)
-        self.assertIn("One topic per page", topics)
+        assert_contains(self, topics, "Stable page identity", "One topic per page")
         self.assertEqual(len(topics), len(wiki_agent_reader_rules()))
 
     def test_a_model_that_relocates_pages_is_not_primary_for_an_agent(self) -> None:
@@ -216,8 +201,7 @@ class BlueprintTests(unittest.TestCase):
         for text in ("structure my Obsidian vault", "옵시디언 볼트 구조 잡아줘"):
             with self.subTest(text=text):
                 destination = _blueprint(text=text, audience_scale="personal")["destination"]
-                self.assertEqual(destination["kind"], "markdown_vault")
-                self.assertEqual(destination["vendor_hint"], "obsidian")
+                assert_fields(self, destination, kind="markdown_vault", vendor_hint="obsidian")
 
     def test_research_department_vendor_neutrality_is_left_alone(self) -> None:
         """The promotion is wiki-local; a passing mention in research ops is not a commitment."""
@@ -227,8 +211,7 @@ class BlueprintTests(unittest.TestCase):
             "daily research department using NotebookLM and Obsidian if possible",
             created_at="2026-06-17T00:00:00Z",
         )
-        self.assertEqual(plan["knowledge_store"]["type"], "local_markdown_folder")
-        self.assertEqual(plan["knowledge_store"]["vendor_hint"], "")
+        assert_fields(self, plan, "knowledge_store", type="local_markdown_folder", vendor_hint="")
 
     def test_missing_facts_name_what_the_interview_still_needs(self) -> None:
         bare = _blueprint(text="help me build a wiki")
@@ -238,8 +221,7 @@ class BlueprintTests(unittest.TestCase):
 
     def test_unowned_wiki_is_recorded_rather_than_assumed(self) -> None:
         blueprint = _blueprint(text="a wiki for myself", audience_scale="personal")
-        self.assertEqual(blueprint["maintenance"]["owner"], "unmaintained")
-        self.assertFalse(blueprint["maintenance"]["owner_known"])
+        assert_field_checks(self, blueprint, "maintenance", owner="unmaintained", owner_known=FALSY)
 
     def test_answered_interview_leaves_no_open_questions(self) -> None:
         blueprint = _blueprint(
@@ -265,8 +247,7 @@ class BlueprintTests(unittest.TestCase):
     def test_model_payload_carries_breaking_conditions_and_an_alternative(self) -> None:
         blueprint = _blueprint(text="team wiki", audience_scale="team", knowledge_types=("decisions",))
         model = blueprint["organization_model"]
-        self.assertTrue(model["breaks_when"])
-        self.assertTrue(model["fits_when"])
+        assert_each_field(self.assertTrue, model, "breaks_when", "fits_when")
         self.assertNotEqual(blueprint["alternative_model"]["name"], model["name"])
 
 

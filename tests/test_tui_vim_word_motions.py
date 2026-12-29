@@ -18,9 +18,11 @@ from typing import Any
 import unicodedata
 import unittest
 
+from _assertions import assert_attributes
 from _vim_word_pty import assert_word_motions_pty
 from test_tui_modes import SID, answer, make_app, type_text
 from test_tui_rewind import Clock
+from _vim_input import ESC, assert_move, assert_state_after, assert_text_after, send_keys, state, type_and_escape
 from omh.tui.app import DOUBLE_ESCAPE_SECONDS, STEER_FALLBACK_KEY
 from omh.tui.composer import (
     VIM_INSERT,
@@ -32,7 +34,6 @@ from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key, Paste
 from omh.tui.session_picker import SessionPicker, SessionRow
 
-ESC = Key(ESCAPE)
 FAMILY = "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466"
 Q_ACUTE = "q\u0301"
 MARK_ONLY = "\u0301"
@@ -45,23 +46,16 @@ CHIP_B = "[Pasted text #2 +4 lines]"
 CLARIFY = {"questions": [{"qid": "q0", "question": "Why?"}]}
 
 
-def send_keys(composer: Composer, typed: str) -> None:
-    for ch in typed:
-        composer.handle(Key(CHAR, ch))
-
-
-def make_normal(text: str = "", caret: int | None = None) -> Composer:
+def make_normal(text: str = "", caret: int | None = None, *, command: str = "") -> Composer:
     composer = Composer(vim=True)
     if text:
         composer.replace(0, 0, text)
     composer.handle(ESC)
     if caret is not None:
         composer.caret = caret
+    if command:
+        send_keys(composer, command)
     return composer
-
-
-def state(composer: Composer) -> tuple[str, int, str]:
-    return composer.text, composer.caret, composer.vim_label
 
 
 def vim_app(**options: Any):
@@ -72,6 +66,10 @@ def vim_app(**options: Any):
 
 
 class TestWM(unittest.TestCase):
+    def assert_word_edit(self, text: str, caret: int, command: str, expected: tuple[str, int, str]) -> None:
+        c = make_normal(text, caret, command=command)
+        self.assertEqual((c.text, c.caret, c._register.text), expected)
+
     def assert_atom_aligned(self, composer: Composer) -> None:
         _units, bounds, _index = composer._atoms()
         self.assertIn(composer.caret, bounds)
@@ -92,8 +90,7 @@ class TestWM(unittest.TestCase):
         for motion, start, expected in cases:
             with self.subTest(motion=motion, start=start):
                 composer = make_normal(text, start)
-                send_keys(composer, motion)
-                self.assertEqual(state(composer), (text, expected, VIM_NORMAL))
+                assert_state_after(self, composer, motion, (text, expected, VIM_NORMAL))
                 self.assert_atom_aligned(composer)
 
         # Full forward/backward walks across keyword, punctuation, underscore, digits, and NBSP separator.
@@ -133,14 +130,10 @@ class TestWM(unittest.TestCase):
 
         # WORD motions merge keyword and punctuation across non-whitespace, breaking on NBSP.
         composer = make_normal(mixed, 0)
-        send_keys(composer, "W")
-        self.assertEqual(composer.caret, 11)
-        send_keys(composer, "E")
-        self.assertEqual(composer.caret, 17)
-        send_keys(composer, "B")
-        self.assertEqual(composer.caret, 11)
-        send_keys(composer, "gE")
-        self.assertEqual(composer.caret, 9)
+        assert_move(self, composer, "W", 11)
+        assert_move(self, composer, "E", 17)
+        assert_move(self, composer, "B", 11)
+        assert_move(self, composer, "gE", 9)
 
         # Mark-only cluster is classified as punctuation, not keyword.
         mark_text = f"ab{MARK_ONLY}cd"
@@ -202,8 +195,7 @@ class TestWM(unittest.TestCase):
         for motion in ("w", "W", "b", "B", "e", "E", "ge", "gE", "9999w", "9999b", "9999e", "9999ge"):
             with self.subTest(case="empty", motion=motion):
                 composer = make_normal("", 0)
-                send_keys(composer, motion)
-                self.assertEqual(state(composer), ("", 0, VIM_NORMAL))
+                assert_state_after(self, composer, motion, ("", 0, VIM_NORMAL))
                 self.assertFalse(composer.pending)
 
         # Literal EOF oracle: the trailing empty hard line is a real NORMAL
@@ -215,10 +207,8 @@ class TestWM(unittest.TestCase):
                         composer = make_normal(text, start)
                         # From BOF, a counted motion exhausts the current word first.
                         keys = motion if start == eof or motion.startswith("9999") else "G" + motion
-                        send_keys(composer, keys)
-                        self.assertEqual(state(composer), (text, eof, VIM_NORMAL))
-                        send_keys(composer, motion)
-                        self.assertEqual(state(composer), (text, eof, VIM_NORMAL))
+                        assert_state_after(self, composer, keys, (text, eof, VIM_NORMAL))
+                        assert_state_after(self, composer, motion, (text, eof, VIM_NORMAL))
                         self.assertFalse(composer.pending)
                         self.assert_atom_aligned(composer)
 
@@ -226,35 +216,26 @@ class TestWM(unittest.TestCase):
         for motion in ("e", "E", "9999e", "9999E", "Ge", "GE"):
             with self.subTest(case="nonempty-eof", motion=motion):
                 composer = make_normal("one", 0)
-                send_keys(composer, motion)
-                self.assertEqual(state(composer), ("one", 2, VIM_NORMAL))
+                assert_state_after(self, composer, motion, ("one", 2, VIM_NORMAL))
 
         # Single character buffer
         for motion in ("w", "W", "b", "B", "e", "E", "ge", "gE"):
             with self.subTest(case="single", motion=motion):
                 composer = make_normal("x", 0)
-                send_keys(composer, motion)
-                self.assertEqual(state(composer), ("x", 0, VIM_NORMAL))
+                assert_state_after(self, composer, motion, ("x", 0, VIM_NORMAL))
 
         # Multiline with empty lines and trailing newline
         multi = "one\n\ntwo-2\n"
         composer = make_normal(multi, 0)
-        send_keys(composer, "w")
-        self.assertEqual(composer.caret, 5)  # crosses \n\n to 'two'
-        send_keys(composer, "w")
-        self.assertEqual(composer.caret, 8)  # '-'
-        send_keys(composer, "w")
-        self.assertEqual(composer.caret, 9)  # '2'
-        send_keys(composer, "w")
-        self.assertEqual(composer.caret, 11)  # trailing empty line after \n
+        assert_move(self, composer, "w", 5)  # crosses \n\n to 'two'
+        assert_move(self, composer, "w", 8)  # '-'
+        assert_move(self, composer, "w", 9)  # '2'
+        assert_move(self, composer, "w", 11)  # trailing empty line after \n
         self.assert_atom_aligned(composer)
 
-        send_keys(composer, "b")
-        self.assertEqual(composer.caret, 9)
-        send_keys(composer, "ge")
-        self.assertEqual(composer.caret, 8)
-        send_keys(composer, "2ge")
-        self.assertEqual(composer.caret, 2)  # 'e' of 'one'
+        assert_move(self, composer, "b", 9)
+        assert_move(self, composer, "ge", 8)
+        assert_move(self, composer, "2ge", 2)  # 'e' of 'one'
 
         # Huge counts cap at VIM_COUNT_CAP (9999) and saturate cleanly at BOF/EOF
         for motion in ("9999w", "999999W", "9999e", "999999E"):
@@ -265,16 +246,13 @@ class TestWM(unittest.TestCase):
 
         for motion in ("9999b", "999999B", "9999ge", "999999gE"):
             composer = make_normal("alpha beta.gamma\ndelta", 18)
-            send_keys(composer, motion)
-            self.assertEqual(composer.caret, 0)
+            assert_move(self, composer, motion, 0)
             self.assert_atom_aligned(composer)
 
         # Decimal count containing '0' vs standalone '0' line-start motion
         composer = make_normal("  a b c d e f g h i j k l", 10)
-        send_keys(composer, "0")
-        self.assertEqual(composer.caret, 0)
-        send_keys(composer, "10w")
-        self.assertEqual(composer.caret, 20)
+        assert_move(self, composer, "0", 0)
+        assert_move(self, composer, "10w", 20)
 
     def test_prefix(self) -> None:
         """WM-3: Invalid `g` follower and Escape clear counts/operator without global dispatch."""
@@ -297,16 +275,13 @@ class TestWM(unittest.TestCase):
                         before,
                     )
                     # Subsequent key acts fresh, not continuing any stale prefix or operator
-                    send_keys(composer, "w")
-                    self.assertEqual(composer.caret, 6)
+                    assert_move(self, composer, "w", 6)
                     self.assertEqual(composer.text, "alpha beta")
 
         # Standalone gg and its count retain navigation; slice 03 adds dgg.
         composer = make_normal("first\n  second\nthird", 16)
-        send_keys(composer, "gg")
-        self.assertEqual(composer.caret, 0)
-        send_keys(composer, "2gg")
-        self.assertEqual(composer.caret, 8)
+        assert_move(self, composer, "gg", 0)
+        assert_move(self, composer, "2gg", 8)
         before_dgg = composer._state()
         send_keys(composer, "dgg")
         self.assertEqual((composer.text, composer.caret), ("third", 0))
@@ -320,8 +295,7 @@ class TestWM(unittest.TestCase):
             for seq in ("g", "3g", "dg", "2d3g", "cg", "yg"):
                 with self.subTest(busy=busy, seq=seq):
                     app, client, clock = vim_app(busy=busy)
-                    type_text(app, "hello world")
-                    app._on_input(ESC)
+                    type_and_escape(app, "hello world")
                     app.escape_armed = ("clear", clock.now)
                     type_text(app, seq)
                     self.assertTrue(app.composer.pending)
@@ -334,21 +308,13 @@ class TestWM(unittest.TestCase):
     def test_objects(self) -> None:
         """WM-4: `iw`/`aw` parity and `cw`/`cW`/`dw`/`dW` and other word operators follow declared classes."""
         # Established `iw` and `aw` semantics retained (WORD_BREAKS = {" ", "\t"}, line-local)
-        c = make_normal("foo.bar-baz end", 2)
-        send_keys(c, "diw")
-        self.assertEqual((c.text, c.caret, c._register.text), (" end", 0, "foo.bar-baz"))
+        self.assert_word_edit("foo.bar-baz end", 2, "diw", (" end", 0, "foo.bar-baz"))
 
-        c = make_normal("one\u00a0two end", 2)
-        send_keys(c, "diw")
-        self.assertEqual((c.text, c.caret, c._register.text), (" end", 0, "one\u00a0two"))
+        self.assert_word_edit("one\u00a0two end", 2, "diw", (" end", 0, "one\u00a0two"))
 
-        c = make_normal("alpha beta\ngamma", 0)
-        send_keys(c, "daw")
-        self.assertEqual((c.text, c.caret, c._register.text), ("beta\ngamma", 0, "alpha "))
+        self.assert_word_edit("alpha beta\ngamma", 0, "daw", ("beta\ngamma", 0, "alpha "))
 
-        c = make_normal("alpha   \nbeta", 5)
-        send_keys(c, "diw")
-        self.assertEqual((c.text, c.caret, c._register.text), ("alpha\nbeta", 4, "   "))
+        self.assert_word_edit("alpha   \nbeta", 5, "diw", ("alpha\nbeta", 4, "   "))
 
         # Adjacent image + word stays atomic for iw/aw
         c = Composer(vim=True)
@@ -361,72 +327,45 @@ class TestWM(unittest.TestCase):
         self.assertEqual(c._register.text, f"{tok}tail")
 
         # `cw` vs `cW` on non-blank stops at current run end (even on 1-char or last-char of run)
-        c = make_normal("foo.bar baz", 0)
-        send_keys(c, "cwX")
+        c = make_normal("foo.bar baz", 0, command="cwX")
         self.assertEqual((c.text, c.vim_label, c._register.text), ("X.bar baz", VIM_INSERT, "foo"))
 
-        c = make_normal("foo.bar baz", 2)  # on last char 'o' of 'foo'
-        send_keys(c, "cwX")
+        c = make_normal("foo.bar baz", 2, command="cwX")  # on last char 'o' of 'foo'
         self.assertEqual((c.text, c.vim_label, c._register.text), ("foX.bar baz", VIM_INSERT, "o"))
 
-        c = make_normal("foo.bar baz", 0)
-        send_keys(c, "cWX")
+        c = make_normal("foo.bar baz", 0, command="cWX")
         self.assertEqual((c.text, c.vim_label, c._register.text), ("X baz", VIM_INSERT, "foo.bar"))
 
-        c = make_normal("foo.bar baz", 0)
-        send_keys(c, "c2wX")
+        c = make_normal("foo.bar baz", 0, command="c2wX")
         self.assertEqual((c.text, c.vim_label, c._register.text), ("Xbar baz", VIM_INSERT, "foo."))
 
         # `cw` / `cW` from whitespace uses exclusive `w` / `W`
-        c = make_normal("foo   bar.baz", 3)
-        send_keys(c, "cwX")
+        c = make_normal("foo   bar.baz", 3, command="cwX")
         self.assertEqual((c.text, c.vim_label, c._register.text), ("fooXbar.baz", VIM_INSERT, "   "))
 
         # `dw` / `dW` deletes trailing whitespace on same line, clamps at line end in Release 02
-        c = make_normal("foo.bar baz\nnext", 0)
-        send_keys(c, "dw")
-        self.assertEqual((c.text, c.caret, c._register.text), (".bar baz\nnext", 0, "foo"))
+        self.assert_word_edit("foo.bar baz\nnext", 0, "dw", (".bar baz\nnext", 0, "foo"))
 
-        c = make_normal("foo.bar baz\nnext", 0)
-        send_keys(c, "dW")
-        self.assertEqual((c.text, c.caret, c._register.text), ("baz\nnext", 0, "foo.bar "))
+        self.assert_word_edit("foo.bar baz\nnext", 0, "dW", ("baz\nnext", 0, "foo.bar "))
 
-        c = make_normal("one two\nnext", 4)
-        send_keys(c, "dw")
-        self.assertEqual((c.text, c.caret, c._register.text), ("one \nnext", 3, "two"))
+        self.assert_word_edit("one two\nnext", 4, "dw", ("one \nnext", 3, "two"))
 
-        c = make_normal("one two\nnext", 4)
-        send_keys(c, "dW")
-        self.assertEqual((c.text, c.caret, c._register.text), ("one \nnext", 3, "two"))
+        self.assert_word_edit("one two\nnext", 4, "dW", ("one \nnext", 3, "two"))
 
         # Operators with `b`, `B`, `e`, `E`, `ge`, `gE` and multiplicative counts (`2d2w`)
-        c = make_normal("foo.bar baz", 7)  # on ' ' before 'baz'
-        send_keys(c, "db")
-        self.assertEqual((c.text, c.caret, c._register.text), ("foo. baz", 4, "bar"))
+        self.assert_word_edit("foo.bar baz", 7, "db", ("foo. baz", 4, "bar"))  # on ' ' before 'baz'
 
-        c = make_normal("foo.bar baz", 7)
-        send_keys(c, "dB")
-        self.assertEqual((c.text, c.caret, c._register.text), (" baz", 0, "foo.bar"))
+        self.assert_word_edit("foo.bar baz", 7, "dB", (" baz", 0, "foo.bar"))
 
-        c = make_normal("foo.bar baz", 0)
-        send_keys(c, "de")
-        self.assertEqual((c.text, c.caret, c._register.text), (".bar baz", 0, "foo"))
+        self.assert_word_edit("foo.bar baz", 0, "de", (".bar baz", 0, "foo"))
 
-        c = make_normal("foo.bar baz", 0)
-        send_keys(c, "dE")
-        self.assertEqual((c.text, c.caret, c._register.text), (" baz", 0, "foo.bar"))
+        self.assert_word_edit("foo.bar baz", 0, "dE", (" baz", 0, "foo.bar"))
 
-        c = make_normal("foo.bar baz", 8)  # on 'b' of 'baz'
-        send_keys(c, "dge")
-        self.assertEqual((c.text, c.caret, c._register.text), ("foo.baaz", 6, "r b"))
+        self.assert_word_edit("foo.bar baz", 8, "dge", ("foo.baaz", 6, "r b"))  # on 'b' of 'baz'
 
-        c = make_normal("foo.bar baz", 8)
-        send_keys(c, "dgE")
-        self.assertEqual((c.text, c.caret, c._register.text), ("foo.baaz", 6, "r b"))
+        self.assert_word_edit("foo.bar baz", 8, "dgE", ("foo.baaz", 6, "r b"))
 
-        c = make_normal("a.b c.d e", 0)
-        send_keys(c, "2d2w")
-        self.assertEqual((c.text, c.caret, c._register.text), (".d e", 0, "a.b c"))
+        self.assert_word_edit("a.b c.d e", 0, "2d2w", (".d e", 0, "a.b c"))
 
     def test_metadata(self) -> None:
         """WM-5: NFC Hangul, combining marks, ZWJ, chips/images never split; maps survive undo/put."""
@@ -444,8 +383,7 @@ class TestWM(unittest.TestCase):
         self.assertEqual(c.caret, len(HANGUL_NFC) + 1 + len(Q_ACUTE) + 1)
         send_keys(c, "ge")
         self.assertEqual(c.caret, len(HANGUL_NFC) + 1)
-        send_keys(c, "ge")
-        self.assertEqual(c.caret, 0)
+        assert_move(self, c, "ge", 0)
         self.assert_atom_aligned(c)
 
         # Chips and images survive delete, undo, redo, yank, and put with one undo step per edit
@@ -463,10 +401,8 @@ class TestWM(unittest.TestCase):
         undo_before = len(c._undo)
 
         # Delete chip + space + image + space via `d2W`
-        send_keys(c, "d2W")
-        self.assertEqual(c.text, "start end")
-        self.assertEqual(c.pastes, {})
-        self.assertEqual(c.images, {})
+        assert_text_after(self, c, "d2W", "start end")
+        assert_attributes(self, c, pastes={}, images={})
         self.assertEqual(len(c._undo), undo_before + 1)
         self.assert_atom_aligned(c)
 
@@ -477,9 +413,7 @@ class TestWM(unittest.TestCase):
 
         # Redo re-applies the deletion
         c.handle(Key(CHAR, "r", ctrl=True))
-        self.assertEqual(c.text, "start end")
-        self.assertEqual(c.pastes, {})
-        self.assertEqual(c.images, {})
+        assert_attributes(self, c, text="start end", pastes={}, images={})
 
         # Put restores both the chip and the image attachment
         send_keys(c, "P")
@@ -498,8 +432,7 @@ class TestWM(unittest.TestCase):
         """WM-6: Real App busy/armed/modified Escape, leaders/pickers, Ctrl+V paste, and Enter unchanged."""
         # Busy turn: pending word prefix drops on Esc without arming interrupt; on empty composer Esc Esc interrupts
         app, client, clock = vim_app(busy=True)
-        type_text(app, "alpha beta")
-        app._on_input(ESC)  # INSERT -> NORMAL
+        type_and_escape(app, "alpha beta")  # INSERT -> NORMAL
         self.assertEqual((app.composer.vim_label, app.escape_armed, client.calls), (VIM_NORMAL, None, []))
         type_text(app, "2d")
         self.assertTrue(app.composer.pending)
@@ -518,9 +451,7 @@ class TestWM(unittest.TestCase):
 
         # Modified Escape over pending leader or pending word command cancels cleanly
         app, client, clock = vim_app()
-        type_text(app, "alpha beta")
-        app._on_input(ESC)
-        type_text(app, "g")
+        type_and_escape(app, "alpha beta", then="g")
         self.assertTrue(app.composer.pending)
         app._on_input(Key(ESCAPE, alt=True, protocol=True))
         self.assertFalse(app.composer.pending)
@@ -534,9 +465,7 @@ class TestWM(unittest.TestCase):
 
         # Front picker preempts composer and clears pending word prefix (`g`, `2d`)
         app, client, clock = vim_app()
-        type_text(app, "alpha beta")
-        app._on_input(ESC)
-        type_text(app, "g")
+        type_and_escape(app, "alpha beta", then="g")
         self.assertTrue(app.composer.pending)
         app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app.stored_id)
         app.picker.waiting = False
@@ -546,9 +475,7 @@ class TestWM(unittest.TestCase):
 
         # A waiting picker leaves word commands with the composer until navigation acquires it.
         app, client, clock = vim_app()
-        type_text(app, "alpha beta")
-        app._on_input(ESC)
-        type_text(app, "0g")
+        type_and_escape(app, "alpha beta", then="0g")
         app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app.stored_id, waiting=True)
         app._on_input(Key(CHAR, "e"))
         self.assertEqual(state(app.composer), ("alpha beta", 0, VIM_NORMAL))
@@ -559,8 +486,7 @@ class TestWM(unittest.TestCase):
 
         # Server clarify question uses non-modal composer
         app, client, clock = vim_app()
-        type_text(app, "draft text")
-        app._on_input(ESC)
+        type_and_escape(app, "draft text")
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         clock.now += 1.0
         type_text(app, "wWbBeE")
@@ -568,15 +494,13 @@ class TestWM(unittest.TestCase):
 
         # Bracketed paste in NORMAL inserts at caret and stays NORMAL
         app, client, clock = vim_app()
-        type_text(app, "ab")
-        app._on_input(ESC)
+        type_and_escape(app, "ab")
         app._on_input(Paste("XY"))
         self.assertEqual((app.composer.text, app.composer.vim_label), ("aXYb", VIM_NORMAL))
 
         # Ctrl+V retrieves a staged clipboard image, not bracketed text or a Vim command.
         app, client, clock = vim_app(environ={"NO_COLOR": "1"})
-        type_text(app, "ab")
-        app._on_input(ESC)
+        type_and_escape(app, "ab")
         app._on_input(Key(CHAR, "v", ctrl=True))
         self.assertEqual(client.calls, [("clipboard.paste", {"session_id": SID})])
         self.assertEqual(state(app.composer), ("ab", 1, VIM_NORMAL))
@@ -595,9 +519,7 @@ class TestWM(unittest.TestCase):
 
         # Enter in NORMAL submits draft; pending `g` + Enter cancels prefix without submitting
         app, client, clock = vim_app()
-        type_text(app, "send now")
-        app._on_input(ESC)
-        type_text(app, "g")
+        type_and_escape(app, "send now", then="g")
         app._on_input(Key(ENTER))
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertEqual(app.composer.text, "send now")
@@ -609,9 +531,7 @@ class TestWM(unittest.TestCase):
         for send_now in (Key(ENTER, ctrl=True), STEER_FALLBACK_KEY):
             with self.subTest(send_now=send_now):
                 app, client, clock = vim_app(busy=True)
-                type_text(app, "queue now")
-                app._on_input(ESC)
-                type_text(app, "g")
+                type_and_escape(app, "queue now", then="g")
                 app._on_input(Key(ENTER))
                 self.assertEqual(state(app.composer), ("queue now", 8, VIM_NORMAL))
                 self.assertFalse(app.composer.pending)

@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.coding.unit_telemetry import (  # noqa: E402
     UNIT_TELEMETRY_CLAIM_BOUNDARY,
     UNIT_TELEMETRY_SCHEMA_VERSION,
@@ -97,11 +96,10 @@ class CodexOwnerTests(unittest.TestCase):
         payload = parse_unit_telemetry("codex", jsonl(CODEX_SESSION_CONFIGURED_EVENT, CODEX_TOKEN_COUNT_EVENT))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["source"], "codex_json")
-        self.assertEqual(payload["tokens_total"], 5050)
-        self.assertEqual(payload["input_tokens"], 4200)
-        self.assertEqual(payload["output_tokens"], 850)
-        self.assertEqual(payload["session_ref"], "0199f0aa-1b2c-4d5e-8f90-abcdef123456")
+        assert_fields(self, payload,
+            source="codex_json", tokens_total=5050, input_tokens=4200, output_tokens=850,
+            session_ref="0199f0aa-1b2c-4d5e-8f90-abcdef123456",
+        )
 
     def test_per_turn_usage_is_never_mistaken_for_the_run_total(self) -> None:
         payload = parse_unit_telemetry("codex", jsonl(CODEX_TOKEN_COUNT_EVENT))
@@ -118,11 +116,9 @@ class CodexOwnerTests(unittest.TestCase):
         payload = parse_unit_telemetry("codex", stream)
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["source"], "codex_json")
-        self.assertEqual(payload["input_tokens"], 120)
-        self.assertEqual(payload["output_tokens"], 45)
-        self.assertEqual(payload["tokens_total"], 165)
-        self.assertEqual(payload["session_ref"], "thr_abc123")
+        assert_fields(self, payload,
+            source="codex_json", input_tokens=120, output_tokens=45, tokens_total=165, session_ref="thr_abc123",
+        )
 
     def test_last_token_reading_supersedes_earlier_ones_as_a_whole_group(self) -> None:
         stream = jsonl(
@@ -131,8 +127,7 @@ class CodexOwnerTests(unittest.TestCase):
         )
         payload = parse_unit_telemetry("codex", stream)
 
-        self.assertEqual(payload["input_tokens"], 90)
-        self.assertEqual(payload["output_tokens"], 40)
+        assert_fields(self, payload, input_tokens=90, output_tokens=40)
         # The superseding reading carried no total, so no stale total survives
         # and none is derived from the parts.
         self.assertNotIn("tokens_total", payload)
@@ -143,9 +138,7 @@ class ClaudeCodeOwnerTests(unittest.TestCase):
         payload = parse_unit_telemetry("claude-code", jsonl(CLAUDE_RESULT_EVENT))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["source"], "claude_json")
-        self.assertEqual(payload["input_tokens"], 912)
-        self.assertEqual(payload["output_tokens"], 2734)
+        assert_fields(self, payload, source="claude_json", input_tokens=912, output_tokens=2734)
         self.assertEqual(payload["session_ref"], "5f0c1d2e-3a4b-4c5d-9e6f-7a8b9c0d1e2f")
 
     def test_claude_reports_no_total_so_none_is_invented_from_the_parts(self) -> None:
@@ -158,8 +151,7 @@ class ClaudeCodeOwnerTests(unittest.TestCase):
         payload = parse_unit_telemetry("claude-code", json.dumps(CLAUDE_RESULT_EVENT, indent=2))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["input_tokens"], 912)
-        self.assertEqual(payload["session_ref"], "5f0c1d2e-3a4b-4c5d-9e6f-7a8b9c0d1e2f")
+        assert_fields(self, payload, input_tokens=912, session_ref="5f0c1d2e-3a4b-4c5d-9e6f-7a8b9c0d1e2f")
 
     def test_claude_stream_json_takes_the_session_from_the_init_event(self) -> None:
         stream = jsonl(
@@ -169,9 +161,7 @@ class ClaudeCodeOwnerTests(unittest.TestCase):
         )
         payload = parse_unit_telemetry("claude-code", stream)
 
-        self.assertEqual(payload["session_ref"], "sess_init_1")
-        self.assertEqual(payload["input_tokens"], 7)
-        self.assertEqual(payload["output_tokens"], 3)
+        assert_fields(self, payload, session_ref="sess_init_1", input_tokens=7, output_tokens=3)
 
     def test_claude_stream_keeps_unicode_line_separator_in_final_result(self) -> None:
         first = '{"type":"assistant","message":{"usage":{"input_tokens":2}}}'
@@ -213,8 +203,7 @@ class UnstructuredOwnerTests(unittest.TestCase):
         for owner in ("pi-family-runtime", "pi", PI_DISTRIBUTION_HOST, "opencode", "hermes", "omx-runtime", "omc-runtime", "generic", ""):
             with self.subTest(owner=owner):
                 payload = parse_unit_telemetry(owner, stdout_text)
-                self.assertFalse(payload["parsed"])
-                self.assertEqual(payload["source"], "none")
+                assert_field_checks(self, payload, parsed=FALSY, source="none")
                 self.assertEqual(payload["owner"], owner)
                 for key in UNIT_TELEMETRY_VALUE_KEYS:
                     self.assertNotIn(key, payload)
@@ -225,16 +214,13 @@ class PartialAndMissingObservationTests(unittest.TestCase):
         payload = parse_unit_telemetry("codex", jsonl({"type": "turn.completed", "usage": {"input_tokens": 8, "output_tokens": 2}}))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["input_tokens"], 8)
-        self.assertEqual(payload["output_tokens"], 2)
-        self.assertNotIn("session_ref", payload)
-        self.assertNotIn("tokens_total", payload)
+        assert_fields(self, payload, input_tokens=8, output_tokens=2)
+        assert_excludes(self, payload, "session_ref", "tokens_total")
 
     def test_session_without_usage_reports_only_the_session(self) -> None:
         payload = parse_unit_telemetry("codex", jsonl(CODEX_SESSION_CONFIGURED_EVENT))
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["session_ref"], "0199f0aa-1b2c-4d5e-8f90-abcdef123456")
+        assert_field_checks(self, payload, parsed=TRUTHY, session_ref="0199f0aa-1b2c-4d5e-8f90-abcdef123456")
         for key in ("tokens_total", "input_tokens", "output_tokens"):
             self.assertNotIn(key, payload)
 
@@ -251,9 +237,7 @@ class PartialAndMissingObservationTests(unittest.TestCase):
         payload = parse_unit_telemetry("codex", jsonl({"type": "turn.completed", "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["tokens_total"], 0)
-        self.assertEqual(payload["input_tokens"], 0)
-        self.assertEqual(payload["output_tokens"], 0)
+        assert_fields(self, payload, tokens_total=0, input_tokens=0, output_tokens=0)
 
 
 class MalformedStreamTests(unittest.TestCase):
@@ -261,22 +245,19 @@ class MalformedStreamTests(unittest.TestCase):
         for stdout_text in ("", "\n", "   \n\t\n"):
             with self.subTest(stdout_text=repr(stdout_text)):
                 payload = parse_unit_telemetry("codex", stdout_text)
-                self.assertFalse(payload["parsed"])
-                self.assertEqual(payload["source"], "none")
+                assert_field_checks(self, payload, parsed=FALSY, source="none")
 
     def test_stream_truncated_mid_line_does_not_raise_and_reports_absence(self) -> None:
         truncated = json.dumps(CODEX_TOKEN_COUNT_EVENT)[:120]
         payload = parse_unit_telemetry("codex", truncated)
 
-        self.assertFalse(payload["parsed"])
-        self.assertEqual(payload["source"], "none")
+        assert_field_checks(self, payload, parsed=FALSY, source="none")
 
     def test_complete_event_before_a_truncated_tail_is_still_read(self) -> None:
         stdout_text = json.dumps(CODEX_TOKEN_COUNT_EVENT) + "\n" + json.dumps(CODEX_SESSION_CONFIGURED_EVENT)[:40]
         payload = parse_unit_telemetry("codex", stdout_text)
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["tokens_total"], 5050)
+        assert_field_checks(self, payload, parsed=TRUTHY, tokens_total=5050)
         self.assertNotIn("session_ref", payload)
 
     def test_non_json_noise_interleaved_with_a_valid_event_is_ignored(self) -> None:
@@ -294,8 +275,7 @@ class MalformedStreamTests(unittest.TestCase):
         payload = parse_unit_telemetry("codex", stdout_text)
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["tokens_total"], 5050)
-        self.assertEqual(payload["session_ref"], "0199f0aa-1b2c-4d5e-8f90-abcdef123456")
+        assert_fields(self, payload, tokens_total=5050, session_ref="0199f0aa-1b2c-4d5e-8f90-abcdef123456")
 
     def test_pathological_input_never_raises(self) -> None:
         cases = (
@@ -319,15 +299,13 @@ class MalformedStreamTests(unittest.TestCase):
         padded = {**CLAUDE_RESULT_EVENT, "result": "z" * 200000}
         payload = parse_unit_telemetry("claude-code", json.dumps(padded) + "\n")
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["input_tokens"], 912)
+        assert_field_checks(self, payload, parsed=TRUTHY, input_tokens=912)
 
     def test_line_and_document_beyond_the_work_caps_are_skipped(self) -> None:
         padded = {**CLAUDE_RESULT_EVENT, "result": "z" * 2500000}
         payload = parse_unit_telemetry("claude-code", json.dumps(padded) + "\n")
 
-        self.assertFalse(payload["parsed"])
-        self.assertEqual(payload["source"], "none")
+        assert_field_checks(self, payload, parsed=FALSY, source="none")
 
 
 class ValueValidationTests(unittest.TestCase):
@@ -362,9 +340,7 @@ class ValueValidationTests(unittest.TestCase):
     def test_owner_label_is_normalized_for_lookup_but_echoed_as_given(self) -> None:
         payload = parse_unit_telemetry("  Claude_Code  ", jsonl(CLAUDE_RESULT_EVENT))
 
-        self.assertEqual(payload["owner"], "Claude_Code")
-        self.assertEqual(payload["source"], "claude_json")
-        self.assertEqual(payload["input_tokens"], 912)
+        assert_fields(self, payload, owner="Claude_Code", source="claude_json", input_tokens=912)
 
 
 class PurityTests(unittest.TestCase):

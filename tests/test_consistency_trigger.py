@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+from _assertions import FALSY, assert_field_checks
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
 
@@ -652,10 +653,7 @@ class IndexCostTest(_Workspace):
                                      "task_id": "older", "turn_id": "t1"}, {"path": "old.py"})
         self.assertEqual(ct.turn_root(SESSION), str(self.root / "newer"))
         state = ct._sessions[SESSION]
-        self.assertEqual(state["turn"], "t2")
-        self.assertFalse(state["edit_tool"])
-        self.assertFalse(state["indexed"])
-        self.assertEqual(state["before"], {})
+        assert_field_checks(self, state, turn="t2", edit_tool=FALSY, indexed=FALSY, before={})
 
     def test_stalled_named_read_cannot_publish_text_or_queue_other_sessions(self):
         self.write("a.py", UNITS)

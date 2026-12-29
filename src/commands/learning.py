@@ -69,11 +69,23 @@ from ..workflows.skill_draft import (
 from ..local_store import utc_now
 from ..wrapper.contract import INTERACTION_MODES, build_chat_interaction_payload
 from .browser_skill_promotion import add_skill_promotion_commands
-from .common import _chat_input_and_metadata, _explicit_source_metadata, _paths, _print_json, _wants_json
+from .common import (
+    _chat_input_and_metadata,
+    _explicit_source_metadata,
+    _paths,
+    _json_ok,
+    _print_json,
+    _wants_json,
+    add_command,
+    add_event_metadata,
+    add_flag,
+    add_group,
+    command_errors,
+)
 
 
 def cmd_learning_route_signal(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         signal_text = extract_message_text(event_or_message) if isinstance(event_or_message, dict) else str(event_or_message)
         source_kind = args.source_kind or source_metadata.get("source", "") or args.source or "operator_feedback"
@@ -104,14 +116,11 @@ def cmd_learning_route_signal(args: argparse.Namespace) -> int:
                     ),
                 }
             )
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_record(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         paths = _paths(args)
         if args.from_runtime_run:
             record = build_runtime_run_learning_record(
@@ -163,10 +172,7 @@ def cmd_learning_record(args: argparse.Namespace) -> int:
                 "interaction": attach_learning_trace_ref_to_interaction(interaction, trace),
                 "claim_boundary": "The learning ref is exposed only after the trace is written; it is not execution evidence.",
             }
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_recap_build(args: argparse.Namespace) -> int:
@@ -184,7 +190,7 @@ def cmd_learning_recap_build(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_recap_result/v1",
             "recorded": not args.dry_run,
@@ -196,15 +202,12 @@ def cmd_learning_recap_build(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_recap_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         recaps = list_runtime_learning_recaps(_paths(args), run_id=args.run_id or "", limit=args.limit)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "runtime_learning_recap_list/v1",
             "recaps": recaps,
@@ -214,7 +217,6 @@ def cmd_learning_recap_list(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_recap_show(args: argparse.Namespace) -> int:
@@ -224,12 +226,11 @@ def cmd_learning_recap_show(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime learning recap not found: {args.recap_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(recap)
-    return 0
+    return _json_ok(recap)
 
 
 def cmd_learning_missed_route(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         paths = _paths(args)
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         interaction = build_chat_interaction_payload(
@@ -255,25 +256,19 @@ def cmd_learning_missed_route(args: argparse.Namespace) -> int:
             title=args.title or "Review missed OMH workflow route",
             dry_run=args.dry_run,
         )
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, WorkflowLearningError):
         traces = list_learning_traces(_paths(args), limit=args.limit)
-    except (OSError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_trace_list/v1",
             "traces": traces,
             "claim_boundary": "Trace lists summarize local learning records only; they do not prove workflow execution.",
         }
     )
-    return 0
 
 
 def cmd_learning_show(args: argparse.Namespace) -> int:
@@ -283,8 +278,7 @@ def cmd_learning_show(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(trace)
-    return 0
+    return _json_ok(trace)
 
 
 def cmd_learning_eval(args: argparse.Namespace) -> int:
@@ -298,14 +292,13 @@ def cmd_learning_eval(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_eval_result/v1",
             "recorded": not args.dry_run,
             "eval": result,
         }
     )
-    return 0
 
 
 def cmd_learning_candidate(args: argparse.Namespace) -> int:
@@ -326,7 +319,7 @@ def cmd_learning_candidate(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_candidate_result/v1",
             "recorded": not args.dry_run,
@@ -334,7 +327,6 @@ def cmd_learning_candidate(args: argparse.Namespace) -> int:
             "candidate": candidate,
         }
     )
-    return 0
 
 
 def cmd_learning_proposal(args: argparse.Namespace) -> int:
@@ -350,7 +342,7 @@ def cmd_learning_proposal(args: argparse.Namespace) -> int:
         raise OmhError(f"improvement candidate not found: {args.candidate_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_patch_proposal_result/v1",
             "recorded": recorded,
@@ -362,33 +354,27 @@ def cmd_learning_proposal(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_review(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = build_workflow_learning_review_queue(_paths(args), limit=None if args.all else args.limit)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_store_routes(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = list_self_improvement_store_routes(
             _paths(args),
             limit=None if args.all else args.limit,
             include_resolved=args.include_resolved,
         )
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 1 if payload.get("status") == "blocked" else 0
 
 
 def cmd_learning_review_route(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         route = review_self_improvement_store_route(
             _paths(args),
             args.route_id,
@@ -397,9 +383,7 @@ def cmd_learning_review_route(args: argparse.Namespace) -> int:
             reviewer_ref=args.reviewer_ref or "operator",
             review_note=args.review_note or "",
         )
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_store_route_review_result/v1",
             "recorded": True,
@@ -412,7 +396,6 @@ def cmd_learning_review_route(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
@@ -428,7 +411,7 @@ def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
         raise OmhError(f"improvement candidate not found: {args.candidate_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_candidate_review_result/v1",
             "recorded": True,
@@ -441,7 +424,6 @@ def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_regression_add(args: argparse.Namespace) -> int:
@@ -460,7 +442,7 @@ def cmd_learning_regression_add(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_regression_case_result/v1",
             "regression_case": case,
@@ -470,38 +452,30 @@ def cmd_learning_regression_add(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_regression_replay(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = replay_regression_cases(_paths(args), limit=args.limit)
-    except (OSError, WorkflowLearningError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_index_check(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = check_learning_index(_paths(args))
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0 if payload.get("ok") else 1
 
 
 def cmd_learning_index_rebuild(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = rebuild_learning_index(_paths(args), dry_run=args.dry_run)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0 if payload.get("status") in {"rebuilt", "dry_run"} else 1
 
 
 def cmd_learning_export(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         paths = _paths(args)
         limit = None if args.all else args.limit
         bundle = build_learning_export_bundle(paths, trace_ids=args.trace_id or [], limit=limit)
@@ -510,9 +484,7 @@ def cmd_learning_export(args: argparse.Namespace) -> int:
         if not args.dry_run and bundle.get("status") == "ready":
             write_learning_export(paths, bundle)
             recorded = True
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_export_result/v1",
             "recorded": recorded,
@@ -526,25 +498,19 @@ def cmd_learning_export(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_audit(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = build_workflow_learning_audit(_paths(args), limit=None if args.all else args.limit)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0 if payload.get("status") in {"ready", "no_records", "needs_attention"} else 1
 
 
 def cmd_learning_metrics(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = build_routing_quality_metrics(_paths(args), limit=args.limit)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_route_calibration(args: argparse.Namespace) -> int:
@@ -576,7 +542,7 @@ def _declared_inputs(values: list[str]) -> list[dict[str, str]]:
 
 
 def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         paths = _paths(args)
         event_or_message, _ = _chat_input_and_metadata(args)
         message = extract_message_text(event_or_message) if isinstance(event_or_message, dict) else str(event_or_message)
@@ -591,8 +557,6 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
             verification_steps=args.verification,
             created_at=utc_now(),
         )
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
     if draft is None:
         # AC1: no explicit teach-this-workflow request, no draft. Passive
         # activity has no other way into this command.
@@ -608,13 +572,11 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
             }
         )
         return 1
-    try:
+    with command_errors(OSError, ValueError):
         checks = check_skill_draft_generated_output(draft)
         if not args.dry_run:
             write_skill_draft(paths, draft)
-    except (OSError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_result/v1",
             "status": "drafted",
@@ -627,22 +589,18 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         drafts = list_skill_drafts(_paths(args), limit=args.limit)
-    except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_list/v1",
             "drafts": drafts,
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
@@ -653,7 +611,7 @@ def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
         raise OmhError(f"skill draft not found: {args.draft_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_show/v1",
             "draft": draft,
@@ -663,7 +621,6 @@ def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
@@ -681,7 +638,7 @@ def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
         raise OmhError(f"skill draft not found: {args.draft_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_review_result/v1",
             "recorded": True,
@@ -692,27 +649,23 @@ def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def _add_skill_draft_commands(learning_sub) -> None:
-    skill_draft = learning_sub.add_parser(
-        "skill-draft",
+    skill_draft_sub = add_group(
+        learning_sub, "skill-draft",
         help="Turn an explicitly identified proven workflow into an inactive, reviewable skill draft.",
     )
-    skill_draft_sub = skill_draft.add_subparsers(dest="skill_draft_command", required=True)
 
-    new = skill_draft_sub.add_parser(
-        "new",
-        help="Draft a skill proposal from an explicit teach-this-workflow request and user-selected runs.",
+    new = add_command(
+        skill_draft_sub, "new", cmd_learning_skill_draft_new,
+        "Draft a skill proposal from an explicit teach-this-workflow request and user-selected runs.",
     )
     new.add_argument("message", nargs="*", help="The explicit user request, for example 'turn this into a skill: ...'.")
     new.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    new.add_argument("--stdin", action="store_true")
+    add_flag(new, "--stdin")
     new.add_argument("--event-json", default=None)
-    new.add_argument("--source-event-id", default="")
-    new.add_argument("--channel-ref", default="")
-    new.add_argument("--user-ref", default="")
+    add_event_metadata(new)
     new.add_argument("--name", required=True, help="Proposed skill name as a lowercase-hyphen slug.")
     new.add_argument("--source-run", action="append", default=[], help="User-selected source run id; repeat per run.")
     new.add_argument("--instruction", action="append", default=[], help="One fixed instruction; repeat in order.")
@@ -720,20 +673,20 @@ def _add_skill_draft_commands(learning_sub) -> None:
     new.add_argument("--precondition", action="append", default=[], help="One precondition; repeat per condition.")
     new.add_argument("--stop-condition", action="append", default=[], help="One stop condition; repeat per condition.")
     new.add_argument("--verification", action="append", default=[], help="One required verification step; repeat per step.")
-    new.add_argument("--dry-run", action="store_true")
-    new.set_defaults(func=cmd_learning_skill_draft_new)
+    add_flag(new, "--dry-run")
 
-    list_drafts = skill_draft_sub.add_parser("list", help="List local skill drafts and their review state.")
+    list_drafts = add_command(skill_draft_sub, "list", cmd_learning_skill_draft_list, "List local skill drafts and their review state.")
     list_drafts.add_argument("--limit", type=int, default=None)
-    list_drafts.set_defaults(func=cmd_learning_skill_draft_list)
 
-    show = skill_draft_sub.add_parser("show", help="Show one skill draft with its current generated-output checks.")
+    show = add_command(
+        skill_draft_sub, "show", cmd_learning_skill_draft_show,
+        "Show one skill draft with its current generated-output checks.",
+    )
     show.add_argument("draft_id")
-    show.set_defaults(func=cmd_learning_skill_draft_show)
 
-    review = skill_draft_sub.add_parser(
-        "review",
-        help="Record an explicit review decision. Approval activates the draft only when the generated-output checks pass.",
+    review = add_command(
+        skill_draft_sub, "review", cmd_learning_skill_draft_review,
+        "Record an explicit review decision. Approval activates the draft only when the generated-output checks pass.",
     )
     review.add_argument("draft_id")
     review.add_argument("--decision", choices=("approve", "revise", "reject"), required=True)
@@ -743,60 +696,63 @@ def _add_skill_draft_commands(learning_sub) -> None:
         default="",
         help="Optional reviewer note; OMH stores only its hash and length, not the note text.",
     )
-    review.set_defaults(func=cmd_learning_skill_draft_review)
+
+
+def _add_trace_input(parser: argparse.ArgumentParser, message_help: str) -> None:
+    parser.add_argument("message", nargs="*", help=message_help)
+    parser.add_argument("--source", choices=CHAT_SOURCES, default="generic")
+    parser.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
+    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
+    add_flag(parser, "--stdin")
+    parser.add_argument("--event-json", default=None)
+    parser.add_argument("--executor", type=canonical_executor_profile, default="choose")
+    parser.add_argument("--source-ref", default="")
+    add_event_metadata(parser)
+
+
+def _add_review_metadata(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--reviewer-ref", default="operator")
+    parser.add_argument(
+        "--review-note", default="",
+        help="Optional operator note; OMH stores only its hash and length, not the note text.",
+    )
 
 
 def _add_learning_commands(sub) -> None:
-    learning = sub.add_parser(
-        "learning",
+    learning_sub = add_group(
+        sub, "learning",
         help="Record workflow learning traces, evals, improvement candidates, and regression cases.",
     )
-    learning_sub = learning.add_subparsers(dest="learning_command", required=True)
 
-    route_signal = learning_sub.add_parser(
-        "route-signal",
-        help="Classify a self-improvement signal before any memory, skill, wiki, retrospective, or automation write.",
+    route_signal = add_command(
+        learning_sub, "route-signal", cmd_learning_route_signal,
+        "Classify a self-improvement signal before any memory, skill, wiki, retrospective, or automation write.",
     )
     route_signal.add_argument("message", nargs="*", help="Self-improvement signal to classify.")
     route_signal.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    route_signal.add_argument("--stdin", action="store_true")
+    add_flag(route_signal, "--stdin")
     route_signal.add_argument("--event-json", default=None)
     route_signal.add_argument("--source-kind", default="operator_feedback")
-    route_signal.add_argument("--source-event-id", default="")
-    route_signal.add_argument("--channel-ref", default="")
-    route_signal.add_argument("--user-ref", default="")
+    add_event_metadata(route_signal)
     route_signal.add_argument("--source-ref", default="")
     route_signal.add_argument("--title", default="")
-    route_signal.add_argument("--record", action="store_true")
-    route_signal.set_defaults(func=cmd_learning_route_signal)
+    add_flag(route_signal, "--record")
 
-    record = learning_sub.add_parser("record", help="Persist a metadata-only learning trace from chat or runtime evidence.")
-    record.add_argument("message", nargs="*", help="Chat message to route and record as a learning trace.")
-    record.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    record.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
-    record.add_argument("--limit", type=int, default=3)
-    record.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
-    record.add_argument("--stdin", action="store_true")
-    record.add_argument("--event-json", default=None)
-    record.add_argument("--executor", type=canonical_executor_profile, default="choose")
-    record.add_argument("--source-ref", default="")
-    record.add_argument("--source-event-id", default="")
-    record.add_argument("--channel-ref", default="")
-    record.add_argument("--user-ref", default="")
+    record = add_command(learning_sub, "record", cmd_learning_record, "Persist a metadata-only learning trace from chat or runtime evidence.")
+    _add_trace_input(record, "Chat message to route and record as a learning trace.")
     record.add_argument("--from-runtime-run", default="")
     record.add_argument("--outcome", choices=("unknown", "useful", "not_useful", "blocked", "failed"), default="unknown")
     record.add_argument("--feedback-summary", default="")
-    record.set_defaults(func=cmd_learning_record)
 
-    recap = learning_sub.add_parser(
-        "recap",
+    recap_sub = add_group(
+        learning_sub, "recap",
         help="Build, list, or show the bounded completion recap for one stored runtime run.",
     )
-    recap_sub = recap.add_subparsers(dest="recap_command", required=True)
 
-    recap_build = recap_sub.add_parser(
-        "build",
-        help="Project one stored runtime run into runtime_learning_recap/v1 for its current revision.",
+    recap_build = add_command(
+        recap_sub, "build", cmd_learning_recap_build,
+        "Project one stored runtime run into runtime_learning_recap/v1 for its current revision.",
     )
     recap_build.add_argument("run_id")
     recap_build.add_argument(
@@ -806,100 +762,73 @@ def _add_learning_commands(sub) -> None:
         help="Operator assessment. Recorded as supplied assessment; it never sets an evidence cell.",
     )
     recap_build.add_argument("--feedback-summary", default="")
-    recap_build.add_argument("--dry-run", action="store_true")
-    recap_build.set_defaults(func=cmd_learning_recap_build)
+    add_flag(recap_build, "--dry-run")
 
-    recap_list = recap_sub.add_parser("list", help="List stored runtime learning recap revisions.")
+    recap_list = add_command(recap_sub, "list", cmd_learning_recap_list, "List stored runtime learning recap revisions.")
     recap_list.add_argument("--run-id", default="")
     recap_list.add_argument("--limit", type=int, default=None)
-    recap_list.set_defaults(func=cmd_learning_recap_list)
 
-    recap_show = recap_sub.add_parser("show", help="Show one stored runtime learning recap revision.")
+    recap_show = add_command(recap_sub, "show", cmd_learning_recap_show, "Show one stored runtime learning recap revision.")
     recap_show.add_argument("recap_id")
-    recap_show.set_defaults(func=cmd_learning_recap_show)
 
-    missed_route = learning_sub.add_parser(
-        "missed-route",
-        help="Capture a reported missed OMH workflow route as trace, eval, regression, and review material.",
+    missed_route = add_command(
+        learning_sub, "missed-route", cmd_learning_missed_route,
+        "Capture a reported missed OMH workflow route as trace, eval, regression, and review material.",
     )
-    missed_route.add_argument("message", nargs="*", help="Chat message to route and record as a missed-route signal.")
-    missed_route.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    missed_route.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
-    missed_route.add_argument("--limit", type=int, default=3)
-    missed_route.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
-    missed_route.add_argument("--stdin", action="store_true")
-    missed_route.add_argument("--event-json", default=None)
-    missed_route.add_argument("--executor", type=canonical_executor_profile, default="choose")
-    missed_route.add_argument("--source-ref", default="")
-    missed_route.add_argument("--source-event-id", default="")
-    missed_route.add_argument("--channel-ref", default="")
-    missed_route.add_argument("--user-ref", default="")
+    _add_trace_input(missed_route, "Chat message to route and record as a missed-route signal.")
     missed_route.add_argument("--expected-workflow", default="")
     missed_route.add_argument("--expected-harness", default="")
     missed_route.add_argument("--expected-next-action", default="")
-    missed_route.add_argument(
-        "--fixture-message",
-        default="",
-        help="Operator-minimized replay fixture text. Omit it to create a non-replayable placeholder.",
-    )
-    missed_route.add_argument(
-        "--redacted-message",
-        default="",
-        help="Deprecated alias for --fixture-message; caller is responsible for minimizing private content.",
-    )
+    for option, description in (
+        ("--fixture-message", "Operator-minimized replay fixture text. Omit it to create a non-replayable placeholder."),
+        ("--redacted-message", "Deprecated alias for --fixture-message; caller is responsible for minimizing private content."),
+    ):
+        missed_route.add_argument(option, default="", help=description)
     missed_route.add_argument("--rubric", default="missed-route")
     missed_route.add_argument("--target-type", default="routing")
     missed_route.add_argument("--title", default="")
-    missed_route.add_argument("--dry-run", action="store_true")
-    missed_route.set_defaults(func=cmd_learning_missed_route)
+    add_flag(missed_route, "--dry-run")
 
-    list_cmd = learning_sub.add_parser("list", help="List local workflow learning traces.")
+    list_cmd = add_command(learning_sub, "list", cmd_learning_list, "List local workflow learning traces.")
     list_cmd.add_argument("--limit", type=int, default=None)
-    list_cmd.set_defaults(func=cmd_learning_list)
 
-    show_cmd = learning_sub.add_parser("show", help="Show one workflow learning trace.")
+    show_cmd = add_command(learning_sub, "show", cmd_learning_show, "Show one workflow learning trace.")
     show_cmd.add_argument("trace_id")
-    show_cmd.set_defaults(func=cmd_learning_show)
 
-    eval_cmd = learning_sub.add_parser("eval", help="Evaluate one learning trace against deterministic rubrics.")
+    eval_cmd = add_command(learning_sub, "eval", cmd_learning_eval, "Evaluate one learning trace against deterministic rubrics.")
     eval_cmd.add_argument("trace_id")
     eval_cmd.add_argument("--rubric", default="default")
-    eval_cmd.add_argument("--dry-run", action="store_true")
-    eval_cmd.set_defaults(func=cmd_learning_eval)
+    add_flag(eval_cmd, "--dry-run")
 
-    candidate = learning_sub.add_parser("candidate", help="Create a review-only improvement candidate from a trace eval.")
+    candidate = add_command(learning_sub, "candidate", cmd_learning_candidate, "Create a review-only improvement candidate from a trace eval.")
     candidate.add_argument("trace_id")
     candidate.add_argument("--rubric", default="default")
     candidate.add_argument("--target-type", default="workflow_rubric")
     candidate.add_argument("--title", default="")
-    candidate.add_argument("--dry-run", action="store_true")
-    candidate.set_defaults(func=cmd_learning_candidate)
+    add_flag(candidate, "--dry-run")
 
-    proposal = learning_sub.add_parser(
-        "proposal",
-        help="Create a non-applying patch proposal from an approved improvement candidate.",
+    proposal = add_command(
+        learning_sub, "proposal", cmd_learning_proposal,
+        "Create a non-applying patch proposal from an approved improvement candidate.",
     )
     proposal.add_argument("candidate_id")
-    proposal.add_argument("--dry-run", action="store_true")
-    proposal.set_defaults(func=cmd_learning_proposal)
+    add_flag(proposal, "--dry-run")
 
-    review = learning_sub.add_parser("review", help="Show the local workflow learning human-review queue.")
+    review = add_command(learning_sub, "review", cmd_learning_review, "Show the local workflow learning human-review queue.")
     review.add_argument("--limit", type=int, default=20, help="Maximum review queue entries to return.")
-    review.add_argument("--all", action="store_true", help="Return the full review queue.")
-    review.set_defaults(func=cmd_learning_review)
+    add_flag(review, "--all", "Return the full review queue.")
 
-    store_routes = learning_sub.add_parser(
-        "store-routes",
-        help="List metadata-only self-improvement store-route records awaiting review.",
+    store_routes = add_command(
+        learning_sub, "store-routes", cmd_learning_store_routes,
+        "List metadata-only self-improvement store-route records awaiting review.",
     )
     store_routes.add_argument("--limit", type=int, default=20, help="Maximum store routes to return.")
-    store_routes.add_argument("--all", action="store_true", help="Return all matching store routes.")
-    store_routes.add_argument("--include-resolved", action="store_true", help="Include approved, changed, and discarded routes.")
-    store_routes.set_defaults(func=cmd_learning_store_routes)
+    add_flag(store_routes, "--all", "Return all matching store routes.")
+    add_flag(store_routes, "--include-resolved", "Include approved, changed, and discarded routes.")
 
-    review_route = learning_sub.add_parser(
-        "review-route",
-        help="Record a metadata-only destination review decision for a store-route record.",
+    review_route = add_command(
+        learning_sub, "review-route", cmd_learning_review_route,
+        "Record a metadata-only destination review decision for a store-route record.",
     )
     review_route.add_argument("route_id")
     review_route.add_argument(
@@ -908,49 +837,34 @@ def _add_learning_commands(sub) -> None:
         required=True,
     )
     review_route.add_argument("--destination", default="")
-    review_route.add_argument("--reviewer-ref", default="operator")
-    review_route.add_argument(
-        "--review-note",
-        default="",
-        help="Optional operator note; OMH stores only its hash and length, not the note text.",
-    )
-    review_route.set_defaults(func=cmd_learning_review_route)
+    _add_review_metadata(review_route)
 
-    review_candidate = learning_sub.add_parser(
-        "review-candidate",
-        help="Record a human review decision for an improvement candidate.",
+    review_candidate = add_command(
+        learning_sub, "review-candidate", cmd_learning_review_candidate,
+        "Record a human review decision for an improvement candidate.",
     )
     review_candidate.add_argument("candidate_id")
     review_candidate.add_argument("--decision", choices=("approve", "revise", "reject"), required=True)
-    review_candidate.add_argument("--reviewer-ref", default="operator")
-    review_candidate.add_argument(
-        "--review-note",
-        default="",
-        help="Optional operator note; OMH stores only its hash and length, not the note text.",
-    )
-    review_candidate.set_defaults(func=cmd_learning_review_candidate)
+    _add_review_metadata(review_candidate)
 
-    export = learning_sub.add_parser("export", help="Create a redacted workflow learning review bundle.")
+    export = add_command(learning_sub, "export", cmd_learning_export, "Create a redacted workflow learning review bundle.")
     export.add_argument("--trace-id", action="append", default=[], help="Trace id to include; may be repeated.")
     export.add_argument("--limit", type=int, default=20, help="Maximum recent traces to include when no trace id is provided.")
-    export.add_argument("--all", action="store_true", help="Include all traces when no trace id is provided.")
-    export.add_argument("--dry-run", action="store_true")
-    export.set_defaults(func=cmd_learning_export)
+    add_flag(export, "--all", "Include all traces when no trace id is provided.")
+    add_flag(export, "--dry-run")
 
-    audit = learning_sub.add_parser("audit", help="Audit local workflow learning readiness without mutating records.")
+    audit = add_command(learning_sub, "audit", cmd_learning_audit, "Audit local workflow learning readiness without mutating records.")
     audit.add_argument("--limit", type=int, default=20, help="Maximum recent traces to summarize.")
-    audit.add_argument("--all", action="store_true", help="Audit and summarize all traces.")
-    audit.set_defaults(func=cmd_learning_audit)
+    add_flag(audit, "--all", "Audit and summarize all traces.")
 
-    metrics = learning_sub.add_parser(
-        "metrics",
-        help="Aggregate privacy-safe routing quality metrics from local learning traces.",
+    metrics = add_command(
+        learning_sub, "metrics", cmd_learning_metrics,
+        "Aggregate privacy-safe routing quality metrics from local learning traces.",
     )
     metrics.add_argument("--limit", type=int, default=None, help="Use only the newest N learning traces.")
-    metrics.set_defaults(func=cmd_learning_metrics)
 
-    calibration = learning_sub.add_parser(
-        "route-calibration",
+    calibration = add_command(
+        learning_sub, "route-calibration", cmd_learning_route_calibration,
         help=(
             "Compare the hand-written routing corpus against locally recorded routing decisions "
             "(no network, no model, no message text)."
@@ -965,13 +879,11 @@ def _add_learning_commands(sub) -> None:
             "an empty string to read every record."
         ),
     )
-    calibration.add_argument("--json", action="store_true", help="Print the full machine-readable payload.")
-    calibration.set_defaults(func=cmd_learning_route_calibration)
+    add_flag(calibration, "--json", "Print the full machine-readable payload.")
 
-    regression = learning_sub.add_parser("regression", help="Manage deterministic workflow regression cases.")
-    regression_sub = regression.add_subparsers(dest="regression_command", required=True)
+    regression_sub = add_group(learning_sub, "regression", help="Manage deterministic workflow regression cases.")
 
-    regression_add = regression_sub.add_parser("add", help="Create a regression case from a learning trace.")
+    regression_add = add_command(regression_sub, "add", cmd_learning_regression_add, "Create a regression case from a learning trace.")
     regression_add.add_argument("trace_id")
     regression_add.add_argument("--fixture-message", default="", help="Operator-minimized replay fixture text.")
     regression_add.add_argument(
@@ -982,21 +894,16 @@ def _add_learning_commands(sub) -> None:
     regression_add.add_argument("--expected-workflow", default="")
     regression_add.add_argument("--expected-harness", default="")
     regression_add.add_argument("--expected-next-action", default="")
-    regression_add.set_defaults(func=cmd_learning_regression_add)
 
-    regression_replay = regression_sub.add_parser("replay", help="Replay local workflow regression cases.")
+    regression_replay = add_command(regression_sub, "replay", cmd_learning_regression_replay, "Replay local workflow regression cases.")
     regression_replay.add_argument("--limit", type=int, default=None)
-    regression_replay.set_defaults(func=cmd_learning_regression_replay)
 
-    index = learning_sub.add_parser("index", help="Check or rebuild the local workflow learning index.")
-    index_sub = index.add_subparsers(dest="index_command", required=True)
+    index_sub = add_group(learning_sub, "index", help="Check or rebuild the local workflow learning index.")
 
-    index_check = index_sub.add_parser("check", help="Validate learning_index.json against local learning records.")
-    index_check.set_defaults(func=cmd_learning_index_check)
+    add_command(index_sub, "check", cmd_learning_index_check, "Validate learning_index.json against local learning records.")
 
-    index_rebuild = index_sub.add_parser("rebuild", help="Rebuild learning_index.json from local learning records.")
-    index_rebuild.add_argument("--dry-run", action="store_true")
-    index_rebuild.set_defaults(func=cmd_learning_index_rebuild)
+    index_rebuild = add_command(index_sub, "rebuild", cmd_learning_index_rebuild, "Rebuild learning_index.json from local learning records.")
+    add_flag(index_rebuild, "--dry-run")
 
     _add_skill_draft_commands(learning_sub)
     # #1571: the promotion lifecycle a reviewed draft needs already ships under

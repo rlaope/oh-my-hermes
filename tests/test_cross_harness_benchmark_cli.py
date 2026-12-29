@@ -3,11 +3,11 @@ from __future__ import annotations
 from contextlib import chdir
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_path, temporary_root
+from _cli_harness import assert_cli_ok, run_cli
 from omh.commands.cross_harness_benchmark import cmd_benchmark_validate
 from omh.commands.main import build_parser, main
 from omh.quality.cross_harness_benchmark import JsonValue
@@ -29,8 +29,7 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
     def test_validate_reads_one_explicit_file_without_creating_runtime_state(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             input_path = root / "input.json"
             input_path.write_text(json.dumps(_benchmark_input()), encoding="utf-8")
             with chdir(root):
@@ -45,8 +44,7 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
     def test_copied_passing_file_is_contract_certified_without_verified_execution(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            input_path = Path(tmp) / "copied-passing-input.json"
+        with temporary_path("copied-passing-input.json") as input_path:
             input_path.write_text(json.dumps(_benchmark_input()), encoding="utf-8")
 
             self._assert_unverified_level_five(
@@ -85,10 +83,9 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
         )
         result["child_results"] = [{"id": "primary", "result": "fail"}]
         encoded = json.dumps(benchmark_input)
-        validate_status, validate_stdout, validate_stderr = run_cli(
+        validate_stdout = assert_cli_ok(self, run_cli(
             ["benchmark", "validate", "--stdin"], stdin_text=encoded
-        )
-        self.assertEqual(validate_status, 0, validate_stderr)
+        ))
         failed_outcome = next(
             outcome
             for outcome in json.loads(validate_stdout)["outcomes"]
@@ -117,8 +114,7 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
     def test_invalid_input_variants_return_deterministic_structured_errors(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             missing_path = root / "missing.json"
             malformed_path = root / "malformed.json"
             malformed_path.write_text("{", encoding="utf-8")
@@ -206,8 +202,7 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
             def read(self, _size: int = -1) -> str:
                 raise KeyboardInterrupt
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             input_path = root / "input.json"
             input_path.write_text(json.dumps(_benchmark_input()), encoding="utf-8")
             with (

@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 import unittest
 
+from _assertions import assert_attributes, assert_contains, assert_fields
 from _standalone_bundle import _load_standalone_bundle_awareness
 from omh.quality.chat_card_coverage import CHAT_CARD_COVERAGE_CASES, build_chat_card_coverage_demo
 from omh.quality.native_skill_competition import (
@@ -138,8 +139,7 @@ class JitLearnCatalogContractTests(unittest.TestCase):
         if definition is None:
             return
 
-        self.assertEqual(definition.phase, "learning-target")
-        self.assertEqual(definition.quality_tier, "source-gated")
+        assert_attributes(self, definition, phase="learning-target", quality_tier="source-gated")
         normalized_inputs = " ".join(value.casefold().replace("_", " ") for value in definition.required_inputs)
         for required in (
             "reviewed",
@@ -159,8 +159,7 @@ class JitLearnCatalogContractTests(unittest.TestCase):
             return
 
         frontmatter = template.content.split("---", 2)[1]
-        self.assertIn('\nname: "omh-jit-learn"\n', frontmatter)
-        self.assertIn("\n    phase: learning-target\n", frontmatter)
+        assert_contains(self, frontmatter, '\nname: "omh-jit-learn"\n', "\n    phase: learning-target\n")
         self.assertIn("\n    quality_tier: source-gated\n", frontmatter)
 
     def test_harness_exposes_confirmation_first_evidence_ladder(self) -> None:
@@ -204,8 +203,7 @@ class JitLearnRenderedProtocolTests(unittest.TestCase):
         normalized = " ".join(body.casefold().split())
 
         self.assertIn(str(DEEP_INTERVIEW_MAX_ROUNDS), normalized)
-        self.assertIn("one question", normalized)
-        self.assertIn("one question per", normalized)
+        assert_contains(self, normalized, "one question", "one question per")
         for dimension in ("urgency", "current level", "application window"):
             with self.subTest(dimension=dimension):
                 self.assertIn(dimension, normalized)
@@ -477,8 +475,7 @@ class JitLearnRoutingAndCardContractTests(unittest.TestCase):
         row = next(item for item in payload["cases"] if item["id"] == "jit-learn")
         self.assertTrue(row["passed"], row["issues"])
         self.assertEqual(row["observed"]["workflow"], "jit-learn")
-        self.assertEqual(row["observed"]["kind"], "jit_learn")
-        self.assertEqual(row["observed"]["phase"], "learning_target_confirmation")
+        assert_fields(self, row, "observed", kind="jit_learn", phase="learning_target_confirmation")
         self.assertEqual(row["observed"]["next_action"], "prepare_learning_brief")
         self.assertGreaterEqual(row["observed"]["action_count"], 1)
         self.assertGreaterEqual(row["observed"]["primary_action_count"], 1)

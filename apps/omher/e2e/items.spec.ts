@@ -2,47 +2,26 @@
 // means, links, activity), a comment that sends one `kanban.comment`, and Unblock on a blocked task (one
 // `kanban.unblock`). Hermes older than 0.21.4 shows "Needs Hermes 0.21.4" and asks nothing.
 // Shots (the list, an item): OMHER_SHOTS=<dir>.
+import { captureStillShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const NASTY = '-p default; $(id) `x` | --profile=evil "q"';
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const kanbanCalls = async (): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op.startsWith("kanban."));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
-}
+const shot = captureStillShots(SHOTS);
 
 // `shown`: the view the page settles on. An old Hermes swaps `items` for `items-old` as soon as the bridge refuses,
 // so `items` may never be seen there; waiting on it made that test fail by timing.
 async function openItems(page: Page, shown = "items") {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   await expect(page.getByTestId(shown)).toBeVisible();
 }
 

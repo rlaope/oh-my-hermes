@@ -1,33 +1,14 @@
 // PR 3 E2E (rule 91): Start at login toggle in Settings › General › System + SubagentsTab delegation controls
 import { expect, test } from "@playwright/test";
+import { openBotList } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("3A: Start at login toggle persists in Settings › General › System", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("nav-settings").click();
   const toggle = page.getByTestId("set-autostart");
   await expect(toggle).toBeVisible();
@@ -64,8 +45,7 @@ test("3B: SubagentsTab displays profile-wide active delegation and toggles spawn
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("panel-button").click();
   await page.getByTestId("panel-tab-details").click();
   await page.getByTestId("details-tool-subagents").click();

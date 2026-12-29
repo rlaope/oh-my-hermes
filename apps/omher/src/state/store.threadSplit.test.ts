@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge } from "./__fixtures__/bridge";
 import { threadKey } from "../threads/types";
 import { rowPreview } from "../threads/ThreadTree";
 import { setLang } from "../i18n";
@@ -18,13 +18,8 @@ const TASK = "요청자가 원하는 것: 채팅 전반의 UI 개선안을 도�
 const ASKED = "이런것들 ui 개선안 도출좀 채팅 전반적으로 봇기능 전부";
 
 function fake() {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push({ op, params });
       switch (op) {
@@ -59,8 +54,8 @@ function fake() {
           return {};
       }
     }) as BridgeLike["request"],
-  };
-  return { bridge, emit: (ev: BridgeEvent) => anyH!(ev), ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
+  });
+  return { bridge, emit, ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
 }
 
 async function started() {

@@ -5,9 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.runtime_reader import read_omh_hud  # noqa: E402
 from test_kanban_board_reader import NOW, build_board, task  # noqa: E402

@@ -26,9 +26,7 @@ def display_width(text: str) -> int:
     visible = _ANSI_ESCAPE_RE.sub("", str(text))
     width = 0
     for character in visible:
-        if unicodedata.combining(character):
-            continue
-        if unicodedata.category(character) in {"Cc", "Cf"}:
+        if unicodedata.combining(character) or unicodedata.category(character) in {"Cc", "Cf"}:
             continue
         width += 2 if unicodedata.east_asian_width(character) in {"F", "W"} else 1
     return width

@@ -30,10 +30,10 @@ import time
 import unittest
 from pathlib import Path
 
+from _fixture_files import write_json_fixture
+from _assertions import IS_NONE, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _hermes_session_rows import row, write_sessions
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_contracts import FanoutContractError
@@ -94,38 +94,44 @@ delegation:
         - name: researcher
 """
 
-IDENTITIES = {
-    "schema_version": "omh_identity_profiles/v1",
-    "identities": {
-        "script-coding": {
-            "prompt": "Implement small scripts directly.",
-            "model_chain": [
-                {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
-            ],
-        },
-        "review": {
-            "prompt": "Find concrete defects first.",
-            "model_chain": [
-                {"model_id": "gpt-6.1-sol", "reasoning_effort": "xhigh"},
-            ],
-        },
-    },
-}
 
-IDENTITIES_TWO_CHAINS = {
-    "schema_version": "omh_identity_profiles/v1",
-    "identities": {
-        "alpha": {
-            "prompt": "Alpha prompt.",
-            "model_chain": [{"model_id": "alpha-head", "reasoning_effort": "high"}],
+def _profiles(identities: dict) -> dict:
+    return {"schema_version": "omh_identity_profiles/v1", "identities": identities}
+
+
+def _profile(prompt: str, *chain: tuple[str, str]) -> dict:
+    return {
+        "prompt": prompt,
+        "model_chain": [{"model_id": model, "reasoning_effort": effort} for model, effort in chain],
+    }
+
+
+def _script_config(digest: str) -> dict:
+    return {
+        "schema_version": "omh_identity_profiles/v1",
+        "identities": {
+            "script-coding": {
+                "prompt": "Implement small scripts directly.",
+                "model_chain": ({"model_id": "deepseek-flash", "reasoning_effort": "low"},),
+            }
         },
-        "beta": {
-            "prompt": "Beta prompt.",
-            "model_chain": [{"model_id": "beta-head", "reasoning_effort": "low"}],
-        },
-    },
-}
+        "fingerprint": {"source": "identities.json", "digest": digest},
+    }
+
+
+IDENTITIES = _profiles({
+    "script-coding": _profile(
+        "Implement small scripts directly.",
+        ("deepseek-flash", "low"),
+        ("glm-5.3-flash", "low"),
+    ),
+    "review": _profile("Find concrete defects first.", ("gpt-6.1-sol", "xhigh")),
+})
+
+IDENTITIES_TWO_CHAINS = _profiles({
+    "alpha": _profile("Alpha prompt.", ("alpha-head", "high")),
+    "beta": _profile("Beta prompt.", ("beta-head", "low")),
+})
 
 
 class _Homes:
@@ -139,7 +145,7 @@ class _Homes:
     def write_identities(self, document: object = IDENTITIES) -> None:
         routing = self.omh / "routing"
         routing.mkdir(parents=True, exist_ok=True)
-        (routing / "identities.json").write_text(json.dumps(document), encoding="utf-8")
+        write_json_fixture(routing / "identities.json", document)
 
     def homes(self) -> dict[str, str]:
         return {"omh_home": str(self.omh), "hermes_home": str(self.hermes)}
@@ -164,10 +170,7 @@ class BundleChainReaderTest(unittest.TestCase):
         profile = {"prompt": "p", "model_chain": [{"model_id": "deepseek-flash"}]}
         for enabled in (True, False, "false", 0, None, []):
             with self.subTest(enabled=enabled):
-                self.homes.write_identities({
-                    "schema_version": "omh_identity_profiles/v1",
-                    "identities": {"one": {**profile, "enabled": enabled}},
-                })
+                self.homes.write_identities(_profiles({"one": {**profile, "enabled": enabled}}))
                 canonical = read_identity_profiles_config(self.homes.omh)
                 bundle = read_identity_chains(self.homes.omh)
                 self.assertEqual(bundle["fingerprint"], canonical["fingerprint"] if canonical else None)
@@ -181,10 +184,7 @@ class BundleChainReaderTest(unittest.TestCase):
         profile = {"prompt": "review code", "model_chain": [{"model_id": "claude-opus-5-5", "reasoning_effort": "high"}]}
         digests = {}
         for label, extra in (("absent", {}), ("true", {"enabled": True}), ("false", {"enabled": False})):
-            self.homes.write_identities({
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {"reviewer": {**profile, **extra}},
-            })
+            self.homes.write_identities(_profiles({"reviewer": {**profile, **extra}}))
             canonical = read_identity_profiles_config(self.homes.omh)["fingerprint"]["digest"]
             self.assertEqual(read_identity_chains(self.homes.omh)["fingerprint"]["digest"], canonical)
             digests[label] = canonical
@@ -195,8 +195,7 @@ class BundleChainReaderTest(unittest.TestCase):
 
     def test_absent_document_reads_empty(self):
         result = read_identity_chains(self.homes.omh)
-        self.assertEqual(result["identities"], {})
-        self.assertIsNone(result["fingerprint"])
+        assert_field_checks(self, result, identities={}, fingerprint=IS_NONE)
 
     def test_valid_document_gives_chains_and_fingerprint(self):
         self.homes.write_identities()
@@ -205,8 +204,7 @@ class BundleChainReaderTest(unittest.TestCase):
             result["identities"]["script-coding"],
             (("deepseek-flash", "low"), ("glm-5.3-flash", "low")),
         )
-        self.assertEqual(result["fingerprint"]["source"], "identities.json")
-        self.assertTrue(result["fingerprint"]["digest"])
+        assert_field_checks(self, result, "fingerprint", source="identities.json", digest=TRUTHY)
 
     def test_fingerprint_matches_canonical_loader(self):
         self.homes.write_identities()
@@ -215,23 +213,11 @@ class BundleChainReaderTest(unittest.TestCase):
         self.assertEqual(bundle["fingerprint"], canonical["fingerprint"])
 
     def test_chain_invalid_profile_is_dropped(self):
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "good": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "m1", "reasoning_effort": "low"}],
-                },
-                "bad": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "-injected", "reasoning_effort": "low"}],
-                },
-                "jev": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "jev-1.13", "reasoning_effort": ""}],
-                },
-            },
-        }
+        document = _profiles({
+            "good": _profile("ok", ("m1", "low")),
+            "bad": _profile("ok", ("-injected", "low")),
+            "jev": _profile("ok", ("jev-1.13", "")),
+        })
         self.homes.write_identities(document)
         result = read_identity_chains(self.homes.omh)
         self.assertEqual(sorted(result["identities"]), ["good"])
@@ -239,29 +225,18 @@ class BundleChainReaderTest(unittest.TestCase):
     def test_prompt_only_valid_profile_is_excluded(self):
         # A profile whose chain is invalid is dropped from the chain view. The
         # prompt reader drops it too (test_prompt_reader_admits_only_chain_valid_profiles).
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "broken-chain": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "", "reasoning_effort": ""}],
-                },
-            },
-        }
+        document = _profiles({"broken-chain": _profile("ok", ("", ""))})
         self.homes.write_identities(document)
         self.assertEqual(read_identity_chains(self.homes.omh)["identities"], {})
 
     def test_prompt_reader_admits_only_chain_valid_profiles(self):
         # One per-profile contract for both views: a profile with an invalid
         # chain or an unknown field injects no prompt either.
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "good": {"prompt": "ok", "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": ""}]},
-                "half": {"prompt": "p", "model_chain": []},
-                "extra": {"prompt": "p", "model_chain": [{"model_id": "m", "reasoning_effort": ""}], "unknown": "x"},
-            },
-        }
+        document = _profiles({
+            "good": _profile("ok", ("deepseek-flash", "")),
+            "half": {"prompt": "p", "model_chain": []},
+            "extra": {"prompt": "p", "model_chain": [{"model_id": "m", "reasoning_effort": ""}], "unknown": "x"},
+        })
         self.homes.write_identities(document)
         self.assertEqual(read_identity_prompts(self.homes.omh), {"good": "ok"})
 
@@ -281,27 +256,14 @@ class FanoutIdentityContractTest(unittest.TestCase):
                 },
                 {"unit_id": "docs", "owner": "codex", "file_scope": ["docs/"]},
             ],
-            identity_config={
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "script-coding": {
-                        "prompt": "Implement small scripts directly.",
-                        "model_chain": (
-                            {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                        ),
-                    }
-                },
-                "fingerprint": {"source": "identities.json", "digest": "abcd1234abcd1234"},
-            },
+            identity_config=_script_config("abcd1234abcd1234"),
         )
         units = {unit["unit_id"]: unit for unit in contract["units"]}
         route = units["impl"]["handoff"]["model_route"]
         self.assertEqual(route["identity_id"], "script-coding")
         self.assertEqual(route["identity_fingerprint"]["digest"], "abcd1234abcd1234")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
-        self.assertEqual(route["provenance"], "identity_chain_head")
+        assert_fields(self, route, selected_model="deepseek-flash", selected_reasoning_effort="low")
+        assert_fields(self, route, catalog_kind="user_identity_config", provenance="identity_chain_head")
         self.assertIn("claim_boundary", route)
         self.assertNotIn("Implement small scripts", json.dumps(contract))
         self.assertNotIn("model_route", units["docs"]["handoff"])
@@ -316,8 +278,7 @@ class FanoutIdentityContractTest(unittest.TestCase):
             },
         )
         assert route is not None
-        self.assertEqual(route["selected_model"], "custom-model")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route, selected_model="custom-model", identity_id="script-coding")
 
     def test_unknown_identity_unit_records_unknown_attempt(self):
         route = model_route_for_unit(
@@ -393,18 +354,7 @@ class FanoutIdentityContractTest(unittest.TestCase):
 class CodingDelegationIdentityTest(unittest.TestCase):
     """`build_coding_delegation_payload` carries identity route metadata."""
 
-    _IDENTITY_CONFIG = {
-        "schema_version": "omh_identity_profiles/v1",
-        "identities": {
-            "script-coding": {
-                "prompt": "Implement small scripts directly.",
-                "model_chain": (
-                    {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                ),
-            }
-        },
-        "fingerprint": {"source": "identities.json", "digest": "feed1234feed1234"},
-    }
+    _IDENTITY_CONFIG = _script_config("feed1234feed1234")
 
     def test_identity_resolves_model_route_in_payload_and_handoff(self):
         payload = build_coding_delegation_payload(
@@ -417,8 +367,7 @@ class CodingDelegationIdentityTest(unittest.TestCase):
         route = payload["model_route"]
         self.assertEqual(route["identity_id"], "script-coding")
         self.assertEqual(route["identity_fingerprint"]["digest"], "feed1234feed1234")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
+        assert_fields(self, route, selected_model="deepseek-flash", catalog_kind="user_identity_config")
         self.assertIn("claim_boundary", route)
         handoff_key = next(k for k in ("executor_handoff", "runtime_handoff", "prompt_handoff") if k in payload)
         self.assertEqual(payload[handoff_key]["model_route"], route)
@@ -460,8 +409,7 @@ class CodingDelegationIdentityTest(unittest.TestCase):
         )
         route = payload["model_route"]
         self.assertEqual(route["selected_model"], "custom-model")
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route, provenance="request_named_model", identity_id="script-coding")
 
 
 class IdentityRouteProvenanceTest(unittest.TestCase):
@@ -487,8 +435,7 @@ class IdentityRouteProvenanceTest(unittest.TestCase):
                 omh_home,
             )
             record = load_delegation_route_provenance(omh_home)[-1]
-            self.assertEqual(record["identity"], "script-coding")
-            self.assertEqual(record["identity_digest"], "abcd1234abcd1234")
+            assert_fields(self, record, identity="script-coding", identity_digest="abcd1234abcd1234")
 
     def test_records_without_identity_stay_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -550,14 +497,11 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
     def test_set_identity_routes_chain_head_and_records_metadata(self):
         result = self._call(session="S", task="t1", action="set", identity="alpha")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["identity"], "alpha")
-        self.assertTrue(result["identity_digest"])
+        assert_field_checks(self, result, identity="alpha", identity_digest=TRUTHY)
         keys = read_delegation_route(self.homes.hermes)
-        self.assertEqual(keys["model"], "alpha-head")
-        self.assertEqual(keys["reasoning_effort"], "high")
+        assert_fields(self, keys, model="alpha-head", reasoning_effort="high")
         provenance = load_delegation_route_provenance(self.homes.omh)[-1]
-        self.assertEqual(provenance["identity"], "alpha")
-        self.assertEqual(provenance["origin"], "head")
+        assert_fields(self, provenance, identity="alpha", origin="head")
         self.assertEqual(result["conversation_route"], "recorded")
         self.assertEqual(
             [c["model"] for c in result["fallback_candidates"]],
@@ -577,18 +521,13 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
 
     def test_unknown_identity_is_choice_required_not_fallback(self):
         result = self._call(session="S", task="t1", action="set", identity="ghost")
-        self.assertEqual(result["status"], "choice_required")
-        self.assertEqual(result["reason"], "unknown_identity")
-        self.assertEqual(result["identity"], "ghost")
+        assert_fields(self, result, status="choice_required", reason="unknown_identity", identity="ghost")
         # The common directory answers with qualified references: the legacy
         # custom names plus every shipped built-in, never a silent substitute.
         available = result["available_identities"]
-        self.assertIn("custom:alpha", available)
-        self.assertIn("custom:beta", available)
-        self.assertIn("builtin:reviewer", available)
+        assert_contains(self, available, "custom:alpha", "custom:beta", "builtin:reviewer")
         # The legacy unqualified chain names keep working, so they stay listed.
-        self.assertIn("alpha", available)
-        self.assertIn("beta", available)
+        assert_contains(self, available, "alpha", "beta")
         self.assertEqual(read_delegation_route(self.homes.hermes), {})
         self.assertEqual(load_delegation_route_provenance(self.homes.omh), [])
 
@@ -601,18 +540,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self.assertTrue(result["identities_fingerprint"])
 
     def test_identity_fallback_advances_within_identity_chain(self):
-        doc = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "high"},
-                    ],
-                },
-            },
-        }
+        doc = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "high"))})
         self.homes.write_identities(doc)
         self._call(session="S", task="t1", action="set", identity="lane")
         result = self._call(session="S", task="t1", action="fallback")
@@ -621,33 +549,20 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         keys = read_delegation_route(self.homes.hermes)
         self.assertEqual(keys["model"], "lane-next")
         provenance = load_delegation_route_provenance(self.homes.omh)[-1]
-        self.assertEqual(provenance["identity"], "lane")
-        self.assertEqual(provenance["origin"], "fallback")
+        assert_fields(self, provenance, identity="lane", origin="fallback")
 
     def test_identity_fallback_with_category_label_walks_identity_chain(self):
         # `set` with both an identity and a category records both. The
         # fallback must still continue the identity's chain; recovering the
         # category first looked for the identity's model in the category
         # chain and failed with "does not match category".
-        doc = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "high"},
-                    ],
-                },
-            },
-        }
+        doc = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "high"))})
         self.homes.write_identities(doc)
         routed = self._call(session="S", task="t1", action="set", identity="lane", category="architect")
         self.assertEqual(routed["status"], "routed", routed)
         result = self._call(session="S", task="t1", action="fallback")
         self.assertEqual(result["status"], "fell_back", result)
-        self.assertEqual(result["identity"], "lane")
-        self.assertEqual(result["category"], "architect")
+        assert_fields(self, result, identity="lane", category="architect")
         self.assertEqual(read_delegation_route(self.homes.hermes)["model"], "lane-next")
 
     def test_identity_fallback_never_crosses_into_mixture_category(self):
@@ -663,23 +578,12 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self._call(session="S", task="t1", action="set", identity="beta")
         # Edit identities.json between the set and the fallback.
         self.homes.write_identities(
-            {
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "beta": {
-                        "prompt": "Beta prompt v2.",
-                        "model_chain": [
-                            {"model_id": "beta-head", "reasoning_effort": "low"},
-                            {"model_id": "beta-next", "reasoning_effort": "low"},
-                        ],
-                    },
-                },
-            }
+            _profiles({
+                "beta": _profile("Beta prompt v2.", ("beta-head", "low"), ("beta-next", "low")),
+            })
         )
         result = self._call(session="S", task="t1", action="fallback")
-        self.assertEqual(result["status"], "choice_required")
-        self.assertEqual(result["reason"], "identity_config_changed")
-        self.assertEqual(result["identity"], "beta")
+        assert_fields(self, result, status="choice_required", reason="identity_config_changed", identity="beta")
         self.assertNotEqual(result["frozen_digest"], result["current_digest"])
 
     def test_identity_fallback_reports_deleted_identity(self):
@@ -688,8 +592,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
             {"schema_version": "omh_identity_profiles/v1", "identities": {}}
         )
         result = self._call(session="S", task="t1", action="fallback")
-        self.assertEqual(result["status"], "choice_required")
-        self.assertEqual(result["reason"], "identity_unavailable")
+        assert_fields(self, result, status="choice_required", reason="identity_unavailable")
 
     def test_clear_restores_baseline_after_identity_route(self):
         self._call(session="S", task="t1", action="set", identity="alpha")
@@ -698,18 +601,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self.assertEqual(read_delegation_route(self.homes.hermes), {})
 
     def test_attempt_selects_the_chain_position_and_is_set_only(self):
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "low"},
-                    ],
-                },
-            },
-        }
+        document = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "low"))})
         self.homes.write_identities(document)
         head = self._call(session="S", task="t1", action="set", identity="lane", attempt=1)
         self.assertEqual(head["status"], "routed", head)
@@ -734,8 +626,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         routed = self._call(session="S", task="t1", action="set",
                             identity="builtin:reviewer", category="quick")
         self.assertEqual(routed["status"], "routed", routed)
-        self.assertEqual(routed["identity"], "builtin:reviewer")
-        self.assertTrue(routed["identity_digest"])
+        assert_field_checks(self, routed, identity="builtin:reviewer", identity_digest=TRUTHY)
         provenance = load_delegation_route_provenance(self.homes.omh)[-1]
         self.assertEqual(provenance["identity"], "builtin:reviewer")
 
@@ -835,6 +726,10 @@ class DelegateRouteIdentityPerConversationTest(unittest.TestCase):
         self.assertNotEqual(by_session["A"]["alias"], by_session["B"]["alias"])
 
 
+def _assert_hermes_config(case, expected):
+    return case.assertEqual((case.homes.hermes / "config.yaml").read_text(encoding="utf-8"), expected)
+
+
 class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
     """Under `model_map`, identity chains are matched onto the user's options."""
 
@@ -854,33 +749,18 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
     def test_identity_set_names_matching_option_and_writes_nothing(self):
         result = self._call(action="set", identity="script-coding")
         self.assertEqual(result["status"], "option_selected", result)
-        self.assertEqual(result["delegation_backend"], "model_map")
-        self.assertEqual(result["identity"], "script-coding")
-        self.assertEqual(result["option"], "fast-flash")
+        assert_fields(self, result, delegation_backend="model_map", identity="script-coding", option="fast-flash")
         self.assertEqual(result["option_chain"][0]["option"], "fast-flash")
         self.assertNotIn("config.yaml", json.dumps(result))
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            MODEL_MAP_CONFIG,
-        )
+        _assert_hermes_config(self, MODEL_MAP_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.homes.omh), [])
 
     def test_identity_without_matching_option_is_not_applied(self):
         self.homes.write_identities(
-            {
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "exotic": {
-                        "prompt": "p",
-                        "model_chain": [{"model_id": "no-such-model", "reasoning_effort": "xhigh"}],
-                    },
-                },
-            }
+            _profiles({"exotic": _profile("p", ("no-such-model", "xhigh"))})
         )
         result = self._call(action="set", identity="exotic")
-        self.assertEqual(result["status"], "not_applied")
-        self.assertEqual(result["reason"], "no_matching_option")
-        self.assertEqual(result["identity"], "exotic")
+        assert_fields(self, result, status="not_applied", reason="no_matching_option", identity="exotic")
         self.assertIn("available_options", result)
 
     def test_identity_fallback_advances_across_options(self):
@@ -901,12 +781,8 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
 
     def test_unknown_identity_under_model_map_is_choice_required(self):
         result = self._call(action="set", identity="ghost")
-        self.assertEqual(result["status"], "choice_required")
-        self.assertEqual(result["reason"], "unknown_identity")
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            MODEL_MAP_CONFIG,
-        )
+        assert_fields(self, result, status="choice_required", reason="unknown_identity")
+        _assert_hermes_config(self, MODEL_MAP_CONFIG)
 
     def test_explicit_model_no_option_serves_is_not_replaced_by_identity(self):
         # The explicit model outranks the identity; with no option serving it,
@@ -940,14 +816,9 @@ class DelegateRouteIdentityProfileRoutesBackendTest(unittest.TestCase):
                 session_id="host-session",
             )
         )
-        self.assertEqual(result["status"], "not_applied")
-        self.assertEqual(result["reason"], "profile_routes_backend")
-        self.assertEqual(result["identity"], "review")
+        assert_fields(self, result, status="not_applied", reason="profile_routes_backend", identity="review")
         self.assertEqual(result["profiles"], ["coder", "researcher"])
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            PROFILE_ROUTES_CONFIG,
-        )
+        _assert_hermes_config(self, PROFILE_ROUTES_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.homes.omh), [])
 
 
@@ -1020,20 +891,15 @@ class FingerprintDriftFanoutTest(unittest.TestCase):
             omh_home_dir = Path(tmp) / "omh"
             routing = omh_home_dir / "routing"
             routing.mkdir(parents=True)
-            (routing / "identities.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_identity_profiles/v1",
-                        "identities": {
-                            "script-coding": {
-                                "prompt": "p",
-                                "model_chain": [{"model_id": "deepseek-flash"}],
-                            }
-                        },
+            write_json_fixture(routing / "identities.json", {
+                "schema_version": "omh_identity_profiles/v1",
+                "identities": {
+                    "script-coding": {
+                        "prompt": "p",
+                        "model_chain": [{"model_id": "deepseek-flash"}],
                     }
-                ),
-                encoding="utf-8",
-            )
+                },
+            })
 
             class _Paths:
                 omh_home: Path = omh_home_dir
@@ -1041,8 +907,7 @@ class FingerprintDriftFanoutTest(unittest.TestCase):
             note = _config_fingerprint_note(_Paths(), route)
             self.assertIsNotNone(note)
             assert note is not None
-            self.assertEqual(note["source"], "identities.json")
-            self.assertEqual(note["frozen_digest"], "frozen1111")
+            assert_fields(self, note, source="identities.json", frozen_digest="frozen1111")
             self.assertFalse(note["match"])
 
     def test_inventory_fingerprint_stays_inventory_only(self):

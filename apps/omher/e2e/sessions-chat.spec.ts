@@ -3,6 +3,8 @@
 // Bubbles, the one progress line, an approval card answered, Esc = the agent's interrupt, the model button,
 // the Terminal toggle, and close stopping the agent.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder, sendComposer, sendWithKeyboard, draftChat as draft } from "./chat-actions";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,11 +16,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 test.use({ colorScheme: "dark" });
 
 async function mock(op: string): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const out = await new Promise<{ result?: { calls?: { op: string; params: Record<string, unknown> }[] } }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -36,24 +35,13 @@ async function open(page: Page, folder = "/home/you/code/omher") {
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = f;
   }, folder);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-/** A New session chat on `agent` in the dialog's folder; nothing runs until its first message. */
-async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await openKami(page);
 }
 
 /** `agent` started by its first message (`first`), its answer done. */
 async function start(page: Page, agent: string, first = "/status") {
   await draft(page, agent);
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, first);
   await expect(page.getByTestId("session-chat")).not.toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
@@ -63,9 +51,7 @@ async function settle(page: Page) {
   await page.waitForTimeout(350);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Claude Code opens as a chat: bubbles, one progress line, no terminal", async ({ page }) => {
   await open(page);
@@ -74,8 +60,7 @@ test("Claude Code opens as a chat: bubbles, one progress line, no terminal", asy
   expect((await calls(page)).filter((c) => c.op === "chat.start")).toEqual([]);
   const row = page.locator("[data-testid=session-list] .ss-row").first();
   await expect(row.getByTestId("live-ring")).toHaveCount(0); // a draft: no ring
-  await page.getByTestId("composer").fill("explain the sessions feature");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "explain the sessions feature");
   await expect(page.getByTestId("terminal")).toHaveCount(0);
   // the first message names the session; the agent and the full path sit next to it
   await expect(page.getByTestId("session-title")).toHaveText("explain the sessions feature");
@@ -110,8 +95,7 @@ test("a file in a session's answer sits under its bubble in the same column, one
   await open(page);
   await draft(page, "claude");
   // the mock agent echoes the text: a MEDIA line in it comes back as a file under the answer
-  await page.getByTestId("composer").fill("here\nMEDIA:/w/media/report.zip");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "here\nMEDIA:/w/media/report.zip");
   const chat = page.getByTestId("session-chat");
   const msg = chat.getByTestId("bubble-bot").filter({ has: page.getByTestId("media") });
   await expect(msg).toHaveCount(1);
@@ -127,23 +111,19 @@ test("a file in a session's answer sits under its bubble in the same column, one
 test("the empty section's New session row opens a New session chat, then gives way to the session row", async ({ page }) => {
   await open(page);
   await expect(page.getByTestId("session-start")).toHaveAttribute("title", /Claude Code/);
-  await page.getByTestId("session-start").click();
-  await page.getByTestId("session-agent-claude").click();
+  for (const id of ["session-start", "session-agent-claude"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-none")).toHaveCount(0);
   await expect(page.locator("[data-testid=session-list] .ss-row")).toHaveCount(1);
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "hello");
   await expect.poll(async () => (await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "claude", cwd: "/home/you/code/omher" });
 });
 
 test("an approval card in a session: Deny first, answered with Allow for session, the row waits", async ({ page }) => {
   await open(page);
   await draft(page, "claude");
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
   await expect(card).toContainText("Run this command?");
@@ -175,8 +155,7 @@ test("an approval card in a session: Deny first, answered with Allow for session
 test("Esc and Stop send the agent's own interrupt; the model button switches the agent's model", async ({ page }) => {
   await open(page);
   await draft(page, "codex");
-  await page.getByTestId("composer").fill("/slow");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/slow");
   await expect(page.getByTestId("model-label")).toHaveText("GPT-6.1 Sol");
   // the answer shows a whole line at a time
   await expect(page.getByTestId("bubble-streaming")).toContainText("line 2");
@@ -216,8 +195,7 @@ test("a chat session resets first and loads xterm only when its Terminal view op
 test("Terminal toggle: Claude Code's terminal resumes the same conversation, and back to the chat continues it", async ({ page }) => {
   await open(page);
   await draft(page, "claude");
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("bubble-bot")).toBeVisible();
   await expect(page.getByTestId("activity")).toHaveAttribute("data-state", "done");
   const toggle = page.getByTestId("session-terminal-toggle");
@@ -254,16 +232,14 @@ test("Codex's terminal view starts its TUI fresh and the chat keeps running", as
   expect(c.find((x) => x.op === "start")?.resume).toBeUndefined();
   expect(c.filter((x) => x.op === "chat.close")).toHaveLength(0);
   await page.getByTestId("session-terminal-toggle").click();
-  await page.getByTestId("composer").fill("still here?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "still here?");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("still here?");
 });
 
 test("oh-my-hermes opens as a Hermes chat in the folder through the bridge", async ({ page }) => {
   await open(page, "/home/you/work/api");
   await draft(page, "omh");
-  await page.getByTestId("composer").fill("what is here?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "what is here?");
   await expect(page.getByTestId("session-agent")).toHaveText("oh-my-hermes");
   await expect(page.getByTestId("model-label")).toHaveText("Opus 5.5");
   const opened = (await bridgeCalls()).find((c) => c.op === "folder.open")!;
@@ -289,8 +265,7 @@ test("oh-my-hermes opens as a Hermes chat in the folder through the bridge", asy
 test("close stops the agent; an agent that exits ends the session with its reason", async ({ page }) => {
   await open(page);
   await draft(page, "claude");
-  await page.getByTestId("composer").fill("/exit");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   await expect(page.getByTestId("session-ended")).toContainText("Ended");
   await expect(page.getByTestId("composer")).toBeDisabled();
@@ -312,8 +287,7 @@ test("close stops the agent; an agent that exits ends the session with its reaso
 test("an ended session restarts in the same chat; Claude Code and Codex continue their conversation", async ({ page }) => {
   await open(page);
   await draft(page, "codex");
-  await page.getByTestId("composer").fill("/exit");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   await page.getByTestId("session-restart").click();
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
@@ -324,8 +298,7 @@ test("an ended session restarts in the same chat; Claude Code and Codex continue
   // the second start continues the Codex thread the first one reported
   expect(starts[0].resume).toBeUndefined();
   expect(starts[1].resume).toMatch(/^codex-mock-/);
-  await page.getByTestId("composer").fill("hello again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello again");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hello again");
   // the earlier exchange is still on screen
   await expect(page.getByTestId("bubble-user").first()).toHaveText("/exit");
@@ -334,8 +307,7 @@ test("an ended session restarts in the same chat; Claude Code and Codex continue
 test("a session's question becomes a question card; a failed command and a missing login stay calm", async ({ page }) => {
   await open(page);
   await draft(page, "claude");
-  await page.getByTestId("composer").fill("/ask");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/ask");
   const card = page.getByTestId("card-clarify");
   await expect(card).toContainText("Which greeting should go in greet.txt?");
   const row = page.locator("[data-testid=session-list] .ss-row").first();
@@ -346,13 +318,11 @@ test("a session's question becomes a question card; a failed command and a missi
   expect(answer.input).toMatchObject({ kind: "clarify", answer: "hi" });
   await expect(row).not.toHaveAttribute("data-needs-you", "true");
 
-  await page.getByTestId("composer").fill("/bad");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/bad");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("Exit code: 127.");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 
-  await page.getByTestId("composer").fill("/signedout");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/signedout");
   await expect(page.getByTestId("activity").last()).toContainText("not signed in");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("composer")).toBeEnabled();
@@ -361,8 +331,7 @@ test("a session's question becomes a question card; a failed command and a missi
 test("the approval card says which folder the command runs in", async ({ page }) => {
   await open(page, "/home/you/code/web-app");
   await draft(page, "claude");
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
   await expect(card.getByTestId("card-cwd")).toHaveText("/home/you/code/web-app");
@@ -383,8 +352,7 @@ test("screenshots: a chat session with an approval, dark and light", async ({ pa
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/oh-my-hermes"));
   await start(page, "claude", "explain the sessions feature");
   await expect(page.getByTestId("activity")).toHaveAttribute("data-state", "done");
-  await page.getByTestId("composer").fill("/approve clean the build folder");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve clean the build folder");
   await expect(page.getByTestId("card-approval")).toBeVisible();
   await settle(page);
   await page.screenshot({ path: join(SHOTS, "T14-chat-dark.png") });
@@ -412,8 +380,7 @@ test("screenshots: a chat session with an approval, dark and light", async ({ pa
   await expect(page.getByTestId("session-chat")).toBeVisible();
   await page.locator("[data-testid=session-list] .ss-row").nth(2).locator(".ss-open").click();
   await expect(page.getByTestId("session-agent")).toHaveText("oh-my-hermes");
-  await page.getByTestId("composer").fill("what is in this folder?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "what is in this folder?");
   await expect(page.getByTestId("bubble-bot").last()).toBeVisible();
   await settle(page);
   await page.screenshot({ path: join(SHOTS, "T14-omh-dark.png") });

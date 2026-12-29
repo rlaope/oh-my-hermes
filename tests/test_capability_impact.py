@@ -6,10 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 
 from omh.plugin_bundle.omh import register
 from omh.capabilities.hooks import hook_manifest
@@ -184,14 +182,22 @@ class PreVerifyHookTests(unittest.TestCase):
         self.assertEqual(hook["payload_fields"], capability_tool._standalone_hook_payload_fields("pre_verify"))
 
     def test_core_and_standalone_hook_payload_fields_agree_on_every_hook(self) -> None:
-        # The two bodies are character-identical by convention and nothing else
-        # asserts it beyond `pre_verify`, so editing one and not the other
-        # would ship a bundle advertising different payload fields than the core.
+        # Pin the shared field lists independently of both manifest readers.
+        expected = {
+            "pre_llm_call": [
+                "omh_awareness_primer", "omh_context_brief", "omh_route_hint", "omh_degradation",
+                "omh_active_workflow", "omh_context_budget", "bounded_status_context", "redacted",
+            ],
+            "pre_tool_call": ["context", "action", "message"],
+            "on_session_end": ["session_summary", "metadata_only"],
+            "pre_verify": ["coding", "attempt", "changed_path_count", "changed_path_categories", "action", "message", "redacted"],
+        }
         hooks = hook_manifest()["plugin_hooks"]
         self.assertTrue(hooks)
 
         for hook in hooks:
             with self.subTest(hook=hook["name"]):
+                self.assertEqual(hook["payload_fields"], expected.get(hook["name"], []))
                 self.assertEqual(
                     hook["payload_fields"],
                     capability_tool._standalone_hook_payload_fields(hook["name"]),
@@ -242,20 +248,14 @@ class PreVerifyHookTests(unittest.TestCase):
             record = json.loads(observation_path.read_text(encoding="utf-8").splitlines()[-1])
 
         self.assertEqual(result["action"], "continue")
-        self.assertEqual(record["hook"], "pre_verify")
-        self.assertEqual(record["host"], "hermes-agent")
-        self.assertEqual(record["session_id"], "session-1")
+        assert_fields(self, record, hook="pre_verify", host="hermes-agent", session_id="session-1")
         serialized = json.dumps(record, sort_keys=True)
-        self.assertNotIn("/Users/private", serialized)
-        self.assertNotIn("private final response", serialized)
+        assert_excludes(self, serialized, "/Users/private", "private final response")
 
 
 class CapabilityImpactReportTests(unittest.TestCase):
     def test_cli_report_separates_evidence_dimensions_without_an_aggregate_score(self) -> None:
-        status, stdout, stderr = run_cli(["capabilities", "impact", "--json"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli(["capabilities", "impact", "--json"], output_json=False))
         dimensions = {item["id"]: item for item in payload["dimensions"]}
         self.assertEqual(payload["schema_version"], "omh_capability_impact_report/v1")
         self.assertEqual(payload["verdict"], "partially_proven")
@@ -292,9 +292,7 @@ class CapabilityImpactReportTests(unittest.TestCase):
         self.assertEqual(dimensions["route_selection"]["status"], "failing_local_contract")
 
     def test_human_report_names_unproven_observation_axes(self) -> None:
-        status, stdout, stderr = run_cli(["capabilities", "impact"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["capabilities", "impact"], output_json=False))
         self.assertIn("Host and provider execution remain unproven", stdout)
         self.assertIn("comparative outcomes require external evaluation", stdout)
 

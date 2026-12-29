@@ -27,9 +27,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_each_field, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.coding.project_governance import (  # noqa: E402
     ORG_SAFETY_RULE_SOURCE_REASON_CODES,
@@ -137,12 +136,10 @@ class UnconfiguredInstallsAreUntouched(AttestationFixture):
     def test_no_configured_key_is_not_required_and_activates_as_before(self) -> None:
         self.write_source(revision="org-1", denied_remote_target_kinds=["public_internet"])
         activation = activate_org_safety_rules(self.source, trust_state_path=self.trust)
-        self.assertEqual(activation["signature_state"], "not_required")
-        self.assertEqual(activation["signature_reason_code"], "attestation_not_required")
-        self.assertEqual(activation["signature_field"], "")
-        self.assertEqual(activation["status"], "activated")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "")
+        assert_fields(self, activation,
+            signature_state="not_required", signature_reason_code="attestation_not_required", signature_field="",
+            status="activated", effective_revision="org-1", rejected_revision="",
+        )
         # The result handed to the evaluator is exactly what the pre-#805 reader
         # returns for the same file. Not equivalent -- equal.
         self.assertEqual(activation["org_rule_source"], read_org_safety_rule_source(self.source))
@@ -157,8 +154,7 @@ class UnconfiguredInstallsAreUntouched(AttestationFixture):
         self.write_source()
         atomic_write_text(self.tag, "0" * 64 + "\n")
         activation = activate_org_safety_rules(self.source, trust_state_path=self.trust)
-        self.assertEqual(activation["signature_state"], "not_required")
-        self.assertEqual(activation["status"], "activated")
+        assert_fields(self, activation, signature_state="not_required", status="activated")
         self.assertEqual(activation["org_rule_source"], read_org_safety_rule_source(self.source))
 
     def test_the_verdict_is_unchanged_when_nothing_is_configured(self) -> None:
@@ -179,15 +175,13 @@ class AValidTagActivates(AttestationFixture):
         self.write_source(revision="org-1", max_target_paths=4)
         self.write_valid_tag()
         activation = self.activate()
-        self.assertEqual(activation["signature_state"], "valid")
-        self.assertEqual(activation["signature_reason_code"], "attestation_valid")
-        self.assertEqual(activation["status"], "activated")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "")
+        assert_fields(self, activation,
+            signature_state="valid", signature_reason_code="attestation_valid", status="activated",
+            effective_revision="org-1", rejected_revision="",
+        )
         source = activation["org_rule_source"]
         assert isinstance(source, dict)
-        self.assertEqual(source["status"], "available")
-        self.assertEqual(source["revision"], "org-1")
+        assert_fields(self, source, status="available", revision="org-1")
         self.assertEqual(source, read_org_safety_rule_source(self.source))
 
     def test_a_verified_revision_becomes_the_trust_state(self) -> None:
@@ -198,8 +192,7 @@ class AValidTagActivates(AttestationFixture):
         assert trust is not None
         self.assertEqual(trust["schema_version"], SAFETY_RULE_TRUST_STATE_SCHEMA_VERSION)
         self.assertEqual(trust["revision"], "org-1")
-        self.assertEqual(trust["denied_remote_target_kinds"], ["public_internet"])
-        self.assertEqual(trust["max_target_paths"], 4)
+        assert_fields(self, trust, denied_remote_target_kinds=["public_internet"], max_target_paths=4)
         self.assertEqual(trust["attested_at"], ATTESTED_AT)
         self.assertEqual(len(str(trust["content_sha256"])), 64)
 
@@ -245,52 +238,42 @@ class AFailedAttestationDoesNotActivate(AttestationFixture):
         # A new revision whose bytes the existing tag no longer covers.
         self.write_source(revision="org-2", max_target_paths=1)
         activation = self.activate()
-        self.assertEqual(activation["signature_state"], "invalid")
-        self.assertEqual(activation["signature_reason_code"], "attestation_tag_invalid")
+        assert_fields(self, activation, signature_state="invalid", signature_reason_code="attestation_tag_invalid")
         self.assertEqual(activation["signature_field"], ATTESTATION_TAG_FIELD)
-        self.assertEqual(activation["status"], "retained")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "org-2")
+        assert_fields(self, activation, status="retained", effective_revision="org-1", rejected_revision="org-2")
 
     def test_the_retained_rule_set_carries_nothing_from_the_rejected_revision(self) -> None:
         self.attest_first_revision()
         self.write_source(revision="org-2", denied_remote_target_kinds=["git_remote"], max_target_paths=1)
         source = self.activate()["org_rule_source"]
         assert isinstance(source, dict)
-        self.assertEqual(source["status"], "available")
-        self.assertEqual(source["revision"], "org-1")
-        self.assertEqual(
-            source["rules"], {"denied_remote_target_kinds": ["public_internet"], "max_target_paths": None}
+        assert_fields(self, source,
+            status="available", revision="org-1",
+            rules={"denied_remote_target_kinds": ["public_internet"], "max_target_paths": None},
         )
         # No partial application: not the rejected revision label, not its cap,
         # and not its digest anywhere in the payload that goes on to be applied.
         rendered = json.dumps(source, sort_keys=True)
-        self.assertNotIn("org-2", rendered)
-        self.assertNotIn("git_remote", rendered)
+        assert_excludes(self, rendered, "org-2", "git_remote")
 
     def test_a_missing_tag_refuses_with_its_own_reason(self) -> None:
         self.write_source(revision="org-1")
         activation = self.activate()
-        self.assertEqual(activation["signature_state"], "missing")
-        self.assertEqual(activation["signature_reason_code"], "attestation_tag_missing")
+        assert_fields(self, activation, signature_state="missing", signature_reason_code="attestation_tag_missing")
         self.assertEqual(activation["signature_field"], ATTESTATION_TAG_FIELD)
-        self.assertEqual(activation["status"], "unavailable")
-        self.assertEqual(activation["effective_revision"], "")
-        self.assertEqual(activation["rejected_revision"], "org-1")
+        assert_fields(self, activation, status="unavailable", effective_revision="", rejected_revision="org-1")
         source = activation["org_rule_source"]
         assert isinstance(source, dict)
-        self.assertEqual(source["status"], "unavailable")
-        self.assertEqual(source["reason_code"], "org_source_attestation_missing")
+        assert_fields(self, source, status="unavailable", reason_code="org_source_attestation_missing")
 
     def test_a_missing_tag_retains_a_previously_valid_set(self) -> None:
         self.attest_first_revision()
         self.tag.unlink()
         self.write_source(revision="org-2")
         activation = self.activate()
-        self.assertEqual(activation["signature_state"], "missing")
-        self.assertEqual(activation["status"], "retained")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "org-2")
+        assert_fields(self, activation,
+            signature_state="missing", status="retained", effective_revision="org-1", rejected_revision="org-2",
+        )
 
     def test_an_unreadable_key_is_unverifiable_and_activates_nothing(self) -> None:
         self.write_source(revision="org-1")
@@ -316,9 +299,7 @@ class AFailedAttestationDoesNotActivate(AttestationFixture):
         self.write_source(revision="org-2")
         activation = self.activate(attestation_key_path=self.root / "absent.key")
         self.assertEqual(activation["signature_state"], "unverifiable")
-        self.assertEqual(activation["status"], "retained")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "org-2")
+        assert_fields(self, activation, status="retained", effective_revision="org-1", rejected_revision="org-2")
 
     def test_a_failed_verification_leaves_the_trust_file_byte_identical(self) -> None:
         self.attest_first_revision()
@@ -335,8 +316,7 @@ class AFailedAttestationDoesNotActivate(AttestationFixture):
         for revision in ("org-2", "org-3"):
             self.write_source(revision=revision, max_target_paths=1)
             activation = self.activate()
-            self.assertEqual(activation["status"], "retained")
-            self.assertEqual(activation["effective_revision"], "org-1")
+            assert_fields(self, activation, status="retained", effective_revision="org-1")
             self.assertEqual(activation["rejected_revision"], revision)
         trust = read_safety_rule_trust_state(self.trust)
         assert trust is not None
@@ -352,9 +332,7 @@ class AFailedAttestationDoesNotActivate(AttestationFixture):
             trust_state_path=self.trust,
             attested_at=ATTESTED_AT,
         )
-        self.assertEqual(activation["signature_state"], "missing")
-        self.assertEqual(activation["status"], "unavailable")
-        self.assertEqual(activation["effective_revision"], "")
+        assert_fields(self, activation, signature_state="missing", status="unavailable", effective_revision="")
 
     def write_blank_key(self) -> Path:
         path = self.root / "blank.key"
@@ -368,15 +346,12 @@ class TheTwoAxesStaySeparate(AttestationFixture):
         self.write_valid_tag()
         activation = self.activate()
         # Attestation axis: the bytes are the attested bytes.
-        self.assertEqual(activation["signature_state"], "valid")
-        self.assertEqual(activation["signature_reason_code"], "attestation_valid")
+        assert_fields(self, activation, signature_state="valid", signature_reason_code="attestation_valid")
         # Safety axis: unchanged, and for the reader's own reason.
         self.assertEqual(activation["status"], "unavailable")
         source = activation["org_rule_source"]
         assert isinstance(source, dict)
-        self.assertEqual(source["status"], "unavailable")
-        self.assertEqual(source["reason_code"], "org_source_malformed")
-        self.assertEqual(source["rules"], {})
+        assert_fields(self, source, status="unavailable", reason_code="org_source_malformed", rules={})
 
     def test_a_valid_tag_over_a_malformed_source_records_no_trust_state(self) -> None:
         atomic_write_text(self.source, "{ not json at all")
@@ -458,8 +433,7 @@ class RefusalsReachTheEvaluator(AttestationFixture):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["reason_code"], reason_code)
                 self.assertEqual(verdict["level"], "org")
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
 
     def test_a_retained_rule_set_still_narrows_the_evaluator(self) -> None:
         self.write_source(revision="org-1", denied_remote_target_kinds=["public_internet"])
@@ -479,8 +453,7 @@ class RefusalsReachTheEvaluator(AttestationFixture):
         )
         # The rejected revision dropped the denial. The retained one still
         # applies it, which is what "retained and in force" has to mean.
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "org_rule_denied")
+        assert_fields(self, verdict, status="deny", reason_code="org_rule_denied")
 
     def test_the_new_refusal_codes_joined_the_existing_vocabulary(self) -> None:
         for reason_code in (
@@ -625,8 +598,7 @@ class HonestAboutWhatASharedKeyProves(AttestationFixture):
         forged = safety_rule_attestation_tag(self.source.read_bytes(), key_path=self.key)
         atomic_write_text(self.tag, forged)
         activation = self.activate()
-        self.assertEqual(activation["signature_state"], "valid")
-        self.assertEqual(activation["effective_revision"], "attacker-authored")
+        assert_fields(self, activation, signature_state="valid", effective_revision="attacker-authored")
 
     def test_a_tag_made_with_a_different_key_does_not_verify(self) -> None:
         self.write_source()
@@ -675,8 +647,7 @@ class NoModelNoNetworkNoDependency(unittest.TestCase):
 
     def test_the_verifier_reads_bytes_and_nothing_else(self) -> None:
         result = verify_safety_rule_attestation(b"", key_path="", tag_path="")
-        self.assertEqual(result["signature_state"], "not_required")
-        self.assertEqual(result["reason_code"], "attestation_not_required")
+        assert_fields(self, result, signature_state="not_required", reason_code="attestation_not_required")
         self.assertEqual(result["algorithm"], SAFETY_RULE_ATTESTATION_ALGORITHM)
 
 

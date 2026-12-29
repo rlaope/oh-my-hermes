@@ -45,7 +45,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
+from _cli_harness import assert_cli_error, run_cli
 from omh.commands.main import _launch_hermes_tui, build_parser
 from omh.tui.launch import omh_tui_blocker
 from omh.tui.terminal import terminal_blocker
@@ -273,22 +274,21 @@ def launched(
     yield recorded, stdout.getvalue(), status
 
 
+def _assert_resumable_session(case, db, expected):
+    return case.assertEqual(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT), expected)
+
+
 class SessionSelectionTests(unittest.TestCase):
     """Which session, if any, the launch names after the child exits."""
 
     def test_the_one_session_that_ended_in_the_window_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_an_empty_table_names_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -297,16 +297,14 @@ class SessionSelectionTests(unittest.TestCase):
         # Inside the child's lifetime, so the window keeps it, but nowhere
         # near the exit: some earlier terminal in the same minute.
         stale = CHILD_ENDED_AT - RESUME_END_PROXIMITY_SECONDS - 1.0
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-stale", "tui", CHILD_STARTED_AT + 1, stale, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_two_sessions_ending_together_name_nothing(self) -> None:
         # Two TUIs closed at once. Either could be the child's, so neither is.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -321,8 +319,7 @@ class SessionSelectionTests(unittest.TestCase):
         # The positive control for the rule above: a second session is only
         # an ambiguity while it is close enough to be confused with the first.
         far = CHILD_ENDED_AT - RESUME_END_PROXIMITY_SECONDS - 0.5
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -331,21 +328,16 @@ class SessionSelectionTests(unittest.TestCase):
                 ],
             )
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_a_session_with_no_messages_names_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-empty", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 0)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_session_from_another_source_is_not_a_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-kanban", "kanban", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -353,15 +345,13 @@ class SessionSelectionTests(unittest.TestCase):
     def test_a_session_that_never_ended_is_not_a_candidate(self) -> None:
         # Still running, or gateway-owned: the gateway deliberately never ends
         # a session another backend holds, so `ended_at` stays NULL.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-live", "tui", CHILD_STARTED_AT + 1, None, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_session_that_ended_before_the_child_started_is_not_a_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [("sess-yesterday", "tui", CHILD_STARTED_AT - 500, CHILD_STARTED_AT - 1, 12)],
@@ -377,8 +367,7 @@ class SessionSelectionTests(unittest.TestCase):
         # of its exit -- only the window keeps it out.
         started = CHILD_STARTED_AT
         ended = started + 1.0
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-previous", "tui", started - 60, started - 2.0, 12)])
 
             self.assertIsNone(resumable_session_id(db, started, ended))
@@ -387,8 +376,7 @@ class SessionSelectionTests(unittest.TestCase):
         # Another terminal closing a fraction of a second later. It is the
         # newest ended session and it is well inside the tolerance, so only
         # the window's upper bound keeps it from being named.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-later", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT + 0.5, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -397,8 +385,7 @@ class SessionSelectionTests(unittest.TestCase):
         # The gateway-owned case from the other side: a session nothing ended
         # is not a candidate at all, so it cannot make the closing one
         # ambiguous.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -407,10 +394,7 @@ class SessionSelectionTests(unittest.TestCase):
                 ],
             )
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_a_missing_database_names_nothing_and_raises_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -419,15 +403,13 @@ class SessionSelectionTests(unittest.TestCase):
             )
 
     def test_a_corrupt_database_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             db.write_bytes(b"this is not a database, it is a note about one\n" * 64)
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_foreign_schema_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             connection = sqlite3.connect(db)
             try:
                 connection.execute("CREATE TABLE notes (id TEXT)")
@@ -438,8 +420,7 @@ class SessionSelectionTests(unittest.TestCase):
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_locked_database_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
             holder = sqlite3.connect(db, isolation_level=None)
             try:
@@ -453,8 +434,7 @@ class SessionSelectionTests(unittest.TestCase):
         self.assertIsNone(resumable_session_id(None, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_the_selection_reads_neither_the_title_nor_the_working_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
             named = resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT)
@@ -467,14 +447,10 @@ class SessionSelectionTests(unittest.TestCase):
         # `hermes --resume` restores the session's own cwd, so a resumed
         # session legitimately ended somewhere other than the launch
         # directory. Filtering on cwd would lose exactly the resumed case.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-moved", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 4)])
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-moved",
-            )
+            _assert_resumable_session(self, db, "sess-moved")
 
 
 class StateDatabasePathTests(unittest.TestCase):
@@ -591,8 +567,7 @@ class OmhTuiDoorTests(unittest.TestCase):
         # The theme, the HUD and `/omh-model` read OMH_HOME; for a split-store
         # profile that has to be the store its config names, where setup
         # saved its theme, not the primary's.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             split = root / "split-store"
             (root / "profiles" / "split").mkdir(parents=True)
             (root / "profiles" / "split" / "config.yaml").write_text(
@@ -866,8 +841,7 @@ class LaunchExitTests(unittest.TestCase):
         return home
 
     def test_a_clean_exit_prints_the_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, []) as (_recorded, stdout, status):
                 pass
 
@@ -876,8 +850,7 @@ class LaunchExitTests(unittest.TestCase):
 
     def test_an_interrupted_exit_prints_the_card_too(self) -> None:
         # 130 is the other code Hermes' own epilogue treats as a normal close.
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, [], returncode=130) as (_recorded, stdout, status):
                 pass
 
@@ -893,8 +866,7 @@ class LaunchExitTests(unittest.TestCase):
         self.assertEqual(stdout, "\nomh · Fix the login bug\n\n  omh -p work --resume sess-alpha\n\n")
 
     def test_a_failed_exit_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, [], returncode=2) as (_recorded, stdout, status):
                 pass
 
@@ -902,8 +874,7 @@ class LaunchExitTests(unittest.TestCase):
         self.assertEqual(stdout, "")
 
     def test_an_exit_code_is_returned_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             for code in (0, 1, 2, 42, 130):
                 with self.subTest(code=code):
                     with launched(home, [], returncode=code) as (_recorded, _stdout, status):
@@ -950,8 +921,7 @@ class ExitCardTests(unittest.TestCase):
     def test_the_closed_code_is_returned_as_0_with_the_card_and_no_other_code_moves(self) -> None:
         from omh.tui.launch import CLOSED_EXIT, FALLBACK_EXIT
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             record = {"session_id": "sess-alpha", "hermes_home": str(home)}
             with launched(home, [], omh_tui=True, session_record=record, returncode=CLOSED_EXIT) as (recorded, out, status):
@@ -975,8 +945,7 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual((status, out), (CLOSED_EXIT, ""))
 
     def test_the_recorded_session_gets_the_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, CARD_ALPHA)
@@ -984,8 +953,7 @@ class ExitCardTests(unittest.TestCase):
     def test_a_resumed_session_nothing_was_sent_in_is_named_by_the_record_alone(self) -> None:
         # Hermes mounts a resumed session read-only: its `ended_at` stays the one
         # it had before this launch, so the end-stamp selection cannot see it.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", started_at=CHILD_STARTED_AT - 86_400,
                                ended_at=CHILD_STARTED_AT - 80_000)
             recorded = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)}, ["-r", "sess-alpha"])
@@ -995,8 +963,7 @@ class ExitCardTests(unittest.TestCase):
 
     def test_a_session_still_open_elsewhere_is_named_by_the_record(self) -> None:
         # A shared gateway keeps the session after the TUI detaches: nothing ends it.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", ended_at=None)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, CARD_ALPHA)
@@ -1005,8 +972,7 @@ class ExitCardTests(unittest.TestCase):
         # Hermes stores a session's row with its first prompt.
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-other")
             out = self._launch(home, {"session_id": "sess-empty", "hermes_home": str(home)})
         self.assertEqual(out, NOTHING_SAID_LINE + "\n")
@@ -1014,16 +980,14 @@ class ExitCardTests(unittest.TestCase):
     def test_a_row_with_no_messages_gets_the_one_line(self) -> None:
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-empty", turns=0, title=None)
             out = self._launch(home, {"session_id": "sess-empty", "hermes_home": str(home)})
         self.assertEqual(out, NOTHING_SAID_LINE + "\n")
 
     def test_the_recorded_home_is_read_rather_than_the_one_omh_named(self) -> None:
         # Hermes' launcher can pick a sticky active profile `omh` was not told about.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             sticky = home / "profiles" / "sticky"
             sticky.mkdir(parents=True)
             write_card_session(home / "state.db", "sess-other")
@@ -1032,8 +996,7 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual(out, CARD_ALPHA)
 
     def test_an_untitled_session_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", title=None)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, "\nomh · untitled session\n\n  omh --resume sess-alpha\n\n")
@@ -1044,8 +1007,7 @@ class ExitCardTests(unittest.TestCase):
         from omh.maintenance.hermes_resume import exit_card_lines
 
         for title, others in (("-p work", []), ("Reply with ok", ["Reply with ok #2"]), ('Say "hi" for $5', [])):
-            with self.subTest(title=title), TemporaryDirectory() as tmp:
-                db = Path(tmp) / "state.db"
+            with self.subTest(title=title), temporary_path("state.db") as db:
                 write_card_session(db, "sess-alpha", title=title)
                 for index, other in enumerate(others):
                     write_card_session(db, f"sess-other-{index}", title=other, started_at=CHILD_STARTED_AT + 5 + index)
@@ -1058,8 +1020,7 @@ class ExitCardTests(unittest.TestCase):
 
         long_id = "local-" + "b3c800dd" * 8
         self.assertEqual(len(long_id), 70)
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_card_session(db, long_id)
             with patch.dict(os.environ, {"COLUMNS": "40"}):
                 lines = exit_card_lines(db, long_id)
@@ -1069,8 +1030,7 @@ class ExitCardTests(unittest.TestCase):
         # `/new` just before quitting: the open session is empty, the one before it is what this launch said.
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             write_card_session(home / "state.db", "sess-blank", turns=0, title=None)
             fallen_back = self._launch(home, {"session_id": "sess-new", "hermes_home": str(home),
@@ -1081,22 +1041,19 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual(all_empty, NOTHING_SAID_LINE + "\n")
 
     def test_an_unreadable_database_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / "state.db").write_bytes(b"not a database\n" * 64)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, "")
 
     def test_an_id_a_shell_would_split_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess alpha")
             out = self._launch(home, {"session_id": "sess alpha", "hermes_home": str(home)})
         self.assertEqual(out, "")
 
     def test_a_record_that_cannot_be_read_falls_back_to_the_end_stamps(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             for record in ("not json", {"session_id": "sess-alpha", "hermes_home": "relative/home"},
                            {"session_id": "sess-alpha"}, ["sess-alpha"]):
@@ -1104,8 +1061,7 @@ class ExitCardTests(unittest.TestCase):
                     self.assertEqual(self._launch(home, record), CARD_ALPHA)
 
     def test_a_failed_exit_prints_no_card_even_with_a_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)}, returncode=2)
         self.assertEqual(out, "")
@@ -1115,28 +1071,20 @@ class SubcommandRefusalTests(unittest.TestCase):
     """A bare-launch flag typed alongside a subcommand is named, not dropped."""
 
     def test_resume_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["--resume", "sess-alpha", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["--resume", "sess-alpha", "doctor"]), expected_status=2)
         self.assertIn("--resume", stderr)
         self.assertIn("doctor", stderr)
 
     def test_continue_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["-c", "yesterday", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["-c", "yesterday", "doctor"]), expected_status=2)
         self.assertIn("--continue", stderr)
 
     def test_a_profile_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["-p", "work", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["-p", "work", "doctor"]), expected_status=2)
         self.assertIn("--profile", stderr)
 
     def test_a_valueless_continue_with_a_subcommand_is_refused(self) -> None:
-        status, _stdout, stderr = run_cli(["--continue=", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["--continue=", "doctor"]), expected_status=2)
         self.assertIn("--continue", stderr)
 
     def test_continue_without_a_value_swallows_the_next_token(self) -> None:

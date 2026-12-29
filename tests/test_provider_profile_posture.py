@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
 
-
-load_local_package()
 from omh.local_store import atomic_write_json
 from omh.paths import resolve_paths
 from omh.workflows.provider_profile_posture import (
@@ -99,8 +96,7 @@ class ProviderProfilePostureTests(unittest.TestCase):
             parse_provider_profile_posture_input(secret_profile)
 
     def test_write_uses_the_operations_provider_profile_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             posture = build_provider_profile_posture(parse_provider_profile_posture_input(_input_payload()))
 
             artifact = write_provider_profile_posture(paths, posture)
@@ -111,9 +107,7 @@ class ProviderProfilePostureTests(unittest.TestCase):
             self.assertTrue(artifact["posture_id"].startswith("provider_profile_"))
 
     def test_write_rejects_storage_resolving_outside_omh_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.omh_home.mkdir()
             outside = root / "outside"
             outside.mkdir()
@@ -124,8 +118,7 @@ class ProviderProfilePostureTests(unittest.TestCase):
                 write_provider_profile_posture(paths, posture)
 
     def test_ops_cli_writes_a_prepared_posture_without_connecting_to_a_provider(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             input_path = root / "profile.json"
             atomic_write_json(input_path, _input_payload())

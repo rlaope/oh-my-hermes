@@ -5,9 +5,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.tui.aura import AURA_RULE, PLAIN, DraftAura, draft_aura  # noqa: E402

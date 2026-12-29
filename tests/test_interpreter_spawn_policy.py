@@ -20,9 +20,8 @@ import ast
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
+from _policy_ast import parse_source, policy_nodes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
@@ -39,8 +38,8 @@ def _spawn_sites() -> list[tuple[str, int, list[str | None], str]]:
     """Every list literal in src/ whose elements name an omh.cli interpreter run."""
     sites: list[tuple[str, int, list[str | None], str]] = []
     for path in sorted(SOURCE_ROOT.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        tree = parse_source(path.read_text(encoding="utf-8"))
+        for node in policy_nodes(tree):
             if not isinstance(node, (ast.List, ast.Tuple)):
                 continue
             elements = [_string(element) for element in node.elts]

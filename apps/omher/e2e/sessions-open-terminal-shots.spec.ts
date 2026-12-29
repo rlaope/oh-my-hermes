@@ -1,30 +1,17 @@
 // Shots and fit checks for the New session Chat | Terminal choice (dark and light). Run with
 // OMHER_SHOTS=<dir>; without it only the fit checks run.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme: string) {
   await page.addInitScript((t) => {
@@ -36,15 +23,11 @@ async function open(page: Page, theme: string) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "dsh", "grok", "opencode"];
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await expect(page.getByTestId("session-way")).toBeVisible();
 }
 
@@ -132,8 +115,7 @@ for (const theme of ["dark", "light"] as const) {
       // a second folder for the second session
       await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api-server"));
       await draft(page, "opencode");
-      await page.getByTestId("session-way-terminal").click();
-      await page.getByTestId("session-go").click();
+      for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
       await expect(page.locator(".xterm-rows")).toContainText("opencode");
       await neutral();
       await shot("running-opencode");
@@ -164,8 +146,7 @@ for (const theme of ["dark", "light"] as const) {
         const folder = (p: string) => page.evaluate((v) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = v), p);
         await open(page, theme);
         await draft(page, "claude");
-        await page.getByTestId("session-way-terminal").click();
-        await page.getByTestId("session-go").click();
+        for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
         await expect(page.locator(".xterm-rows")).toContainText("(mock)");
         await page.locator(".xterm-helper-textarea").focus();
         await page.keyboard.type("exit");
@@ -173,14 +154,12 @@ for (const theme of ["dark", "light"] as const) {
         await expect(page.getByTestId("session-ended")).toBeVisible();
         await folder("/home/you/code/api-server");
         await draft(page, "opencode");
-        await page.getByTestId("session-way-terminal").click();
-        await page.getByTestId("session-go").click();
+        for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
         await expect(page.locator(".xterm-rows")).toContainText("opencode");
         await folder("/home/you/code/docs-site");
         await draft(page, "claude");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("Summarize the README");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "Summarize the README");
         await expect(page.getByTestId("session-status")).toHaveText("Ready");
         await folder("/home/you/code/infra");
         await draft(page, "codex");
@@ -212,8 +191,7 @@ for (const theme of ["dark", "light"] as const) {
         };
         const terminal = async (agent: string, mark: string) => {
           await draft(page, agent);
-          await page.getByTestId("session-way-terminal").click();
-          await page.getByTestId("session-go").click();
+          for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
           await expect(page.locator(".xterm-rows")).toContainText(mark);
         };
         const rowOf = (name: string) => page.locator("[data-testid=session-list] .ss-row").filter({ hasText: name });
@@ -226,14 +204,12 @@ for (const theme of ["dark", "light"] as const) {
         await folder("/home/you/code/docs-site");
         await draft(page, "claude");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("Summarize the README");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "Summarize the README");
         await page.getByTestId("bot-kami").click();
         await folder("/home/you/code/infra");
         await draft(page, "codex");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("/approve clean the build folder");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "/approve clean the build folder");
         await page.getByTestId("bot-kami").click();
         await folder("/home/you/code/mobile-app");
         await terminal("claude", "(mock)");

@@ -7,6 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains
 from _delegation_state import PARENT, homes
 from _tui_lines import lines_text
 from test_dag_repair_budget_and_continuation import _write_settings
@@ -54,10 +55,7 @@ class PersistentTerminalTests(unittest.TestCase):
             self.assertEqual(self.app.persistent.state, "waiting")
             self.assertIsNone(self.app.auto_continue)
             line, = lines_text(self.app._slot_status_lines(160, 2))
-            self.assertIn("Esc", line)
-            self.assertIn("rounds", line)
-            self.assertIn("review", line)
-            self.assertIn("step", line)
+            assert_contains(self, line, "Esc", "rounds", "review", "step")
             wait_out(self.app, self.now, 2.75)
             self.assertEqual(len(sent(self.client)), index + 1)
             wait_out(self.app, self.now, 0.25)
@@ -304,8 +302,7 @@ class PersistentTerminalTests(unittest.TestCase):
         wait_out(self.app, self.now, 57)
         self.assertEqual(self.app.persistent.status()["wait_seconds"], 3)
         line, = lines_text(self.app._slot_status_lines(42, 1))
-        self.assertIn("3s", line)
-        self.assertIn("Esc", line)
+        assert_contains(self, line, "3s", "Esc")
         self.assertEqual(len(sent(self.client)), 1)
         self.app._on_input(Key(ESCAPE))
         wait_out(self.app, self.now, 4)

@@ -4,6 +4,8 @@
 // Claude adapter emitted for a real run (src-tauri/tests/fixtures/real/claude-9-*.jsonl). Read-only: nothing in
 // these views assigns, steers or stops a subagent.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,18 +18,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -37,19 +28,12 @@ async function session(page: Page, first: string) {
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, first);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("two subagents in parallel: one card, one row each, live then answered", async ({ page }) => {
   await session(page, "/subagents");
@@ -118,8 +102,7 @@ test("the session header's panel button opens Plans for that session alone", asy
   await expect(box.locator("[data-testid=run-node]")).toHaveCount(2);
   await expect(box.getByTestId("node-title")).toHaveText(["Read a.txt first line", "Count lines of b.txt"]);
   // the bot's own runs are not listed in a session's panel
-  await expect(panel.getByTestId("cli-run-row")).toHaveCount(0);
-  await expect(panel.getByTestId("run-row")).toHaveCount(0);
+  for (const id of ["cli-run-row", "run-row"]) await expect(panel.getByTestId(id)).toHaveCount(0);
   // the fan-out card's Plans button opens the same panel
   await motionDone(page);
   await page.getByTestId("panel-button").click();
@@ -281,8 +264,7 @@ test("shots: a session's subagents, the subagent's ask, and its Plans", async ({
   await page.getByTestId("composer").focus();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("/subask");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/subask");
   await expect(page.getByTestId("card-subagent")).toBeVisible();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "B4-subagent-ask.png") });

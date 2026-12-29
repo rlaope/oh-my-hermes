@@ -21,6 +21,7 @@ import tracemalloc
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from omh.quality import agent_debug_incident
@@ -142,8 +143,7 @@ def _write_record(path: Path, rows: list[tuple], *, extra_lines: list[bytes] = (
 
 class SelectionTests(unittest.TestCase):
     def test_exact_unique_prefix_and_ambiguous_prefix_and_source_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_db(home)
             before = path.read_bytes()
             exact = build_agent_debug_report(home, SESSION)
@@ -162,8 +162,7 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(SIBLING, message)
 
     def test_turn_range_reads_only_those_turns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home)
             first = build_agent_debug_report(home, SESSION, turns=parse_turn_range("1"))
             later = build_agent_debug_report(home, SESSION, turns=parse_turn_range("2:"))
@@ -222,8 +221,7 @@ class BudgetTests(unittest.TestCase):
         rows = _session_rows()
         huge = json.dumps({"exit_code": 9, "output": "x" * (2 * 1024 * 1024)})
         rows.append((16, SESSION, "tool", huge, "c9", "terminal", T0 + 13, None, 0))
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home, rows=rows)
             report = build_agent_debug_report(home, SESSION, max_row_bytes=4096)
         budget = report["budget"]
@@ -244,8 +242,7 @@ class BudgetTests(unittest.TestCase):
         rows = [(1, SESSION, "user", RAW_PROMPT, None, None, T0, None, 0)]
         for index in range(2, 3002):
             rows.append((index, SESSION, "tool", json.dumps({"exit_code": 1}), f"c{index}", "terminal", T0 + index, None, 0))
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home, rows=rows)
             report = build_agent_debug_report(home, SESSION, max_rows=100)
         self.assertEqual((report["budget"]["rows_read"], report["budget"]["row_limit_reached"]), (100, True))
@@ -278,8 +275,7 @@ class BudgetTests(unittest.TestCase):
         rows = [(1, SESSION, "user", RAW_PROMPT, None, None, T0, None, 0)]
         for index in range(2, 602):
             rows.append((index, SESSION, "tool", "z" * cell, f"c{index}", "terminal", T0 + index, None, 0))
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home, rows=rows)
             tracemalloc.start()
             try:
@@ -342,8 +338,7 @@ class ReferenceTests(unittest.TestCase):
         added = (16, SESSION, "tool", json.dumps({"exit_code": 0}), "c5", "terminal", T0 + 13, None, 0)
         quiet = [row for row in _session_rows() if row[0] in (1, 13, 15)]
         for name, rows in (("with findings", None), ("without findings", quiet)):
-            with self.subTest(name), TemporaryDirectory() as tmp:
-                home = Path(tmp) / ".hermes"
+            with self.subTest(name), temporary_path(".hermes") as home:
                 path = _write_db(home, rows=rows)
                 report = build_agent_debug_report(home, SESSION)
                 self.assertEqual(agent_debug_reference_errors(report, hermes_home=home), [])
@@ -602,8 +597,7 @@ class SilentTurnEndHypothesisTests(unittest.TestCase):
         )
 
     def test_without_tool_calls_the_silent_end_is_unchecked_and_never_ruled_out(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home, rows=_silent_end_rows(), full_schema=False)
             report = build_agent_debug_report(home, SESSION)
         incident = build_agent_debug_incident(report, observable="tool_stall")
@@ -795,8 +789,7 @@ class RedactionAndExportTests(unittest.TestCase):
         self.assertIn("is stale", stale[2])
 
     def test_a_tampered_payload_is_refused_before_anything_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home)
             payload = self._payload(home)
             tampered = copy.deepcopy(payload)
@@ -809,8 +802,7 @@ class RedactionAndExportTests(unittest.TestCase):
                 build_agent_debug_export(narrative, hermes_home=home)
 
     def test_a_key_outside_the_artifact_shapes_never_reaches_the_package(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_db(home)
             payload = self._payload(home)
             self.assertEqual(payload["source"]["requested_session"], SESSION)
@@ -841,8 +833,7 @@ class RedactionAndExportTests(unittest.TestCase):
         "needs O_NOFOLLOW and symlinks; Windows has neither in the os module form this checks",
     )
     def test_the_export_never_writes_through_a_link(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".hermes"
             _write_db(home)
             package = build_agent_debug_export(self._payload(home), hermes_home=home)
@@ -919,8 +910,7 @@ class DocumentedExampleTests(unittest.TestCase):
             (True, "looping", "### Example: evidence-backed"),
             (False, "context_loss", "### Example: unavailable"),
         ):
-            with self.subTest(observable=observable), TemporaryDirectory() as tmp:
-                home = Path(tmp) / ".hermes"
+            with self.subTest(observable=observable), temporary_path(".hermes") as home:
                 _write_db(home, full_schema=full_schema)
                 report = build_agent_debug_report(home, SESSION)
                 rendered = format_agent_debug_report(report) + "\n" + format_agent_debug_incident(

@@ -182,9 +182,7 @@ def plan_stage_edit_directive(
     if str(tool_name or "") not in FILE_MUTATING_TOOLS:
         return None
     session = str(session_id or "").strip()
-    if not session:
-        return None
-    if not escalation_allowed:
+    if not session or not escalation_allowed:
         return None
     try:
         todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session)

@@ -73,6 +73,11 @@ class SecureCase(BridgeCase):
             self.assertTrue((await s.req("secure.ready"))["ok"])
         return s
 
+    async def ready_chat(self, env: Env) -> Session:
+        session = await self.page(env)
+        await session.req("chat.open", bot="kami")
+        return session
+
     def gateway(self, env, *, settle: str | None = "resolved", fail=False, socket=False) -> list[dict]:
         """The bot's fake gateway takes response frames and, as Hermes does, says how the request ended. ``socket``: it
         has only ``.websocket.send``, as Hermes' own ``GatewayClient`` does."""
@@ -139,8 +144,7 @@ class Answering(SecureCase):
         self.assertEqual(set(cards), set(ob.SECURE_TIMEOUTS))
         async with Env() as env:
             env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind, card in cards.items():
                 with self.subTest(kind=kind):
@@ -161,8 +165,7 @@ class Answering(SecureCase):
 
     async def test_a_decline_is_an_empty_value(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind in PROMPTS:
                 with self.subTest(kind=kind):
@@ -189,8 +192,7 @@ class Answering(SecureCase):
 
     async def test_only_the_bot_the_chat_and_the_kind_it_was_raised_for(self):
         async with Env(profiles=("kami", "sena")) as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await s.req("chat.open", bot="sena")
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.code")
@@ -205,8 +207,7 @@ class Answering(SecureCase):
 
     async def test_a_value_hermes_would_not_take_is_refused_and_the_card_stays_open(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.save_login")
             await self.raised(env, s, "srq-2", "secret")
@@ -241,8 +242,7 @@ class Answering(SecureCase):
 class Ending(SecureCase):
     async def test_hermes_withdraws_it(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for reason, said in (("timeout", "timeout"), ("interrupted", "cancelled"), ("resolved", "resolved")):
                 await self.raised(env, s, f"srq-{reason}", "vault.code")
@@ -256,8 +256,7 @@ class Ending(SecureCase):
     async def test_the_deadline_closes_the_card_and_refuses_a_late_answer(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             with mock.patch.object(ob, "SECURE_POLL", 3600):
                 await self.raised(env, s, "srq-1", "sudo")
@@ -276,8 +275,7 @@ class Ending(SecureCase):
     async def test_an_answer_on_its_way_at_the_deadline_is_left_to_hermes(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env, settle=None)
             await self.raised(env, s, "srq-1", "vault.code")
             with mock.patch.object(ob, "SECURE_CONFIRM", 30):
@@ -292,8 +290,7 @@ class Ending(SecureCase):
 
     async def test_an_answer_that_crosses_the_end_is_said_to_be_late(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             self.gateway(env, settle="timeout")
             await self.raised(env, s, "srq-1", "vault.code")
             r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="1")
@@ -301,8 +298,7 @@ class Ending(SecureCase):
 
     async def test_a_failed_write_is_not_repeated_and_the_card_can_be_typed_again(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             self.gateway(env, fail=True)
             await self.raised(env, s, "srq-1", "vault.code")
             r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value=CANARY)
@@ -315,8 +311,7 @@ class Ending(SecureCase):
 
     async def test_a_lost_gateway_closes_the_card(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await self.raised(env, s, "srq-1", "vault.code")
             conn = env.bridge.conns["kami"]
             await env.bridge._drop(conn)
@@ -327,8 +322,7 @@ class Ending(SecureCase):
     async def test_a_prompt_in_the_main_chat_holds_persistent_mode(self):
         with tempfile.TemporaryDirectory() as folder:
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 await s.req("folder.open", bot="kami", cwd=folder)
                 self.gateway(env)
                 mode = env.bridge.conns["kami"].persistent = mock.Mock()
@@ -433,8 +427,7 @@ class WhoCanAnswer(SecureCase):
     async def test_an_open_card_waits_for_a_reload_and_no_longer(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.code")
             await s.ws.close()
@@ -483,8 +476,7 @@ class WhoCanAnswer(SecureCase):
     async def test_a_chat_has_only_so_many_open_at_once(self):
         with tempfile.TemporaryDirectory() as folder:
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 await s.req("folder.open", bot="kami", cwd=folder)
                 sent = self.gateway(env)
                 for n in range(ob.SECURE_MAX):
@@ -499,8 +491,7 @@ class WhoCanAnswer(SecureCase):
     async def test_a_bot_has_a_ceiling_over_its_chats_that_never_stops_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(ob, "SECURE_BOT_MAX", 3):
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 for name in ("a", "b"):
                     (Path(folder) / name).mkdir()
                     await s.req("folder.open", bot="kami", cwd=str(Path(folder) / name))
@@ -732,8 +723,7 @@ class Replay(SecureCase):
         asks = [ask(f"srq-{kind}", kind) for kind in PROMPTS]
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind in PROMPTS:
                 await self.raised(env, s, f"srq-{kind}", kind)
@@ -750,8 +740,7 @@ class Replay(SecureCase):
 
     async def test_a_prompt_older_than_this_bridge_says_no_time(self):
         async with Env(answers={"session.resume": self.snap(ask("srq-1", "vault.save_login"))}) as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await s.until(lambda ev: any(e["event"] == "secure.request" for e in ev))
             self.assertNotIn("left_s", next(e for e in s.events if e["event"] == "secure.request"))
 

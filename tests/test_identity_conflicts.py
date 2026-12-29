@@ -24,12 +24,14 @@ diagnosis, and compares.
 from __future__ import annotations
 
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _installed_home import DelayedInstallTests
+from _assertions import assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.commands import setup as setup_commands
 from omh.config_adapter import ensure_external_dir, read_config, write_config
 from omh.install.identity_conflicts import (
@@ -104,6 +106,7 @@ class _Fixture:
     """A home with OMH's skills and bridge installed, plus whatever a test adds."""
 
     def __init__(self, root: Path) -> None:
+        self.root = root
         self.paths = resolve_paths(root / ".omh", root / ".hermes")
         self.manifest = _install_managed_skills(self.paths.skills_dir)
         write_manifest(self.paths.manifest_path, self.manifest)
@@ -118,6 +121,12 @@ class _Fixture:
             ensure_external_dir(read_config(self.paths.hermes_config_path), directory).text,
         )
         self.configured_dirs.append(directory.as_posix())
+
+    def add_foreign_skill(self, name: str) -> Path:
+        directory = self.root / "foreign-skills"
+        skill = _write_foreign_skill(directory / name)
+        self.register_skill_dir(directory)
+        return skill
 
     def report(
         self,
@@ -153,24 +162,45 @@ def _ownership_map(conflict: dict[str, object]) -> dict[str, str]:
     return {str(source["location"]): str(source["ownership"]) for source in conflict["sources"]}  # type: ignore[index]
 
 
-class ContractShapeTests(unittest.TestCase):
+class _InstalledConflicts(DelayedInstallTests):
+    @classmethod
+    def _home_folder(cls) -> Path:
+        # Keep the OS spelling for external directories. OMH resolves its own pair.
+        return Path(cls.enterClassContext(TemporaryDirectory()))
+
+    @contextmanager
+    def fixture(self) -> Iterator[_Fixture]:
+        with self.fresh_root() as root:
+            def install() -> _Fixture:
+                root.mkdir(mode=0o700)
+                return _Fixture(root)
+
+            yield self.install_fixture(install)
+
+
+def _foreign_notes(fixture, hook):
+    return _write_foreign_plugin(
+        fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,), hooks=(hook,)
+    )
+
+
+class ContractShapeTests(_InstalledConflicts):
     def test_a_clean_report_validates_and_carries_the_declared_vocabulary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            report = _Fixture(Path(tmp)).report()
+        with self.fixture() as fixture:
+            report = fixture.report()
 
         self.assertEqual(validate_identity_conflict_report(report), [])
         self.assertEqual(sorted(report), sorted(IDENTITY_CONFLICT_REPORT_KEYS))
         self.assertEqual(report["schema_version"], IDENTITY_CONFLICT_REPORT_SCHEMA_VERSION)
-        self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(report["severity"], "ok")
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["unreadable"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 1, "skill_dirs": 0})
+        assert_fields(self, report,
+            precedence="uncontested", severity="ok", conflicts=[], unreadable=[],
+            scanned={"plugin_dirs": 1, "skill_dirs": 0},
+        )
         self.assertIn("Hermes runtime precedence is not observed", str(report["claim_boundary"]))
 
     def test_the_validator_rejects_an_unknown_key_and_an_unknown_vocabulary_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            report = _Fixture(Path(tmp)).report()
+        with self.fixture() as fixture:
+            report = fixture.report()
 
         extra = {**report, "resolved_winner": "omh"}
         self.assertIn(
@@ -186,8 +216,7 @@ class ContractShapeTests(unittest.TestCase):
         )
 
     def test_the_validator_rejects_a_conflict_that_names_only_one_side(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,))
             report = fixture.report()
 
@@ -201,17 +230,9 @@ class ContractShapeTests(unittest.TestCase):
         )
 
     def test_the_report_is_deterministic_across_repeated_scans(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
-            foreign = Path(tmp) / "foreign-skills"
-            _write_foreign_skill(foreign / CONTESTED_SKILL)
-            fixture.register_skill_dir(foreign)
+        with self.fixture() as fixture:
+            _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
+            fixture.add_foreign_skill(CONTESTED_SKILL)
 
             first = fixture.report()
             second = fixture.report()
@@ -219,15 +240,12 @@ class ContractShapeTests(unittest.TestCase):
         self.assertEqual(first, second)
 
 
-class VisibleCompetingSourceTests(unittest.TestCase):
+class VisibleCompetingSourceTests(_InstalledConflicts):
     """AC1: every visible competing source is named, with its owner."""
 
     def test_a_contested_skill_directory_names_the_managed_and_the_user_owned_side(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            foreign = Path(tmp) / "foreign-skills"
-            user_owned = _write_foreign_skill(foreign / CONTESTED_SKILL)
-            fixture.register_skill_dir(foreign)
+        with self.fixture() as fixture:
+            user_owned = fixture.add_foreign_skill(CONTESTED_SKILL)
 
             report = fixture.report()
             conflict = _conflict(report, "skill", CONTESTED_SKILL)
@@ -246,8 +264,7 @@ class VisibleCompetingSourceTests(unittest.TestCase):
         self.assertEqual(report["precedence"], "resolved")
 
     def test_a_contested_command_name_names_both_declaring_plugins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             foreign = _write_foreign_plugin(
                 fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND, "notes_search")
             )
@@ -267,8 +284,7 @@ class VisibleCompetingSourceTests(unittest.TestCase):
         )
 
     def test_a_contested_hook_name_names_both_subscribing_plugins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             foreign = _write_foreign_plugin(
                 fixture.paths.hermes_plugins_dir, "notes", hooks=(CONTESTED_REQUIRED_HOOK,)
             )
@@ -283,8 +299,7 @@ class VisibleCompetingSourceTests(unittest.TestCase):
         )
 
     def test_three_plugins_claiming_one_command_all_appear(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             first = _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "alpha", tools=(CONTESTED_COMMAND,))
             second = _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "beta", tools=(CONTESTED_COMMAND,))
 
@@ -300,17 +315,9 @@ class VisibleCompetingSourceTests(unittest.TestCase):
         )
 
     def test_every_covered_kind_can_be_reported_at_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
-            foreign = Path(tmp) / "foreign-skills"
-            _write_foreign_skill(foreign / CONTESTED_SKILL)
-            fixture.register_skill_dir(foreign)
+        with self.fixture() as fixture:
+            _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
+            fixture.add_foreign_skill(CONTESTED_SKILL)
 
             report = fixture.report()
 
@@ -318,7 +325,7 @@ class VisibleCompetingSourceTests(unittest.TestCase):
         self.assertEqual({item["kind"] for item in report["conflicts"]}, set(SOURCE_KINDS))  # type: ignore[index]
 
 
-class TierResolutionTests(unittest.TestCase):
+class TierResolutionTests(_InstalledConflicts):
     """A contested skill name resolves by Hermes' tier order, never to `unknown`.
 
     OMH's managed directory is always an external one, so where the other copy
@@ -332,8 +339,7 @@ class TierResolutionTests(unittest.TestCase):
     LABEL = omh_skill_display_name(CONTESTED_SKILL)
 
     def test_a_hub_style_copy_in_the_hermes_home_shadows_the_omh_copy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             # A hub install lands under a category in the home's own skills dir.
             local = _write_foreign_skill(fixture.paths.hermes_home / "skills" / "workflow" / self.LABEL)
             report = fixture.report()
@@ -342,8 +348,7 @@ class TierResolutionTests(unittest.TestCase):
 
         self.assertEqual(validate_identity_conflict_report(report), [])
         self.assertEqual(conflict["resolution"], "shadowed")
-        self.assertEqual(report["precedence"], "resolved")
-        self.assertEqual(report["severity"], "warning")
+        assert_fields(self, report, precedence="resolved", severity="warning")
         self.assertEqual(
             skill_conflict_outcome(conflict),
             f"OMH copy at {managed} shadowed by local copy at {local.resolve()}",
@@ -358,8 +363,7 @@ class TierResolutionTests(unittest.TestCase):
 
     def test_a_skill_declaring_the_omh_label_in_its_frontmatter_shadows_it(self) -> None:
         # Hermes resolves a bare name by directory name and by declared name.
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             renamed = fixture.paths.hermes_home / "skills" / "my-own-routing"
             renamed.mkdir(parents=True)
             atomic_write_text(renamed / "SKILL.md", f"---\nname: '{self.LABEL}'\ndescription: x\n---\n")
@@ -371,9 +375,8 @@ class TierResolutionTests(unittest.TestCase):
         self.assertTrue(skill_conflict_outcome(conflict).endswith("my-own-routing"), skill_conflict_outcome(conflict))
 
     def test_a_copy_in_skills_create_dir_shadows_the_omh_copy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            create_dir = Path(tmp) / "fleet-skills"
+        with self.fixture() as fixture:
+            create_dir = fixture.root / "fleet-skills"
             _write_foreign_skill(create_dir / self.LABEL)
             conflict = _conflict(fixture.report(create_dir=create_dir), "skill", self.LABEL)
 
@@ -381,14 +384,11 @@ class TierResolutionTests(unittest.TestCase):
         self.assertIn("shadowed by create_dir copy at", skill_conflict_outcome(conflict))
 
     def test_the_highest_tier_names_the_winner_when_several_tiers_hold_the_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            create_dir = Path(tmp) / "fleet-skills"
+        with self.fixture() as fixture:
+            create_dir = fixture.root / "fleet-skills"
             _write_foreign_skill(create_dir / self.LABEL)
             local = _write_foreign_skill(fixture.paths.hermes_home / "skills" / self.LABEL)
-            foreign = Path(tmp) / "foreign-skills"
-            _write_foreign_skill(foreign / self.LABEL)
-            fixture.register_skill_dir(foreign)
+            fixture.add_foreign_skill(self.LABEL)
             report = fixture.report(create_dir=create_dir)
             conflict = _conflict(report, "skill", self.LABEL)
 
@@ -403,11 +403,8 @@ class TierResolutionTests(unittest.TestCase):
         )
 
     def test_a_copy_in_another_external_directory_is_ambiguous(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            foreign = Path(tmp) / "foreign-skills"
-            _write_foreign_skill(foreign / self.LABEL)
-            fixture.register_skill_dir(foreign)
+        with self.fixture() as fixture:
+            fixture.add_foreign_skill(self.LABEL)
             report = fixture.report()
             conflict = _conflict(report, "skill", self.LABEL)
 
@@ -418,8 +415,7 @@ class TierResolutionTests(unittest.TestCase):
     def test_a_managed_name_outside_the_core_profile_is_covered_too(self) -> None:
         non_core = next(template for template in builtin_skill_templates() if template.name not in CORE_SKILLS)
         label = omh_skill_display_name(non_core.name)
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             path = fixture.paths.skills_dir / label / "SKILL.md"
             path.parent.mkdir(parents=True)
             atomic_write_text(path, non_core.content)
@@ -432,25 +428,20 @@ class TierResolutionTests(unittest.TestCase):
         self.assertEqual(conflict["resolution"], "shadowed")
 
     def test_a_directory_without_a_skill_file_is_not_a_contest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             (fixture.paths.hermes_home / "skills" / self.LABEL / "references").mkdir(parents=True)
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["precedence"], "uncontested")
+        assert_fields(self, report, conflicts=[], precedence="uncontested")
 
     def test_a_missing_home_skills_directory_is_an_ordinary_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            report = fixture.report(create_dir=Path(tmp) / "never-created")
+        with self.fixture() as fixture:
+            report = fixture.report(create_dir=fixture.root / "never-created")
 
-        self.assertEqual(report["unreadable"], [])
-        self.assertEqual(report["precedence"], "uncontested")
+        assert_fields(self, report, unreadable=[], precedence="uncontested")
 
     def test_a_tool_contest_beside_a_skill_one_keeps_the_report_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_skill(fixture.paths.hermes_home / "skills" / self.LABEL)
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,))
             report = fixture.report()
@@ -461,8 +452,7 @@ class TierResolutionTests(unittest.TestCase):
         self.assertEqual(report["precedence"], "unknown")
 
     def test_the_validator_rejects_an_outcome_that_does_not_fit_the_kind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,))
             report = fixture.report()
 
@@ -473,7 +463,7 @@ class TierResolutionTests(unittest.TestCase):
         )
 
 
-class PrecedenceSeverityTests(unittest.TestCase):
+class PrecedenceSeverityTests(_InstalledConflicts):
     """AC2: the same unknown precedence is a warning or a blocker, by one rule.
 
     The rule: a contested name blocks when Hermes can only award it to a single
@@ -486,41 +476,31 @@ class PrecedenceSeverityTests(unittest.TestCase):
         self.assertTrue(EXCLUSIVE_NAME_KINDS.issubset(set(SOURCE_KINDS)))
 
     def test_an_exclusive_command_name_makes_unknown_precedence_a_blocker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,))
 
             report = fixture.report()
 
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "blocking")
+        assert_fields(self, report, precedence="unknown", severity="blocking")
         self.assertEqual(_conflict(report, "command", CONTESTED_COMMAND)["severity"], "blocking")
         self.assertIn("OMH will not edit or remove a plugin it does not own", str(report["next_action"]))
 
     def test_a_shared_hook_name_keeps_unknown_precedence_a_warning(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", hooks=(CONTESTED_OPTIONAL_HOOK,))
 
             report = fixture.report()
 
         # Same precedence verdict as the blocking case above; only the
         # reachability of the OMH side differs.
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "warning")
+        assert_fields(self, report, precedence="unknown", severity="warning")
         self.assertEqual(_conflict(report, "hook", CONTESTED_OPTIONAL_HOOK)["severity"], "warning")
         # The warning names no repair: a shared hook is a second subscriber.
         self.assertIn("nothing needs to change", str(report["next_action"]))
 
     def test_a_blocking_conflict_outranks_a_warning_one_in_the_report_severity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_OPTIONAL_HOOK,),
-            )
+        with self.fixture() as fixture:
+            _foreign_notes(fixture, CONTESTED_OPTIONAL_HOOK)
 
             report = fixture.report()
 
@@ -531,7 +511,7 @@ class PrecedenceSeverityTests(unittest.TestCase):
         )
 
 
-class NextActionByKindTests(unittest.TestCase):
+class NextActionByKindTests(_InstalledConflicts):
     """#1902: the repair a report names follows the kinds it found.
 
     A tool name is exclusive and a skill directory can be renamed, but a hook
@@ -541,14 +521,11 @@ class NextActionByKindTests(unittest.TestCase):
     """
 
     def _report(self, *, tools: tuple[str, ...] = (), hooks: tuple[str, ...] = (), skill: bool = False):
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             if tools or hooks:
                 _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=tools, hooks=hooks)
             if skill:
-                foreign = Path(tmp) / "foreign-skills"
-                _write_foreign_skill(foreign / CONTESTED_SKILL)
-                fixture.register_skill_dir(foreign)
+                fixture.add_foreign_skill(CONTESTED_SKILL)
             report = fixture.report()
         self.assertEqual(validate_identity_conflict_report(report), [])
         return report, str(report["next_action"])
@@ -558,8 +535,7 @@ class NextActionByKindTests(unittest.TestCase):
         report, action = self._report(hooks=(CONTESTED_REQUIRED_HOOK, CONTESTED_OPTIONAL_HOOK))
 
         self.assertEqual({item["kind"] for item in report["conflicts"]}, {"hook"})  # type: ignore[index]
-        self.assertEqual(report["severity"], "warning")
-        self.assertEqual(report["precedence"], "unknown")
+        assert_fields(self, report, severity="warning", precedence="unknown")
         self.assertIn("subscribe to the same lifecycle event", action)
         self.assertIn("both rewrite the same tool call or both inject context", action)
         for word in ("rename", "unregister", "uninstall", "delete"):
@@ -577,8 +553,7 @@ class NextActionByKindTests(unittest.TestCase):
 
         self.assertEqual(report["severity"], "warning")
         self.assertTrue(action.startswith("Rename or unregister whichever competing skill directory you own"))
-        self.assertNotIn("lifecycle event", action)
-        self.assertNotIn("tool name", action)
+        assert_excludes(self, action, "lifecycle event", "tool name")
 
     def test_a_command_and_hook_mix_leads_with_the_blocker_and_keeps_the_hook_wording(self) -> None:
         report, action = self._report(tools=(CONTESTED_COMMAND,), hooks=(CONTESTED_OPTIONAL_HOOK,))
@@ -592,20 +567,17 @@ class NextActionByKindTests(unittest.TestCase):
         self.assertNotIn("rename", action[hook_at:].lower())
 
 
-class AttributionGuardTests(unittest.TestCase):
+class AttributionGuardTests(_InstalledConflicts):
     def test_omhs_own_bridge_is_not_a_conflict_with_itself(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             report = fixture.report()
 
         # The managed bridge declares every name in PROVIDED_TOOLS; on its own
         # that is an install, not a contest.
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["severity"], "ok")
+        assert_fields(self, report, conflicts=[], severity="ok")
 
     def test_omhs_own_managed_skill_directory_is_not_a_conflict_with_itself(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             # The managed directory is also a configured directory, and a second
             # spelling of it must not turn OMH's own install into a competitor.
             report = fixture.report(
@@ -615,12 +587,10 @@ class AttributionGuardTests(unittest.TestCase):
                 ]
             )
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 1, "skill_dirs": 0})
+        assert_fields(self, report, conflicts=[], scanned={"plugin_dirs": 1, "skill_dirs": 0})
 
     def test_ownership_comes_from_the_manifest_and_not_from_the_directory_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             # A plugin directory literally named `omh`, minus OMH's install
             # manifest. Path-shaped attribution would call this OMH's own and
             # report nothing; manifest-shaped attribution sees a stranger.
@@ -630,16 +600,14 @@ class AttributionGuardTests(unittest.TestCase):
 
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["severity"], "ok")
+        assert_fields(self, report, conflicts=[], severity="ok")
         # With no manifest-backed OMH source left, there is no OMH side to
         # contest -- reporting a conflict here would invent a competitor for a
         # bridge that is not installed.
         self.assertEqual(report["scanned"], {"plugin_dirs": 1, "skill_dirs": 0})
 
     def test_an_unmanaged_plugin_named_omh_beside_the_managed_one_is_user_owned(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             impostor = _write_foreign_plugin(
                 fixture.paths.hermes_plugins_dir, "omh-extra", tools=(CONTESTED_COMMAND,)
             )
@@ -650,42 +618,34 @@ class AttributionGuardTests(unittest.TestCase):
         self.assertEqual(set(_ownership_map(conflict).values()), set(OWNERSHIPS))
 
     def test_a_plugin_declaring_nothing_omh_facing_is_scanned_but_never_contested(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=("notes_search",))
 
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 2, "skill_dirs": 0})
+        assert_fields(self, report, conflicts=[], scanned={"plugin_dirs": 2, "skill_dirs": 0})
 
 
-class IncompleteScanTests(unittest.TestCase):
+class IncompleteScanTests(_InstalledConflicts):
     def test_an_unread_hermes_config_is_unknown_and_never_no_conflicts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             report = fixture.report(configured_skill_dirs=None)
 
         self.assertEqual(validate_identity_conflict_report(report), [])
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "warning")
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(
-            report["unreadable"],
-            ["Hermes config was not read, so configured skill directories could not be enumerated"],
+        assert_fields(self, report,
+            precedence="unknown", severity="warning", conflicts=[],
+            unreadable=["Hermes config was not read, so configured skill directories could not be enumerated"],
         )
 
     def test_an_empty_configured_list_is_an_answer_and_may_reach_uncontested(self) -> None:
-        with TemporaryDirectory() as tmp:
-            report = _Fixture(Path(tmp)).report(configured_skill_dirs=[])
+        with self.fixture() as fixture:
+            report = fixture.report(configured_skill_dirs=[])
 
-        self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(report["unreadable"], [])
+        assert_fields(self, report, precedence="uncontested", unreadable=[])
 
     def test_an_unreadable_configured_directory_keeps_precedence_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
-            missing = Path(tmp) / "gone"
+        with self.fixture() as fixture:
+            missing = fixture.root / "gone"
             missing.mkdir()
             report = build_identity_conflict_report(
                 skills_dir=fixture.paths.skills_dir,
@@ -702,8 +662,7 @@ class IncompleteScanTests(unittest.TestCase):
             )
 
         self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(after_removal["precedence"], "unknown")
-        self.assertEqual(after_removal["severity"], "warning")
+        assert_fields(self, after_removal, precedence="unknown", severity="warning")
         # The report records the resolved directory, so the assertion has to
         # resolve too. Matching the raw path passed on macOS only because
         # `/private/var/...` happens to contain `/var/...` as a substring; on
@@ -731,12 +690,7 @@ class NoWriteTests(unittest.TestCase):
             # Windows and fail the comparison for the wrong reason.
             atomic_write_text(colliding_skill / "SKILL.md", "# a workflow the user wrote\nkeep me\n")
             fixture.register_skill_dir(foreign_skills)
-            foreign_plugin = _write_foreign_plugin(
-                fixture.paths.hermes_plugins_dir,
-                "notes",
-                tools=(CONTESTED_COMMAND,),
-                hooks=(CONTESTED_REQUIRED_HOOK,),
-            )
+            foreign_plugin = _foreign_notes(fixture, CONTESTED_REQUIRED_HOOK)
 
             watched = [foreign_skills, foreign_plugin]
             before = {
@@ -767,15 +721,14 @@ class NoWriteTests(unittest.TestCase):
             self.assertNotIn("delete", str(report["next_action"]).lower().replace("does not rename or delete", ""))
 
 
-class DoctorSurfaceTests(unittest.TestCase):
+class DoctorSurfaceTests(_InstalledConflicts):
     """The surface an operator actually reaches: `omh doctor`."""
 
     def _check(self, paths, name: str):
         return next(item for item in run_doctor(paths) if item.name == name)
 
     def test_the_check_reports_conflicts_and_lands_in_a_named_group(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", tools=(CONTESTED_COMMAND,))
 
             checks = run_doctor(fixture.paths)
@@ -791,8 +744,7 @@ class DoctorSurfaceTests(unittest.TestCase):
         self.assertIn("identity_conflicts", group["failed"])
 
     def test_a_warning_conflict_does_not_fail_doctor(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_plugin(fixture.paths.hermes_plugins_dir, "notes", hooks=(CONTESTED_OPTIONAL_HOOK,))
 
             check = self._check(fixture.paths, "identity_conflicts")
@@ -808,8 +760,7 @@ class DoctorSurfaceTests(unittest.TestCase):
 
     def test_a_hub_style_copy_reads_as_shadowed_on_the_doctor_line(self) -> None:
         label = omh_skill_display_name(CONTESTED_SKILL)
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             _write_foreign_skill(fixture.paths.hermes_home / "skills" / label)
             check = self._check(fixture.paths, "identity_conflicts")
 
@@ -820,8 +771,7 @@ class DoctorSurfaceTests(unittest.TestCase):
         self.assertIn("shadowed by local copy at", check.message)
 
     def test_a_clean_installed_home_reports_uncontested(self) -> None:
-        with TemporaryDirectory() as tmp:
-            fixture = _Fixture(Path(tmp))
+        with self.fixture() as fixture:
             check = self._check(fixture.paths, "identity_conflicts")
 
         self.assertTrue(check.ok)

@@ -21,9 +21,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import build_parser  # noqa: E402
 from omh.evidence import labels  # noqa: E402
@@ -113,9 +111,7 @@ def run(task_id: str, outcome: str | None, **fields) -> dict:
 
 class KanbanBoardCli(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.hermes = Path(tmp.name) / ".hermes"
+        self.hermes = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".hermes"
         self.hermes.mkdir()
         env = mock.patch.dict(os.environ, {"HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""})
         env.start()

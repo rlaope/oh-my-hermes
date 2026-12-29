@@ -69,18 +69,20 @@ IGNORED_DIRECTORY_NAMES = frozenset(
 )
 
 
-def _is_ignored(path: Path) -> bool:
-    return any(
-        part in IGNORED_DIRECTORY_NAMES or part.endswith(".egg-info") for part in path.relative_to(REPO_ROOT).parts
-    )
-
-
 def _scanned_files() -> list[Path]:
-    return sorted(
-        path
-        for path in REPO_ROOT.rglob("*")
-        if path.is_file() and path.suffix in SCANNED_SUFFIXES and not _is_ignored(path)
-    )
+    # An ignored component excludes its entire subtree. Keep file links, but never descend through directory links.
+    pending = [REPO_ROOT.glob("*")]
+    files = []
+    while pending:
+        for path in pending.pop():
+            if path.name in IGNORED_DIRECTORY_NAMES or path.name.endswith(".egg-info"):
+                continue
+            if path.is_file():
+                if path.suffix in SCANNED_SUFFIXES:
+                    files.append(path)
+            elif path.is_dir() and not path.is_symlink():
+                pending.append(path.glob("*"))
+    return sorted(files)
 
 
 class CredentialFixturePolicyTests(unittest.TestCase):

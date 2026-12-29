@@ -12,11 +12,10 @@ Hermes-mixture worker/team vocabulary in maestro's own copy.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.orchestration_vocabulary import HERMES_HARNESS_DEFAULT_WORDING
 from omh.commands.coding import FANOUT_STATUS_WAIT_DEFAULT_TIMEOUT_SECONDS
@@ -125,8 +124,7 @@ class MaestroQualityBarContentTests(unittest.TestCase):
     def test_quality_bar_names_both_handoff_modes(self) -> None:
         definition = _maestro_definition()
         combined = " ".join(definition.quality_bar)
-        self.assertIn("prompt-only", combined)
-        self.assertIn("dispatchable", combined)
+        assert_contains(self, combined, "prompt-only", "dispatchable")
         # The schema identifiers must be the real constants, not shorthand:
         # a truncated identifier in the mode-statement rule is exactly the
         # defect review caught, so assert against the source of truth.
@@ -252,12 +250,10 @@ class MaestroObserveToTerminalStateTests(unittest.TestCase):
         combined = " ".join(_maestro_definition().quality_bar)
         self.assertIn(self._WATCHER, combined)
         self.assertIn("background=true", combined)
-        self.assertIn("notify=true", combined)
-        self.assertIn("omh coding fanout status --fanout-id <fanout-id> --json", combined)
+        assert_contains(self, combined, "notify=true", "omh coding fanout status --fanout-id <fanout-id> --json")
         # The interval-polling instruction this replaced must not come back
         # beside it: one run would then carry both instructions.
-        self.assertNotIn("60 seconds", combined)
-        self.assertNotIn("on every poll", combined)
+        assert_excludes(self, combined, "60 seconds", "on every poll")
 
     def test_the_commands_the_skill_names_actually_parse(self) -> None:
         # Derived, not asserted from memory: if the verb or a flag is ever
@@ -335,8 +331,7 @@ class MaestroObserveToTerminalStateTests(unittest.TestCase):
         )
         # The tool that waits is named by the result itself, because its name
         # differs between Hermes revisions.
-        self.assertNotIn("process(", combined)
-        self.assertNotIn("process_manage", combined)
+        assert_excludes(self, combined, "process(", "process_manage")
 
     def test_the_quality_bar_names_the_roster_fields_it_tells_the_agent_to_read(self) -> None:
         from omh.coding.fanout_status import FANOUT_UNIT_STATES

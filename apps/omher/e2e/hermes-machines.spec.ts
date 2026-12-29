@@ -3,28 +3,13 @@
 // Hermes' list read back; a Hermes before 1.0.5 shows the switch disabled with "Needs Hermes 1.0.5 or newer".
 // Shots (dark, animations off): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "envelope");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).result.calls;
 
 /** Settings › General with one SSH computer, `atlas`, in Remote machines. */
@@ -36,14 +21,11 @@ async function openWithAtlas(page: Page) {
   );
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   return page.getByTestId("remote-machines").getByTestId("remote-atlas");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the switch registers the computer with Hermes, then denies it, showing Hermes' list", async ({ page }) => {
   await mock("mock.machines", { machines: [], old: false });

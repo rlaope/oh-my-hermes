@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -65,6 +66,17 @@ def _snapshot(
 _DOCUMENT_ALTERNATIVES = ["extracted_text", "ocr_output"]
 
 
+def _route_decision(
+    input_representation: str, snapshot: dict[str, object], *, now: str = "2026-09-03T01:00:00Z"
+) -> dict[str, object]:
+    return build_executor_modality_decision(
+        input_representation=input_representation,
+        snapshot=snapshot,
+        route=_ROUTE,
+        now=now,
+    )
+
+
 def _primary_handoff_decision(
     *,
     capability: str = "input_modality_image",
@@ -126,15 +138,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         )
 
     def test_decision_is_fail_closed_except_for_fresh_exact_route_evidence(self) -> None:
-        supported = build_executor_modality_decision(
-            input_representation="raw_media:image", snapshot=_snapshot(), route=_ROUTE, now="2026-09-03T01:00:00Z"
-        )
-        unknown = build_executor_modality_decision(
-            input_representation="raw_media:image", snapshot={"executor": "codex", "capabilities": {}}, route=_ROUTE, now="2026-09-03T01:00:00Z"
-        )
-        unsupported = build_executor_modality_decision(
-            input_representation="raw_media:image", snapshot=_snapshot("unavailable"), route=_ROUTE, now="2026-09-03T01:00:00Z"
-        )
+        supported = _route_decision("raw_media:image", _snapshot())
+        unknown = _route_decision("raw_media:image", {"executor": "codex", "capabilities": {}})
+        unsupported = _route_decision("raw_media:image", _snapshot("unavailable"))
         self.assertEqual(supported["verdict"], "dispatch")
         self.assertEqual(unknown["verdict"], "modality_unknown")
         self.assertEqual(unsupported["verdict"], "modality_unsupported")
@@ -142,25 +148,10 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
 
     def test_local_file_reference_requires_modality_and_route_evidence(self) -> None:
         with self.assertRaisesRegex(ValueError, "local_file_reference requires"):
-            build_executor_modality_decision(
-                input_representation="local_file_reference",
-                snapshot=_snapshot(),
-                route=_ROUTE,
-                now="2026-09-03T01:00:00Z",
-            )
+            _route_decision("local_file_reference", _snapshot())
 
-        supported = build_executor_modality_decision(
-            input_representation="local_file_reference:image",
-            snapshot=_snapshot(),
-            route=_ROUTE,
-            now="2026-09-03T01:00:00Z",
-        )
-        unknown = build_executor_modality_decision(
-            input_representation="local_file_reference:image",
-            snapshot={"executor": "codex", "capabilities": {}},
-            route=_ROUTE,
-            now="2026-09-03T01:00:00Z",
-        )
+        supported = _route_decision("local_file_reference:image", _snapshot())
+        unknown = _route_decision("local_file_reference:image", {"executor": "codex", "capabilities": {}})
 
         self.assertEqual(supported["verdict"], "dispatch")
         self.assertEqual(unknown["verdict"], "modality_unknown")
@@ -227,10 +218,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
             input_representation="ocr_output",
             transformation={"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
         )
-        self.assertEqual(transformed["verdict"], "dispatch")
-        self.assertEqual(
-            transformed["transformation"],
-            {"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
+        assert_fields(self, transformed,
+            verdict="dispatch",
+            transformation={"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
         )
 
     def test_document_input_is_gated_exactly_like_image(self) -> None:
@@ -239,47 +229,31 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         with the alternative representations named when that evidence is
         missing, stale, or says unavailable."""
         now = "2026-09-03T01:00:00Z"
-        supported = build_executor_modality_decision(
-            input_representation="raw_media:document",
-            snapshot=_snapshot(capability="input_modality_document"),
-            route=_ROUTE,
-            now=now,
-        )
+        supported = _route_decision("raw_media:document", _snapshot(capability="input_modality_document"), now=now)
         self.assertEqual(supported["verdict"], "dispatch")
         self.assertEqual(
             supported["required_representations"],
             [{"capability": "input_modality_document", "representation": "raw_media", "modality": "document", **_ROUTE}],
         )
-        self.assertEqual(supported["remaining_user_action"], "")
-        self.assertEqual(supported["alternative_representations"], [])
+        assert_fields(self, supported, remaining_user_action="", alternative_representations=[])
 
         fail_closed = {
-            "unknown": build_executor_modality_decision(
-                input_representation="raw_media:document",
-                snapshot={"executor": "codex", "capabilities": {}},
-                route=_ROUTE,
-                now=now,
-            ),
+            "unknown": _route_decision("raw_media:document", {"executor": "codex", "capabilities": {}}, now=now),
             # Image evidence never stands in for document evidence.
-            "image_only": build_executor_modality_decision(
-                input_representation="raw_media:document", snapshot=_snapshot(), route=_ROUTE, now=now
-            ),
-            "stale": build_executor_modality_decision(
-                input_representation="raw_media:document",
-                snapshot=_snapshot(capability="input_modality_document", observed_at="2026-09-01T00:00:00Z"),
-                route=_ROUTE,
+            "image_only": _route_decision("raw_media:document", _snapshot(), now=now),
+            "stale": _route_decision(
+                "raw_media:document",
+                _snapshot(capability="input_modality_document", observed_at="2026-09-01T00:00:00Z"),
                 now=now,
             ),
-            "unsupported": build_executor_modality_decision(
-                input_representation="raw_media:document",
-                snapshot=_snapshot("unavailable", capability="input_modality_document"),
-                route=_ROUTE,
+            "unsupported": _route_decision(
+                "raw_media:document",
+                _snapshot("unavailable", capability="input_modality_document"),
                 now=now,
             ),
-            "referenced": build_executor_modality_decision(
-                input_representation="local_file_reference:document",
-                snapshot={"executor": "codex", "capabilities": {}},
-                route=_ROUTE,
+            "referenced": _route_decision(
+                "local_file_reference:document",
+                {"executor": "codex", "capabilities": {}},
                 now=now,
             ),
         }
@@ -289,11 +263,10 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 self.assertEqual(decision["verdict"], expected)
                 self.assertEqual(decision["alternative_representations"], _DOCUMENT_ALTERNATIVES)
                 action = str(decision["remaining_user_action"])
-                self.assertIn("input_modality_document", action)
-                self.assertIn("hand the document over as extracted_text", action)
-                self.assertIn("read_file", action)
-                self.assertIn("ocr_output", action)
-                self.assertIn("observed OCR transformation", action)
+                assert_contains(self, action,
+                    "input_modality_document", "hand the document over as extracted_text", "read_file",
+                    "ocr_output", "observed OCR transformation",
+                )
         self.assertEqual(fail_closed["stale"]["freshness"], "stale_or_unknown")
 
         for route in (None, {}, {"provider": "openai"}, {"wire_model": "gpt-5"}):
@@ -306,11 +279,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 )
                 self.assertEqual(unresolved["verdict"], "route_unresolved")
                 self.assertEqual(unresolved["alternative_representations"], _DOCUMENT_ALTERNATIVES)
-                self.assertEqual(unresolved["evidence_ref"], "")
-                self.assertEqual(unresolved["freshness"], "not_required")
+                assert_fields(self, unresolved, evidence_ref="", freshness="not_required")
                 action = str(unresolved["remaining_user_action"])
-                self.assertIn("bind a confirmed-active model route", action)
-                self.assertIn("input_modality_document", action)
+                assert_contains(self, action, "bind a confirmed-active model route", "input_modality_document")
                 self.assertNotIn("record fresh", action)
                 self.assertIn("hand the document over as extracted_text", action)
         text_without_route = build_executor_modality_decision(input_representation="text_only", snapshot=None, route=None, now=now)
@@ -320,18 +291,11 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
             ALTERNATIVE_REPRESENTATIONS_BY_MODALITY,
             {"document": ("extracted_text", "ocr_output"), "image": ("ocr_output",), "audio": ("transcript",), "video": ("transcript",)},
         )
-        image_unknown = build_executor_modality_decision(
-            input_representation="raw_media:image", snapshot={"executor": "codex", "capabilities": {}}, route=_ROUTE, now=now
-        )
+        image_unknown = _route_decision("raw_media:image", {"executor": "codex", "capabilities": {}}, now=now)
         self.assertEqual(image_unknown["alternative_representations"], ["ocr_output"])
         self.assertIn("hand the image over as ocr_output", str(image_unknown["remaining_user_action"]))
 
-        extracted = build_executor_modality_decision(
-            input_representation="extracted_text",
-            snapshot=_snapshot(capability="input_modality_text"),
-            route=_ROUTE,
-            now=now,
-        )
+        extracted = _route_decision("extracted_text", _snapshot(capability="input_modality_text"), now=now)
         self.assertEqual(extracted["verdict"], "dispatch")
         self.assertEqual(extracted["transformation"]["status"], "not_required")
         # The advertised way out is never a dead end: text is the final
@@ -339,8 +303,12 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         # needs and how to record it.
         self.assertIn("route then needs only input_modality_text evidence", str(fail_closed["unknown"]["remaining_user_action"]))
         text_lane = {
-            "unknown": build_executor_modality_decision(input_representation="extracted_text", snapshot={"executor": "codex", "capabilities": {}}, route=_ROUTE, now=now),
-            "unsupported": build_executor_modality_decision(input_representation="extracted_text", snapshot=_snapshot("unavailable", capability="input_modality_text"), route=_ROUTE, now=now),
+            "unknown": _route_decision("extracted_text", {"executor": "codex", "capabilities": {}}, now=now),
+            "unsupported": _route_decision(
+                "extracted_text",
+                _snapshot("unavailable", capability="input_modality_text"),
+                now=now,
+            ),
             "unresolved": build_executor_modality_decision(input_representation="extracted_text", snapshot=None, route=None, now=now),
         }
         self.assertEqual(text_lane["unknown"]["verdict"], "modality_unknown")
@@ -393,11 +361,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         for executor in ("codex", "claude-code", "hermes", "generic"):
             for status in ("unavailable", "host_observed"):
                 with self.subTest(executor=executor, status=status):
-                    decision = build_executor_modality_decision(
-                        input_representation="raw_media:document",
-                        snapshot=_snapshot(status, capability="input_modality_image", executor=executor),
-                        route=_ROUTE,
-                        now="2026-09-03T01:00:00Z",
+                    decision = _route_decision(
+                        "raw_media:document",
+                        _snapshot(status, capability="input_modality_image", executor=executor),
                     )
                     self.assertNotEqual(decision["verdict"], "dispatch")
                     prose = " ".join(
@@ -476,8 +442,7 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         self.assertEqual(demo["document_unsupported"]["alternative_representations"], _DOCUMENT_ALTERNATIVES)
         self.assertEqual(demo["document_extracted_text"]["verdict"], "dispatch")
         serialized = json.dumps(demo, sort_keys=True)
-        self.assertNotIn("/Users/", serialized)
-        self.assertNotIn("bytes", serialized)
+        assert_excludes(self, serialized, "/Users/", "bytes")
 
     def test_transformation_evidence_is_schema_bound_private_and_kind_matched(self) -> None:
         unsafe_transformations = (
@@ -512,9 +477,7 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 self.assertNotEqual(decision["transformation"]["status"], "observed")
                 self.assertEqual(decision["transformation"]["evidence_ref"], "")
                 serialized = json.dumps(decision, sort_keys=True)
-                self.assertNotIn("/Users/", serialized)
-                self.assertNotIn("sk-live-secret", serialized)
-                self.assertNotIn("api_key", serialized)
+                assert_excludes(self, serialized, "/Users/", "sk-live-secret", "api_key")
 
 
 if __name__ == "__main__":

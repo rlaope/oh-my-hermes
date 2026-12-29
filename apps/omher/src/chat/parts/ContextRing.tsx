@@ -1,5 +1,6 @@
 // Compact circular SVG context-window usage ring with calm color thresholds and breakdown popover (BOUNDARY rule 97).
 import { useEffect, useRef, useState } from "react";
+import { watchChatPopover } from "../../lib/menuDismiss";
 import { t } from "../../i18n";
 import "./wave5.css";
 
@@ -45,18 +46,7 @@ export function ContextRing({
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return watchChatPopover(wrapRef, setOpen);
   }, [open]);
 
   const r = 8;

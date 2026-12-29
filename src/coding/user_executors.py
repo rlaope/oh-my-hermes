@@ -412,9 +412,7 @@ def _version_problem(version: tuple[str, ...], program: str) -> str | None:
     """A version probe is a version query, not a second workload."""
     if version[0] != program:
         return "version_program"
-    if len(version) < 2:
-        return "version_probe"
-    if version[-1] not in _VERSION_QUERIES:
+    if len(version) < 2 or version[-1] not in _VERSION_QUERIES:
         return "version_probe"
     for token in version[1:-1]:
         if not _VERSION_SUBCOMMAND_PATTERN.fullmatch(token):
@@ -979,9 +977,7 @@ def _replace_executors(path: Path, executors: Mapping[str, Mapping[str, Any]]) -
 
 
 def _is_preset_reference(entry: object, preset_id: str) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    if entry.get("preset") != preset_id:
+    if not isinstance(entry, dict) or entry.get("preset") != preset_id:
         return False
     return set(entry) <= {"preset", "remote_pr"}
 

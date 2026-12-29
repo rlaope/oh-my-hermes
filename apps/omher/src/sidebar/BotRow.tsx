@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import type { Bot, PlatformsRead } from "../lib/protocol";
 import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
@@ -138,14 +139,7 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
   const ref = useRef<HTMLDivElement>(null);
   // Restart restarts the gateway process that serves this bot: say who else goes down with it, before the press
   const mates = useMates(bot);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [onClose]);
+  useEffect(() => watchMenu(ref, () => onClose(false)), [onClose]);
   const run = (fn: () => void) => () => {
     onClose(true);
     fn();

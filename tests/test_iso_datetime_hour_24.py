@@ -37,9 +37,7 @@ from typing import Any
 from unittest import mock
 
 from _hour_24 import HOUR_24, Lenient, Strict, assert_hour_24_refused
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance  # noqa: E402
 from omh.plugin_bundle.omh.iso_datetime import strict_fromisoformat  # noqa: E402
 from _memory_governance_fixtures import _approved_artifact, _evaluate, _iso  # noqa: E402

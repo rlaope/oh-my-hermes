@@ -103,11 +103,10 @@ def _probe(root: Path, claim: DocumentationClaim) -> bool | str:
         return json.loads(output.getvalue())["observed"]
     if claim.probe in {"reported-rate-schema", "empty-reported-rate"}:
         module = _load_module(root, "src/quality/reported_rate.py", "omh.quality.reported_rate")
-        if claim.probe == "reported-rate-schema":
-            return module.reported_rate(numerator=0, denominator=0, numerator_of=("supported",),
-                                        denominator_of="observed claims").to_payload()["schema_version"]
         rate = module.reported_rate(numerator=0, denominator=0, numerator_of=("supported",),
                                     denominator_of="observed claims").to_payload()
+        if claim.probe == "reported-rate-schema":
+            return rate["schema_version"]
         return rate["percent"] is None and rate["basis"] == "no_observations"
     if claim.probe == "roles-equality":
         module = _load_module(root, "src/catalogs/roles.py", "omh.catalogs.roles")

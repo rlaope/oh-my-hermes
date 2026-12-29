@@ -1189,9 +1189,7 @@ def armed_waiter_present(*, session_id: str, hermes_home: str = "") -> bool | No
         if str(entry.get("parent_session_id") or "") != session_id:
             continue
         process_id = str(entry.get("session_id") or "")
-        if observed.get(process_id) is True:
-            return True
-        if _entry_notifies(entry):
+        if observed.get(process_id) is True or _entry_notifies(entry):
             return True
         if process_id not in observed:
             unexplained = True
@@ -1304,9 +1302,7 @@ def _carry(result: object, text: str) -> str | None:
         parsed: Any = json.loads(result)
     except (ValueError, TypeError, RecursionError):
         return f"{result}\n\n{text}"
-    if not isinstance(parsed, dict):
-        return None
-    if REMOTE_WAIT_NUDGE_KEY in parsed:
+    if not isinstance(parsed, dict) or REMOTE_WAIT_NUDGE_KEY in parsed:
         return None
     parsed[REMOTE_WAIT_NUDGE_KEY] = text
     return json.dumps(parsed, ensure_ascii=False)

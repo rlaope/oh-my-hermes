@@ -24,10 +24,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains, assert_contains_at, assert_each_field
 from _fanout_host_fence import host_cannot_fence_fanout  # noqa: E402
 from _platform_support import requires_posix  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
@@ -126,9 +125,7 @@ class ShellOperatorScanTests(unittest.TestCase):
         with self.assertRaises(FanoutContractError) as raised:
             require_shell_free_command(_REPORTED_CHECK)
         message = str(raised.exception)
-        self.assertIn("'&&'", message)
-        self.assertIn("without a shell", message)
-        self.assertIn("declare each step as its own command", message)
+        assert_contains(self, message, "'&&'", "without a shell", "declare each step as its own command")
         # The suggested wrapper is itself a command the freeze path accepts,
         # and it splits back to the reporter's exact line.
         wrapped = message.rsplit("explicitly: ", 1)[1]
@@ -156,8 +153,7 @@ class FreezeTimeRefusalTests(unittest.TestCase):
         payload = json.loads(stdout)
         self.assertFalse(payload["ok"])
         self.assertNotEqual(code, 0)
-        self.assertIn("unit at index 0", payload["error"])
-        self.assertIn("'&&'", payload["error"])
+        assert_contains_at(self, payload, ("error",), "unit at index 0", "'&&'")
 
     def test_validate_accepts_the_split_and_the_wrapped_forms(self) -> None:
         for commands in (
@@ -255,9 +251,7 @@ class _Executor:
 
 class UnitVerdictTests(unittest.TestCase):
     def _dispatch(self, commands: list[str] | None, *, run_verification: bool, frozen: list[str] | None = None):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
         repo, sha = _make_repo(root)
         contract = build_fanout_contract(_GOAL, _units(commands))
@@ -276,12 +270,10 @@ class UnitVerdictTests(unittest.TestCase):
         summary, unit, _runner = self._dispatch(None, run_verification=False)
 
         self.assertEqual(unit["status"], "completed")
-        self.assertTrue(unit["process_succeeded"])
-        self.assertTrue(unit["result_schema_valid"])
+        assert_each_field(self.assertTrue, unit, "process_succeeded", "result_schema_valid")
         self.assertEqual(unit["unit_state"], UNIT_STATE_UNVERIFIED)
         self.assertEqual(unit["unit_state_reason"], "verification_not_observed")
-        self.assertFalse(unit["unit_verification_observed"])
-        self.assertFalse(unit["integration_ready"])
+        assert_each_field(self.assertFalse, unit, "unit_verification_observed", "integration_ready")
         self.assertEqual(_fanout_dispatch_exit_code(summary), 0)
 
     def test_a_declared_check_that_was_not_asked_to_run_is_unverified_too(self) -> None:
@@ -321,8 +313,7 @@ class UnitVerdictTests(unittest.TestCase):
         self.assertEqual(runner.checks, [])
         self.assertEqual(unit["unit_state"], UNIT_STATE_FAILED)
         failure = unit["verification_failures"][0]
-        self.assertIn("invalid verification command", failure)
-        self.assertIn("'&&'", failure)
+        assert_contains(self, failure, "invalid verification command", "'&&'")
         self.assertNotIn("exit 2", failure)
 
 
@@ -356,9 +347,7 @@ class CodingRunVerificationCommandTests(unittest.TestCase):
     """The reporter's shorthand path, through the real CLI and a fake codex binary."""
 
     def _run(self, *extra: str) -> tuple[int, dict[str, object], str]:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         bin_dir = root / "bin"
         bin_dir.mkdir()
         codex = bin_dir / "codex"
@@ -415,9 +404,7 @@ class CodingRunVerificationCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_a_declared_check_with_a_shell_operator_is_refused_before_any_spawn(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         code, stdout = _run_cli([
             "--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"),
             "coding", "run", "--owner", "codex", "--goal", "g", "--repo-root", str(root),

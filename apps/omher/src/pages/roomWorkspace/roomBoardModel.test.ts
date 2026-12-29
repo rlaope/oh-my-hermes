@@ -5,94 +5,97 @@ import { buildRoomBoard, denyOnlyWhy, formatBoardMeta, isRiskyApproval, matchesR
 
 const NOW = 1_760_000_000;
 
+const boardWith = (board: string, tasks: KanbanBoard["tasks"]): KanbanBoard => ({
+  state: "ok",
+  board,
+  boards: ["default", "eng"],
+  hermes_version_ok: true,
+  min: "0.23.5",
+  dispatcher_presence: "observed",
+  selection_capped: false,
+  tasks,
+});
+const queuedTask = (title: string, assignee: string, age: number): KanbanBoard["tasks"][number] => ({
+  id: "t_00000099",
+  title,
+  status: "todo",
+  lane: "queued",
+  evidence: "not run",
+  assignee,
+  parents: [],
+  children: [],
+  created_at: NOW - age,
+  updated_at: NOW - age,
+  started_at: null,
+  completed_at: null,
+  runs: 0,
+  retry_pending: false,
+  contract: null,
+  worker: null,
+});
+
 describe("roomBoardModel", () => {
   it("projects pending approvals, member kanban tasks, and cross-model /dag nodes into 5 columns", () => {
-    const board: KanbanBoard = {
-      state: "ok",
-      board: "default",
-      boards: ["default", "eng"],
-      hermes_version_ok: true,
-      min: "0.23.5",
-      dispatcher_presence: "observed",
-      selection_capped: false,
-      tasks: [
-        {
-          id: "t_00000001",
-          title: "Add CSV export endpoint",
-          status: "running",
-          lane: "running",
-          evidence: "running",
-          assignee: "kami",
-          parents: [],
-          children: [],
-          created_at: NOW - 300,
-          updated_at: NOW - 10,
-          started_at: NOW - 200,
-          completed_at: null,
-          runs: 2,
-          retry_pending: true,
-          block_reason: "Check found: empty rows break CSV",
-          contract: { kind: "pr", repo: "sionic/app", pr_url: "https://github.com/sionic/app/pull/42", pr_number: 42, ci: "pending" },
-          worker: { model: "claude-sonnet-4-5", effort: "high", tokens: 1200, turns: 4, tools: 9 },
-        },
-        {
-          id: "t_00000002",
-          title: "Unblock staging API key",
-          status: "blocked",
-          lane: "blocked",
-          evidence: "blocked",
-          assignee: "friren",
-          parents: [],
-          children: [],
-          created_at: NOW - 400,
-          updated_at: NOW - 20,
-          started_at: NOW - 350,
-          completed_at: null,
-          runs: 1,
-          retry_pending: false,
-          block_kind: "needs_input",
-          block_reason: "Confirm staging bucket name",
-          contract: null,
-          worker: null,
-        },
-        {
-          id: "t_00000003",
-          title: "Shipped header refactor",
-          status: "done",
-          lane: "done",
-          evidence: "verified",
-          assignee: "kami",
-          parents: [],
-          children: [],
-          created_at: NOW - 900,
-          updated_at: NOW - 50,
-          started_at: NOW - 800,
-          completed_at: NOW - 50,
-          runs: 1,
-          retry_pending: false,
-          contract: { kind: "pr", repo: "sionic/app", pr_url: "https://github.com/sionic/app/pull/41", pr_number: 41, ci: "success" },
-          worker: { model: "claude-sonnet-4-5", effort: "medium", tokens: 800, turns: 2, tools: 4 },
-        },
-        {
-          id: "t_00000099",
-          title: "Unrelated bot task",
-          status: "todo",
-          lane: "queued",
-          evidence: "not run",
-          assignee: "other-bot",
-          parents: [],
-          children: [],
-          created_at: NOW - 100,
-          updated_at: NOW - 100,
-          started_at: null,
-          completed_at: null,
-          runs: 0,
-          retry_pending: false,
-          contract: null,
-          worker: null,
-        },
-      ],
-    };
+    const board: KanbanBoard = boardWith("default", [
+      {
+        id: "t_00000001",
+        title: "Add CSV export endpoint",
+        status: "running",
+        lane: "running",
+        evidence: "running",
+        assignee: "kami",
+        parents: [],
+        children: [],
+        created_at: NOW - 300,
+        updated_at: NOW - 10,
+        started_at: NOW - 200,
+        completed_at: null,
+        runs: 2,
+        retry_pending: true,
+        block_reason: "Check found: empty rows break CSV",
+        contract: { kind: "pr", repo: "sionic/app", pr_url: "https://github.com/sionic/app/pull/42", pr_number: 42, ci: "pending" },
+        worker: { model: "claude-sonnet-4-5", effort: "high", tokens: 1200, turns: 4, tools: 9 },
+      },
+      {
+        id: "t_00000002",
+        title: "Unblock staging API key",
+        status: "blocked",
+        lane: "blocked",
+        evidence: "blocked",
+        assignee: "friren",
+        parents: [],
+        children: [],
+        created_at: NOW - 400,
+        updated_at: NOW - 20,
+        started_at: NOW - 350,
+        completed_at: null,
+        runs: 1,
+        retry_pending: false,
+        block_kind: "needs_input",
+        block_reason: "Confirm staging bucket name",
+        contract: null,
+        worker: null,
+      },
+      {
+        id: "t_00000003",
+        title: "Shipped header refactor",
+        status: "done",
+        lane: "done",
+        evidence: "verified",
+        assignee: "kami",
+        parents: [],
+        children: [],
+        created_at: NOW - 900,
+        updated_at: NOW - 50,
+        started_at: NOW - 800,
+        completed_at: NOW - 50,
+        runs: 1,
+        retry_pending: false,
+        contract: { kind: "pr", repo: "sionic/app", pr_url: "https://github.com/sionic/app/pull/41", pr_number: 41, ci: "success" },
+        worker: { model: "claude-sonnet-4-5", effort: "medium", tokens: 800, turns: 2, tools: 4 },
+      },
+      queuedTask("Unrelated bot task", "other-bot", 100),
+    ]);
 
     const dagRun: AgentRun = {
       id: "dag-csv",
@@ -177,35 +180,9 @@ describe("roomBoardModel", () => {
   });
 
   it("includes all board tasks when a dedicated Hermes board slug is linked", () => {
-    const board: KanbanBoard = {
-      state: "ok",
-      board: "eng",
-      boards: ["default", "eng"],
-      hermes_version_ok: true,
-      min: "0.23.5",
-      dispatcher_presence: "observed",
-      selection_capped: false,
-      tasks: [
-        {
-          id: "t_00000099",
-          title: "Unassigned board card",
-          status: "todo",
-          lane: "queued",
-          evidence: "not run",
-          assignee: "",
-          parents: [],
-          children: [],
-          created_at: NOW - 10,
-          updated_at: NOW - 10,
-          started_at: null,
-          completed_at: null,
-          runs: 0,
-          retry_pending: false,
-          contract: null,
-          worker: null,
-        },
-      ],
-    };
+    const board: KanbanBoard = boardWith("eng", [
+      queuedTask("Unassigned board card", "", 10),
+    ]);
 
     const cols = buildRoomBoard({
       memberProfiles: ["kami"],
@@ -240,27 +217,11 @@ describe("roomBoardModel", () => {
   });
 
   it("matches real Hermes Group: room_id origins and excludes unattributed or other-room runs", () => {
-    expect(
-      matchesRoomOrigin(
-        { kind: "room", session: "20261221_opaque_sess", source: "bot_room", title: "Group: room-eng" },
-        "room-eng",
-        "Engineering",
-      ),
-    ).toBe(true);
-    expect(
-      matchesRoomOrigin(
-        { kind: "room", session: "20261221_opaque_sess", source: "bot_room", title: "Group: room-other" },
-        "room-eng",
-        "Engineering",
-      ),
-    ).toBe(false);
-    expect(
-      matchesRoomOrigin(
-        { kind: "room", session: "20261221_opaque_sess", source: "bot_room", title: "Engineering" },
-        "room-eng",
-        "Engineering",
-      ),
-    ).toBe(true);
+    const inEngineering = (title: string) =>
+      matchesRoomOrigin({ kind: "room", session: "20261221_opaque_sess", source: "bot_room", title }, "room-eng", "Engineering");
+    expect(inEngineering("Group: room-eng")).toBe(true);
+    expect(inEngineering("Group: room-other")).toBe(false);
+    expect(inEngineering("Engineering")).toBe(true);
     expect(matchesRoomOrigin(undefined, "room-eng", "Engineering")).toBe(false);
 
     const mainChatRun: AgentRun = {

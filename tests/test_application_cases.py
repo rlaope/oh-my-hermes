@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 
@@ -45,9 +46,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             ]
 
             for case in cases:
-                self.assertEqual(case["delegation"]["result"], "not_observed")
-                self.assertTrue(case["delegation"]["requested"])
-                self.assertFalse(case["delegation"]["observed"])
+                assert_field_checks(self, case, "delegation", result="not_observed", requested=TRUTHY, observed=FALSY)
                 self.assertIn("run_recorded", {event["event"] for event in case["events"]})
                 self.assertTrue((omh_home / "runtime" / "runs" / case["run"]["run_id"] / "run.json").exists())
 
@@ -56,15 +55,11 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
         install = Path("docs/INSTALLATION.md").read_text(encoding="utf-8")
         readme = Path("README.md").read_text(encoding="utf-8")
 
-        self.assertIn("Artifact-backed verification", cases)
-        self.assertIn("omh runtime show", cases)
-        self.assertIn("omh cases artifact --all --write", cases)
-        self.assertIn(".omh/use-cases/artifacts/", cases)
-        self.assertIn("omh cases replay --json", cases)
-        self.assertIn("omh cases readiness --json", cases)
-        self.assertIn("Chat Wrapper Backend Flow", install)
-        self.assertIn("Codex lifecycle calls", install)
-        self.assertIn("What Gets Recorded", install)
+        assert_contains(self, cases,
+            "Artifact-backed verification", "omh runtime show", "omh cases artifact --all --write",
+            ".omh/use-cases/artifacts/", "omh cases replay --json", "omh cases readiness --json",
+        )
+        assert_contains(self, install, "Chat Wrapper Backend Flow", "Codex lifecycle calls", "What Gets Recorded")
         self.assertNotIn("What Gets Recorded", readme)
 
     def test_g1_to_g10_demo_fixture_is_wrapper_renderable(self) -> None:
@@ -75,8 +70,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
         generated = json.loads(stdout)
         fixture = json.loads(Path("examples/use-cases/g1-g10-demo-cards.json").read_text(encoding="utf-8"))
         self.assertEqual(fixture, generated)
-        self.assertEqual(fixture["schema_version"], "omh_use_case_demo_collection/v1")
-        self.assertEqual(fixture["count"], 10)
+        assert_fields(self, fixture, schema_version="omh_use_case_demo_collection/v1", count=10)
         for card in fixture["cards"]:
             with self.subTest(card=card["goal"]):
                 self.assertEqual(card["schema_version"], "omh_use_case_demo_card/v1")
@@ -93,14 +87,12 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stderr, "")
         collection = json.loads(stdout)
-        self.assertEqual(collection["schema_version"], "omh_use_case_artifact_collection/v1")
-        self.assertEqual(collection["count"], 10)
+        assert_fields(self, collection, schema_version="omh_use_case_artifact_collection/v1", count=10)
         self.assertEqual([artifact["goal"] for artifact in collection["artifacts"]], [f"G{index}" for index in range(1, 11)])
         for artifact in collection["artifacts"]:
             with self.subTest(artifact=artifact["goal"]):
                 self.assertEqual(artifact["schema_version"], "omh_use_case_artifact/v1")
-                self.assertEqual(artifact["status"], "prepared")
-                self.assertEqual(artifact["observation_status"], "prepared_not_observed")
+                assert_fields(self, artifact, status="prepared", observation_status="prepared_not_observed")
                 self.assertEqual(artifact["wrapper_card"]["status"], "prepared_not_observed")
                 self.assertEqual(artifact["evidence"]["state"], "prepared_not_observed")
                 self.assertFalse(artifact["release_quality"]["contains_raw_user_prompt"])
@@ -116,8 +108,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             self.assertEqual(code, 0, stderr)
             self.assertEqual(stderr, "")
             write_payload = json.loads(stdout)
-            self.assertEqual(write_payload["schema_version"], "omh_use_case_artifact_write/v1")
-            self.assertEqual(write_payload["count"], 10)
+            assert_fields(self, write_payload, schema_version="omh_use_case_artifact_write/v1", count=10)
             self.assertTrue((omh_home / "use-cases" / "index.json").exists())
             self.assertEqual(len(list((omh_home / "use-cases" / "artifacts").glob("*.json"))), 10)
 
@@ -127,8 +118,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             validation = json.loads(stdout)
             self.assertTrue(validation["ok"])
-            self.assertEqual(validation["artifact_count"], 10)
-            self.assertEqual(validation["missing_goals"], [])
+            assert_fields(self, validation, artifact_count=10, missing_goals=[])
 
     def test_g1_to_g10_use_case_replay_covers_operator_fixtures(self) -> None:
         code, stdout, stderr = run_cli(["cases", "replay", "--json"], output_json=False)
@@ -136,11 +126,9 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stderr, "")
         replay = json.loads(stdout)
-        self.assertEqual(replay["schema_version"], "omh_use_case_replay/v1")
-        self.assertEqual(replay["status"], "passed")
-        self.assertEqual(replay["total"], 20)
-        self.assertEqual(replay["passed"], 20)
-        self.assertEqual(replay["failed"], 0)
+        assert_fields(self, replay,
+            schema_version="omh_use_case_replay/v1", status="passed", total=20, passed=20, failed=0,
+        )
         self.assertEqual(replay["covered_goals"], [f"G{index}" for index in range(1, 11)])
         self.assertIn("synthetic operator fixtures", replay["boundary"])
         for result in replay["results"]:
@@ -158,18 +146,16 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             self.assertEqual(code, 0, stderr)
             self.assertEqual(stderr, "")
             readiness = json.loads(stdout)
-            self.assertEqual(readiness["schema_version"], "omh_use_case_readiness/v1")
-            self.assertEqual(readiness["status"], "ready")
-            self.assertEqual(readiness["score"], 100)
-            self.assertEqual(readiness["blocking_failures"], 0)
+            assert_fields(self, readiness,
+                schema_version="omh_use_case_readiness/v1", status="ready", score=100, blocking_failures=0,
+            )
             self.assertEqual(readiness["expected_goals"], [f"G{index}" for index in range(1, 11)])
             gates = {gate["id"]: gate for gate in readiness["gates"]}
             self.assertEqual(gates["catalog"]["status"], "passed")
             self.assertEqual(gates["demo_cards"]["status"], "passed")
             self.assertEqual(gates["artifact_bundle"]["status"], "passed")
             self.assertEqual(gates["replay"]["status"], "passed")
-            self.assertFalse(gates["local_artifact_store"]["blocking"])
-            self.assertEqual(gates["local_artifact_store"]["status"], "not_written")
+            assert_field_checks(self, gates, "local_artifact_store", blocking=FALSY, status="not_written")
             self.assertIn("not evidence", readiness["boundary"])
 
             code, _, stderr = run_cli(["--omh-home", str(omh_home), "cases", "artifact", "--all", "--write", "--json"], output_json=False)

@@ -14,9 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from _cli_harness import run_cli  # noqa: E402
 from test_fanout_dispatch import _make_repo, _prompted_sidecar, _ready  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402

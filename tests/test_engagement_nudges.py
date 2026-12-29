@@ -18,6 +18,7 @@ failure in whichever test ran next.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
 import json
 import unittest
 from itertools import count
@@ -26,9 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import engagement_nudges as nudges
 from omh.plugin_bundle.omh.engagement_nudges import (
     DELEGATION_NUDGE_DIRECT_READ_THRESHOLD,
@@ -49,6 +48,12 @@ from omh.plugin_bundle.omh.hooks import session_hooks
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result
 from omh.plugin_bundle.omh.hooks.session_hooks import subagent_start
 from omh.plugin_bundle.omh.todo_store import build_todo_record, write_todo
+
+
+def _successful_tool_call(tool_name, result, **details):
+    return annotate_engagement_nudge(
+        tool_call_id=uuid4().hex, status="ok", tool_name=tool_name, result=result, **details,
+    )
 
 
 class EngagementNudgeTestCase(unittest.TestCase):
@@ -84,14 +89,9 @@ class EngagementNudgeTestCase(unittest.TestCase):
                 json.dumps({"success": True}) if tool == "patch" else "ok"
             )
         return [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name=tool,
-                result=result,
-                args={"path": "same.py" if same_args else f"file-{index}.py"},
-                session_id=session,
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                tool, result, args={"path": "same.py" if same_args else f"file-{index}.py"},
+                session_id=session, omh_home=self.home, hermes_home=self.home,
             )
             for index in (next(self.calls) for _ in range(times))
         ]
@@ -123,9 +123,7 @@ class PlanNudgeTests(EngagementNudgeTestCase):
         fired = self.nudged("write_file", "s1", PLAN_NUDGE_FILE_MUTATION_THRESHOLD)
         self.assertEqual(fired[-1], True)
         text = self.fire("write_file", "s1")[0] or ""
-        self.assertIn("[OMH plan todo]", text)
-        self.assertIn("omh_todo", text)
-        self.assertIn("declarations, never execution evidence", text)
+        assert_contains(self, text, "[OMH plan todo]", "omh_todo", "declarations, never execution evidence")
 
     def test_a_session_one_call_under_the_threshold_is_not_nudged(self) -> None:
         # The pinned negative for the threshold itself. Two mutations is an
@@ -177,9 +175,7 @@ class DelegationNudgeTests(EngagementNudgeTestCase):
         fired = self.nudged("read_file", "s1", DELEGATION_NUDGE_DIRECT_READ_THRESHOLD)
         self.assertEqual(fired[-1], True)
         text = self.fire("read_file", "s1")[0] or ""
-        self.assertIn("[OMH delegation]", text)
-        self.assertIn("omh_delegate_route", text)
-        self.assertIn("delegate_task", text)
+        assert_contains(self, text, "[OMH delegation]", "omh_delegate_route", "delegate_task")
 
     def test_a_session_one_call_under_the_threshold_is_not_nudged(self) -> None:
         fired = self.nudged("search_files", "s1", DELEGATION_NUDGE_DIRECT_READ_THRESHOLD - 1)
@@ -298,8 +294,7 @@ class NudgeRidesTheToolResultTests(EngagementNudgeTestCase):
         self.assertIsNotNone(carried)
         assert carried is not None
         parsed = json.loads(carried)
-        self.assertEqual(parsed["ok"], True)
-        self.assertEqual(parsed["path"], "a.py")
+        assert_fields(self, parsed, ok=True, path="a.py")
         self.assertIn("[OMH plan todo]", parsed[ENGAGEMENT_NUDGE_KEY])
 
     def test_a_plain_text_read_result_is_appended_to(self) -> None:
@@ -316,13 +311,8 @@ class NudgeRidesTheToolResultTests(EngagementNudgeTestCase):
         reset_nudge_budget()
         reset_engagement_declines()
         carried = [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="write_file",
-                result="[1, 2, 3]",
-                session_id="s2",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                "write_file", "[1, 2, 3]", session_id="s2", omh_home=self.home, hermes_home=self.home,
             )
             for _ in range(PLAN_NUDGE_FILE_MUTATION_THRESHOLD + 1)
         ]
@@ -389,8 +379,7 @@ class NudgeCostTests(EngagementNudgeTestCase):
         text = nudges.DELEGATION_NUDGE_TEXT.format(count=5)
 
         self.assertIn("omh_delegate_route picks the model for the next dispatch", text)
-        self.assertIn("delegate_task spawns the subagent", text)
-        self.assertIn("Never wait or poll", text)
+        assert_contains(self, text, "delegate_task spawns the subagent", "Never wait or poll")
         self.assertNotIn("keep working while it runs", text)
         # And it must not tell the model to pass a parameter the host does not
         # advertise: the schema-level `background` is unadvertised and ignored
@@ -460,23 +449,13 @@ class DistinctSearchTests(EngagementNudgeTestCase):
         # this is the property that says the nudge is using it rather than
         # something of its own.
         for _ in range(DELEGATION_NUDGE_DIRECT_READ_THRESHOLD):
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"pattern": "def x", "path": "src"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", "ok", args={"pattern": "def x", "path": "src"}, session_id="s1",
+                omh_home=self.home, hermes_home=self.home,
             )
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"path": "src", "pattern": "def x"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", "ok", args={"path": "src", "pattern": "def x"}, session_id="s1",
+                omh_home=self.home, hermes_home=self.home,
             )
 
         self.assertEqual(engagement_nudge_declines().get("below_read_threshold"), 10)
@@ -494,20 +473,18 @@ class DistinctSearchTests(EngagementNudgeTestCase):
         fired = []
         for tool in sorted(nudges.DIRECT_READ_TOOLS):
             fired.append(
-                annotate_engagement_nudge(
-                    tool_call_id=uuid4().hex, status="ok",
-                    tool_name=tool, result="ok", args={"path": "same.py"},
-                    session_id="s1", omh_home=self.home, hermes_home=self.home,
+                _successful_tool_call(
+                    tool, "ok", args={"path": "same.py"}, session_id="s1", omh_home=self.home,
+                    hermes_home=self.home,
                 )
                 is not None
             )
         self.assertNotIn(True, fired)
         self.assertEqual(len(nudges.DIRECT_READ_TOOLS), DELEGATION_NUDGE_DIRECT_READ_THRESHOLD - 1)
 
-        last = annotate_engagement_nudge(
-            tool_call_id=uuid4().hex, status="ok",
-            tool_name="read_file", result="ok", args={"path": "other.py"},
-            session_id="s1", omh_home=self.home, hermes_home=self.home,
+        last = _successful_tool_call(
+            "read_file", "ok", args={"path": "other.py"}, session_id="s1", omh_home=self.home,
+            hermes_home=self.home,
         )
 
         self.assertIsNotNone(last)
@@ -536,14 +513,9 @@ class NudgeBudgetSurvivesARestartTests(EngagementNudgeTestCase):
 
     def _spend(self, session: str, start: int, count: int) -> list[bool]:
         return [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"path": f"file-{index}.py"},
-                session_id=session,
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                "search_files", "ok", args={"path": f"file-{index}.py"}, session_id=session,
+                omh_home=self.home, hermes_home=self.home,
             )
             is not None
             for index in range(start, start + count)
@@ -617,14 +589,9 @@ class NudgeBudgetSurvivesARestartTests(EngagementNudgeTestCase):
     def test_the_store_holds_counters_and_no_call_text(self) -> None:
         sentinel = "ZZNUDGEARGSENTINELZZ"
         for index in range(DELEGATION_NUDGE_DIRECT_READ_THRESHOLD + 2):
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result=f"{sentinel}-result",
-                args={"pattern": sentinel, "path": f"src/{index}"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", f"{sentinel}-result", args={"pattern": sentinel, "path": f"src/{index}"},
+                session_id="s1", omh_home=self.home, hermes_home=self.home,
             )
 
         written = engagement_nudge_store_path(self.home).read_text(encoding="utf-8")

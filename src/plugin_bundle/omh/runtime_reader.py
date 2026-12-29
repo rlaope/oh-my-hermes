@@ -735,9 +735,7 @@ def _read_hud_jsonl(path: Path, *, root: Path | None = None) -> list[dict[str, A
 def _contains_symlink(path: Path, *, root: Path) -> bool:
     current = path
     while current != root:
-        if current.is_symlink():
-            return True
-        if current == current.parent:
+        if current.is_symlink() or current == current.parent:
             return True
         current = current.parent
     return root.is_symlink()
@@ -3530,9 +3528,7 @@ def _topology_label(topology: dict[str, Any]) -> str:
 
 
 def _optional_number(value: Any) -> int | float | None:
-    if value is None or value == "":
-        return None
-    if isinstance(value, bool):
+    if (value is None or value == "") or isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
@@ -4166,9 +4162,7 @@ def _valid_progress_report(report: dict[str, Any], binding_id: str, instance_id:
 def _has_raw_or_hidden_content(value: Any) -> bool:
     if isinstance(value, dict):
         for key, item in value.items():
-            if str(key).casefold() in RAW_OR_HIDDEN_KEYS:
-                return True
-            if _has_raw_or_hidden_content(item):
+            if str(key).casefold() in RAW_OR_HIDDEN_KEYS or _has_raw_or_hidden_content(item):
                 return True
         return False
     if isinstance(value, list):

@@ -6,28 +6,15 @@
 // 3. the first time the close hides the window, one notification says omher still runs; the next hide says nothing.
 // Shots (dark and light) when OMHER_SHOTS=<dir>: kwin-settings-system-dark.png, kwin-settings-system-light.png.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((th) => {
@@ -53,8 +40,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
     }
     w.Notification = FakeNotification;
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 async function openGeneral(page: Page) {
@@ -123,8 +109,7 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   ]);
   const after = async () => (await powerCalls(page)).slice(2);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("(mock)");
   const id = await page.evaluate(() => (window as any).__omherSessions.getState().list.at(-1).id as string);

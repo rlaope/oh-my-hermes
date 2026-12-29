@@ -1,7 +1,9 @@
 // The sidebar's thread rows across a reload (thread-list-reload.md P0-1, P0-2, P1-4): the rows saved from the last
 // listing are drawn before thread.list answers and its answer replaces them; a failing thread.list is asked again a
 // few times, keeps the rows held, then shows the failed line (and stops asking); the thread that was open opens again.
-import { expect, it } from "vitest";
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
+import { initWithThreadRetries } from "./__fixtures__/threadRetries";
+import { expect, it, vi } from "vitest";
 import { createStore, THREAD_RETRY_MS, type BridgeLike } from "./store";
 import type { ThreadCache, ThreadCacheMap } from "../threads/listCache";
 import type { ThreadRow } from "../threads/types";
@@ -27,14 +29,12 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
     save: (bot, rows) => void (saves[bot] = [...rows]),
   };
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
+    ...testConnection(),
     request: (async (op: string, p: { thread?: string }) => {
       calls.push(op);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
       if (op === "thread.list") {
         listing.release();
@@ -52,11 +52,7 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
         if (o.openError) throw { code: "gateway_error", message: o.openError };
         return { thread: p.thread, session_id: p.thread, title: "", cwd: "/w", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const resume = o.resume
@@ -65,7 +61,6 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
   const store = createStore(bridge, { threadCache: cache, resume });
   return { store, opened, listing: listing.wait, saves, listCalls: () => calls.filter((c) => c === "thread.list").length };
 }
-const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const titles = (rows: ThreadRow[] | undefined) => (rows ?? []).map((r) => r.title);
 
 it("draws the saved rows before thread.list answers, then the answer replaces them", async () => {
@@ -86,19 +81,19 @@ it("draws the saved rows before thread.list answers, then the answer replaces th
 
 it("a failing thread.list keeps the rows, asks again a few times, then shows the failed line and stops; Retry reads it", async () => {
   const f = fixture({ saved: { kami: [{ thread: "a", title: "A", started_at: 1 }] }, listed: [row("a", "A"), row("b", "B")], fails: -1 });
-  await f.store.actions.init();
+  await initWithThreadRetries(f.store, f.listCalls);
   // first ask + one per retry wait, then it gives up
   expect(f.listCalls()).toBe(1 + THREAD_RETRY_MS.length);
   expect(titles(f.store.getState().threads.kami)).toEqual(["A"]);
   expect(f.store.getState().threadsFailed.kami).toBe(true);
   // no loop: nothing more is asked while nobody presses Retry
-  await settle(THREAD_RETRY_MS[THREAD_RETRY_MS.length - 1] + 200);
+  await vi.advanceTimersByTimeAsync(THREAD_RETRY_MS[THREAD_RETRY_MS.length - 1] + 200);
   expect(f.listCalls()).toBe(1 + THREAD_RETRY_MS.length);
 }, 15_000);
 
 it("Retry clears the line and the answer replaces the held rows", async () => {
   const f = fixture({ saved: { kami: [{ thread: "a", title: "A", started_at: 1 }] }, listed: [row("a", "A"), row("b", "B")], fails: 1 + THREAD_RETRY_MS.length, resume: { thread: "a" } });
-  await f.store.actions.init();
+  await initWithThreadRetries(f.store, f.listCalls);
   expect(f.store.getState().threadsFailed.kami).toBe(true);
   expect(f.opened).toEqual([]);
   await f.store.actions.retryThreads("kami");
@@ -110,7 +105,7 @@ it("Retry clears the line and the answer replaces the held rows", async () => {
 
 it("one failure then an answer: the retry reads the list, no line", async () => {
   const f = fixture({ listed: [row("a", "A")], fails: 1 });
-  await f.store.actions.init();
+  await initWithThreadRetries(f.store, f.listCalls, 1);
   expect(f.listCalls()).toBe(2);
   expect(titles(f.store.getState().threads.kami)).toEqual(["A"]);
   expect(f.store.getState().threadsFailed.kami).toBeUndefined();

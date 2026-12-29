@@ -17,6 +17,8 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
+from ._artifact_records import preview as _preview
 
 
 OPERATIONS_ARTIFACT_SCHEMA_VERSION = "omh_operation_artifact/v1"
@@ -212,21 +214,13 @@ def write_operation_artifact(paths: OmhPaths, record: dict[str, Any]) -> dict[st
 def list_operation_artifacts(paths: OmhPaths, *, surface: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
     if surface is not None and surface not in SURFACES:
         raise ValueError(f"unsupported operation surface: {surface}")
-    records: list[dict[str, Any]] = []
     surfaces = (surface,) if surface else SURFACES
-    for item_surface in surfaces:
-        for artifact_path in sorted((paths.operations_dir / item_surface).glob("*.json")):
-            record, error = read_json_object_result(artifact_path)
-            if error:
-                continue
-            if record:
-                records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    files = (
+        path
+        for item_surface in surfaces
+        for path in sorted((paths.operations_dir / item_surface).glob("*.json"))
+    )
+    return _artifacts.list_records(files, read_json_object_result, limit=limit)
 
 
 def show_operation_artifact(paths: OmhPaths, artifact_id: str) -> dict[str, Any]:
@@ -279,13 +273,7 @@ def validate_operations_store(paths: OmhPaths) -> dict[str, Any]:
         valid_index_versions=(OPERATIONS_INDEX_SCHEMA_VERSION,),
         index_error_message="operations index cache has unsupported schema_version",
     )
-    return {
-        "schema_version": "omh_operations_validation/v1",
-        "ok": not errors,
-        "artifact_count": len(records),
-        "errors": errors,
-        "index_authority": "cache_only",
-    }
+    return _artifacts.validation_result("omh_operations_validation/v1", errors, artifact_count=len(records))
 
 
 def export_operation_artifact_markdown(record: dict[str, Any]) -> str:
@@ -351,36 +339,27 @@ def _artifact_path(paths: OmhPaths, surface: str, artifact_id: str) -> Path:
     if not _valid_artifact_id(artifact_id):
         raise ValueError("artifact_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.operations_dir / surface / f"{artifact_id}.json"
-    root = (paths.operations_dir / surface).resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("artifact_id escapes operations storage")
-    return path
+    return _artifacts.checked_path(path, paths.operations_dir / surface, "artifact_id escapes operations storage")
 
 
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_operation_artifacts(paths)
     ensure_dir(paths.operations_dir, private=True)
-    atomic_write_json(
-        paths.operations_index_path,
-        {
-            "schema_version": OPERATIONS_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "artifacts": [
-                {
-                    "artifact_id": record.get("artifact_id", ""),
-                    "surface": record.get("surface", ""),
-                    "kind": record.get("kind", ""),
-                    "title": record.get("title", ""),
-                    "status": record.get("status", ""),
-                    "observation_status": record.get("observation_status", ""),
-                    "updated_at": record.get("updated_at", ""),
-                }
-                for record in records
-            ],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.operations_index_path,
+        OPERATIONS_INDEX_SCHEMA_VERSION, utc_now(),
+        artifacts=[
+            {
+                "artifact_id": record.get("artifact_id", ""),
+                "surface": record.get("surface", ""),
+                "kind": record.get("kind", ""),
+                "title": record.get("title", ""),
+                "status": record.get("status", ""),
+                "observation_status": record.get("observation_status", ""),
+                "updated_at": record.get("updated_at", ""),
+            }
+            for record in records
+        ],
     )
 
 
@@ -394,13 +373,6 @@ def _slugify(value: str) -> str:
 
 def _valid_artifact_id(value: str) -> bool:
     return bool(_ARTIFACT_ID_RE.fullmatch(str(value)))
-
-
-def _preview(value: str, *, limit: int) -> str:
-    clean = " ".join(str(value).split())
-    if len(clean) <= limit:
-        return clean
-    return clean[: max(0, limit - 3)].rstrip() + "..."
 
 
 def _has_observed_evidence(record: dict[str, Any]) -> bool:

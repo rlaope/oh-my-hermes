@@ -9,9 +9,7 @@ from __future__ import annotations
 import ipaddress
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import local_runtime, net_scope  # noqa: E402
 from omh.plugin_bundle.omh.delegation_backend_mode import is_local_option  # noqa: E402

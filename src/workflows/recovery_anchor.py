@@ -48,7 +48,13 @@ import os
 import re
 from typing import Any
 
-from ..system.append_only_store import RAW_OR_HIDDEN_KEYS, digest_ref, is_url_shaped, reference_errors
+from ..system.append_only_store import (
+    RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
+    digest_ref,
+    is_url_shaped,
+    reference_errors,
+)
 from ..system.metadata_safety import is_sensitive_metadata_text
 
 
@@ -389,19 +395,10 @@ def validate_recovery_anchor(payload: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(payload, dict):
         return [f"{_LABEL} must be an object"]
-    forbidden = sorted(key for key in payload if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    # Both directions: an unsupported key is a field nothing guards, and a
-    # missing key is a field a reader will treat as absent rather than as broken.
-    extra_keys = sorted(set(payload) - set(RECOVERY_ANCHOR_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"{_LABEL} has unsupported keys: {extra_keys}")
-    missing = sorted(set(RECOVERY_ANCHOR_KEYS) - set(payload))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if payload.get("schema_version") != RECOVERY_ANCHOR_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {RECOVERY_ANCHOR_SCHEMA_VERSION}")
+    _append_record_shape_errors(
+        errors, payload, RECOVERY_ANCHOR_KEYS, RECOVERY_ANCHOR_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+    )
     for key in ("anchor_id", "anchor_state", "base_revision", "baseline_observed_at", "baseline_source",
                 "created_at", "target_id", "target_type", "workspace_ref"):
         if not isinstance(payload.get(key), str):

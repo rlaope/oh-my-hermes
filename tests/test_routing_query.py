@@ -125,6 +125,12 @@ class RecommendSkillsAcceptsQueryTests(unittest.TestCase):
                 )
 
 
+def _trace_path_filter():
+    return mock.patch.object(
+        recommend_module, "_strip_path_like_fragments", wraps=recommend_module._strip_path_like_fragments
+    )
+
+
 class ChatPathBuildsTheQueryOnceTests(unittest.TestCase):
     def test_an_uncached_message_runs_the_prep_chain_once(self) -> None:
         # `_strip_path_like_fragments` has one caller, the prep chain inside
@@ -139,11 +145,7 @@ class ChatPathBuildsTheQueryOnceTests(unittest.TestCase):
         ):
             cached.cache_clear()
         with (
-            mock.patch.object(
-                recommend_module,
-                "_strip_path_like_fragments",
-                wraps=recommend_module._strip_path_like_fragments,
-            ) as chain,
+            _trace_path_filter() as chain,
             mock.patch.object(
                 recommend_module,
                 "_scored_field",
@@ -162,11 +164,7 @@ class ChatPathBuildsTheQueryOnceTests(unittest.TestCase):
             policy_module._bare_invocation_is_outscored_cached,
         ):
             cached.cache_clear()
-        with mock.patch.object(
-            recommend_module,
-            "_strip_path_like_fragments",
-            wraps=recommend_module._strip_path_like_fragments,
-        ) as chain:
+        with _trace_path_filter() as chain:
             route = public_chat_route_payload(message)
         return chain.call_count, route
 
@@ -205,22 +203,14 @@ class ChatPathBuildsTheQueryOnceTests(unittest.TestCase):
         names = {"research", "research-brief"}
         message = "research kubernetes operator patterns for this design"
         policy_module._bare_invocation_is_outscored_cached.cache_clear()
-        with mock.patch.object(
-            recommend_module,
-            "_strip_path_like_fragments",
-            wraps=recommend_module._strip_path_like_fragments,
-        ) as chain:
+        with _trace_path_filter() as chain:
             policy_module.explicit_skill_invocation(message, names, RoutingQuery.from_message("  " + message))
         self.assertEqual(chain.call_count, 2, "one run for the foreign query, one for the helper's own text")
 
     def test_a_query_handed_to_recommend_skills_builds_no_stage(self) -> None:
         query = RoutingQuery.from_message("plan the zebra-stripe billing migration for the ledger team")
         recommend_module._recommend_skills_cached.cache_clear()
-        with mock.patch.object(
-            recommend_module,
-            "_strip_path_like_fragments",
-            wraps=recommend_module._strip_path_like_fragments,
-        ) as chain:
+        with _trace_path_filter() as chain:
             first = recommend_skills(query)
             second = recommend_skills(query.raw)
         self.assertEqual(chain.call_count, 0)

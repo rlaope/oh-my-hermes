@@ -4,9 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import included_ids, reviewed, selection  # noqa: E402
 
 

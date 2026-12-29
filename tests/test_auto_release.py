@@ -53,9 +53,7 @@ def _write_project(root: Path, *, source_version: str = "1.0.7") -> None:
 
 class BumpVersionToolTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.stack = TemporaryDirectory()
-        self.addCleanup(self.stack.cleanup)
-        self.root = Path(self.stack.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
 
     def test_bump_moves_every_surface_and_resets_channel(self) -> None:
         _write_project(self.root)

@@ -9,7 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from omh.coding.hermes_model_config import (
     HermesModelConfigInspection,
     HermesModelConfigReceipt,
@@ -27,6 +29,7 @@ def _inspection(
     config_path: Path,
     *,
     aliases: dict[str, str] | None = None,
+    providers: tuple[ProviderPresence, ...] | None = None,
 ) -> HermesModelConfigInspection:
     return HermesModelConfigInspection(
         hermes="hermes",
@@ -35,7 +38,7 @@ def _inspection(
         config_check_ok=True,
         model_aliases={},
         model_dot_aliases=aliases or {},
-        providers=(
+        providers=providers if providers is not None else (
             ProviderPresence(
                 provider_id="openai",
                 auth_present=True,
@@ -113,6 +116,37 @@ def _discovery(
     }
 
 
+def _no_local_models():
+    return patch.object(setup_commands, "discover_local_models", return_value=_discovery([]))
+
+
+def _inspect_config(config_path):
+    return patch.object(setup_commands, "inspect_hermes_model_config", return_value=_inspection(config_path))
+
+
+def _model_setup_args(*options: str) -> list[str]:
+    return ["setup", "--model-setup", *options]
+
+
+def _model_dry_run(*options: str) -> list[str]:
+    return ["setup", "--dry-run", "--skip-apply", "--no-menubar", "--model-setup", *options]
+
+
+def _observed_model(source, provider, model_id):
+    return {
+        "source": source, "provider": provider, "model_id": model_id,
+        "variant": "", "timestamp": "", "status": "observed_before",
+    }
+
+
+def _hermes_env(bin_dir, call_log, home):
+    return {
+        "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        "HERMES_HOME": str(home),
+        "HERMES_CALL_LOG": str(call_log),
+    }
+
+
 class ModelSetupFlowTests(unittest.TestCase):
     def test_setup_parser_exposes_explicit_model_activation_flags(self) -> None:
         args = build_parser().parse_args(
@@ -138,41 +172,22 @@ class ModelSetupFlowTests(unittest.TestCase):
         self.assertTrue(args.allow_model_alias_collision)
 
     def test_observed_before_is_not_confirmation_and_explicit_unavailable_freezes_choice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             observations = [
-                {
-                    "source": "codex",
-                    "provider": "openai",
-                    "model_id": "gpt-5.6-sol",
-                    "variant": "",
-                    "timestamp": "",
-                    "status": "observed_before",
-                }
+                _observed_model("codex", "openai", "gpt-5.6-sol")
             ]
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             with patch.object(
                 setup_commands,
                 "discover_local_models",
                 return_value=_discovery(observations),
-            ), patch.object(
-                setup_commands,
-                "inspect_hermes_model_config",
-                return_value=_inspection(config_path),
-            ):
+            ), _inspect_config(config_path):
                 status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--model-alias",
-                        "main=openai/gpt-5.6-sol",
-                        "--json",
-                    ],
+                    base + _model_setup_args("--model-alias", "main=openai/gpt-5.6-sol", "--json"),
                     output_json=False,
                 )
 
@@ -185,18 +200,13 @@ class ModelSetupFlowTests(unittest.TestCase):
         self.assertEqual(activation["next_action"], "confirm_active_model")
 
     def test_no_confirmed_candidate_completes_with_owner_defaults_and_no_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             before = config_path.read_bytes()
 
-            with patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ), patch.object(
+            with _no_local_models(), patch.object(
                 setup_commands,
                 "inspect_hermes_model_config",
                 return_value=_inspection(config_path),
@@ -205,26 +215,13 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "apply_hermes_model_config",
             ) as apply_config:
                 status, stdout, stderr = run_cli(
-                    [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(root / ".hermes"),
-                        "setup",
-                        "--dry-run",
-                        "--skip-apply",
-                        "--no-menubar",
-                        "--model-setup",
-                        "--no-interactive",
-                        "--json",
-                    ],
+                    [*cli_homes(root / ".omh", root / ".hermes"), *_model_dry_run("--no-interactive", "--json")],
                     output_json=False,
                 )
 
             activation = json.loads(stdout)["steps"]["model_activation"]
             self.assertEqual((status, stderr), (0, ""))
-            self.assertEqual(activation["status"], "defaulted")
-            self.assertEqual(activation["next_action"], "model_setup_complete")
+            assert_fields(self, activation, status="defaulted", next_action="model_setup_complete")
             self.assertEqual(
                 activation["recommendations"]["main"]["status"],
                 "owner_default",
@@ -251,56 +248,33 @@ class ModelSetupFlowTests(unittest.TestCase):
             apply_config.assert_not_called()
 
     def test_unmatched_confirmed_model_still_completes_with_owner_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             before = config_path.read_bytes()
-            qwen = {
-                "source": "hermes",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            qwen = _observed_model("hermes", "qwen-oauth", "qwen3-coder")
 
             with patch.object(
                 setup_commands,
                 "discover_local_models",
                 return_value=_discovery([qwen]),
-            ), patch.object(
-                setup_commands,
-                "inspect_hermes_model_config",
-                return_value=_inspection(config_path),
-            ), patch.object(
+            ), _inspect_config(config_path), patch.object(
                 setup_commands,
                 "apply_hermes_model_config",
             ) as apply_config:
                 status, stdout, stderr = run_cli(
-                    [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(root / ".hermes"),
-                        "setup",
-                        "--dry-run",
-                        "--skip-apply",
-                        "--no-menubar",
-                        "--model-setup",
+                    [*cli_homes(root / ".omh", root / ".hermes"), *_model_dry_run(
                         "--no-interactive",
-                        "--confirm-model",
-                        "qwen-oauth/qwen3-coder",
+                        "--confirm-model", "qwen-oauth/qwen3-coder",
                         "--json",
-                    ],
+                    )],
                     output_json=False,
                 )
 
             activation = json.loads(stdout)["steps"]["model_activation"]
             self.assertEqual((status, stderr), (0, ""))
-            self.assertEqual(activation["status"], "defaulted")
-            self.assertEqual(activation["next_action"], "model_setup_complete")
+            assert_fields(self, activation, status="defaulted", next_action="model_setup_complete")
             self.assertEqual(activation["recommendations"]["main"]["status"], "owner_default")
             self.assertIsNone(activation["preview"])
             self.assertEqual(activation["apply"]["status"], "not_requested")
@@ -308,49 +282,31 @@ class ModelSetupFlowTests(unittest.TestCase):
             apply_config.assert_not_called()
 
     def test_confirmed_qwen_and_gemini_only_can_preview_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             observations = [
-                {
-                    "source": "codex",
-                    "provider": provider,
-                    "model_id": model,
-                    "variant": "",
-                    "timestamp": "",
-                    "status": "observed_before",
-                }
+                _observed_model("codex", provider, model)
                 for provider, model in (
                     ("openrouter", "qwen3-coder"),
                     ("google", "gemini-3.1-pro"),
                 )
             ]
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             with patch.object(
                 setup_commands,
                 "discover_local_models",
                 return_value=_discovery(observations),
-            ), patch.object(
-                setup_commands,
-                "inspect_hermes_model_config",
-                return_value=_inspection(config_path),
-            ), patch.object(setup_commands, "apply_hermes_model_config") as apply_config:
+            ), _inspect_config(config_path), patch.object(setup_commands, "apply_hermes_model_config") as apply_config:
                 status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--confirm-model",
-                        "openrouter/qwen3-coder",
-                        "--confirm-model",
-                        "google/gemini-3.1-pro",
-                        "--model-alias",
-                        "main=openrouter/qwen3-coder",
+                    base + _model_setup_args(
+                        "--confirm-model", "openrouter/qwen3-coder",
+                        "--confirm-model", "google/gemini-3.1-pro",
+                        "--model-alias", "main=openrouter/qwen3-coder",
                         "--json",
-                    ],
+                    ),
                     output_json=False,
                 )
 
@@ -372,14 +328,7 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def test_rich_models_project_every_category_for_hermes_and_maestro(self) -> None:
         observations = [
-            {
-                "source": source,
-                "provider": provider,
-                "model_id": model,
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            _observed_model(source, provider, model)
             for provider, model, source in (
                 ("openai", "gpt-6.2-sol", "codex"),
                 ("openai", "gpt-5.6-terra", "codex"),
@@ -392,16 +341,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             ProviderPresence(provider, True, True, False)
             for provider in ("anthropic", "apitopia", "openai", "sglang")
         )
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("/tmp/config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=providers,
-            commands=(),
-        )
+        inspection = _inspection(Path("/tmp/config.yaml"), providers=providers)
         confirmed = [
             f"{observation['provider']}/{observation['model_id']}"
             for observation in observations
@@ -442,18 +382,10 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def test_pi_family_import_and_qwen_gemini_next_actions_are_explicit(self) -> None:
         observations = [
-            {
-                "source": RUNTIME_CONFIG_SOURCE,
-                "provider": provider,
-                "model_id": model,
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            _observed_model(RUNTIME_CONFIG_SOURCE, provider, model)
             for provider, model in (("qwen", "qwen3-coder"), ("google", "gemini-3.1-pro"))
         ]
-        with TemporaryDirectory() as temp:
-            home = Path(temp)
+        with temporary_root() as home:
             (home / RUNTIME_HOME).mkdir()
             (home / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]).write_text(
                 json.dumps({"categories": {"deep": {
@@ -463,15 +395,8 @@ class ModelSetupFlowTests(unittest.TestCase):
                 }}}),
                 encoding="utf-8",
             )
-            inspection = HermesModelConfigInspection(
-                hermes="hermes",
-                config_path=home / "config.yaml",
-                config_digest="before-digest",
-                config_check_ok=True,
-                model_aliases={},
-                model_dot_aliases={},
-                providers=(ProviderPresence("qwen", True, True, False),),
-                commands=(),
+            inspection = _inspection(
+                home / "config.yaml", providers=(ProviderPresence("qwen", True, True, False),),
             )
             with patch("omh.commands.model_setup_flow.Path.home", return_value=home), patch.object(
                 setup_commands, "discover_local_models", return_value=_discovery(observations)
@@ -479,14 +404,12 @@ class ModelSetupFlowTests(unittest.TestCase):
                 setup_commands, "inspect_hermes_model_config", return_value=inspection
             ):
                 status, stdout, stderr = run_cli(
-                    [
-                        "--omh-home", str(home / ".omh"),
-                        "--hermes-home", str(home / ".hermes"),
-                        "setup", "--dry-run", "--skip-apply", "--no-menubar",
-                        "--model-setup", "--import-category-overrides",
+                    [*cli_homes(home / ".omh", home / ".hermes"), *_model_dry_run(
+                        "--import-category-overrides",
                         "--confirm-model", "qwen/qwen3-coder",
-                        "--confirm-model", "google/gemini-3.1-pro", "--json",
-                    ],
+                        "--confirm-model", "google/gemini-3.1-pro",
+                        "--json",
+                    )],
                     output_json=False,
                 )
 
@@ -507,8 +430,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             ],
         )
         serialized = json.dumps(recommendations).lower()
-        self.assertNotIn("token", serialized)
-        self.assertNotIn("session", serialized)
+        assert_excludes(self, serialized, "token", "session")
 
     def test_model_activation_flags_require_explicit_model_setup(self) -> None:
         status, _stdout, stderr = run_cli(
@@ -520,12 +442,11 @@ class ModelSetupFlowTests(unittest.TestCase):
         self.assertIn("require --model-setup", stderr)
 
     def test_alias_collision_requires_explicit_collision_choice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             command = [
                 "setup",
                 "--model-setup",
@@ -536,11 +457,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--json",
             ]
 
-            with patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ), patch.object(
+            with _no_local_models(), patch.object(
                 setup_commands,
                 "inspect_hermes_model_config",
                 return_value=_inspection(config_path, aliases={"main": "anthropic/claude-opus-5"}),
@@ -558,8 +475,7 @@ class ModelSetupFlowTests(unittest.TestCase):
         self.assertEqual(preview["changes"]["main"], "openai/gpt-5.6-sol")
 
     def test_apply_requires_digest_then_reports_adapter_verification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
@@ -571,7 +487,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 commands=(("hermes", "config", "set", "model.aliases.main", "openai/gpt-5.6-sol"),),
                 inspection=inspection,
             )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             command = [
                 "setup",
                 "--model-setup",
@@ -583,11 +499,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--json",
             ]
 
-            with patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ), patch.object(
+            with _no_local_models(), patch.object(
                 setup_commands,
                 "inspect_hermes_model_config",
                 return_value=inspection,
@@ -621,45 +533,31 @@ class ModelSetupFlowTests(unittest.TestCase):
         apply_config.assert_called_once()
 
     def test_human_setup_output_shows_scan_truncation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             with patch.object(
                 setup_commands,
                 "discover_local_models",
                 return_value=_discovery([], truncated=True),
-            ), patch.object(
-                setup_commands,
-                "inspect_hermes_model_config",
-                return_value=_inspection(config_path),
-            ):
-                status, stdout, stderr = run_cli(
-                    base + ["setup", "--model-setup"],
-                    output_json=False,
-                )
+            ), _inspect_config(config_path):
+                status, stdout, stderr = run_cli(base + _model_setup_args(), output_json=False)
 
         self.assertEqual((status, stderr), (0, ""))
-        self.assertIn("Scanning local model metadata", stdout)
-        self.assertIn("truncated: record_count", stdout)
+        assert_contains(self, stdout, "Scanning local model metadata", "truncated: record_count")
 
     def test_interactive_shows_preview_before_apply_confirmation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config_path = root / ".hermes" / "config.yaml"
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             events: list[str] = []
 
-            with patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ), patch.object(
+            with _no_local_models(), patch.object(
                 setup_commands,
                 "inspect_hermes_model_config",
                 return_value=_inspection(config_path),
@@ -673,17 +571,12 @@ class ModelSetupFlowTests(unittest.TestCase):
                 side_effect=lambda *args, **kwargs: events.append("preview"),
             ):
                 status, _stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--confirm-model",
-                        "openai/gpt-5.6-sol",
-                        "--model-alias",
-                        "main=openai/gpt-5.6-sol",
+                    base + _model_setup_args(
+                        "--confirm-model", "openai/gpt-5.6-sol",
+                        "--model-alias", "main=openai/gpt-5.6-sol",
                         "--interactive",
                         "--json",
-                    ],
+                    ),
                     output_json=False,
                 )
 
@@ -693,22 +586,13 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_next_actions_send_a_providers_entry_to_its_key_not_a_login(self) -> None:
         # Given: issue #2882's machine, `mistral` under Hermes `providers:` with
         # its key unobservable, next to an unconfigured provider.
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=(
-                ProviderPresence(
-                    "mistral", False, True, False,
-                    provider_entry=True, credential_env="MISTRAL_API_KEY",
-                ),
-                ProviderPresence("google", False, True, False),
+        inspection = _inspection(Path("config.yaml"), providers=(
+            ProviderPresence(
+                "mistral", False, True, False,
+                provider_entry=True, credential_env="MISTRAL_API_KEY",
             ),
-            commands=(),
-        )
+            ProviderPresence("google", False, True, False),
+        ))
 
         # When: both are confirmed.
         actions = provider_next_actions({"mistral/large", "google/gemini"}, inspection)
@@ -732,19 +616,10 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_next_actions_name_the_custom_provider_instead_of_a_bare_custom_login(self) -> None:
         # Given: issue #1998's custom-pool machine, where the configured name
         # carries the pool auth and bare `custom` carries none.
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=(
-                ProviderPresence("9router", True, True, False),
-                ProviderPresence("custom", False, True, False),
-            ),
-            commands=(),
-        )
+        inspection = _inspection(Path("config.yaml"), providers=(
+            ProviderPresence("9router", True, True, False),
+            ProviderPresence("custom", False, True, False),
+        ))
 
         # When: both spellings of the gateway model are confirmed.
         actions = provider_next_actions(
@@ -778,17 +653,13 @@ class ModelSetupFlowTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "the stub is a shebang script resolved as `hermes` on PATH")
     def test_dry_run_apply_reports_the_commands_and_runs_no_mutation(self) -> None:
         # Given: a target home with a config, and a preview digest for one alias.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             target = root / ".hermes"
             target.mkdir()
             (target / "config.yaml").write_text("{}\n", encoding="utf-8")
             bin_dir, call_log = self._recording_hermes(root)
             base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(target),
+                *cli_homes(root / ".omh", target),
                 "setup",
                 "--dry-run",
                 "--no-menubar",
@@ -800,16 +671,8 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--no-interactive",
                 "--json",
             ]
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(target),
-                "HERMES_CALL_LOG": str(call_log),
-            }
-            with patch.dict(os.environ, environment), patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ):
+            environment = _hermes_env(bin_dir, call_log, target)
+            with patch.dict(os.environ, environment), _no_local_models():
                 status, stdout, stderr = run_cli(base, output_json=False)
                 self.assertEqual((status, stderr), (0, ""))
                 digest = json.loads(stdout)["steps"]["model_activation"]["preview"]["approval_digest"]
@@ -837,28 +700,19 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_missing_hermes_config_is_a_classified_status_not_a_traceback(self) -> None:
         # Given: a fresh Hermes home; a dry run never creates its config.yaml.
         for label, flags in (("dry_run", ["--dry-run"]), ("skip_apply", ["--skip-apply"])):
-            with self.subTest(run=label), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(run=label), temporary_root(resolve=True) as root:
                 target = root / ".hermes"
                 bin_dir, call_log = self._recording_hermes(root)
-                environment = {
-                    "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                    "HERMES_HOME": str(target),
-                    "HERMES_CALL_LOG": str(call_log),
-                }
-                with patch.dict(os.environ, environment), patch.object(
-                    setup_commands,
-                    "discover_local_models",
-                    return_value=_discovery([]),
-                ):
+                environment = _hermes_env(bin_dir, call_log, target)
+                with patch.dict(os.environ, environment), _no_local_models():
                     # When: the model step runs, scripted and then for a person.
                     status, stdout, stderr = run_cli(
-                        ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup", *flags,
+                        [*cli_homes(root / ".omh", target), "setup", *flags,
                          "--no-menubar", "--model-setup", "--no-interactive", "--json"],
                         output_json=False,
                     )
                     human_status, human_stdout, _ = run_cli(
-                        ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup", *flags,
+                        [*cli_homes(root / ".omh", target), "setup", *flags,
                          "--no-menubar", "--model-setup", "--no-interactive"],
                         output_json=False,
                     )
@@ -889,8 +743,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             "raise SystemExit(0)\n"
         )
         for mode in ("nonzero", "hang"):
-            with self.subTest(mode=mode), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(mode=mode), temporary_root(resolve=True) as root:
                 bin_dir = root / "bin"
                 bin_dir.mkdir()
                 hermes = bin_dir / "hermes"
@@ -908,7 +761,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 ), patch("omh.coding.hermes_model_config._COMMAND_TIMEOUT_SECONDS", 1):
                     # When: setup runs the model step.
                     status, stdout, stderr = run_cli(
-                        ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "setup",
+                        [*cli_homes(root / ".omh", root / ".hermes"), "setup",
                          "--dry-run", "--no-menubar", "--model-setup", "--no-interactive", "--json"],
                         output_json=False,
                     )
@@ -925,22 +778,13 @@ class ModelSetupFlowTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "the stub is a shebang script resolved as `hermes` on PATH")
     def test_ok_and_the_state_record_agree_with_the_exit_code(self) -> None:
         # Given: a real run whose model step cannot read Hermes' config.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             target = root / ".hermes"
             bin_dir, call_log = self._recording_hermes(root)
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(target),
-                "HERMES_CALL_LOG": str(call_log),
-            }
-            with patch.dict(os.environ, environment), patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ):
+            environment = _hermes_env(bin_dir, call_log, target)
+            with patch.dict(os.environ, environment), _no_local_models():
                 status, stdout, stderr = run_cli(
-                    ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup",
+                    [*cli_homes(root / ".omh", target), "setup",
                      "--skip-apply", "--no-menubar", "--model-setup", "--no-interactive", "--json"],
                     output_json=False,
                 )
@@ -971,10 +815,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             )
             hermes.chmod(0o755)
             base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(target),
+                *cli_homes(root / ".omh", target),
                 "setup",
                 "--skip-apply",
                 "--no-menubar",
@@ -986,16 +827,8 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "--no-interactive",
                 "--json",
             ]
-            environment = {
-                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-                "HERMES_HOME": str(ambient),
-                "HERMES_CALL_LOG": str(call_log),
-            }
-            with patch.dict(os.environ, environment), patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ):
+            environment = _hermes_env(bin_dir, call_log, ambient)
+            with patch.dict(os.environ, environment), _no_local_models():
                 # When: setup previews, then applies that preview by its digest.
                 status, stdout, stderr = run_cli(base, output_json=False)
                 self.assertEqual((status, stderr), (0, ""))
@@ -1027,8 +860,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             ("scripted", ["--no-interactive", "--json"]),
             ("interactive", ["--interactive"]),
         ):
-            with self.subTest(path=label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(path=label), temporary_root() as root:
                 empty_bin = root / "bin"
                 empty_bin.mkdir()
                 # The run_cli stdin is a StringIO; the interactive subtest
@@ -1041,10 +873,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                     # When: setup runs the model step.
                     status, stdout, stderr = run_cli(
                         [
-                            "--omh-home",
-                            str(root / ".omh"),
-                            "--hermes-home",
-                            str(root / ".hermes"),
+                            *cli_homes(root / ".omh", root / ".hermes"),
                             "setup",
                             "--no-menubar",
                             "--model-setup",
@@ -1069,11 +898,7 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def _recording_environment(self, root: Path, target: Path) -> tuple[dict[str, str], Path]:
         bin_dir, call_log = self._recording_hermes(root)
-        environment = {
-            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-            "HERMES_HOME": str(target),
-            "HERMES_CALL_LOG": str(call_log),
-        }
+        environment = _hermes_env(bin_dir, call_log, target)
         return environment, call_log
 
     @staticmethod
@@ -1088,8 +913,7 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_an_unreadable_config_is_not_reported_as_missing(self) -> None:
         # Given: one home with no config.yaml, one whose config.yaml exists but cannot be read.
         for case in ("missing", "unreadable"):
-            with self.subTest(case=case), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(case=case), temporary_root(resolve=True) as root:
                 target = root / ".hermes"
                 target.mkdir()
                 if case == "unreadable":
@@ -1099,13 +923,9 @@ class ModelSetupFlowTests(unittest.TestCase):
                     # so the temporary directory still cleans up.
                     config.chmod(0)
                 environment, _call_log = self._recording_environment(root, target)
-                argv = ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup",
+                argv = [*cli_homes(root / ".omh", target), "setup",
                         "--dry-run", "--skip-apply", "--no-menubar", "--model-setup", "--no-interactive"]
-                with patch.dict(os.environ, environment), patch.object(
-                    setup_commands,
-                    "discover_local_models",
-                    return_value=_discovery([]),
-                ):
+                with patch.dict(os.environ, environment), _no_local_models():
                     # When: a dry run reaches the model step.
                     status, stdout, stderr = run_cli(argv + ["--json"], output_json=False)
                     human_status, human_stdout, _ = run_cli(argv, output_json=False)
@@ -1125,19 +945,14 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "the stub is a shebang script resolved as `hermes` on PATH")
     def test_dry_run_with_a_wrong_digest_is_refused_with_the_adapter_message(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             target = root / ".hermes"
             target.mkdir()
             (target / "config.yaml").write_text("{}\n", encoding="utf-8")
             environment, call_log = self._recording_environment(root, target)
-            with patch.dict(os.environ, environment), patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ):
+            with patch.dict(os.environ, environment), _no_local_models():
                 status, _stdout, stderr = run_cli(
-                    ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup", "--dry-run",
+                    [*cli_homes(root / ".omh", target), "setup", "--dry-run",
                      "--no-menubar", "--model-setup", "--confirm-model", "openai/gpt-5", "--model-alias",
                      "main=openai/gpt-5", "--no-interactive", "--json", "--apply-model-config",
                      "--model-config-digest", "0" * 64],
@@ -1151,25 +966,20 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "the stub is a shebang script resolved as `hermes` on PATH")
     def test_interactive_dry_run_apply_lists_the_commands_and_mutates_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             target = root / ".hermes"
             target.mkdir()
             (target / "config.yaml").write_text("{}\n", encoding="utf-8")
             environment, call_log = self._recording_environment(root, target)
             prompts: list[str] = []
-            with patch.dict(os.environ, environment), patch.object(
-                setup_commands,
-                "discover_local_models",
-                return_value=_discovery([]),
-            ), patch.object(
+            with patch.dict(os.environ, environment), _no_local_models(), patch.object(
                 setup_commands,
                 "_ask_yes_no",
                 side_effect=lambda prompt, *args, **kwargs: prompts.append(prompt) or True,
             ):
                 # When: a person accepts the apply question during a dry run.
                 status, stdout, stderr = run_cli(
-                    ["--omh-home", str(root / ".omh"), "--hermes-home", str(target), "setup", "--dry-run",
+                    [*cli_homes(root / ".omh", target), "setup", "--dry-run",
                      "--no-menubar", "--model-setup", "--confirm-model", "openai/gpt-5", "--model-alias",
                      "main=openai/gpt-5", "--interactive"],
                     output_json=False,

@@ -383,26 +383,24 @@ describe("pruneSeen (told pairs kept until their reset passes)", () => {
 const at = (id: string, state: Account["state"], pct: number, extra: Partial<Account> = {}): Account =>
   acc(id, state, { usage: codexUsage([{ label: "5 hours", used_percent: pct, resets_at: NOW + HOUR }]), ...extra });
 
+const expectedSwitch = (to: number | null, percent: number, resets_at: number) => ({
+  from: 0,
+  to,
+  at: { percent, resets_at },
+});
+
 describe("switch threshold and headroom", () => {
   const opts = { now: NOW };
   it("moves at the threshold, not under it, and only to an account at least SWITCH_ROOM points under it", () => {
     expect(SWITCH_AT_DEFAULT).toBe(90);
     expect(SWITCH_ROOM).toBe(5);
     expect(nextAccount([at("a", "active", 89.9), at("b", "ready", 10)], {}, "a", opts)).toBeNull();
-    expect(switchCheck([at("a", "active", 90), at("b", "ready", 85)], {}, "a", opts)).toEqual({
-      from: 0,
-      to: 1,
-      at: { percent: 90, resets_at: NOW + HOUR },
-    });
+    expect(switchCheck([at("a", "active", 90), at("b", "ready", 85)], {}, "a", opts)).toEqual(expectedSwitch(1, 90, NOW + HOUR));
     // 86 is under 90 but has too little room: the one after it takes over
     expect(nextAccount([at("a", "active", 92), at("b", "ready", 86), at("c", "ready", 40)], {}, "a", opts)).toEqual({ from: 0, to: 2 });
   });
   it("says there is no room when every other account is too full, with the window it is about", () => {
-    expect(switchCheck([at("a", "active", 92), at("b", "ready", 86)], {}, "a", opts)).toEqual({
-      from: 0,
-      to: null,
-      at: { percent: 92, resets_at: NOW + HOUR },
-    });
+    expect(switchCheck([at("a", "active", 92), at("b", "ready", 86)], {}, "a", opts)).toEqual(expectedSwitch(null, 92, NOW + HOUR));
     expect(nextAccount([at("a", "active", 92), at("b", "ready", 86)], {}, "a", opts)).toBeNull();
     // a single login has nowhere to go: nothing to say
     expect(switchCheck([at("a", "active", 99)], {}, "a", opts)).toBeNull();
@@ -448,16 +446,8 @@ describe("off a limited account: any other account that is not limited, the head
     );
   });
   it("at the threshold but not limited: no early move onto 87%, an early move onto 84%", () => {
-    expect(switchCheck([at("a", "active", 92), at("work", "ready", 87), acc("x", "ready")], {}, "a", opts)).toEqual({
-      from: 0,
-      to: null,
-      at: { percent: 92, resets_at: NOW + HOUR },
-    });
-    expect(switchCheck([at("a", "active", 92), at("work", "ready", 84), acc("x", "ready")], {}, "a", opts)).toEqual({
-      from: 0,
-      to: 1,
-      at: { percent: 92, resets_at: NOW + HOUR },
-    });
+    expect(switchCheck([at("a", "active", 92), at("work", "ready", 87), acc("x", "ready")], {}, "a", opts)).toEqual(expectedSwitch(null, 92, NOW + HOUR));
+    expect(switchCheck([at("a", "active", 92), at("work", "ready", 84), acc("x", "ready")], {}, "a", opts)).toEqual(expectedSwitch(1, 92, NOW + HOUR));
   });
   it("threshold 100: a limited account moves onto 97%, an account at 100% that is not marked limited does not move early onto it", () => {
     const o = { ...opts, threshold: 100 };
@@ -505,30 +495,27 @@ describe("only an account with a fresh reading is a candidate", () => {
   });
 });
 
+const claude = (id: string, state: Account["state"], wide: number, opus: number): Account =>
+  acc(id, state, {
+    usage: {
+      id: "claude",
+      state: "ok",
+      source_mtime: NOW - 60,
+      windows: [
+        { label: "Weekly", used_percent: wide, resets_at: NOW + 50 * HOUR },
+        { label: "Weekly (Opus)", used_percent: opus, resets_at: NOW + 20 * HOUR, model: "opus" },
+      ],
+    },
+  });
+
 describe("a model's own weekly limit counts only while a session of the account uses that model", () => {
-  const claude = (id: string, state: Account["state"], wide: number, opus: number): Account =>
-    acc(id, state, {
-      usage: {
-        id: "claude",
-        state: "ok",
-        source_mtime: NOW - 60,
-        windows: [
-          { label: "Weekly", used_percent: wide, resets_at: NOW + 50 * HOUR },
-          { label: "Weekly (Opus)", used_percent: opus, resets_at: NOW + 20 * HOUR, model: "opus" },
-        ],
-      },
-    });
   it("no model known: the Opus window is left out, so a full Opus week moves nothing", () => {
     expect(switchCheck([claude("a", "active", 40, 100), claude("b", "ready", 10, 0)], {}, "a", { now: NOW })).toBeNull();
     expect(switchCheck([claude("a", "active", 40, 100), claude("b", "ready", 10, 0)], {}, "a", { now: NOW, models: { a: ["claude-sonnet-4-5"] } })).toBeNull();
   });
   it("an Opus session on the account: the Opus window counts, at the threshold and at its limit", () => {
     const models = { a: ["claude-opus-4-5-20251101"] };
-    expect(switchCheck([claude("a", "active", 40, 91), claude("b", "ready", 10, 0)], {}, "a", { now: NOW, models })).toEqual({
-      from: 0,
-      to: 1,
-      at: { percent: 91, resets_at: NOW + 20 * HOUR },
-    });
+    expect(switchCheck([claude("a", "active", 40, 91), claude("b", "ready", 10, 0)], {}, "a", { now: NOW, models })).toEqual(expectedSwitch(1, 91, NOW + 20 * HOUR));
     // a refused request on the Opus window (no %): limited for that account's Opus session
     const refused = acc("a", "active", { usage: { id: "claude", state: "ok", source_mtime: NOW, windows: [{ label: "Weekly (Opus)", resets_at: NOW + HOUR, model: "opus", limited: true }] } });
     expect(nextAccount([refused, claude("b", "ready", 10, 0)], {}, "a", { now: NOW, models })).toEqual({ from: 0, to: 1 });
@@ -542,25 +529,9 @@ describe("a model's own weekly limit counts only while a session of the account 
 });
 
 describe("a candidate is also judged on the models in use on the account being left", () => {
-  const claude = (id: string, state: Account["state"], wide: number, opus: number): Account =>
-    acc(id, state, {
-      usage: {
-        id: "claude",
-        state: "ok",
-        source_mtime: NOW - 60,
-        windows: [
-          { label: "Weekly", used_percent: wide, resets_at: NOW + 50 * HOUR },
-          { label: "Weekly (Opus)", used_percent: opus, resets_at: NOW + 20 * HOUR, model: "opus" },
-        ],
-      },
-    });
   it("leaving at Opus 95% does not move onto an account whose Opus week is full, though nothing of its own runs Opus", () => {
     const models = { a: ["claude-opus-4-5"] };
-    expect(switchCheck([claude("a", "active", 40, 95), claude("b", "ready", 10, 100)], {}, "a", { now: NOW, models })).toEqual({
-      from: 0,
-      to: null,
-      at: { percent: 95, resets_at: NOW + 20 * HOUR },
-    });
+    expect(switchCheck([claude("a", "active", 40, 95), claude("b", "ready", 10, 100)], {}, "a", { now: NOW, models })).toEqual(expectedSwitch(null, 95, NOW + 20 * HOUR));
     // nor onto one without headroom on that window for an early move
     expect(nextAccount([claude("a", "active", 40, 95), claude("b", "ready", 10, 88)], {}, "a", { now: NOW, models })).toBeNull();
     expect(nextAccount([claude("a", "active", 40, 95), claude("b", "ready", 10, 50)], {}, "a", { now: NOW, models })).toEqual({ from: 0, to: 1 });

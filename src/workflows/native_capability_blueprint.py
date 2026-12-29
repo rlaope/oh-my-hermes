@@ -107,7 +107,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
-from ..system.append_only_store import RAW_OR_HIDDEN_KEYS
+from ..system.append_only_store import RAW_OR_HIDDEN_KEYS, _append_record_shape_errors
 
 
 NATIVE_CAPABILITY_BLUEPRINT_SCHEMA_VERSION: Final[str] = "native_capability_blueprint/v1"
@@ -505,19 +505,11 @@ def validate_native_capability_blueprint(blueprint: Mapping[str, Any]) -> list[s
             f"{_LABEL} must not carry implementation-claim keys: {claims_implementation}; a blueprint "
             "describes a capability that does not exist yet and never reports one that does"
         )
-    forbidden = sorted(key for key in blueprint if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    unexpected = sorted(
-        set(blueprint) - set(NATIVE_CAPABILITY_BLUEPRINT_KEYS) - set(claims_implementation) - set(forbidden)
+    _append_record_shape_errors(
+        errors, blueprint, NATIVE_CAPABILITY_BLUEPRINT_KEYS, NATIVE_CAPABILITY_BLUEPRINT_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_implementation,
     )
-    if unexpected:
-        errors.append(f"{_LABEL} has unsupported keys: {unexpected}")
-    missing = sorted(set(NATIVE_CAPABILITY_BLUEPRINT_KEYS) - set(blueprint))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if blueprint.get("schema_version") != NATIVE_CAPABILITY_BLUEPRINT_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {NATIVE_CAPABILITY_BLUEPRINT_SCHEMA_VERSION}")
     if blueprint.get("privacy") != BLUEPRINT_PRIVACY:
         errors.append(f"{_LABEL} privacy must be {BLUEPRINT_PRIVACY}")
     if blueprint.get("claim_boundary") != CLAIM_BOUNDARY:

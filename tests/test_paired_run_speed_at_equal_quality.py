@@ -224,9 +224,7 @@ sys.exit(1 if "fail" in prompt else 0)
 
 class DispatchElapsedTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-paired-speed-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-paired-speed-"))).resolve()
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(f"#!{sys.executable}\n" + textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)

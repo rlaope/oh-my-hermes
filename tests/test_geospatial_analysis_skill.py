@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
                                  assert_only_system_aliases_trusted, assert_unsearchable_directory_is_refused)
@@ -219,8 +220,7 @@ print('inert resources: PASS')
         from omh.skills.render import workflow_skill_from_definition
         definition = self.api().DEFINITION
         rendered = workflow_skill_from_definition(definition, definition.name).content
-        self.assertIn("toolkit/README.md", rendered)
-        self.assertIn("references/execution-and-qa.md", rendered)
+        assert_contains(self, rendered, "toolkit/README.md", "references/execution-and-qa.md")
         self.assertLess(len(rendered.encode()), 9000)
 
     def test_tampered_or_expanded_provenance_is_rejected(self):
@@ -270,8 +270,7 @@ print('inert resources: PASS')
         self.assertEqual(set(manifest["files"]), set(api.TOOLKIT_RESOURCES) - {"upstream-manifest.json"})
         for name, entry in manifest["files"].items():
             self.assertEqual(entry["local_sha256"], hashlib.sha256(contents[name].encode()).hexdigest())
-            self.assertEqual(entry["classification"], "original_omh")
-            self.assertEqual(entry["upstream"], [])
+            assert_fields(self, entry, classification="original_omh", upstream=[])
 
 
 class MercatorGuardTests(unittest.TestCase):
@@ -312,8 +311,7 @@ class MercatorGuardTests(unittest.TestCase):
                     api.require_area_safe_target(True, digests)
                 message = str(caught.exception)
                 self.assertIn("distort area", message)
-                self.assertNotIn("synthetic", message)
-                self.assertNotIn("data_class", message)
+                assert_excludes(self, message, "synthetic", "data_class")
 
 
 @unittest.skipUnless(os.environ.get("OMH_GIS_RUN_REAL") == "1", "optional spatial backend")
@@ -496,8 +494,7 @@ class GeospatialRealBackendTests(CliFixture):
         result = self.run_cli(real=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads((self.output / "summary.json").read_text())
-        self.assertEqual(summary["result_feature_count"], 0)
-        self.assertEqual(summary["union_area_m2"], 0)
+        assert_fields(self, summary, result_feature_count=0, union_area_m2=0)
         self.assertEqual(json.loads((self.output / "result.geojson").read_text())["features"], [])
 
 

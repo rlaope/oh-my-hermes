@@ -84,8 +84,7 @@ class WritingActionsTests(unittest.TestCase):
         self.assertOneEvent(sent, result)
 
     def test_settle_single_and_batch_each_send_one_event(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=FEATURE)
             handoff(home, "feat", "api")
             handoff(home, "feat", "ui")
@@ -99,8 +98,7 @@ class WritingActionsTests(unittest.TestCase):
         self.assertOneEvent(batch, both)
 
     def test_a_park_and_its_early_wake_each_send_one_event(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
@@ -127,8 +125,7 @@ class WritingActionsTests(unittest.TestCase):
         self.assertOneEvent(sent, result)
 
     def test_repair_and_extend_each_send_one_event(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("verify", role="verify", depends_on=("api",))])
             handoff(home, "feat", "api")
@@ -149,8 +146,7 @@ class WritingActionsTests(unittest.TestCase):
         self.assertOneEvent(extend_sent, extended)
 
     def test_the_first_cancel_sends_one_event_and_a_repeated_cancel_none(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             with recorded() as first_sent:
                 first = call(action="cancel", run="feat")
@@ -161,8 +157,7 @@ class WritingActionsTests(unittest.TestCase):
         self.assertEqual(again_sent, [])
 
     def test_export_sends_one_event(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             call(action="define", run="feat", goal="ship the export feature", nodes=CODING)
             handoff(home, "feat", "plan")
@@ -176,8 +171,7 @@ class NothingWrittenTests(unittest.TestCase):
     """A call that left the record as it was sends nothing."""
 
     def test_status_a_ready_with_nothing_to_hand_out_and_a_reused_define_send_none(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             with recorded() as sent:
                 status = call(action="status", run="feat")
@@ -189,8 +183,7 @@ class NothingWrittenTests(unittest.TestCase):
         self.assertEqual(sent, [])
 
     def test_a_refused_call_sends_none(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             with recorded() as sent:
                 not_out = call(action="settle", run="feat", node="docs", outcome="accepted")
@@ -311,8 +304,7 @@ class HostWithoutTheEventTests(unittest.TestCase):
                 yield
 
     def test_every_host_gets_the_same_answer_bytes_for_a_writing_call(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 dag_tool.omh_dag_handler({"action": "define", "run": "feat", "nodes": FEATURE}, session_id=PARENT)

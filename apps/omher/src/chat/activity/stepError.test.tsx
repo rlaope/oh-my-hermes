@@ -87,12 +87,10 @@ it("shows the leaf first and makes the full path available separately from the c
       disclosure={{ preview: false, detail, toggle: () => { throw new Error("unexpected toggle"); } }} />,
   );
   const closed = render(false);
-  expect(closed).toContain('role="button"');
-  expect(closed).toContain('tabindex="0"');
-  expect(closed).toContain('aria-expanded="false"');
-  expect(closed).toContain('title="~/work/my project/package.json"');
-  expect(closed).toContain('aria-description="~/work/my project/package.json"');
-  expect(closed).toContain(">package.json</code>");
+  for (const fragment of [
+    'role="button"', 'tabindex="0"', 'aria-expanded="false"', 'title="~/work/my project/package.json"',
+    'aria-description="~/work/my project/package.json"', ">package.json</code>",
+  ]) expect(closed).toContain(fragment);
   expect(closed).not.toContain(">~/work/my project/package.json</code>");
   const open = render(true);
   expect(open).toContain('aria-expanded="true"');
@@ -114,9 +112,8 @@ describe("a failed step's row", () => {
     expect(html).toContain('class="act-step fail has-diff"');
     expect(html).not.toContain("activity-step-error-chip");
     // the time is a time, not "failed · 2s": the red edge already says it failed
-    expect(html).toContain('data-testid="activity-step-time">2s</span>');
-    expect(html).toContain('role="button"');
-    expect(html).toContain('aria-expanded="false"');
+    for (const fragment of ['data-testid="activity-step-time">2s</span>', 'role="button"', 'aria-expanded="false"'])
+      expect(html).toContain(fragment);
     // the line that reads as an error, without its colour codes; the full block is drawn only when opened
     expect(html).toContain('data-testid="activity-step-why" title="error TS2322: bad type">error TS2322: bad type</span>');
     expect(html).not.toContain("activity-step-error-block");

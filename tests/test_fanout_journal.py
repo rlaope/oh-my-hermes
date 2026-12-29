@@ -27,9 +27,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_path, temporary_profile_workspace, temporary_project_from_name, temporary_root
+from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
@@ -299,8 +299,7 @@ class JournalRoundTripTests(unittest.TestCase):
             self.assertEqual(journal["merge_order"], ["core", "docs", "tests"])
 
     def test_reading_refuses_every_unusable_journal_with_a_reason_code(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             cases = [
                 (root / "absent.json", None, JOURNAL_MISSING),
                 (root / "garbage.json", "{not json", JOURNAL_CORRUPT),
@@ -341,8 +340,7 @@ class JournalCrashConsistencyTests(unittest.TestCase):
     def test_a_write_that_dies_before_the_rename_leaves_the_prior_journal_intact(self) -> None:
         first = build_fanout_run_journal(_summary(_succeeded("core"), _failed("docs")))
         second = build_fanout_run_journal(_summary(_succeeded("core"), _succeeded("docs")))
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "run_journal.json"
+        with temporary_path("run_journal.json") as path:
             write_fanout_run_journal(path, first)
             before = path.read_bytes()
             with mock.patch.object(Path, "replace", side_effect=OSError("crash mid-write")):
@@ -481,30 +479,6 @@ class ResumeVerdictCarryForwardTests(unittest.TestCase):
         self.assertEqual(_actions(again)["core"], RESUME_HOLD_REPLAY_UNSAFE)
 
 
-def _git(repo: Path, *argv: str) -> None:
-    subprocess.run(["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True)
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
-
-
-class _FakeCompleted:
-    def __init__(self, returncode: int, stdout: str = "") -> None:
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = ""
-
-
 def _runner(*, fail_units: set[str] | None = None, write_units: set[str] | None = None):
     """Fake agent CLI; `write_units` leave real files for the recovery probe."""
     spawned: list[str] = []
@@ -533,10 +507,6 @@ def _runner(*, fail_units: set[str] | None = None, write_units: set[str] | None 
 
     runner.spawned = spawned
     return runner
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
 
 
 def _clear_unit_worktree(repo: Path, unit_id: str) -> None:
@@ -589,8 +559,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         )
 
     def test_a_dispatch_writes_a_run_journal_next_to_its_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             path = fanout_run_journal_path(paths, contract["fanout_id"])
             self.assertEqual(summary["run_journal_path"], str(path))
@@ -603,8 +572,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         # The headline case: a run that stopped before every unit was tried.
         # Nothing was started for `core` or `tests`, so they have no worktree
         # and no side effect, and the resume simply picks them up.
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(), only_units=["docs"])
             journal = self._journal(paths, contract)
             docs_before = _worker_results(paths, self._run_ref(contract, "docs"))
@@ -631,8 +599,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         # A unit whose earlier attempt left its worktree in place is selected
         # and then meets the dispatcher's own long-standing refusal -- OMH
         # never auto-deletes a worktree, and a resume is not the place to start.
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             journal = self._journal(paths, contract)
             self.assertTrue(_rows(journal)["core"]["replay_safe"])
@@ -644,8 +611,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertIn("remove it", units["core"]["reason"])
 
     def test_once_the_leftover_worktree_is_cleared_the_resume_re_runs_and_un_skips(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             journal = self._journal(paths, contract)
             self.assertEqual(_rows(journal)["tests"]["terminal_state"], TERMINAL_SKIPPED_BY_DEPENDENCY)
@@ -664,8 +630,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertEqual(units["docs"]["resume"]["action"], RESUME_HOLD_SUCCEEDED)
 
     def test_a_resume_refuses_to_replay_a_failure_that_left_work_behind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(
                 paths,
                 repo,
@@ -691,8 +656,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertEqual(_rows(again)["core"]["terminal_state"], TERMINAL_FAILED)
 
     def test_a_dispatch_without_a_journal_is_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _runner()
             summary = self._dispatch(paths, repo, sha, contract, runner)
             self.assertEqual(sorted(runner.spawned), ["core", "docs", "tests"])
@@ -704,9 +668,7 @@ class ResumeCliTests(unittest.TestCase):
     def test_an_unreadable_journal_is_refused_with_its_reason_code(self) -> None:
         from _cli_harness import run_cli
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, _sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             goal_file = root / "goal.txt"

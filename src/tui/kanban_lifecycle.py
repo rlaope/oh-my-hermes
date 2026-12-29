@@ -508,25 +508,21 @@ def _probe_refusal(probe: CapabilityProbe | None, ui_action_key: str) -> str | N
     return probe.refusal_reason(native)
 
 
-def _opt(
+def _option(
     action: Action,
+    category: str,
+    probe: CapabilityProbe | None,
+    reason: str | None = None,
     *,
-    enabled: bool,
-    reason: str = "",
-    category: str = "lifecycle",
     confirm: bool = False,
-    probe: CapabilityProbe | None = None,
 ) -> dict[str, Any]:
-    """Build kwargs for `ActionOption` (imported lazily to avoid circular imports)."""
-    if enabled and probe is not None:
-        refusal = _probe_refusal(probe, action.key)
-        if refusal is not None:
-            enabled = False
-            reason = refusal
+    """Only a locally enabled action needs a capability check."""
+    if reason is None and probe is not None:
+        reason = _probe_refusal(probe, action.key)
     return {
         "action": action,
-        "enabled": enabled,
-        "disabled_reason": "" if enabled else reason,
+        "enabled": reason is None,
+        "disabled_reason": "" if reason is None else reason,
         "category": category,
         "confirm": confirm,
     }
@@ -559,265 +555,132 @@ def evaluate_lifecycle_options(
 
     # 1. Reply & unblock (needs_you) / Wake (scheduled or blocked)
     if is_blocked and not claimed and ticket.needs_you:
-        options.append(_opt(UNBLOCK, enabled=True, category="triage", probe=probe))
-    elif is_scheduled and not claimed:
-        options.append(_opt(WAKE, enabled=True, category="timing", probe=probe))
-    elif is_blocked and not claimed:
-        options.append(_opt(WAKE, enabled=True, category="timing", probe=probe))
+        options.append(_option(UNBLOCK, "triage", probe))
+    elif (is_scheduled or is_blocked) and not claimed:
+        options.append(_option(WAKE, "timing", probe))
 
     # 2. Review actions: distinguish parked `review` vs active review run vs non-review
     if is_review:
         if claimed:
-            options.append(
-                _opt(
-                    SEND_BACK,
-                    enabled=False,
-                    reason="Ticket has an active claim; reclaim before sending back.",
-                    category="review",
-                    probe=probe,
-                )
-            )
-            options.append(
-                _opt(
-                    APPROVE_REVIEW,
-                    enabled=False,
-                    reason="Ticket has an active claim; wait or reclaim before approving.",
-                    category="review",
-                    confirm=True,
-                    probe=probe,
-                )
-            )
+            options.append(_option(
+                SEND_BACK, "review", probe,
+                "Ticket has an active claim; reclaim before sending back.",
+            ))
+            options.append(_option(
+                APPROVE_REVIEW, "review", probe,
+                "Ticket has an active claim; wait or reclaim before approving.",
+                confirm=True,
+            ))
         else:
-            options.append(_opt(SEND_BACK, enabled=True, category="review", probe=probe))
+            options.append(_option(SEND_BACK, "review", probe))
             if ctx.parents_satisfied is False:
                 parent_list = ", ".join(ctx.unsatisfied_parents) or "unfinished parents"
-                options.append(
-                    _opt(
-                        APPROVE_REVIEW,
-                        enabled=False,
-                        reason=f"Blocked by unsatisfied parent dependencies ({parent_list}).",
-                        category="review",
-                        confirm=True,
-                        probe=probe,
-                    )
-                )
+                options.append(_option(
+                    APPROVE_REVIEW, "review", probe,
+                    f"Blocked by unsatisfied parent dependencies ({parent_list}).",
+                    confirm=True,
+                ))
             else:
-                options.append(
-                    _opt(
-                        APPROVE_REVIEW,
-                        enabled=True,
-                        category="review",
-                        confirm=True,
-                        probe=probe,
-                    )
-                )
+                options.append(_option(APPROVE_REVIEW, "review", probe, confirm=True))
     elif is_running and claimed and ctx.active_review_run is True:
         req_changes_reason = _probe_refusal(probe, REQUEST_CHANGES.key) or _HANDOFF_ONLY_REASONS[REQUEST_CHANGES.key]
-        options.append(
-            _opt(
-                REQUEST_CHANGES,
-                enabled=False,
-                reason=req_changes_reason,
-                category="review",
-                probe=probe,
-            )
-        )
+        options.append(_option(REQUEST_CHANGES, "review", probe, req_changes_reason))
 
     # 3. Request review (unclaimed ready only, parent-gated)
     if is_ready and not claimed:
         if ctx.parents_satisfied is False:
             parent_list = ", ".join(ctx.unsatisfied_parents) or "unfinished parents"
-            options.append(
-                _opt(
-                    REQUEST_REVIEW,
-                    enabled=False,
-                    reason=f"Unsatisfied parent dependencies ({parent_list}).",
-                    category="review",
-                    probe=probe,
-                )
-            )
+            options.append(_option(
+                REQUEST_REVIEW, "review", probe,
+                f"Unsatisfied parent dependencies ({parent_list}).",
+            ))
         else:
-            options.append(_opt(REQUEST_REVIEW, enabled=True, category="review", probe=probe))
+            options.append(_option(REQUEST_REVIEW, "review", probe))
     elif is_running:
-        options.append(
-            _opt(
-                REQUEST_REVIEW,
-                enabled=False,
-                reason="Worker owns active run; cannot request review from operator UI without worker ownership.",
-                category="review",
-                probe=probe,
-            )
-        )
+        options.append(_option(
+            REQUEST_REVIEW, "review", probe,
+            "Worker owns active run; cannot request review from operator UI without worker ownership.",
+        ))
 
     # 4. Promote (todo or blocked -> ready, parent-gated)
     if is_todo or is_blocked:
         if claimed:
-            options.append(
-                _opt(
-                    PROMOTE,
-                    enabled=False,
-                    reason="Cannot promote while claimed.",
-                    category="lifecycle",
-                    probe=probe,
-                )
-            )
+            options.append(_option(PROMOTE, "lifecycle", probe, "Cannot promote while claimed."))
         elif ctx.parents_satisfied is False:
             parent_list = ", ".join(ctx.unsatisfied_parents) or "unfinished parents"
-            options.append(
-                _opt(
-                    PROMOTE,
-                    enabled=False,
-                    reason=f"Unsatisfied parent dependencies ({parent_list}); complete or unlink parents first.",
-                    category="lifecycle",
-                    probe=probe,
-                )
-            )
+            options.append(_option(
+                PROMOTE, "lifecycle", probe,
+                f"Unsatisfied parent dependencies ({parent_list}); complete or unlink parents first.",
+            ))
         else:
-            options.append(_opt(PROMOTE, enabled=True, category="lifecycle", probe=probe))
+            options.append(_option(PROMOTE, "lifecycle", probe))
 
     # 5. Assignment / Reassignment / Unassignment
     assign_action = replace(ASSIGN, label="Reassign bot") if ctx.assignee else ASSIGN
     if is_archived:
-        options.append(
-            _opt(
-                assign_action,
-                enabled=False,
-                reason="Archived tickets are read-only; restore is unsupported here.",
-                category="assignment",
-                probe=probe,
-            )
-        )
+        options.append(_option(
+            assign_action, "assignment", probe,
+            "Archived tickets are read-only; restore is unsupported here.",
+        ))
     elif is_running and claimed:
-        options.append(
-            _opt(
-                assign_action,
-                enabled=False,
-                reason="Running under a live claim; use Reclaim & reassign or Reclaim first.",
-                category="assignment",
-                probe=probe,
-            )
-        )
+        options.append(_option(
+            assign_action, "assignment", probe,
+            "Running under a live claim; use Reclaim & reassign or Reclaim first.",
+        ))
         reassign_reason = _probe_refusal(probe, REASSIGN.key) or _HANDOFF_ONLY_REASONS[REASSIGN.key]
-        options.append(
-            _opt(
-                REASSIGN,
-                enabled=False,
-                reason=reassign_reason,
-                category="assignment",
-                confirm=True,
-                probe=probe,
-            )
-        )
-        options.append(
-            _opt(
-                UNASSIGN,
-                enabled=False,
-                reason="Running under a live claim; reclaim first before unassigning.",
-                category="assignment",
-                confirm=True,
-                probe=probe,
-            )
-        )
+        options.append(_option(REASSIGN, "assignment", probe, reassign_reason, confirm=True))
+        options.append(_option(
+            UNASSIGN, "assignment", probe,
+            "Running under a live claim; reclaim first before unassigning.",
+            confirm=True,
+        ))
     else:
-        options.append(_opt(assign_action, enabled=True, category="assignment", probe=probe))
+        options.append(_option(assign_action, "assignment", probe))
         if ctx.assignee:
-            options.append(
-                _opt(
-                    UNASSIGN,
-                    enabled=True,
-                    category="assignment",
-                    confirm=True,
-                    probe=probe,
-                )
-            )
+            options.append(_option(UNASSIGN, "assignment", probe, confirm=True))
 
     # 6. Next-run model / provider override & reasoning effort
     if is_archived:
-        options.append(
-            _opt(
-                MODEL,
-                enabled=False,
-                reason="Cannot set model override on an archived ticket.",
-                category="model",
-                probe=probe,
-            )
-        )
+        options.append(_option(MODEL, "model", probe, "Cannot set model override on an archived ticket."))
     else:
         # Allowed on running too: applies on next dispatch (rate-limit recovery flow).
-        options.append(_opt(MODEL, enabled=True, category="model", probe=probe))
+        options.append(_option(MODEL, "model", probe))
 
     effort_reason = _probe_refusal(probe, EFFORT.key) or (
         "Per-task reasoning effort has no guarded Hermes CLI command on this host."
     )
-    options.append(_opt(EFFORT, enabled=False, reason=effort_reason, category="model", probe=probe))
+    options.append(_option(EFFORT, "model", probe, effort_reason))
 
     # 7. Block & Schedule (timing — handoff-only in stock Hermes)
     block_reason = _probe_refusal(probe, BLOCK.key) or _HANDOFF_ONLY_REASONS[BLOCK.key]
     schedule_reason = _probe_refusal(probe, SCHEDULE.key) or _HANDOFF_ONLY_REASONS[SCHEDULE.key]
-    if is_ready and not claimed:
-        options.append(_opt(BLOCK, enabled=False, reason=block_reason, category="timing", probe=probe))
-        options.append(_opt(SCHEDULE, enabled=False, reason=schedule_reason, category="timing", probe=probe))
+    if (is_ready and not claimed) or (is_running and claimed):
+        options.append(_option(BLOCK, "timing", probe, block_reason))
+        options.append(_option(SCHEDULE, "timing", probe, schedule_reason))
     elif is_blocked and not claimed and ctx.block_kind is None:
         # Untyped breaker-parked block: keep handoff-only in stock Hermes.
-        options.append(_opt(BLOCK, enabled=False, reason=block_reason, category="timing", probe=probe))
-    elif is_running and claimed:
-        options.append(
-            _opt(
-                BLOCK,
-                enabled=False,
-                reason=block_reason,
-                category="timing",
-                probe=probe,
-            )
-        )
-        options.append(
-            _opt(
-                SCHEDULE,
-                enabled=False,
-                reason=schedule_reason,
-                category="timing",
-                probe=probe,
-            )
-        )
+        options.append(_option(BLOCK, "timing", probe, block_reason))
     elif is_todo:
-        options.append(_opt(SCHEDULE, enabled=False, reason=schedule_reason, category="timing", probe=probe))
+        options.append(_option(SCHEDULE, "timing", probe, schedule_reason))
 
     # 8. Reclaim (running / claimed — handoff-only in stock Hermes)
     if is_running or claimed:
         reclaim_reason = _probe_refusal(probe, RECLAIM.key) or _HANDOFF_ONLY_REASONS[RECLAIM.key]
-        options.append(
-            _opt(
-                RECLAIM,
-                enabled=False,
-                reason=reclaim_reason,
-                category="worker",
-                confirm=True,
-                probe=probe,
-            )
-        )
+        options.append(_option(RECLAIM, "worker", probe, reclaim_reason, confirm=True))
 
     # 9. Comment (allowed on any non-archived ticket)
     if not is_archived:
-        options.append(_opt(COMMENT, enabled=True, category="comment", probe=probe))
+        options.append(_option(COMMENT, "comment", probe))
 
     # 10. Archive / Restore
     if is_archived:
         restore_reason = _probe_refusal(probe, RESTORE.key) or (
             "Restoring an archived ticket has no guarded Hermes CLI command on this host."
         )
-        options.append(_opt(RESTORE, enabled=False, reason=restore_reason, category="archive", probe=probe))
+        options.append(_option(RESTORE, "archive", probe, restore_reason))
     else:
         archive_reason = _probe_refusal(probe, ARCHIVE.key) or _HANDOFF_ONLY_REASONS[ARCHIVE.key]
-        options.append(
-            _opt(
-                ARCHIVE,
-                enabled=False,
-                reason=archive_reason,
-                category="archive",
-                confirm=True,
-                probe=probe,
-            )
-        )
+        options.append(_option(ARCHIVE, "archive", probe, archive_reason, confirm=True))
 
     return tuple(options)
 

@@ -10,10 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli, turn_omh_on
-from _local_package import load_local_package
 from _platform_support import requires_symlinks
-
-load_local_package()
 
 from omh.install.installer import uninstall_skill_pack  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402

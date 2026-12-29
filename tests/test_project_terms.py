@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_error, run_cli
 from domain_store_snapshot_support import (
     domain_store_snapshot,
     repository_tree_snapshot,
@@ -116,6 +117,18 @@ class _WorkingDirectory:
         os.chdir(self.previous)
 
 
+def _domain_capture_args(*options: str) -> list[str]:
+    return ["--scope", "project", "memory", "domain-capture", "--from-file", "PROJECT_TERMS.md", *options]
+
+
+def _stage_project_terms_file(paths) -> None:
+    project_terms_capture.capture_project_terms_file(
+        paths,
+        from_file="PROJECT_TERMS.md",
+        stage=True,
+    )
+
+
 class ProjectTermsCharacterizationTests(unittest.TestCase):
     def test_profile_v1_digest_golden_vector_remains_unchanged(self) -> None:
         # Given
@@ -163,8 +176,7 @@ class ProjectTermsCharacterizationTests(unittest.TestCase):
 
     def test_reviewed_mapping_resolution_remains_advisory_and_project_bound(self) -> None:
         # Given
-        with TemporaryDirectory() as temporary:
-            project_root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as project_root:
             seed_project_identity(project_root)
             profile = {
                 "scope": {
@@ -254,6 +266,18 @@ class ProjectTermsCharacterizationTests(unittest.TestCase):
                 self.assertEqual(_canonical_bytes(route), route_before)
 
 
+def _capture_glossary(paths, *, stage):
+    return project_terms_capture.capture_project_terms_file(paths, from_file="PROJECT_TERMS.md", stage=stage)
+
+
+def _invalid_document_case(name, old, new, error):
+    return (name, _VALID_DOCUMENT.replace(old, new), error)
+
+
+def _read_project_terms(root):
+    return project_terms_capture._read_repository_project_terms(root, "PROJECT_TERMS.md")
+
+
 class ProjectTermsCaptureTests(unittest.TestCase):
     def test_windows_cross_api_snapshots_ignore_only_incompatible_ctime(self) -> None:
         before = SimpleNamespace(
@@ -300,28 +324,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                first = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
-                second = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
+                first = run_cli(_domain_capture_args("--json"))
+                second = run_cli(_domain_capture_args("--json"))
 
             self.assertEqual(first, second)
             status, stdout, stderr = first
@@ -343,18 +347,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             root = _repository(Path(temporary) / "stage-repo")
 
             with _WorkingDirectory(root):
-                status, stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--stage",
-                        "--json",
-                    ]
-                )
+                status, stdout, stderr = run_cli(_domain_capture_args("--stage", "--json"))
 
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
@@ -373,8 +366,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             self.assertEqual(list((candidate_dir.parent / "profiles").glob("*.json")), [])
 
     def test_file_path_and_mixed_mode_refusals_leave_store_bytes_unchanged(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "refusal-repo")
             alternate = root / "TERMS.md"
             alternate.write_bytes(_VALID_DOCUMENT)
@@ -408,16 +400,14 @@ class ProjectTermsCaptureTests(unittest.TestCase):
 
             for name, arguments, reason in cases:
                 with self.subTest(name=name), _WorkingDirectory(root):
-                    status, _stdout, stderr = run_cli(
+                    stderr = assert_cli_error(self, run_cli(
                         ["--scope", "project", "memory", "domain-capture", *arguments, "--json"]
-                    )
-                    self.assertNotEqual(status, 0)
+                    ))
                     self.assertIn(reason, stderr)
                     self.assertEqual(_tree_snapshot(root), before)
 
     def test_repository_root_source_symlink_is_refused_without_store_mutation(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "symlink-repo")
             target = base / "outside-project-terms.md"
             target.write_bytes(_VALID_DOCUMENT)
@@ -426,17 +416,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                status, _stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
+                status, _stdout, stderr = run_cli(_domain_capture_args("--json"))
 
             self.assertNotEqual(status, 0)
             self.assertIn("project_terms_source_must_not_be_symlink", stderr)
@@ -521,11 +501,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     patch.object(os, "write", side_effect=windows_write),
                     _WorkingDirectory(root),
                 ):
-                    payload = project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=stage,
-                    )
+                    payload = _capture_glossary(paths, stage=stage)
                     if stage:
                         candidate_ids = payload["candidate_ids"]
                         self.assertIsInstance(candidate_ids, list)
@@ -614,16 +590,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 patch.object(os, "scandir", side_effect=windows_scandir),
                 _WorkingDirectory(root),
             ):
-                preview = project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=False,
-                )
-                staged = project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                preview = _capture_glossary(paths, stage=False)
+                staged = _capture_glossary(paths, stage=True)
                 candidates = staged["candidate_ids"]
                 self.assertIsInstance(candidates, list)
                 self.assertEqual(len(candidates), 2)
@@ -657,11 +625,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     patch.object(domain_intelligence_store_security, "_NOFOLLOW_FLAG", 0),
                     _WorkingDirectory(root),
                 ):
-                    payload = project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=stage,
-                    )
+                    payload = _capture_glossary(paths, stage=stage)
 
                 self.assertEqual(
                     payload["source_sha256"],
@@ -679,8 +643,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 self.assertEqual(len(candidates), 2 if stage else 0)
 
     def test_identity_checked_fallback_refuses_root_and_source_symlinks(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "real-repo")
             linked_root = base / "linked-repo"
             linked_root.symlink_to(root, target_is_directory=True)
@@ -692,10 +655,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_repository_root_must_not_be_symlink",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    linked_root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(linked_root)
 
             target = base / "outside-project-terms.md"
             target.write_bytes(_VALID_DOCUMENT)
@@ -708,10 +668,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_source_must_not_be_symlink",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
     def test_identity_checked_fallback_preserves_over_budget_and_unsafe_refusals(self) -> None:
         cases = (
@@ -720,12 +677,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 _VALID_DOCUMENT + b" " * (65_537 - len(_VALID_DOCUMENT)),
                 "project_terms_source_too_large",
             ),
-            (
-                "unsafe",
-                _VALID_DOCUMENT.replace(
-                    b"A quarterly account review.",
-                    b"password=hunter2",
-                ),
+            _invalid_document_case(
+                "unsafe", b"A quarterly account review.", b"password=hunter2",
                 "unsafe_project_terms_value",
             ),
         )
@@ -741,11 +694,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     _WorkingDirectory(root),
                     self.assertRaisesRegex(ValueError, reason),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 self.assertEqual(_tree_snapshot(root), before)
 
@@ -779,16 +728,12 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_source_changed_while_reading",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
             self.assertTrue(swapped)
 
     def test_identity_checked_fallback_refuses_repository_root_replacement(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "root-race-repo")
             original = base / "root-race-original"
             real_stat = os.stat
@@ -815,10 +760,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_repository_root_changed_while_reading",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
             self.assertTrue(swapped)
 
@@ -854,11 +796,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                         f"candidate-write-{interrupted_index}",
                     ),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -911,11 +849,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     operation_patch,
                     self.assertRaises(KeyboardInterrupt),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -948,11 +882,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(OSError, "^stable-candidate-write-reason$"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             store = root / ".omh" / "memory" / "domain-intelligence"
             self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -995,11 +925,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     ),
                     self.assertRaises(KeyboardInterrupt),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 restarted_paths = resolve_paths(root / ".omh", root / ".hermes")
                 review = build_domain_review(restarted_paths)
@@ -1022,11 +948,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(KeyboardInterrupt, "operation-cleanup"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             package_root = Path(__file__).resolve().parents[1] / "src"
             environment = {**os.environ, "PYTHONPATH": os.fspath(package_root)}
@@ -1089,11 +1011,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             def stage() -> None:
                 try:
                     with _WorkingDirectory(root):
-                        project_terms_capture.capture_project_terms_file(
-                            paths,
-                            from_file="PROJECT_TERMS.md",
-                            stage=True,
-                        )
+                        _stage_project_terms_file(paths)
                 except BaseException as exc:
                     writer_errors.append(exc)
 
@@ -1148,11 +1066,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(KeyboardInterrupt, "after-commit-cleanup"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             restarted_paths = resolve_paths(root / ".omh", root / ".hermes")
             review = build_domain_review(restarted_paths)
@@ -1178,18 +1092,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                status, _stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--stage",
-                        "--json",
-                    ]
-                )
+                status, _stdout, stderr = run_cli(_domain_capture_args("--stage", "--json"))
 
             self.assertNotEqual(status, 0)
             self.assertIn("candidate_capacity_exceeded", stderr)
@@ -1515,29 +1418,19 @@ class ProjectTermsParserTests(unittest.TestCase):
             ("metadata_without_term", preamble + b"  definition: Detached.\n", "project_terms_metadata_without_term"),
             ("unknown_locale", _VALID_DOCUMENT.replace(b"localized[ko]", b"localized[not_a_locale]"), "unknown_project_terms_locale"),
             ("duplicate_domain", _VALID_DOCUMENT.replace(b"## domain: sales", b"## domain: delivery"), "duplicate_project_terms_domain"),
-            (
-                "duplicate_metadata",
-                _VALID_DOCUMENT.replace(
-                    b"  say-instead: handoff",
-                    b"  definition: Duplicate.\n  say-instead: handoff",
-                ),
-                "duplicate_project_terms_metadata",
+            _invalid_document_case(
+                "duplicate_metadata", b"  say-instead: handoff",
+                b"  definition: Duplicate.\n  say-instead: handoff", "duplicate_project_terms_metadata",
             ),
-            (
-                "duplicate_mapping",
-                _VALID_DOCUMENT.replace(
-                    b"- workflow-hint: `ralplan`",
-                    b"- term: `dispatch packet` = `handoff`\n- workflow-hint: `ralplan`",
-                ),
+            _invalid_document_case(
+                "duplicate_mapping", b"- workflow-hint: `ralplan`",
+                b"- term: `dispatch packet` = `handoff`\n- workflow-hint: `ralplan`",
                 "duplicate_project_terms_mapping",
             ),
             ("mapping_conflict", conflict, "conflicting_project_terms_mapping"),
-            (
-                "duplicate_hint",
-                _VALID_DOCUMENT.replace(
-                    b"- workflow-hint: `ralplan`",
-                    b"- workflow-hint: `ralplan`\n- workflow-hint: `ralplan`",
-                ),
+            _invalid_document_case(
+                "duplicate_hint", b"- workflow-hint: `ralplan`",
+                b"- workflow-hint: `ralplan`\n- workflow-hint: `ralplan`",
                 "duplicate_project_terms_workflow_hint",
             ),
             (
@@ -1546,19 +1439,14 @@ class ProjectTermsParserTests(unittest.TestCase):
                 "unknown_project_terms_workflow_hint",
             ),
             *(
-                (
-                    f"unsafe_{index}",
-                    _VALID_DOCUMENT.replace(b"A quarterly account review.", value),
+                _invalid_document_case(
+                    f"unsafe_{index}", b"A quarterly account review.", value,
                     "unsafe_project_terms_value",
                 )
                 for index, value in enumerate(unsafe_values)
             ),
-            (
-                "long_definition",
-                _VALID_DOCUMENT.replace(
-                    b"A quarterly account review.",
-                    b"x" * 241,
-                ),
+            _invalid_document_case(
+                "long_definition", b"A quarterly account review.", b"x" * 241,
                 "invalid_project_terms_value_length",
             ),
             ("mapping_limit", preamble + repeated_mappings, "too_many_project_terms_mappings"),

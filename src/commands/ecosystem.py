@@ -11,8 +11,8 @@ from ..catalogs.awesome_hermes_agent import (
     awesome_hermes_summary,
 )
 from ..catalogs.awesome_hermes_agent_outcomes import awesome_hermes_plugin_outcomes
-from ..installer import OmhError
-from .common import _print_json, _wants_json
+from ..core.errors import OmhError
+from .common import _print_requested_json, add_command, add_flag, add_group
 from .plugin_catalog import _add_plugin_catalog_commands
 
 
@@ -27,8 +27,7 @@ def _print_packaged_scope() -> None:
 
 def cmd_ecosystem_awesome_summary(args: argparse.Namespace) -> int:
     payload = awesome_hermes_summary()
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes Agent coverage")
     print(f"Source: {payload['source_repo']} @ {payload['source_commit']}")
@@ -54,8 +53,7 @@ def cmd_ecosystem_awesome_list(args: argparse.Namespace) -> int:
         status=args.status,
     )
     items = payload["items"]
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes Agent items")
     print(f"Matched: {payload['item_count']}")
@@ -98,8 +96,7 @@ def cmd_ecosystem_awesome_inspect(args: argparse.Namespace) -> int:
             "runtime execution, or feature parity evidence."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     item = coverage.item
     print(f"Awesome Hermes item: {item.id}")
@@ -119,8 +116,7 @@ def cmd_ecosystem_awesome_outcomes(args: argparse.Namespace) -> int:
         payload = awesome_hermes_plugin_outcomes()
     except AwesomeHermesCatalogError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes selected plugin outcomes")
     for outcome in payload["outcomes"]:
@@ -133,36 +129,30 @@ def cmd_ecosystem_awesome_outcomes(args: argparse.Namespace) -> int:
 
 
 def _add_ecosystem_commands(sub) -> None:
-    ecosystem = sub.add_parser("ecosystem", help="Inspect external Hermes ecosystem catalogs against OMH surfaces.")
-    ecosystem_sub = ecosystem.add_subparsers(dest="ecosystem_command", required=True)
+    ecosystem_sub = add_group(sub, "ecosystem", help="Inspect external Hermes ecosystem catalogs against OMH surfaces.")
 
-    awesome = ecosystem_sub.add_parser(
-        "awesome-hermes",
+    awesome_sub = add_group(
+        ecosystem_sub, "awesome-hermes", dest="awesome_command",
         help="Compare the awesome-hermes-agent catalog with OMH workflow surfaces.",
     )
-    awesome_sub = awesome.add_subparsers(dest="awesome_command", required=True)
 
-    summary = awesome_sub.add_parser("summary", help="Summarize awesome-hermes-agent coverage.")
-    summary.add_argument("--json", action="store_true", help="Print machine-readable coverage summary.")
-    summary.set_defaults(func=cmd_ecosystem_awesome_summary)
+    summary = add_command(awesome_sub, "summary", cmd_ecosystem_awesome_summary, "Summarize awesome-hermes-agent coverage.")
+    add_flag(summary, "--json", "Print machine-readable coverage summary.")
 
-    list_cmd = awesome_sub.add_parser("list", help="List awesome-hermes-agent items and mapped OMH surfaces.")
+    list_cmd = add_command(awesome_sub, "list", cmd_ecosystem_awesome_list, "List awesome-hermes-agent items and mapped OMH surfaces.")
     list_cmd.add_argument("--section", default="")
     list_cmd.add_argument("--subsection", default="")
     list_cmd.add_argument("--maturity", default="")
     list_cmd.add_argument("--status", default="")
     list_cmd.add_argument("--limit", type=int, default=20)
-    list_cmd.add_argument("--json", action="store_true", help="Print machine-readable item coverage.")
-    list_cmd.set_defaults(func=cmd_ecosystem_awesome_list)
+    add_flag(list_cmd, "--json", "Print machine-readable item coverage.")
 
-    inspect = awesome_sub.add_parser("inspect", help="Inspect one awesome-hermes-agent item by id or exact name.")
+    inspect = add_command(awesome_sub, "inspect", cmd_ecosystem_awesome_inspect, "Inspect one awesome-hermes-agent item by id or exact name.")
     inspect.add_argument("item_id")
-    inspect.add_argument("--json", action="store_true", help="Print machine-readable item coverage.")
-    inspect.set_defaults(func=cmd_ecosystem_awesome_inspect)
+    add_flag(inspect, "--json", "Print machine-readable item coverage.")
 
-    outcomes = awesome_sub.add_parser("outcomes", help="Show selected plugin outcomes and OMH claim boundaries.")
-    outcomes.add_argument("--json", action="store_true", help="Print the machine-readable outcome matrix.")
-    outcomes.set_defaults(func=cmd_ecosystem_awesome_outcomes)
+    outcomes = add_command(awesome_sub, "outcomes", cmd_ecosystem_awesome_outcomes, "Show selected plugin outcomes and OMH claim boundaries.")
+    add_flag(outcomes, "--json", "Print the machine-readable outcome matrix.")
 
     _add_plugin_catalog_commands(ecosystem_sub)
 

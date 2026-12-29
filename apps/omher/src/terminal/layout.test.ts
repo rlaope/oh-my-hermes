@@ -104,9 +104,7 @@ describe("a panel tab's pane layout", () => {
 
   it("AltGr (read as Ctrl+Alt off macOS) types its character: } on French AZERTY, ~ Swiss, | Danish, never equalize", () => {
     const altGr = (k: string, code: string) => ({ ...key({ key: k, code, ctrlKey: true, altKey: true }), getModifierState: (m: string) => m === "AltGraph" });
-    expect(paneKey(altGr("}", "Equal"), false)).toBeNull();
-    expect(paneKey(altGr("~", "Equal"), false)).toBeNull();
-    expect(paneKey(altGr("|", "Equal"), false)).toBeNull();
+    for (const char of ["}", "~", "|"]) expect(paneKey(altGr(char, "Equal"), false)).toBeNull();
     // the layout's Ctrl+Alt on that key still types a character (no AltGraph state reported): not equalize either
     expect(paneKey(key({ key: "}", code: "Equal", ctrlKey: true, altKey: true }), false)).toBeNull();
     // AltGr itself on a key that says =: still the layout's

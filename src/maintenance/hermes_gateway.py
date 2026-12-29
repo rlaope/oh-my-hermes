@@ -524,9 +524,7 @@ def local_proxy_auth_notice(
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             continue
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("disabled") is True:
+        if not isinstance(payload, dict) or payload.get("disabled") is True:
             continue
         kind = str(payload.get("type") or "claude").strip().lower()
         if kind != "claude":

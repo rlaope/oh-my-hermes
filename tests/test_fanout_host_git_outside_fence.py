@@ -26,9 +26,8 @@ from typing import Any
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout_confinement import _git_write_roots  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
@@ -107,8 +106,7 @@ class FenceDecisionTests(unittest.TestCase):
         load no index and fire no hook or filter, so they stay on the host; this
         pins that, with the same plant that fires through `git status`.
         """
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             repo, worktree = _linked_worktree(root, {"seed": "seed\n"})
             marker = root / "marker"
             (worktree / ".gitattributes").write_text("seed filter=planted\n", encoding="utf-8")
@@ -150,8 +148,7 @@ class StatusResumeProbeTests(unittest.TestCase):
         return resume, observed
 
     def test_the_workspace_probe_runs_inside_a_fence_and_still_observes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             _repo, worktree = _linked_worktree(root, {"seed": "seed\n"})
             marker = root / "marker"
             (worktree / ".gitattributes").write_text("seed filter=planted\n", encoding="utf-8")
@@ -164,8 +161,7 @@ class StatusResumeProbeTests(unittest.TestCase):
         self.assertTrue(workspace.dirty)
 
     def test_a_host_that_cannot_fence_observes_nothing_unless_the_operator_opts_in(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             _repo, worktree = _linked_worktree(root, {"seed": "seed\n"})
             with mock.patch("omh.coding.fanout_confinement.backend_available", return_value=False):
                 refused, refused_observed = self._resume(worktree)
@@ -196,8 +192,7 @@ class DiagnosticsGitFenceTests(unittest.TestCase):
     def test_revision_reads_run_no_program_the_unit_planted(self) -> None:
         from omh.coding.local_diagnostic_engine import GitChangedFileResolver, GitRevisionReader
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, baseline, end, marker = self._unit_worktree(root)
             self.assertEqual(GitRevisionReader().read(str(worktree), "HEAD"), end)
             self.assertEqual(GitRevisionReader().read(str(worktree), baseline), baseline)
@@ -208,8 +203,7 @@ class DiagnosticsGitFenceTests(unittest.TestCase):
     def test_materializing_a_revision_runs_no_hook_or_filter_the_unit_planted(self) -> None:
         from omh.coding.local_diagnostic_engine import LocalDiagnosticProviderRunner
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, _baseline, end, marker = self._unit_worktree(root)
             observation = LocalDiagnosticProviderRunner({"ruff": sys.executable}).run(
                 "ruff", str(worktree), end, ("seed.py",), 10_000, None,
@@ -223,8 +217,7 @@ class DiagnosticsGitFenceTests(unittest.TestCase):
         from omh.coding.local_diagnostic_engine import GitRevisionReader
         from omh.coding.local_diagnostic_process import WorkspaceGitFences
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             _repo, worktree = _linked_worktree(root, {"seed.py": "value = 1\n"})
             head = _git(worktree, "rev-parse", "HEAD")
             with mock.patch("omh.coding.fanout_confinement.backend_available", return_value=False):
@@ -415,8 +408,7 @@ class ScratchIgnoreLinkTests(unittest.TestCase):
     def test_an_ordinary_worktree_gets_its_ignore_file(self) -> None:
         from omh.coding.fanout_confinement import _write_scratch_ignore
 
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             self.assertTrue(_write_scratch_ignore(worktree))
             self.assertTrue(_write_scratch_ignore(worktree))
             self.assertEqual((worktree / ".omh" / "confinement-tmp" / ".gitignore").read_text(encoding="utf-8"), "*\n")

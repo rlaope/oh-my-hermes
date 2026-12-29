@@ -17,28 +17,13 @@
 //    and the Hand card closed with Escape, Cancel or Open thread, give the keyboard back to the row's or cell's face;
 //    a press outside the card leaves it where that press put it.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, newShell } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dragRowOnto } from "./split-drag-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "h1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "h1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "h1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op?: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => !op || c.op === op);
 
@@ -50,17 +35,7 @@ async function open(page: Page, folder: string) {
     w.__omherPickFolder = f;
     w.__omherMockAgents = ["claude", "codex", "omh"];
   }, folder);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-async function newShell(page: Page): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
+  await openKami(page);
 }
 
 /** Everything the page wrote to a terminal's program (typing, a paste). */
@@ -86,9 +61,7 @@ const KEEPALIVE = [
 ];
 const CLOSING = "Nothing was moved or closed: the folder, its files and any terminal open in it stay as they are. Work there with your own tools.";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a TERMINALS row hands its folder to a bot: the card shows the first message, Open thread sends exactly it", async ({ page }) => {
   await open(page, "/w/gateway-keepalive");
@@ -141,8 +114,7 @@ test("a folder outside the picked bot's worktrees goes with no git facts; Cancel
     ].join("\n\n"),
   );
   // another bot: its own worktrees are looked at (Friren has none)
-  await page.getByTestId("handover-bot").click();
-  await page.getByTestId("handover-bot-friren").click();
+  for (const id of ["handover-bot", "handover-bot-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("handover-bot")).toContainText("Friren");
   await expect(prev).toContainText("omher did not read");
   // a right click or a press inside the card is the card's, not the row's (no row menu, no drag)
@@ -157,8 +129,7 @@ test("a folder outside the picked bot's worktrees goes with no git facts; Cancel
   await expect(page.getByTestId("handover")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("handover")).toHaveCount(0);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("a Worktrees row hands its worktree to the bot picked on the card", async ({ page }) => {
@@ -176,8 +147,7 @@ test("a Worktrees row hands its worktree to the bot picked on the card", async (
   const card = page.getByTestId("handover");
   // the row's own bot by default; read as Kami, whose tab lists it, whichever bot it goes to
   await expect(page.getByTestId("handover-bot")).toContainText("Kami");
-  await page.getByTestId("handover-bot").click();
-  await page.getByTestId("handover-bot-friren").click();
+  for (const id of ["handover-bot", "handover-bot-friren"]) await page.getByTestId(id).click();
   await expect(card.getByTestId("handover-preview")).toHaveText([...KEEPALIVE, CLOSING].join("\n\n"));
   await page.getByTestId("handover-goal").fill("review the timeout change");
   await page.getByTestId("handover-goal").press("Enter");
@@ -214,8 +184,7 @@ test("a worktree removed since the list was read: the card says so and Open thre
   await expect(page.getByTestId("handover-send")).toBeDisabled();
   await page.getByTestId("handover-goal").press("Enter");
   await page.waitForTimeout(300);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("a Worktrees row whose diff cannot be read at all (removed inside the bridge's scan) sends nothing", async ({ page }) => {
@@ -230,8 +199,7 @@ test("a Worktrees row whose diff cannot be read at all (removed inside the bridg
   await expect(page.getByTestId("handover-send")).toBeDisabled();
   await page.getByTestId("handover-goal").press("Enter");
   await page.waitForTimeout(300);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("no Hand on a Worktrees row of a bot over SSH", async ({ page }) => {
@@ -255,8 +223,7 @@ test("no Hand on a Worktrees row of a bot over SSH", async ({ page }) => {
   await expect(row).toContainText("main");
   await row.click({ button: "right" });
   await page.waitForTimeout(300);
-  await expect(page.getByTestId("session-row-menu")).toHaveCount(0);
-  await expect(page.getByTestId("handover")).toHaveCount(0);
+  for (const id of ["session-row-menu", "handover"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await calls("panel.diff")).toHaveLength(0);
 });
 
@@ -464,8 +431,7 @@ test("a cell's Hand item is reached from the keyboard and named for assistive te
   await expect(card.getByTestId("handover-preview")).toContainText("- Folder: `/w/gateway-keepalive`");
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("with no bot of this computer online, a cell offers no Hand and nothing is read", async ({ page }) => {
@@ -481,8 +447,7 @@ test("with no bot of this computer online, a cell offers no Hand and nothing is 
   await expect(menu.getByTestId("session-hand")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  expect(await calls("panel.diff")).toHaveLength(0);
-  expect(await calls("panel.worktrees")).toHaveLength(0);
+  for (const op of ["panel.diff", "panel.worktrees"]) expect(await calls(op)).toHaveLength(0);
 });
 
 /** Whether `face` holds the keyboard: document.activeElement itself, not a class or an attribute. */
@@ -530,8 +495,7 @@ for (const kind of ["row", "cell"] as const) {
     await face.dispatchEvent("contextmenu", { clientX: 0, clientY: 0, button: 0 });
     const menu = page.getByRole("menu", { name: /actions/i });
     await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Escape");
+    for (const key of ["ArrowDown", "Escape"]) await page.keyboard.press(key);
     await expect(menu).toHaveCount(0);
     await expect.poll(() => holds(face)).toBe(true);
   });

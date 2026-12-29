@@ -13,7 +13,7 @@ from __future__ import annotations
 import unittest
 
 from _tui_lines import line_text, lines_text
-from test_tui_modes import SID, RecordingClient, drawn, make_app
+from test_tui_modes import SID, RecordingClient, drawn, make_app, type_text
 from omh.tui import prompts
 from omh.tui.app import App
 from omh.tui.gateway import Event, ServerRequest
@@ -272,9 +272,6 @@ class AppTests(unittest.TestCase):
 
     def test_an_approval_keeps_its_waiting_row_and_info_line_keys(self) -> None:
         from omh.tui.app import WAITING_APPROVAL
-        from omh.tui.gateway import ServerRequest
-        from test_tui_modes import make_app
-
         app, _client = make_app(busy=True, rows=30, cols=150)
         app._on_server_request(ServerRequest("srq-9", "approval", {"command": "rm -rf ./build", "description": "x"}))
         self.assertTrue([row for row in app._tail(150) if WAITING_APPROVAL in line_text(row)])
@@ -288,9 +285,6 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("할까요", call)
 
     def test_a_short_slot_gives_the_keys_back_to_the_info_line(self) -> None:
-        from omh.tui.gateway import ServerRequest
-        from test_tui_modes import make_app
-
         for rows, on_info in ((30, False), (6, False), (5, True)):
             with self.subTest(rows=rows):
                 app, _client = make_app(busy=True, rows=rows, cols=100)
@@ -365,8 +359,6 @@ class InlineFieldTests(unittest.TestCase):
         return [line.rstrip() for line in drawn(app) if "4. " in line]
 
     def test_the_digit_opens_the_field_on_its_row_and_typing_shows_there(self) -> None:
-        from test_tui_modes import type_text
-
         app, client = self.open()
         app._on_input(Key(CHAR, "4"))
         self.assertTrue(app.slot.typing)
@@ -382,8 +374,6 @@ class InlineFieldTests(unittest.TestCase):
 
     def test_the_caret_follows_the_composer_and_a_long_answer_scrolls_on_one_row(self) -> None:
         from omh.tui.keys import LEFT
-        from test_tui_modes import type_text
-
         app, _client = self.open(cols=40)
         app._on_input(Key(CHAR, "4"))
         type_text(app, "abc")
@@ -400,8 +390,6 @@ class InlineFieldTests(unittest.TestCase):
 
     def test_up_goes_back_to_the_list_with_the_composer_hidden_and_the_words_kept(self) -> None:
         from omh.tui.keys import UP
-        from test_tui_modes import type_text
-
         app, _client = self.open()
         app._on_input(Key(CHAR, "4"))
         type_text(app, "kept")
@@ -411,8 +399,6 @@ class InlineFieldTests(unittest.TestCase):
         self.assertIsNone(app._slot_caret())  # picking again: no caret anywhere
 
     def test_a_question_without_choices_still_types_in_the_composer(self) -> None:
-        from test_tui_modes import make_app, type_text
-
         now = [1000.0]
         app, _client = make_app(busy=True, rows=30, cols=60, clock=lambda: now[0])
         params = {"questions": [{"qid": "q0", "question": "Your name?", "choices": [], "multi_select": False}]}

@@ -58,9 +58,7 @@ class _SwapOnSerialize:
 @requires_secure_dir_io
 class ParentDirectorySwapTest(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        root = Path(self._temporary.name).resolve()
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = root / "home"
         self.path = ledger_path(self.home)
         self.path.parent.mkdir(parents=True, mode=0o700)

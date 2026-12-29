@@ -6,6 +6,8 @@
 // (breadcrumb Kami › child › grandchild). The answer is the last left bubble. The chat's own subagent cards open the
 // same view. Mock data: e2e/mock-bridge.mjs `runs.node_session`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
@@ -22,22 +24,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(SHOTS, name) });
 }
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ns1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ns1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "ns1", "envelope");
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -47,8 +34,7 @@ test.beforeEach(async () => {
 async function openFull(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("places").click();
   await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
@@ -84,8 +70,7 @@ async function sides(chat: Locator) {
 
 test("a Hermes subagent node opens as a chat: parent right, child left with Hermes + model marks, steps in order", async ({ page }) => {
   const chat = await openNode(page, "contrast");
-  await expect(chat).toHaveAttribute("data-kind", "hermes");
-  await expect(chat).toHaveAttribute("data-harness", "hermes");
+  for (const attr of ["data-kind", "data-harness"]) await expect(chat).toHaveAttribute(attr, "hermes");
   // the order of the chat: prompt, child's words, 2 steps, a steer, the delegate step, the grandchild, a step, answer
   expect(await sides(chat)).toEqual(["R", "L", "S2", "R", "S1", "C", "S1", "L"]);
   // the parent's bubbles are the person's own bubble look, right-aligned, labelled with the parent's name
@@ -141,8 +126,7 @@ test("a Hermes subagent node opens as a chat: parent right, child left with Herm
 
 test("a Codex fanout node opens as a chat with Codex's mark: prompt, commands in order, answer", async ({ page }) => {
   const chat = await openNode(page, "code-colors");
-  await expect(chat).toHaveAttribute("data-kind", "codex");
-  await expect(chat).toHaveAttribute("data-harness", "codex");
+  for (const attr of ["data-kind", "data-harness"]) await expect(chat).toHaveAttribute(attr, "codex");
   expect(await sides(chat)).toEqual(["R", "S5", "L"]);
   await expect(chat.getByTestId("bubble-user")).toContainText("give code blocks a dark palette");
   await expect(chat.getByTestId("harness-face").first()).toHaveAttribute("data-harness", "codex");
@@ -200,10 +184,8 @@ test("graph nodes keep one mark each from the registry: Codex and Claude Code la
 
 test("the chat's own subagent rows open the same chat view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/delegate two lookups");
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, "/delegate two lookups");
   const card = page.getByTestId("fanout-card");
   await expect(card.getByTestId("subagent-row")).toHaveCount(2);
   // each row: Hermes's mark, its model's mark beside it
@@ -234,8 +216,7 @@ test("a thread's subagent rows open that chat too: the session is read from the 
   // the trail starts at the bot (its name), and the read is not refused as "no bot named fold:kami:…"
   await expect(chat.getByTestId("agent-chat-trail").locator(".ac-crumb.root")).toHaveText("Kami");
   await expect(chat.getByTestId("agent-chat-error")).toHaveCount(0);
-  await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
-  await expect(chat.getByTestId("agent-chat-answer")).toBeVisible();
+  for (const id of ["agent-chat-timeline", "agent-chat-answer"]) await expect(chat.getByTestId(id)).toBeVisible();
 });
 
 test("the op validates and stays read-only", async () => {

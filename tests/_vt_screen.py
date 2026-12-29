@@ -26,15 +26,16 @@ from __future__ import annotations
 
 import re
 
-from omh.tui.width import cluster_width, clusters, is_control
+from omh.tui.width import cluster_width, clusters
 
 BLANK = " "
-CONTINUATION = ""  # the right half of a 2-cell glyph
+CONTINUATION = ""  # the right half of a 2-cell glyph contributes no text when joined
 
 ESC = "\x1b"
 OSC_INTRODUCER = "\x1b]"
 BEL = "\x07"
 STRING_TERMINATOR = "\x1b\\"
+_PRINTABLE = re.compile(r"[^\x00-\x1f\x7f-\x9f]+")  # runs between C0, DEL and C1 controls
 _CSI = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 _CSI_PREFIX = re.compile(r"\x1b\[[0-?]*[ -/]*\Z")
 _EXTENDED_COLOUR = (38, 48)
@@ -50,7 +51,7 @@ class VTScreen:
         self.rows = rows
         self.cols = cols
         self._text = [self._blank_row() for _ in range(rows)]
-        self._attrs = [[() for _ in range(cols)] for _ in range(rows)]
+        self._attrs = [[()] * cols for _ in range(rows)]
         self.scrollback: list[str] = []
         self._row = 0
         self._col = 0
@@ -100,8 +101,8 @@ class VTScreen:
         self._text = self._text[:rows]
         self._attrs = self._attrs[:rows]
         while len(self._text) < rows:
-            self._text.append([BLANK] * self.cols)
-            self._attrs.append([() for _ in range(self.cols)])
+            self._text.append(self._blank_row())
+            self._attrs.append([()] * self.cols)
         for row in range(rows):
             if cols < self.cols:
                 if self._text[row][cols] == CONTINUATION:
@@ -110,7 +111,7 @@ class VTScreen:
                 self._attrs[row] = self._attrs[row][:cols]
             else:
                 self._text[row] += [BLANK] * (cols - self.cols)
-                self._attrs[row] += [() for _ in range(cols - self.cols)]
+                self._attrs[row] += [()] * (cols - self.cols)
         self._col = min(self._col, cols - 1)
 
     # -- reading the model ---------------------------------------------------
@@ -120,7 +121,7 @@ class VTScreen:
         return (self._row, self._col)
 
     def line(self, row: int) -> str:
-        return "".join(cell for cell in self._text[row] if cell != CONTINUATION).rstrip(BLANK)
+        return "".join(self._text[row]).rstrip(BLANK)
 
     def lines(self) -> list[str]:
         return [self.line(row) for row in range(self.rows)]
@@ -151,16 +152,13 @@ class VTScreen:
                     return
                 index += consumed
                 continue
-            if is_control(ch):
+            if run := _PRINTABLE.match(data, index):
+                for cluster in clusters(run.group()):
+                    self._put(cluster)
+                index = run.end()
+            else:
                 self._control(ch)
                 index += 1
-                continue
-            end = index
-            while end < len(data) and data[end] != ESC and not is_control(data[end]):
-                end += 1
-            for cluster in clusters(data[index:end]):
-                self._put(cluster)
-            index = end
 
     def _escape(self, data: str, index: int) -> int:
         if data.startswith(OSC_INTRODUCER, index):
@@ -197,7 +195,7 @@ class VTScreen:
         del self._text[0]
         del self._attrs[0]
         self._text.append(self._blank_row())
-        self._attrs.append([() for _ in range(self.cols)])
+        self._attrs.append([()] * self.cols)
 
     def _put(self, cluster: str) -> None:
         width = cluster_width(cluster)
@@ -281,7 +279,7 @@ class VTScreen:
         count = min(count, self.rows - self._row)
         for _ in range(count):
             self._text.insert(self._row, self._blank_row())
-            self._attrs.insert(self._row, [() for _ in range(self.cols)])
+            self._attrs.insert(self._row, [()] * self.cols)
         del self._text[self.rows :]
         del self._attrs[self.rows :]
         self._col = 0
@@ -296,13 +294,13 @@ class VTScreen:
 
     def _erase_in_display(self, mode: int) -> None:
         if mode == 0:
-            self._erase(self._row, self._col, self.cols)
+            self._erase_in_line(mode)
             for row in range(self._row + 1, self.rows):
                 self._erase(row, 0, self.cols)
         elif mode == 1:
             for row in range(self._row):
                 self._erase(row, 0, self.cols)
-            self._erase(self._row, 0, self._col + 1)
+            self._erase_in_line(mode)
         elif mode == 2:
             for row in range(self.rows):
                 self._erase(row, 0, self.cols)
@@ -327,14 +325,17 @@ class VTScreen:
         if alternate and self._saved_main is None:
             self._saved_main = (self._text, self._attrs, self._row, self._col)
             self._text = [self._blank_row() for _ in range(self.rows)]
-            self._attrs = [[() for _ in range(self.cols)] for _ in range(self.rows)]
+            self._attrs = [[()] * self.cols for _ in range(self.rows)]
         elif not alternate and self._saved_main is not None:
             self._text, self._attrs, self._row, self._col = self._saved_main
             self._saved_main = None
         self._at_margin = False
 
     def _select_graphic_rendition(self, parameters: str) -> None:
-        values = [int(part) if part.isdigit() else 0 for part in parameters.split(";")] if parameters else [0]
+        if parameters in ("0", ""):
+            self._sgr = ()
+            return
+        values = [int(part) if part.isdigit() else 0 for part in parameters.split(";")]
         current = list(self._sgr)
         index = 0
         while index < len(values):

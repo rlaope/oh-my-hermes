@@ -20,6 +20,7 @@ import time
 from typing import Any, NamedTuple
 
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, host_session_id, observe_plugin_tool_call
+from . import _parameter
 
 OMH_EVIDENCE_SCHEMA = {
     "name": "omh_gather_evidence",
@@ -43,14 +44,8 @@ OMH_EVIDENCE_SCHEMA = {
                 "type": "string",
                 "description": "Host cwd (default) or subdirectory.",
             },
-            "workdir": {
-                "type": "string",
-                "description": "Inside project_root.",
-            },
-            "timeout": {
-                "type": "integer",
-                "description": "Seconds per command, 60 default, 180 max.",
-            },
+            "workdir": _parameter("string", "Inside project_root."),
+            "timeout": _parameter("integer", "Seconds per command, 60 default, 180 max."),
             "truncate": {
                 "type": "integer",
                 "description": "Tail characters per command, 4000 default, 20000 max.",

@@ -119,15 +119,11 @@ describe("worktreeOf", () => {
     { path: "C:\\Code\\App", n: 3 },
   ];
   it("the worktree itself or one holding the folder, the deepest first", () => {
-    expect(worktreeOf("/w/gateway", trees)?.n).toBe(1);
-    expect(worktreeOf("/w/gateway/", trees)?.n).toBe(1);
-    expect(worktreeOf("/w/gateway/src", trees)?.n).toBe(1);
+    for (const path of ["/w/gateway", "/w/gateway/", "/w/gateway/src"]) expect(worktreeOf(path, trees)?.n).toBe(1);
     expect(worktreeOf("/w/gateway/sub/inner/x", trees)?.n).toBe(2);
   });
   it("never a sibling with the same prefix, nor a folder outside", () => {
-    expect(worktreeOf("/w/gateway-keepalive", trees)).toBeNull();
-    expect(worktreeOf("/home/you", trees)).toBeNull();
-    expect(worktreeOf("", trees)).toBeNull();
+    for (const path of ["/w/gateway-keepalive", "/home/you", ""]) expect(worktreeOf(path, trees)).toBeNull();
   });
   it("a Windows path matches with either separator and any case", () => {
     expect(worktreeOf("c:/code/app/src", trees)?.n).toBe(3);

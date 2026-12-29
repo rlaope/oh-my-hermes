@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from fractions import Fraction
+from functools import partial
 import hashlib
 import json
 import math
@@ -261,9 +262,9 @@ def _artifact(path):
     return path
 
 
-def _yavg(path, ffmpeg, filters, times=None):
+def _yavg(path, ffmpeg, filters, times=None, *, filter_options=()):
     """ffmpeg does pixel arithmetic; only bounded scalar metadata enters Python. ``times`` collects frame times."""
-    result = subprocess.run([ffmpeg, "-v", "error", "-xerror", "-nostdin", "-i", str(path),
+    result = subprocess.run([ffmpeg, "-v", "error", "-xerror", "-nostdin", *filter_options, "-i", str(path),
                              "-map", "0:v:0", "-an", "-sn", "-dn", "-t", "600", "-vf",
                              filters + ",signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
                              "-f", "null", "-"], capture_output=True, text=True, check=True, timeout=180)
@@ -303,19 +304,24 @@ def decode(path, *, ffmpeg, ffprobe="ffprobe"):
     number(native_fps, "native fps", 1, 1000)
     number(float(stream.get("duration", data.get("format", {}).get("duration", "nan"))), "artifact seconds", 0, 600)
     fps = min(native_fps, 60.)
+    # Small inputs spend more time coordinating filter workers than processing the 320x180 diagnostics.
+    # Keep FFmpeg's default parallelism for larger scales and leave decoder threads alone.
+    width, height = stream.get("width"), stream.get("height")
+    small = isinstance(width, int) and isinstance(height, int) and width * height <= 1280 * 720
+    read = partial(_yavg, path, ffmpeg, filter_options=("-filter_threads", "1") if small else ())
     # Preserve each native frame below the cap, including NTSC fractional rates.
     gray = "scale=320:180:flags=area,format=gray"
     filters = ("fps=60," if native_fps > 60 else "") + gray
     times = []
-    lumas = _yavg(path, ffmpeg, filters, times)
+    lumas = read(filters, times)
     if len(lumas) < 2:
         raise ValueError("at least two decoded frames are needed to measure motion")
     rate = _constant_rate(times, fps)
     if rate is not None:  # Containers may hide a variable rate, and frame counts would then misplace every time.
         fps = number(rate, "diagnostic fps", 1, 60)
         filters = f"fps={fps:.6f},{gray}"
-        lumas = _yavg(path, ffmpeg, filters)
-    areas = [value / 255 for value in _yavg(path, ffmpeg, filters + ",tblend=all_mode=difference,lut=y='if(gt(val,24),255,0)'")]
+        lumas = read(filters)
+    areas = [value / 255 for value in read(filters + ",tblend=all_mode=difference,lut=y='if(gt(val,24),255,0)'")]
     if len(lumas) != len(areas) + 1:
         raise ValueError("truncated or misaligned motion decode")
     # Scaling averages fewer grain pixels when the source is smaller, so blur those more.
@@ -323,8 +329,8 @@ def decode(path, *, ffmpeg, ffprobe="ffprobe"):
     windows = []
     for lag in [1, *_lags(fps, len(areas))]:
         # Pair by frame index (setpts=N): container timestamps are rounded and need not match across the gap.
-        series = [value / 255 for value in _yavg(path, ffmpeg, filters + f",avgblur={blur},split[base][next];[next]trim=start_frame={lag},setpts=N[later];"
-                                                 f"[base]setpts=N[now];[now][later]blend=all_mode=difference:shortest=1,lut=y='if(gt(val,{WINDOW_LUMA_THRESHOLD}),255,0)'")]
+        series = [value / 255 for value in read(filters + f",avgblur={blur},split[base][next];[next]trim=start_frame={lag},setpts=N[later];"
+                                                f"[base]setpts=N[now];[now][later]blend=all_mode=difference:shortest=1,lut=y='if(gt(val,{WINDOW_LUMA_THRESHOLD}),255,0)'")]
         # shortest=1 may repeat the last pair at the end of the stream.
         series = series[:len(lumas) - lag]
         if len(series) != len(lumas) - lag:

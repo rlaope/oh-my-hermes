@@ -12,9 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import dag_ulw_cues  # noqa: E402
 from omh.plugin_bundle.omh.awareness import awareness_route_hint  # noqa: E402

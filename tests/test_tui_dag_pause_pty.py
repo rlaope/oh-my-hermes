@@ -7,20 +7,13 @@ the TUI sent Hermes, and the run's record on disk. No model is called and no rea
 """
 from __future__ import annotations
 
-import codecs
 import importlib.util
-import os
-from pathlib import Path
-import select
-import signal
-import subprocess
-import sys
 import time
 import unittest
 
 from _delegation_state import PARENT, homes, stop
-from _tui_gateway_replay import Scenario, client_frames, materialize, recorded_answer, replay_env, spans
-from _vt_screen import VTScreen
+from _tui_gateway_replay import Scenario, materialize, recorded_answer, spans
+from _tui_pty import dag_terminal
 from test_dag_pause import GRAPH, RUN, at, attempts, child, record_of
 from test_dag_tool import handoff, slots_table
 
@@ -32,10 +25,6 @@ class RunRowPtyTests(unittest.TestCase):
     def test_x_twice_pauses_the_run_and_r_resumes_it(self) -> None:
         if importlib.util.find_spec("termios") is None:
             self.skipTest("the OMH TUI needs termios")
-        import pty
-        import termios
-
-        repo = Path(__file__).resolve().parents[1]
         t0 = time.time() - 600
         with homes() as home:
             slots_table(home)
@@ -62,128 +51,55 @@ class RunRowPtyTests(unittest.TestCase):
                 ("subagent.interrupt", {"result": {"found": True}}),
                 ("prompt.submit", {"result": {"status": "streaming", "user_row_id": 1}}),
             )))
-            env = replay_env(root)
-            env.update(HOME=str(root), HERMES_HOME=str(home.hermes), OMH_HOME=str(home.omh), HERMES_CWD=str(root),
-                       TERM="xterm-256color", TERM_PROGRAM="Apple_Terminal",
-                       PYTHONPATH=os.pathsep.join((str(repo), str(repo / "tests"))), PYTHONDONTWRITEBYTECODE="1",
-                       OMH_TUI_UPDATE_CHECK="0", OMH_NO_TUI="0", OMH_TUI_KEYBOARD="legacy")
-            master, slave = pty.openpty()
-            termios.tcsetwinsize(slave, (ROWS, COLUMNS))
-            screen = VTScreen(rows=ROWS, cols=COLUMNS)
-            decoder = codecs.getincrementaldecoder("utf-8")("replace")
-            raw = bytearray()
-            child_process = None
-
-            def text() -> str:
-                return "\n".join(screen.lines())
-
-            def diagnostic() -> str:
-                return (f"SCREEN:\n{text()}\nRPC: {[frame.get('method') for frame in client_frames(root)]!r}"
-                        f"\nRAW: {raw.decode('utf-8', 'replace')[-3000:]}")
-
-            def pump(seconds: float = 0.12) -> None:
-                deadline = time.monotonic() + seconds
-                while time.monotonic() < deadline:
-                    if select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
-                        try:
-                            chunk = os.read(master, 65536)
-                        except OSError:
-                            break
-                        if not chunk:
-                            break
-                        raw.extend(chunk)
-                        screen.feed(decoder.decode(chunk))
-
-            def wait_for(found, what: str, seconds: float = 20.0) -> None:
-                deadline = time.monotonic() + seconds
-                while time.monotonic() < deadline:
-                    pump()
-                    if found():
-                        return
-                    if child_process is not None and child_process.poll() is not None:
-                        break
-                self.fail(f"never saw {what}\n{diagnostic()}")
-
-            def send(data: bytes) -> None:
-                os.write(master, data)
-                pump(0.25)
-
-            def sent(method: str) -> list[dict]:
-                return [frame["params"] for frame in client_frames(root) if frame.get("method") == method]
-
-            try:
-                child_process = subprocess.Popen(
-                    [sys.executable, "-B", "-c", "import os; from omh.tui.app import main; "
-                     "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
-                    cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-                )
-                os.close(slave)
-                slave = None
+            with dag_terminal(self, home, COLUMNS, ROWS) as session:
                 # The HUD reads the scratch homes and draws the run's tree, its own row on top.
-                wait_for(lambda: "DAG · Feature" in text(), "the run's tree")
-                self.assertNotIn("paused", text().split("DAG · Feature", 1)[1].splitlines()[0], diagnostic())
+                session.wait_for(lambda: "DAG · Feature" in session.text(), "the run's tree")
+                self.assertNotIn("paused", session.text().split("DAG · Feature", 1)[1].splitlines()[0], session.diagnostic())
 
-                send(DOWN)  # the tree takes the keys, on a running node's row
+                session.send(DOWN)  # the tree takes the keys, on a running node's row
                 for _ in range(12):
-                    if "x pause run" in text():
+                    if "x pause run" in session.text():
                         break
-                    send(UP)
-                self.assertIn("x pause run", text(), diagnostic())
+                    session.send(UP)
+                self.assertIn("x pause run", session.text(), session.diagnostic())
 
-                send(b"x")
-                self.assertIn("x again pauses run Feature", text(), diagnostic())
+                session.send(b"x")
+                self.assertIn("x again pauses run Feature", session.text(), session.diagnostic())
                 self.assertIsNone(record_of(home).get("paused_at"), "one x asks; it pauses nothing")
-                self.assertEqual(sent("subagent.interrupt"), [], diagnostic())
+                self.assertEqual(session.sent("subagent.interrupt"), [], session.diagnostic())
 
-                send(b"x")
-                wait_for(lambda: "Paused dag run Feature" in text(), "the pause notice")
-                self.assertIsNotNone(record_of(home).get("paused_at"), diagnostic())
-                self.assertEqual(sorted(params["subagent_id"] for params in sent("subagent.interrupt")),
-                                 ["sa-b", "sa-c"], diagnostic())
-                self.assertEqual(sent("session.interrupt"), [{"session_id": "live-pty"}], diagnostic())
-                self.assertIn("Hermes took the interrupt for 2 children", " ".join(text().split()), diagnostic())
+                session.send(b"x")
+                session.wait_for(lambda: "Paused dag run Feature" in session.text(), "the pause notice")
+                self.assertIsNotNone(record_of(home).get("paused_at"), session.diagnostic())
+                self.assertEqual(sorted(params["subagent_id"] for params in session.sent("subagent.interrupt")),
+                                 ["sa-b", "sa-c"], session.diagnostic())
+                self.assertEqual(session.sent("session.interrupt"), [{"session_id": "live-pty"}], session.diagnostic())
+                self.assertIn("Hermes took the interrupt for 2 children", " ".join(session.text().split()), session.diagnostic())
                 self.assertEqual(attempts(home, "b")[-1]["stop_asked"]["children"], ["sa-b"])
-                self.assertEqual(sent("prompt.submit"), [], "a pause sends no prompt")
+                self.assertEqual(session.sent("prompt.submit"), [], "a pause sends no prompt")
 
                 # Hermes reports both children interrupted; the next HUD read draws the run as paused.
                 moment = time.time()
                 stop(home, "child-b", "interrupted", now=moment)
                 stop(home, "child-c", "interrupted", now=moment)
-                wait_for(lambda: "DAG · Feature" in text()
-                         and "paused" in text().split("DAG · Feature")[-1].splitlines()[0], "the paused run row")
+                session.wait_for(lambda: "DAG · Feature" in session.text()
+                         and "paused" in session.text().split("DAG · Feature")[-1].splitlines()[0], "the paused run row")
                 self.assertEqual(at(time.time(), action="ready", run=RUN)["calls"], [], "a paused run hands nothing out")
-                self.assertEqual(sent("prompt.submit"), [], "nothing resumed the run by itself")
+                self.assertEqual(session.sent("prompt.submit"), [], "nothing resumed the run by itself")
 
-                if "r resume run" not in text():  # the keys may have gone back to the composer meanwhile
-                    send(DOWN)
-                self.assertIn("r resume run", text(), diagnostic())
-                send(b"r")
-                wait_for(lambda: "Resumed dag run Feature" in text(), "the resume notice")
-                self.assertIsNone(record_of(home).get("paused_at"), diagnostic())
-                self.assertEqual([params["text"] for params in sent("prompt.submit")], ["continue"], diagnostic())
+                if "r resume run" not in session.text():  # the keys may have gone back to the composer meanwhile
+                    session.send(DOWN)
+                self.assertIn("r resume run", session.text(), session.diagnostic())
+                session.send(b"r")
+                session.wait_for(lambda: "Resumed dag run Feature" in session.text(), "the resume notice")
+                self.assertIsNone(record_of(home).get("paused_at"), session.diagnostic())
+                self.assertEqual([params["text"] for params in session.sent("prompt.submit")], ["continue"], session.diagnostic())
                 self.assertEqual([item["outcome"] for item in attempts(home, "b")], ["interrupted"])
                 self.assertEqual(len(attempts(home, "a")), 1, "the accepted node is not touched")
                 self.assertEqual(record_of(home)["repairs"], {})
                 ready = at(time.time() + 1, action="ready", run=RUN)
                 self.assertEqual(sorted(key for call in ready["calls"] for key in call["nodes"]), ["b", "c"])
-                self.assertIsNone(child_process.poll(), diagnostic())
-            finally:
-                if child_process is not None:
-                    if child_process.poll() is None:
-                        try:
-                            os.killpg(child_process.pid, signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
-                        try:
-                            child_process.wait(timeout=4)
-                        except subprocess.TimeoutExpired:
-                            os.killpg(child_process.pid, signal.SIGKILL)
-                            child_process.wait(timeout=4)
-                    else:
-                        child_process.wait(timeout=4)
-                os.close(master)
-                if slave is not None:
-                    os.close(slave)
+                self.assertIsNone(session.child.poll(), session.diagnostic())
 
 
 if __name__ == "__main__":

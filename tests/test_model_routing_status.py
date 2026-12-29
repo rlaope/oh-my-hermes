@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_workspace, temporary_root
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, cli_homes, run_cli  # noqa: E402
 
 from omh.maintenance.advisory import build_model_routing_status, parse_hermes_model_aliases  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
@@ -85,11 +85,9 @@ class ModelRoutingStatusTests(unittest.TestCase):
         # unspecified-low: it names gpt-6.2-sol and still falls through, and
         # unspecified-high reports gpt-6.2-sol as its missing head.
         low = payload["maestro"]["categories"]["unspecified-low"]
-        self.assertEqual(low["status"], "owner_default")
-        self.assertEqual(low["missing_head"], "glm-5.3")
+        assert_fields(self, low, status="owner_default", missing_head="glm-5.3")
         unspecified = payload["maestro"]["categories"]["unspecified-high"]
-        self.assertEqual(unspecified["selected_model"], "kimi-k3.1-pro")
-        self.assertEqual(unspecified["missing_head"], "gpt-6.2-sol")
+        assert_fields(self, unspecified, selected_model="kimi-k3.1-pro", missing_head="gpt-6.2-sol")
         self.assertIn("metadata", payload["claim_boundary"])
         self.assertNotIn("execution confirmed", json.dumps(payload).lower())
 
@@ -103,8 +101,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
         self.assertEqual(payload["hermes"]["auth"]["status"], "unobserved")
         # Mutation: report "learned" or a selected owner again; a stored choice selects no owner.
         stored = payload["owner_learning"]["routes"][ROUTE_FAMILY]
-        self.assertEqual(stored["status"], "recorded")
-        self.assertEqual(stored["recorded_owner"], "pi-family-runtime")
+        assert_fields(self, stored, status="recorded", recorded_owner="pi-family-runtime")
         self.assertIs(stored["selects_owner"], False)
         self.assertNotIn("selected_owner", stored)
         self.assertEqual(payload["owner_learning"]["status"], "recorded")
@@ -113,9 +110,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
         self.assertTrue(payload["next_action"])
 
     def test_missing_and_corrupt_inputs_are_explicit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             missing = build_model_routing_status(paths, discovery_home=root / "empty-home")
             self.assertEqual(missing["hermes"]["status"], "missing")
             self.assertEqual(missing["owner_learning"]["status"], "missing")
@@ -127,29 +122,23 @@ class ModelRoutingStatusTests(unittest.TestCase):
             self.assertIn("repair", corrupt["next_action"].lower())
 
     def test_nested_hermes_aliases_are_not_reported_corrupt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _write(
                 paths.hermes_config_path,
                 "model:\n  aliases:\n    main:\n      model: kimi-coding/kimi-k3.1-pro\n    cheap:\n      model: zai/glm-5.2\n",
             )
             status = build_model_routing_status(paths, discovery_home=root / "empty-home")
         self.assertEqual(status["hermes"]["status"], "configured")
-        self.assertEqual(status["hermes"]["aliases"]["main"], "kimi-coding/kimi-k3.1-pro")
-        self.assertEqual(status["hermes"]["aliases"]["cheap"], "zai/glm-5.2")
+        assert_fields(self, status, "hermes", "aliases", main="kimi-coding/kimi-k3.1-pro", cheap="zai/glm-5.2")
 
     def test_top_level_model_aliases_form_is_accepted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _write(
                 paths.hermes_config_path,
                 "model_aliases:\n  a:\n    model: x/y\n  b: z/w\n",
             )
             status = build_model_routing_status(paths, discovery_home=root / "empty-home")
-        self.assertEqual(status["hermes"]["status"], "configured")
-        self.assertEqual(status["hermes"]["aliases"], {"a": "x/y", "b": "z/w"})
+        assert_fields(self, status, "hermes", status="configured", aliases={"a": "x/y", "b": "z/w"})
 
     def test_malformed_nested_aliases_are_reported_corrupt(self) -> None:
         cases = [
@@ -157,21 +146,17 @@ class ModelRoutingStatusTests(unittest.TestCase):
             "model:\n  aliases:\n    main:\n      model: safe\n        model: secret\n",
         ]
         for text in cases:
-            with TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with temporary_omh_workspace(resolve_paths) as (root, paths):
                 _write(paths.hermes_config_path, text)
                 status = build_model_routing_status(paths, discovery_home=root / "empty-home")
             self.assertEqual(status["hermes"]["status"], "corrupt", text)
 
     def test_cli_json_surface_is_compact_and_offline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, discovery_home = self._fixture(root)
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home", str(paths.omh_home),
-                    "--hermes-home", str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "coding", "model-routing", "status",
                     "--discovery-home", str(discovery_home),
                     "--json",
@@ -183,13 +168,11 @@ class ModelRoutingStatusTests(unittest.TestCase):
 
 
     def test_cli_text_reports_stored_choices_as_selecting_no_owner(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, discovery_home = self._fixture(root)
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home", str(paths.omh_home),
-                    "--hermes-home", str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "coding", "model-routing", "status",
                     "--discovery-home", str(discovery_home),
                 ],
@@ -197,19 +180,16 @@ class ModelRoutingStatusTests(unittest.TestCase):
             )
         self.assertEqual(status, 0, stderr)
         self.assertIn("Stored owner choices: 1 (history only; they select no owner)", stdout)
-        self.assertNotIn("Owner learning", stdout)
-        self.assertNotIn("learned", stdout)
+        assert_excludes(self, stdout, "Owner learning", "learned")
 
 class ModelRoutingResetTests(unittest.TestCase):
     def test_reset_changes_only_owner_preference_metadata_and_is_visible_in_status(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, discovery_home = ModelRoutingStatusTests()._fixture(root)
             hermes_before = paths.hermes_config_path.read_bytes()
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home", str(paths.omh_home),
-                    "--hermes-home", str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "coding", "model-routing", "reset",
                     "--route-family", ROUTE_FAMILY,
                     "--reason", "operator_reset",
@@ -220,18 +200,15 @@ class ModelRoutingResetTests(unittest.TestCase):
             after = build_model_routing_status(paths, discovery_home=discovery_home)
             hermes_after = paths.hermes_config_path.read_bytes()
         self.assertEqual(status, 0, stderr)
-        self.assertEqual(payload["status"], "reset")
-        self.assertEqual(payload["reset_scope"], "owner_preference_metadata_only")
+        assert_fields(self, payload, status="reset", reset_scope="owner_preference_metadata_only")
         self.assertEqual(after["owner_learning"]["routes"][ROUTE_FAMILY]["status"], "reset")
         self.assertEqual(hermes_before, hermes_after)
 
     def test_reset_from_missing_state_reports_that_it_created_only_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home", str(root / ".omh"),
-                    "--hermes-home", str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "coding", "model-routing", "reset",
                     "--route-family", ROUTE_FAMILY,
                     "--json",
@@ -239,23 +216,19 @@ class ModelRoutingResetTests(unittest.TestCase):
             )
             payload = json.loads(stdout)
         self.assertEqual(status, 0, stderr)
-        self.assertEqual(payload["previous_state"], "missing")
-        self.assertEqual(payload["reset_scope"], "owner_preference_metadata_only")
+        assert_fields(self, payload, previous_state="missing", reset_scope="owner_preference_metadata_only")
 
     def test_reset_refuses_to_overwrite_corrupt_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = root / ".omh" / "routing" / "owner-preference.json"
             _write(path, "{broken")
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [
-                    "--omh-home", str(root / ".omh"),
-                    "--hermes-home", str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "coding", "model-routing", "reset",
                     "--route-family", ROUTE_FAMILY,
                 ]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
             self.assertIn("corrupt", stderr.lower())
 

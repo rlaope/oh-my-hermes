@@ -17,10 +17,8 @@ import types
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 from _module_patch import patch_modules
-
-load_local_package()
 from omh.plugin_bundle.omh import skill_shortlist  # noqa: E402
 from omh.plugin_bundle.omh.hooks import llm_hooks  # noqa: E402
 from omh.plugin_bundle.omh.installed_skills import HERMES_TURN_AGENT_MODULE, HERMES_TURN_AGENT_READER  # noqa: E402

@@ -4,27 +4,17 @@
 // the first message, which goes to the agent as its first prompt, in the folder shown. A draft closes without
 // starting anything.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** Where the PR shots go (unset: none are taken). */
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(mockPort(), "x1", "with-params");
 
 /** Seven folders, newest first, as the app saves them (the chip offers five). */
 const RECENT = [
@@ -49,8 +39,7 @@ async function open(page: Page, { theme = "dark", recent = RECENT as unknown[], 
     },
     [theme, JSON.stringify(recent), installed] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -63,9 +52,7 @@ async function settle(page: Page) {
   await page.waitForTimeout(400);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test(`+ opens a New session chat on the last agent and folder; a recent folder, then the first message starts it there (${theme})`, async ({ page }) => {
@@ -134,16 +121,14 @@ for (const theme of ["dark", "light"] as const) {
     await expect(chip).toHaveText("api-server");
     await expect(row.getByTestId("session-sub")).toHaveText("~/work/api-server");
     // another agent, from the + menu: the open draft takes it and keeps its folder
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-claude").click();
+    for (const id of ["session-new", "session-agent-claude"]) await page.getByTestId(id).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(chip).toHaveText("api-server");
     await expect(page.getByTestId("session-agent-fixed")).toHaveText("Claude Code");
     expect(await started(page)).toEqual([]);
 
     // the first message starts Claude Code in ~/work/api-server and is its first prompt
-    await page.getByTestId("composer").fill("run the tests");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "run the tests");
     await expect(chat).not.toHaveAttribute("data-draft", "true");
     await expect(page.getByTestId("bubble-user")).toHaveText("run the tests");
     // the sent text leaves the composer (it is not kept as unsent text)
@@ -184,8 +169,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("with no recent folder the chat opens in home; Choose folder… sets the folder, cancelling it changes nothing", async ({ page }) => {
   await open(page, { recent: [] });
-  await page.getByTestId("session-start").click();
-  await page.getByTestId("session-agent-claude").click();
+  for (const id of ["session-start", "session-agent-claude"]) await page.getByTestId(id).click();
   const chip = page.getByTestId("session-folder");
   await expect(chip).toHaveText("you");
   await expect(chip).toHaveAttribute("title", "/home/you");
@@ -301,8 +285,7 @@ test("the + menu: installed agents first by tier (the last one used has the focu
   // Home, ArrowDown, then Enter: Codex's New session chat opens at once (the menu opens on DSH, the last one used)
   await plus.click();
   await expect(menu.getByTestId("session-agent-dsh")).toBeFocused();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("ArrowDown");
+  for (const key of ["Home", "ArrowDown"]) await page.keyboard.press(key);
   await expect(menu.getByTestId("session-agent-codex")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
@@ -314,29 +297,23 @@ test("the + menu: installed agents first by tier (the last one used has the focu
 
 test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat with no terminal view", async ({ page }) => {
   await open(page, { installed: ["omo", "dsh"], recent: [] });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omo").click();
+  for (const id of ["session-new", "session-agent-omo"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("OmO");
   await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in you with your first message");
-  await page.getByTestId("composer").fill("hi");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hi");
   await expect(page.getByTestId("bubble-bot")).toHaveText("(mock OmO) You said: hi");
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you" });
 
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-dsh").click();
+  for (const id of ["session-new", "session-agent-dsh"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("DSH");
   await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in you with your first message");
-  await page.getByTestId("composer").fill("Remember PLUM-42.");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Remember PLUM-42.");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: Remember PLUM-42.");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("What was the codeword?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "What was the codeword?");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: What was the codeword?");
   // a chat, never a terminal: no Terminal toggle, no PTY start, and one chat that the second message continued
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("terminal")).toHaveCount(0);
+  for (const id of ["session-terminal-toggle", "terminal"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // its model lives in DeepSeek Harness's own app: no "pick a model" note for a menu it does not have
   await expect(page.getByTestId("chat-no-model")).toHaveCount(0);
   const all = await calls(page);

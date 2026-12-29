@@ -6,10 +6,9 @@ from pathlib import Path
 from unittest import mock
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.maestro import ExternalHandoffRequest, HermesNativeSelectionError  # noqa: E402
+from omh.wrapper import contract as contract_module  # noqa: E402
 from omh.wrapper_contract import build_chat_interaction_payload  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.wrapper.executor_sessions import (  # noqa: E402
@@ -49,6 +48,11 @@ def _canonical_bytes(value: object) -> bytes:
 
 
 class MaestroProductionPreparationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # Observe preparation even when a prior wrapper test cached this message and executor.
+        contract_module._build_chat_interaction_payload_cached.cache_clear()
+
     def test_maestro_projects_category_and_ordered_recommendation_chain(self) -> None:
         recommendation = {
             "schema_version": "model_recommendation_resolution/v2",

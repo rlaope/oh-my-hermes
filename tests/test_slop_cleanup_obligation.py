@@ -13,10 +13,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_project_from_name
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.goal_ledger import (
     MERGE_OBLIGATION_CRITERION_IDS,
     SLOP_CLEANUP_CRITERION_ID,
@@ -98,8 +96,7 @@ def _armed_goal(paths, goal_id: str = "goal-code") -> str:
 
 class LoopArmingTests(unittest.TestCase):
     def test_a_repo_edit_loop_arms_ac_slop_on_its_linked_goal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="execute_with_gates", linked_goal_id="goal-code")
 
@@ -112,8 +109,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertFalse(gate["slop_cleanup_check"]["satisfied"])
 
     def test_a_loop_without_repo_edit_leaves_the_linked_goal_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only", linked_goal_id="goal-code")
 
@@ -121,8 +117,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertNotIn("slop_cleanup_check", build_goal_completion_gate(paths, "goal-code"))
 
     def test_a_repo_edit_loop_with_no_linked_goal_touches_no_goal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths, "goal-elsewhere")
             before = goal_ledger_path(paths, "goal-elsewhere").read_bytes()
             _loop(paths, permission_profile="full_loop")
@@ -130,8 +125,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(goal_ledger_path(paths, "goal-elsewhere").read_bytes(), before)
 
     def test_a_coding_delegation_goal_is_never_armed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             create_goal_ledger(
                 paths,
                 "coding-delegation:merge:goal-merge",
@@ -145,8 +139,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertNotIn("slop_cleanup_check", build_goal_completion_gate(paths, "goal-merge"))
 
     def test_a_permit_that_newly_grants_repo_edit_arms_the_linked_goal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only", linked_goal_id="goal-code")
             update_loop_permission(paths, "loop-code", allow_actions=["repo_edit"])
@@ -154,8 +147,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001", _SLOP])
 
     def test_a_permit_without_repo_edit_does_not_arm(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only", linked_goal_id="goal-code")
             update_loop_permission(paths, "loop-code", allow_actions=["pr_creation", "executor_dispatch"])
@@ -163,8 +155,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001"])
 
     def test_a_permit_that_does_not_newly_grant_repo_edit_leaves_an_unarmed_goal_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="execute_with_gates", linked_goal_id="goal-code")
             # A goal bound before the obligation existed: the loop already had
@@ -186,8 +177,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001"])
 
     def test_re_arming_is_idempotent_on_the_criterion_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, "loop-one", permission_profile="execute_with_gates", linked_goal_id="goal-code")
             _loop(paths, "loop-two", permission_profile="full_loop", linked_goal_id="goal-code")
@@ -200,8 +190,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(read_goal_ledger(paths, "goal-code")["record_revision"], revision)
 
     def test_a_terminal_goal_refuses_arming_and_no_loop_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             cancel_goal_ledger(paths, "goal-code", reason="Superseded")
 
@@ -212,8 +201,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001"])
 
     def test_a_terminal_goal_refuses_a_repo_edit_grant(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only", linked_goal_id="goal-code")
             cancel_goal_ledger(paths, "goal-code", reason="Superseded")
@@ -225,8 +213,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001"])
 
     def test_an_already_armed_terminal_goal_is_a_no_op_not_a_refusal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             arm_slop_cleanup_obligation(paths, "goal-code")
             cancel_goal_ledger(paths, "goal-code", reason="Superseded")
@@ -236,8 +223,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual((result["armed"], result["added"]), (True, False))
 
     def test_a_failed_cycle_create_leaves_no_stray_criterion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only")
 
@@ -248,8 +234,7 @@ class LoopArmingTests(unittest.TestCase):
 
 
     def test_a_permit_requesting_a_forbidden_repo_edit_does_not_arm(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             _loop(paths, permission_profile="handoff_only", forbid_actions=["repo_edit"], linked_goal_id="goal-code")
             update_loop_permission(paths, "loop-code", allow_actions=["repo_edit"])
@@ -258,8 +243,7 @@ class LoopArmingTests(unittest.TestCase):
             self.assertEqual(_criterion_ids(paths, "goal-code"), ["AC001"])
 
     def test_an_arm_that_fails_after_loop_start_is_repaired_by_requesting_repo_edit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
             with patch(
                 "omh.workflows.goal_loop.arm_slop_cleanup_obligation",
@@ -315,8 +299,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
         return [record["refusal"] for record in self._check(paths, goal_id)["records"]]
 
     def test_a_missing_record_refuses_completion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
 
             gate = build_goal_completion_gate(paths, "goal-code")
@@ -326,8 +309,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertIn("no_cleanup_record_cited", gate["slop_cleanup_check"]["summary"])
 
     def test_satisfying_the_criterion_without_a_run_ref_still_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             _cite(paths, "goal-code", "observed: cleaner was skipped by the user")
 
@@ -356,8 +338,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
                     self.assertNotIn("passed", check["summary"])
 
     def test_a_cited_run_that_does_not_exist_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             _cite(paths, "goal-code", "run:no-such-run")
 
@@ -365,8 +346,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_path_shaped_run_ref_is_not_followed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             # A record that would pass every check, planted outside the runs
             # directory: only the storage-id check keeps `..` from reaching it.
@@ -379,8 +359,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertEqual(self._refusal(paths), ["run_record_not_found"])
 
     def test_an_unreadable_run_record_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code")
             (paths.runtime_runs_dir / run_id / "run.json").write_text("{not json", encoding="utf-8")
@@ -389,8 +368,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertEqual(self._refusal(paths), ["run_record_unreadable"])
 
     def test_a_record_from_another_skill_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code", skill="code-review")
             _cite(paths, "goal-code", f"run:{run_id}")
@@ -399,8 +377,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_record_for_a_different_goal_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             _goal(paths, "goal-other")
             run_id = _cleaner_run(paths, "goal-other")
@@ -410,8 +387,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_record_without_a_typed_outcome_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             # The summary says "skipped"; only the typed field counts.
             run_id = _cleaner_run(paths, "goal-code", cleanup_outcome="", outputs_summary="skipped by the user")
@@ -421,8 +397,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_record_with_no_evidence_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code", outputs_summary="", verification_summary="")
             _cite(paths, "goal-code", f"run:{run_id}")
@@ -431,8 +406,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_placeholder_record_is_refused_by_integrity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code", outputs_summary="TBD", verification_summary="")
             _cite(paths, "goal-code", f"run:{run_id}")
@@ -441,8 +415,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_run_cited_for_another_criterion_does_not_satisfy_ac_slop(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code")
             _cite(paths, "goal-code", f"run:{run_id}", criteria=("AC001",))
@@ -450,8 +423,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
             self.assertFalse(self._check(paths)["satisfied"])
 
     def test_the_status_card_names_the_cleanup_step_when_only_the_record_is_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             _cite(paths, "goal-code", "run:no-such-run")
 
@@ -474,8 +446,7 @@ class CleanupRecordCheckTests(unittest.TestCase):
                 self.assertFalse(build_goal_completion_gate(paths, "goal-code")["ready"])
 
     def test_a_run_cited_by_a_checkpoint_that_is_not_done_does_not_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
             run_id = _cleaner_run(paths, "goal-code")
             record_goal_checkpoint(
@@ -498,27 +469,23 @@ class RunRecordFieldTests(unittest.TestCase):
     def test_runtime_record_persists_the_goal_link_and_typed_outcome(self) -> None:
         with TemporaryDirectory() as tmp:
             _goal(_paths(tmp))
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 self._base(tmp)
                 + ["runtime", "record", "--skill", "ai-slop-cleaner", "--harness", "coding-handling",
                    "--status", "completed", "--goal", "goal-code", "--cleanup-outcome", "skipped",
                    "--outputs-summary", "skipped: the cycle reported no changed_files"]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             run = json.loads(stdout)["run"]
             self.assertEqual((run["goal_id"], run["cleanup_outcome"], run["status"]), ("goal-code", "skipped", "completed"))
             self.assertEqual(RUN_STATUSES, ("started", "prepared", "completed", "blocked", "failed", "cancelled", "unknown"))
 
     def test_runtime_record_refuses_a_goal_that_does_not_exist(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 self._base(tmp)
                 + ["runtime", "record", "--skill", "ai-slop-cleaner", "--harness", "coding-handling",
                    "--goal", "goal-missing", "--cleanup-outcome", "passed"]
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("--goal", stderr)
 
     def test_a_record_without_the_flags_keeps_its_shape(self) -> None:
@@ -562,18 +529,14 @@ class CompletionRefusalTests(unittest.TestCase):
 
             run_id = _cleaner_run(paths, "goal-code", cleanup_outcome="reverted")
             _cite(paths, "goal-code", f"run:{run_id}")
-            status, stdout, stderr = run_cli(complete)
-
-            self.assertEqual(status, 0, stderr)
-            done = json.loads(stdout)
+            done = assert_cli_json(self, run_cli(complete))
             self.assertTrue(done["completed"])
             self.assertEqual(done["completion_gate"]["slop_cleanup_check"]["cleanup_outcome"], "reverted")
 
 
 class GoalJourneyMirrorTests(unittest.TestCase):
     def test_the_journey_carries_the_cleanup_record_as_its_own_gate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _armed_goal(paths)
 
             gates = {item["gate_id"]: item for item in build_goal_journey(paths, "goal-code")["required_gates"]}
@@ -590,8 +553,7 @@ class GoalJourneyMirrorTests(unittest.TestCase):
             self.assertTrue(journey["completion"]["ready"])
 
     def test_a_goal_without_the_obligation_has_no_cleanup_gate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _goal(paths)
 
             kinds = {item["kind"] for item in build_goal_journey(paths, "goal-code")["required_gates"]}

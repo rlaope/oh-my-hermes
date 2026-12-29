@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from production_readiness_test_support import (
-    CREATED,
-    FRESH_AFTER,
     READINESS_CANONICAL_JSON_MAX_BYTES,
     READINESS_CANONICAL_JSON_MAX_DEPTH,
     READINESS_CANONICAL_JSON_MAX_NODES,
@@ -21,9 +19,7 @@ class ReadinessMatrixTestsMixin:
     def test_same_key_cannot_relabel_authenticated_evidence_to_another_context(self) -> None:
                 rows = complete_rows()
                 rows[2] = external_row("ci", external_evidence("ci"))
-                matrix = build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                matrix = build_readiness_matrix(rows=rows)
                 matrix["rows"][2]["evidence"][0]["authenticity"]["context_id"] = "other-context"
                 other_context = ReadinessTrustContext("other-context", TRUST_KEY)
                 errors = validate_readiness_matrix(matrix, trusted_context=other_context)
@@ -33,9 +29,7 @@ class ReadinessMatrixTestsMixin:
     def test_every_mutable_verdict_or_trust_authority_has_a_rejection_path(self) -> None:
                 rows = complete_rows()
                 rows[2] = external_row("ci", external_evidence("ci"))
-                original = build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                original = build_readiness_matrix(rows=rows)
 
                 def mutate(path: tuple[object, ...], value: object) -> dict[str, object]:
                     record = copy.deepcopy(original)
@@ -226,9 +220,7 @@ class ReadinessMatrixTestsMixin:
     def test_supplied_matrix_id_is_authenticated_not_only_structurally_checked(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             matrix["matrix_id"] = "readiness-forged-public-id"
             errors = validate_readiness_matrix(matrix, trusted_context=TRUST_CONTEXT)
             self.assertIn("matrix_id must match canonical", "; ".join(errors))

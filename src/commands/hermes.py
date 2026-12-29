@@ -42,17 +42,29 @@ from ..workflows.workflow_composition import (
     render_workflow_composition_text,
 )
 from ..ingress import CHAT_SOURCES, extract_message_text, extract_source_metadata
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..system.local_store import utc_now
-from .common import _explicit_source_metadata, _paths, _print_json, _resolved_executor, _wants_json
+from .common import (
+    _explicit_source_metadata,
+    _paths,
+    _json_ok,
+    _print_json,
+    _resolved_executor,
+    _wants_json,
+    add_command,
+    add_event_input,
+    add_event_metadata,
+    add_flag,
+    add_group,
+    command_errors,
+)
 
 
 def cmd_hermes_plan(args: argparse.Namespace) -> int:
     try:
         lifecycle_result = _maybe_handle_plan_lifecycle_alias(args)
         if lifecycle_result is not None:
-            _print_json(lifecycle_result)
-            return 0
+            return _json_ok(lifecycle_result)
         source_metadata: dict[str, str] = {}
         if args.event_json:
             raw = (
@@ -107,8 +119,7 @@ def cmd_hermes_plan(args: argparse.Namespace) -> int:
                 )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _maybe_handle_plan_lifecycle_alias(args: argparse.Namespace) -> dict[str, object] | None:
@@ -135,7 +146,7 @@ def _maybe_handle_plan_lifecycle_alias(args: argparse.Namespace) -> dict[str, ob
 
 
 def cmd_hermes_plan_accept(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         paths = _paths(args)
         result = update_hermes_plan_status(
             paths,
@@ -151,28 +162,19 @@ def cmd_hermes_plan_accept(args: argparse.Namespace) -> int:
                 artifact,
                 executor_target=_resolved_executor(args, default="generic"),
             )
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_revise(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         result = update_hermes_plan_status(_paths(args), args.path, status="revised", summary=args.note or "")
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_cancel(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         result = update_hermes_plan_status(_paths(args), args.path, status="cancelled", summary=args.reason or "")
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_variant(args: argparse.Namespace) -> int:
@@ -182,7 +184,7 @@ def cmd_hermes_plan_variant(args: argparse.Namespace) -> int:
     tool, opens a socket, or dispatches work: the command turns flags into a
     `plan_variant/v1` dict and optionally writes that one file.
     """
-    try:
+    with command_errors(OSError, ValueError):
         artifact = read_hermes_plan_artifact(args.path)
         variant = build_plan_variant(
             parent_artifact=artifact,
@@ -201,11 +203,8 @@ def cmd_hermes_plan_variant(args: argparse.Namespace) -> int:
         }
         if args.record:
             payload["artifact"] = write_plan_variant(_paths(args), variant)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     lines = [render_plan_variant_text(variant)]
     artifact_record = payload.get("artifact")
     if isinstance(artifact_record, dict):
@@ -242,37 +241,30 @@ def cmd_hermes_compose(args: argparse.Namespace) -> int:
     Nothing is installed, dispatched, or written: the command turns the request
     into a `workflow_composition/v1` dict and prints it.
     """
-    try:
+    with command_errors(OSError, ValueError):
         outcome = sys.stdin.read().strip() if args.stdin else " ".join(args.message).strip()
         payload = build_workflow_composition(
             outcome,
             constraints=args.constraint or (),
             coding_owner=args.coding_owner,
         )
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     print(render_workflow_composition_text(payload))
     return 0
 
 
 def cmd_hermes_readiness(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = build_hermes_agent_readiness(_paths(args))
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_hermes_platforms(args: argparse.Namespace) -> int:
     """Each Hermes bot's messaging platforms, read-only (`gateway_health.bot_platforms`): what omher shows per bot."""
     from ..maintenance.gateway_health import bot_platforms_payload
 
-    _print_json(bot_platforms_payload(_paths(args).hermes_home))
-    return 0
+    return _json_ok(bot_platforms_payload(_paths(args).hermes_home))
 
 
 def cmd_hermes_kanban(args: argparse.Namespace) -> int:
@@ -282,8 +274,7 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     from ..maintenance.kanban_board import kanban_board_payload
 
     paths = _paths(args)
-    _print_json(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
-    return 0
+    return _json_ok(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
 
 
 def cmd_hermes_kanban_dag_verdict(args: argparse.Namespace) -> int:
@@ -313,17 +304,13 @@ def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
 
         print(format_watches_text(payload))
         return 0
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_hermes_retained_context(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         payload = build_hermes_retained_context(_paths(args))
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 
@@ -348,16 +335,14 @@ def cmd_hermes_briefing(args: argparse.Namespace) -> int:
     if issues:
         raise OmhError("; ".join(issues[:5]))
     written: dict[str, str] = {}
-    try:
+    with command_errors(OSError, ValueError):
         if args.markdown:
             written["markdown"] = _write_briefing_document(
                 args.markdown, render_research_briefing_markdown(payload)
             )
         if args.page:
             written["page"] = _write_briefing_document(args.page, render_research_briefing_page(payload))
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": payload["schema_version"],
             "audience": payload["audience"],
@@ -371,44 +356,35 @@ def cmd_hermes_briefing(args: argparse.Namespace) -> int:
             "claim_boundary": payload["claim_boundary"],
         }
     )
-    return 0
 
 def _add_hermes_commands(sub) -> None:
-    hermes = sub.add_parser("hermes", help="Build Hermes-facing plan and readiness scaffolds for natural-language work.")
-    hermes_sub = hermes.add_subparsers(dest="hermes_command", required=True)
+    hermes_sub = add_group(sub, "hermes", help="Build Hermes-facing plan and readiness scaffolds for natural-language work.")
 
-    readiness = hermes_sub.add_parser(
-        "readiness",
-        help="Inspect Hermes Agent runtime surfaces and OMH reinforcement coverage.",
+    add_command(hermes_sub, "readiness", cmd_hermes_readiness, "Inspect Hermes Agent runtime surfaces and OMH reinforcement coverage.")
+
+    add_command(
+        hermes_sub, "platforms", cmd_hermes_platforms,
+        "Print each Hermes bot's messaging platform states as JSON (read-only: gateway records and log tails).",
     )
-    readiness.set_defaults(func=cmd_hermes_readiness)
 
-    platforms = hermes_sub.add_parser(
-        "platforms",
-        help="Print each Hermes bot's messaging platform states as JSON (read-only: gateway records and log tails).",
-    )
-    platforms.set_defaults(func=cmd_hermes_platforms)
-
-    kanban = hermes_sub.add_parser(
-        "kanban",
-        help="Print every task on the current (or --board) Hermes Kanban board as JSON (read-only).",
+    kanban = add_command(
+        hermes_sub, "kanban", cmd_hermes_kanban,
+        "Print every task on the current (or --board) Hermes Kanban board as JSON (read-only).",
     )
     kanban.add_argument("--board", default="", help="Board slug; the current board when omitted.")
-    kanban.set_defaults(func=cmd_hermes_kanban)
 
-    kanban_dag_verdict = hermes_sub.add_parser(
-        "kanban-dag-verdict",
-        help="Look up the derived DAG state and goal verdict for an authorized Kanban dispatch as JSON (read-only).",
+    kanban_dag_verdict = add_command(
+        hermes_sub, "kanban-dag-verdict", cmd_hermes_kanban_dag_verdict,
+        "Look up the derived DAG state and goal verdict for an authorized Kanban dispatch as JSON (read-only).",
     )
     kanban_dag_verdict.add_argument("--board", default="", help="Board slug; the current board when omitted.")
     kanban_dag_verdict.add_argument("--task", required=True, help="Kanban task id (e.g. t_12345678).")
     kanban_dag_verdict.add_argument("--kanban-run", required=True, help="Kanban dispatch run id (positive integer).")
     kanban_dag_verdict.add_argument("--dag-run", default="", help="Optional DAG run id to disambiguate a bound run.")
-    kanban_dag_verdict.set_defaults(func=cmd_hermes_kanban_dag_verdict)
 
-    cron_proof = hermes_sub.add_parser(
-        "cron-proof",
-        help="Print multi-profile Hermes cron execution and delivery proof as JSON (read-only).",
+    cron_proof = add_command(
+        hermes_sub, "cron-proof", cmd_hermes_cron_proof,
+        "Print multi-profile Hermes cron execution and delivery proof as JSON (read-only).",
     )
     cron_proof.add_argument(
         "--text",
@@ -416,24 +392,21 @@ def _add_hermes_commands(sub) -> None:
         default=False,
         help="Print a human-readable 4-state summary instead of raw JSON.",
     )
-    cron_proof.set_defaults(func=cmd_hermes_cron_proof)
 
-    retained_context = hermes_sub.add_parser(
-        "retained-context",
-        help="Inspect Hermes and OMH retained-context channels for memory, learning, loop, and wiki readiness.",
+    add_command(
+        hermes_sub, "retained-context", cmd_hermes_retained_context,
+        "Inspect Hermes and OMH retained-context channels for memory, learning, loop, and wiki readiness.",
     )
-    retained_context.set_defaults(func=cmd_hermes_retained_context)
 
-    briefing = hermes_sub.add_parser(
-        "briefing",
-        help="Render a research_briefing/v1 payload as Markdown and a print-ready page.",
+    briefing = add_command(
+        hermes_sub, "briefing", cmd_hermes_briefing,
+        "Render a research_briefing/v1 payload as Markdown and a print-ready page.",
     )
     briefing.add_argument("--input", required=True, help="Path to a research_briefing/v1 JSON payload, or '-' for stdin.")
     briefing.add_argument("--markdown", default="", help="Write the Markdown briefing to this path.")
     briefing.add_argument("--page", default="", help="Write the self-contained print-ready HTML page to this path.")
-    briefing.set_defaults(func=cmd_hermes_briefing)
 
-    plan = hermes_sub.add_parser("plan")
+    plan = add_command(hermes_sub, "plan", cmd_hermes_plan)
     plan.add_argument("message", nargs="*", help="Task description to turn into a Hermes-facing planning scaffold.")
     plan.add_argument(
         "--source",
@@ -442,53 +415,37 @@ def _add_hermes_commands(sub) -> None:
         help="Source surface that received the planning request.",
     )
     plan.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
-    plan.add_argument("--stdin", action="store_true", help="Read the raw planning task from stdin.")
-    plan.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
-    )
-    plan.add_argument(
-        "--record",
-        action="store_true",
-        help="Write the plan under <repo>/.omh/plans, or the OMH home when outside a repository.",
-    )
+    add_event_input(plan, "Read the raw planning task from stdin.")
+    add_flag(plan, "--record", "Write the plan under <repo>/.omh/plans, or the OMH home when outside a repository.")
     plan.add_argument(
         "--plan-file",
         default=None,
         metavar="PATH",
         help="With --record: the reviewed plan (Markdown) to record in place of the generated sections.",
     )
-    plan.add_argument(
-        "--input-bundle",
-        action="store_true",
-        help="With --record --plan-file: record the file as planning input (hermes_plan_input/v1), which plan-accept refuses.",
+    add_flag(
+        plan, "--input-bundle",
+        "With --record --plan-file: record the file as planning input (hermes_plan_input/v1), which plan-accept refuses.",
     )
-    plan.add_argument("--source-event-id", default="", help="Optional source message/event id to store as metadata.")
-    plan.add_argument("--channel-ref", default="", help="Optional channel reference to store as metadata.")
-    plan.add_argument("--user-ref", default="", help="Optional user reference to store as metadata.")
-    plan.set_defaults(func=cmd_hermes_plan)
+    add_event_metadata(plan, verb="store")
 
-    plan_accept = hermes_sub.add_parser("plan-accept", help="Mark a file-backed Hermes plan as accepted.")
+    plan_accept = add_command(hermes_sub, "plan-accept", cmd_hermes_plan_accept, "Mark a file-backed Hermes plan as accepted.")
     plan_accept.add_argument("path", help="Path to a hermes_plan/v1 Markdown artifact.")
     plan_accept.add_argument("--summary", default="", help="Optional metadata-only acceptance summary.")
-    plan_accept.add_argument(
-        "--allow-scaffold",
-        action="store_true",
-        help="Accept a plan recorded without --plan-file (plan_body: scaffold). Refused by default: it is not a reviewed plan.",
+    add_flag(
+        plan_accept, "--allow-scaffold",
+        "Accept a plan recorded without --plan-file (plan_body: scaffold). Refused by default: it is not a reviewed plan.",
     )
-    plan_accept.add_argument("--write-context-pack", action="store_true", help="Write a handoff_context_pack/v1 pointer for the accepted plan.")
+    add_flag(plan_accept, "--write-context-pack", "Write a handoff_context_pack/v1 pointer for the accepted plan.")
     plan_accept.add_argument("--executor", type=canonical_executor_profile, default=None, choices=("choose", "codex", "generic", "claude-code", "hermes", "omx-runtime", "pi-family-runtime", "omc-runtime"))
-    plan_accept.set_defaults(func=cmd_hermes_plan_accept)
 
-    plan_revise = hermes_sub.add_parser("plan-revise", help="Mark a file-backed Hermes plan as revised.")
+    plan_revise = add_command(hermes_sub, "plan-revise", cmd_hermes_plan_revise, "Mark a file-backed Hermes plan as revised.")
     plan_revise.add_argument("path", help="Path to a hermes_plan/v1 Markdown artifact.")
     plan_revise.add_argument("--note", default="", help="Optional metadata-only revision note.")
-    plan_revise.set_defaults(func=cmd_hermes_plan_revise)
 
-    plan_variant = hermes_sub.add_parser(
-        "plan-variant",
-        help="Fork an accepted Hermes plan into a metadata-only plan_variant/v1 what-if child.",
+    plan_variant = add_command(
+        hermes_sub, "plan-variant", cmd_hermes_plan_variant,
+        "Fork an accepted Hermes plan into a metadata-only plan_variant/v1 what-if child.",
     )
     plan_variant.add_argument("path", help="Path to an accepted hermes_plan/v1 Markdown artifact.")
     plan_variant.add_argument("--name", required=True, help="Short name for this what-if variant.")
@@ -499,33 +456,21 @@ def _add_hermes_commands(sub) -> None:
         metavar="DIMENSION:LABEL:PARENT_VALUE:VARIANT_VALUE",
         help=f"One changed input; DIMENSION is one of {', '.join(PLAN_VARIANT_DELTA_DIMENSIONS)}. Repeatable.",
     )
-    plan_variant.add_argument(
-        "--inherit",
-        action="append",
-        metavar="KIND:REF",
-        help="A reviewed reference the variant carries over unchanged. Repeatable.",
-    )
-    plan_variant.add_argument(
-        "--reevaluate",
-        action="append",
-        metavar="KIND:REF",
-        help="A reference that must be re-checked against the new assumption before any handoff. Repeatable.",
-    )
+    for option, description in (
+        ("--inherit", "A reviewed reference the variant carries over unchanged. Repeatable."),
+        ("--reevaluate", "A reference that must be re-checked against the new assumption before any handoff. Repeatable."),
+    ):
+        plan_variant.add_argument(option, action="append", metavar="KIND:REF", help=description)
     plan_variant.add_argument("--rationale", default="", help="Optional metadata-only reason for exploring this variant.")
-    plan_variant.add_argument(
-        "--record",
-        action="store_true",
-        help="Write the variant under <repo>/.omh/plan-variants, or the OMH home when outside a repository.",
-    )
-    plan_variant.add_argument("--json", action="store_true", help="Print the full plan_variant/v1 payload.")
-    plan_variant.set_defaults(func=cmd_hermes_plan_variant)
+    add_flag(plan_variant, "--record", "Write the variant under <repo>/.omh/plan-variants, or the OMH home when outside a repository.")
+    add_flag(plan_variant, "--json", "Print the full plan_variant/v1 payload.")
 
-    compose = hermes_sub.add_parser(
-        "compose",
-        help="Compose one ordered multi-step workflow from a single compound outcome request.",
+    compose = add_command(
+        hermes_sub, "compose", cmd_hermes_compose,
+        "Compose one ordered multi-step workflow from a single compound outcome request.",
     )
     compose.add_argument("message", nargs="*", help="The compound outcome to compose into an ordered workflow.")
-    compose.add_argument("--stdin", action="store_true", help="Read the outcome request from stdin.")
+    add_flag(compose, "--stdin", "Read the outcome request from stdin.")
     compose.add_argument(
         "--constraint",
         action="append",
@@ -541,10 +486,8 @@ def _add_hermes_commands(sub) -> None:
             "clarification, research, planning, and narration, and coding is delegated."
         ),
     )
-    compose.add_argument("--json", action="store_true", help="Print the full workflow_composition/v1 payload.")
-    compose.set_defaults(func=cmd_hermes_compose)
+    add_flag(compose, "--json", "Print the full workflow_composition/v1 payload.")
 
-    plan_cancel = hermes_sub.add_parser("plan-cancel", help="Mark a file-backed Hermes plan as cancelled.")
+    plan_cancel = add_command(hermes_sub, "plan-cancel", cmd_hermes_plan_cancel, "Mark a file-backed Hermes plan as cancelled.")
     plan_cancel.add_argument("path", help="Path to a hermes_plan/v1 Markdown artifact.")
     plan_cancel.add_argument("--reason", default="", help="Optional metadata-only cancellation reason.")
-    plan_cancel.set_defaults(func=cmd_hermes_plan_cancel)

@@ -20,6 +20,7 @@ from html import escape
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..core.record_values import stripped_text as _text
 from .temporal_source_receipts import validate_temporal_source_receipt
 
 RESEARCH_BRIEFING_SCHEMA_VERSION = "research_briefing/v1"
@@ -136,10 +137,6 @@ _EXPORT_STATUSES = ("prepared", "handoff_prepared", "rendered_observed")
 
 def _rows(value: Any) -> list[Any]:
     return list(value) if isinstance(value, list | tuple) else []
-
-
-def _text(value: Any) -> str:
-    return value.strip() if isinstance(value, str) else ""
 
 
 def research_briefing_errors(value: Any) -> list[str]:
