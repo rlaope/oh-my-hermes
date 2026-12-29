@@ -58,7 +58,7 @@ def record(file, key, version, commit):
     (file.parent / f"build-{key}.json").write_text(json.dumps(metadata) + "\n", encoding="utf-8")
 
 
-def prepare(app, arch, output, commit):
+def inspect_app(app, arch, commit):
     if arch not in ARCHES or not COMMIT.fullmatch(commit):
         raise ValueError("An explicit architecture and source commit are required")
     if app.name != "Oh-My-Hermes.app" or app.is_symlink():
@@ -73,6 +73,11 @@ def prepare(app, arch, output, commit):
     binary = app / "Contents/MacOS/omh-desktop"
     subprocess.run(["/usr/bin/lipo", str(binary), "-verify_arch", arch], check=True)
     check_adapter(app / "Contents/Resources/adapter")
+    return version
+
+
+def prepare(app, arch, output, commit):
+    version = inspect_app(app, arch, commit)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / ASSETS[arch]
     if archive.exists():
@@ -153,7 +158,8 @@ def collect(bundle, platform, output, commit, windows_install=None):
         record(destination, key, version, commit)
 
 
-def manifest(output, expected_commit=None):
+def manifest(output, expected_commit=None, *, require_notarized=False):
+    apple_team = None
     versions, commits, assets = set(), set(), {}
     for key, name in ASSETS.items():
         metadata = json.loads((output / f"build-{key}.json").read_text(encoding="utf-8"))
@@ -169,6 +175,15 @@ def manifest(output, expected_commit=None):
         actual = digest(file)
         if file.stat().st_size == 0 or checksum.read_text(encoding="utf-8").strip() != f"{actual}  {name}":
             raise ValueError(f"Archive checksum mismatch: {name}")
+        if require_notarized and key in ARCHES:
+            receipt = metadata.get("notarization") or {}
+            team = receipt.get("team_id", "")
+            if (not re.fullmatch(r"[A-Z0-9]{10}", team) or apple_team not in (None, team)
+                    or receipt.get("status") != "Accepted" or receipt.get("sha256") != actual
+                    or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+                                        receipt.get("submission_id", ""))):
+                raise ValueError(f"Missing or inconsistent Apple notarization for {key}")
+            apple_team = team
         assets[key] = {"name": name, "url": BASE + name, "sha256": actual, "size": file.stat().st_size}
     if len(versions) != 1 or len(commits) != 1:
         raise ValueError("All packages must come from the same version and commit")
@@ -208,6 +223,7 @@ def main():
     index = actions.add_parser("manifest")
     index.add_argument("--output", type=Path, required=True)
     index.add_argument("--commit")
+    index.add_argument("--require-notarized", action="store_true")
     compare = actions.add_parser("guard")
     compare.add_argument("--current", type=Path, required=True)
     compare.add_argument("--candidate", type=Path, required=True)
@@ -217,7 +233,7 @@ def main():
     elif args.action == "collect":
         collect(args.bundle, args.platform, args.output, args.commit, args.windows_install)
     elif args.action == "manifest":
-        print(json.dumps(manifest(args.output, args.commit)))
+        print(json.dumps(manifest(args.output, args.commit, require_notarized=args.require_notarized)))
     else:
         guard(json.loads(args.current.read_text()), json.loads(args.candidate.read_text()))
 

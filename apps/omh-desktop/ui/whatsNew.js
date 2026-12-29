@@ -4,7 +4,7 @@ import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.24"
+export const desktopRelease = "0.1.25"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -34,6 +34,12 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["download", "Check your download",
+      "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."],
+  ]
+  if (s.setupAvailable) highlights.unshift(["shield", "macOS release checks",
+    "Official macOS releases require Developer ID signing and Apple notarization before publication."])
+  const archive = [
     ["archive", "Archive in one click",
       "Hover over an idle conversation in the sidebar or focus it with Tab, then select Archive. Running conversations stay in place."],
     ["refresh", "Restore a conversation",
@@ -90,7 +96,7 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
-    earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) +
+    earlier("0.1.24", archive) + earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) +
     earlier("0.1.21", edits) + earlier("0.1.20", prior) +
     '<div class="row">' + btn("close", "Got it", "primary end") +
     '</div></div>', { releaseNotes: true })

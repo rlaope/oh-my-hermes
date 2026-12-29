@@ -11,7 +11,7 @@ for this computer. Each package has an adjacent SHA256 checksum.
 
 | System | Package | Setup |
 | --- | --- | --- |
-| macOS 12+ | Apple Silicon or Intel ZIP | Extract the ad-hoc signed app to `~/Applications`. The app can open setup in Terminal. |
+| macOS 12+ | Apple Silicon or Intel ZIP | Extract the app to `~/Applications`. The app can open setup in Terminal. |
 | Windows x64 | NSIS installer (.exe) | Install the unsigned package for your account. Use a native Windows Hermes installation. |
 | Linux x64 | Debian package or AppImage | Install the .deb with your package manager or mark the AppImage executable before opening it. |
 
@@ -607,8 +607,22 @@ The test server and scripts are excluded from the packaged app.
 The local build has been exercised with OMH 6.0.1, the 7.0.0 source tree and Hermes
 Agent 1.0.8 and 1.1.2. Other gateway versions may offer a different catalog or reject an operation.
 The **OMH Desktop release** workflow builds all four native targets on pull
-requests. The manual publish step runs on main after all five packages pass
-their checks. Publication includes downloading each file and checking its bytes.
+requests without signing credentials. Mac downloads through 0.1.24 use ad hoc
+signatures. For subsequent releases, dispatch on `main` with `publish` enabled.
+The workflow verifies all five packages before signing the two Mac apps on a
+fresh runner. Both must pass Apple notarization, ticket validation and Gatekeeper
+assessment after extraction with both ditto and the Desktop updater.
+Publication includes downloading each file and checking its bytes.
+Missing credentials or failed checks block the entire release.
+
+For maintainers, restrict the GitHub environment `omh-desktop-apple` to the
+`main` branch. Store a base64-encoded Developer ID Application PKCS#12 identity
+in `APPLE_CERTIFICATE`, its password in `APPLE_CERTIFICATE_PASSWORD`, and the
+matching `APPLE_TEAM_ID`, `APPLE_ID` and app-specific `APPLE_PASSWORD` there.
+After enrollment or rotation, dispatch with only `notarize_only` enabled to
+submit both builds to Apple without changing the public downloads. This option
+also prevents publication if both inputs are selected. If Apple rejects a
+submission, use its ID with `xcrun notarytool log` from an authenticated Mac.
 An installer check does not measure provider quality or background task completion.
 
 The gradient wordmark uses the repository's Oswald font. Model marks come from Lobe Icons.

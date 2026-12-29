@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Oh-My-Hermes",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "identifier": "dev.ohmyhermes.desktop",
   "build": {"frontendDist": "../ui"},
   "app": {
@@ -21,6 +21,6 @@
     "shortDescription": "Continue local OMH sessions with Hermes Agent",
     "icon": ["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico","icons/icon.png"],
     "resources": {"../adapter/*.py": "adapter/"},
-    "macOS": {"signingIdentity": "-", "minimumSystemVersion": "12.0"}
+    "macOS": {"signingIdentity": "-", "hardenedRuntime": true, "entitlements": "Entitlements.plist", "minimumSystemVersion": "12.0"}
   }
 }
