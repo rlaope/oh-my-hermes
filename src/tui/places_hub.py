@@ -441,7 +441,8 @@ class PlacesHub(Pager):
             row = pane.selected
             if row is not None:
                 self.clear_selection()
-                if row.next_view is not None and pane.detail:
+                split = self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+                if row.next_view is not None and (pane.detail or split):
                     self._show_bots(row.next_view)
                 else:
                     pane.detail = True
@@ -541,7 +542,10 @@ class PlacesHub(Pager):
         for index, item in enumerate(pane.items[pane.top:pane.top + visible], pane.top):
             current = index == pane.index
             status = {"○": theme.running, "✗": theme.error, "!": theme.warn, "◆": theme.hint}.get(item.glyph, theme.muted)
-            head = (pointer(current, theme), Span(f"{item.glyph} ", status),
+            # One pane is focused and says so; the other keeps a dim mark of where it was.
+            away = pane.detail and self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+            mark = Span("› ", theme.muted) if current and away else pointer(current, theme)
+            head = (mark, Span(f"{item.glyph} ", status),
                     Span(sanitize_inline(item.title), theme.menu_current if current else theme.text))
             # A long title gives way to the state: the state keeps STATE_COLS, or whatever a short title leaves it.
             state = sanitize_inline(item.state).replace("_", " ")
@@ -555,8 +559,10 @@ class PlacesHub(Pager):
         row = pane.selected
         if row is None:
             return []
+        focused = pane.detail and self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+        head = Span("❯" if focused else " ", theme.menu_current)
         # The whole title, wrapped: the list cuts it, so this is where it is read.
-        title = wrap_line((Span(f" {sanitize_inline(row.title)}", theme.heading),), cols)[:max(1, room // 2)]
+        title = wrap_line((head, Span(sanitize_inline(row.title), theme.heading)), cols)[:max(1, room // 2)]
         body = inert_lines(row.meta, cols, theme.muted) if row.meta else []
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
