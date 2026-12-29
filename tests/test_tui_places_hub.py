@@ -524,3 +524,13 @@ class PlacesHubTests(unittest.TestCase):
             hub = PlacesHub(place)
             self.assertIn(expected, draw(hub, 40, 10))
         self.assertIn("[5] Bots", draw(PlacesHub(), 58, 20))
+
+    def test_loading_and_empty_screens_say_what_works(self) -> None:
+        hub = PlacesHub()
+        press(hub, "2")
+        screen = draw(hub)
+        self.assertIn("Reading…", screen)
+        self.assertNotIn("Enter open", screen)
+        self.assertNotIn("j/k", screen)
+        hub.take(snapshot("signals"))
+        self.assertIn("Nothing needs you.", draw(hub))
