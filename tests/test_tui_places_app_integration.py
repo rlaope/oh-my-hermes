@@ -57,6 +57,9 @@ class PlacesAppTests(unittest.TestCase):
         self.inbox("Updated report", count=2)
         self.app._render()
         self.assertIn("Updated report", "\n".join(self.app.terminal.screen.lines()))
+        screen = "\n".join(self.app.terminal.screen.lines())
+        self.assertIn("1 unread", screen)
+        self.assertNotIn("continuation", screen)
         reader = self.app._places_reader
         self.key("q")
         self.assertIsNone(self.app.pager)

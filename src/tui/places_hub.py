@@ -248,7 +248,7 @@ class PlacesHub(Pager):
             if inbox is None:
                 self._replace(())
             else:
-                pane.notice = f"{inbox.unread_count} unread · In-place continuation unavailable in TUI"
+                pane.notice = f"{inbox.unread_count} unread"
                 if inbox.read_only_fallback:
                     pane.notice = f"Read-only; mark-read unavailable · {pane.notice}"
                 old = {row.id: row for row in pane.items}
