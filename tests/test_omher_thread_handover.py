@@ -1,5 +1,6 @@
 """Local thread → Bot Chat. Never use a live profile or board."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
@@ -91,8 +92,8 @@ class MainTests(unittest.TestCase):
 
 
 @unittest.skipUnless(hasattr(os, 'O_NOFOLLOW'), 'private receipts')
-class DesktopTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class DesktopTests(unittest.TestCase):
+    def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve()
@@ -148,15 +149,18 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
     def frame(self, name='alpha', text='/handover Use B for save and regression only.'):
         return dict(bot='default', thread=name, project='p_' + name, ticket=f'{int(time.time())}-{uuid4().hex}', text=text)
 
-    async def send(self, frame):
+    def send(self, frame):
         self.assertIn('thread.handover', self.bridge.ops)
-        return await self.bridge.op_thread_handover(frame, self.ws)
+        return asyncio.run(self.bridge.op_thread_handover(frame, self.ws))
 
-    async def test_busy_and_concurrent(self):
-        import asyncio
+    def test_busy_and_concurrent(self):
         self.conn.in_turn = True
         requests = [self.frame(), self.frame('beta', '/handover Verify feasibility only; no edits.')]
-        for answer in await asyncio.gather(*(self.send(x) for x in requests)):
+
+        async def submit_both():
+            return await asyncio.gather(*(self.bridge.op_thread_handover(x, self.ws) for x in requests))
+
+        for answer in asyncio.run(submit_both()):
             self.assertEqual(answer['state'], 'queued', answer)
         self.assertEqual(len(self.sent), 2)
         self.db.execute("UPDATE messages SET content='Later change'")
@@ -179,40 +183,40 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
             for absent in ('Later change', 'private tool output', 'beta' if frame['thread'] == 'alpha' else 'alpha'):
                 self.assertNotIn(absent, prompt)
             self.assertEqual(self.host.open(item['text'])['action'], 'block')
-            await self.send(frame)
+            self.send(frame)
         self.assertEqual(len(self.sent), 2)
 
-    async def test_compaction_is_not_permission_to_guess(self):
+    def test_compaction_is_not_permission_to_guess(self):
         self.db.execute("INSERT INTO messages(session_id,role,content,timestamp) VALUES('alpha','user','[CONTEXT COMPACTION — REFERENCE ONLY]',2)")
         self.db.commit()
-        self.assertEqual((await self.send(self.frame()))['state'], 'context')
+        self.assertEqual(self.send(self.frame())['state'], 'context')
         self.assertFalse(self.sent)
 
-    async def test_registry_change_between_queue_and_delivery(self):
+    def test_registry_change_between_queue_and_delivery(self):
         frame = self.frame()
-        self.assertEqual((await self.send(frame))['state'], 'queued')
+        self.assertEqual(self.send(frame)['state'], 'queued')
         self.db.execute("UPDATE sessions SET cwd='/other' WHERE id='alpha'")
         self.db.commit()
         self.assertEqual(self.host.open(self.sent[0]['text'])['action'], 'block')
-        self.assertEqual((await self.send(frame))['state'], 'project')
+        self.assertEqual(self.send(frame)['state'], 'project')
         self.assertEqual(len(self.sent), 1)
 
-    async def test_refusals(self):
+    def test_refusals(self):
         for text in ('/handover', '/handoverX test', ' /handover test', '> /handover test', '```/handover test```', 'Discuss /handover now'):
-            self.assertEqual((await self.send(self.frame(text=text)))['state'], 'context')
+            self.assertEqual(self.send(self.frame(text=text))['state'], 'context')
         for fields in ({'phone': True}, {'bot': 'elsewhere'}, {'thread': self.conn.main_id}, {'project': 'p_beta'}, {'queued': True}):
-            self.assertIn((await self.send({**self.frame(), **fields}))['state'], ('session', 'project', 'context'))
+            self.assertIn(self.send({**self.frame(), **fields})['state'], ('session', 'project', 'context'))
         self.host.choose(None)
-        self.assertEqual((await self.send(self.frame()))['state'], 'disabled')
+        self.assertEqual(self.send(self.frame())['state'], 'disabled')
         self.assertFalse(self.sent)
 
-    async def test_distinct_intent_and_lost_context(self):
+    def test_distinct_intent_and_lost_context(self):
         for _ in range(2):
-            self.assertEqual((await self.send(self.frame()))['state'], 'queued')
+            self.assertEqual(self.send(self.frame())['state'], 'queued')
         self.assertEqual(len({x['text'] for x in self.sent}), 2)
         self.db.execute("UPDATE messages SET content=?", ('x' * 1201,))
         self.db.commit()
-        self.assertEqual((await self.send(self.frame()))['state'], 'context')
+        self.assertEqual(self.send(self.frame())['state'], 'context')
         self.assertEqual(len(self.sent), 2)
 
 
