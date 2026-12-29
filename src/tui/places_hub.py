@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -30,6 +31,8 @@ from .width import line_width, truncate, truncate_line, wrap_line
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
 STATE_COLS = 14  # columns a state keeps beside a long title
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
+_MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
@@ -105,6 +108,12 @@ def _session_title(row: SessionRow) -> str:
         return row.title
     when = time.strftime(" · %m-%d %H:%M", time.localtime(row.last_activity)) if row.last_activity else ""
     return f"Untitled session{when}"
+
+
+def _plain(text: str) -> str:
+    """Markdown with its marks taken out. Still inert: a link keeps its label and is never made clickable."""
+    text = _MD_LINK.sub(r"\1", text)
+    return _MD_MARKS.sub("", text)
 
 
 def _inbox_item(entry: InboxEntry) -> _Item:
@@ -580,13 +589,16 @@ class PlacesHub(Pager):
         body = inert_lines(row.meta, cols, theme.muted) if row.meta else []
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
-        body.extend(inert_lines(row.text, cols, theme.text) if row.text else [])
+        body.extend(inert_lines(_plain(row.text), cols, theme.text) if row.text else [])
         if len(row.messages) >= MESSAGE_ROWS_READ:
             body.append((Span(f"Only the last {MESSAGE_ROWS_READ} messages are shown.", theme.muted),))
         for message in row.messages:
             role = sanitize_inline(message.role)
+            if role == "tool":  # one line: the answer is what gets read
+                body.append(truncate_line((Span(f"tool {sanitize_inline(message.text)}", theme.muted),), cols))
+                continue
             cut = "…" if len(message.text) >= MESSAGE_CHARS_READ else ""
-            body += [(), (Span(role, theme.label),), *inert_lines(message.text + cut, cols, theme.text)]
+            body += [(), (Span(role, theme.label),), *inert_lines(_plain(message.text) + cut, cols, theme.text)]
         if row.detail_error:
             body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
         if not row.text and not row.messages and not row.detail_error and row.next_view is None:
