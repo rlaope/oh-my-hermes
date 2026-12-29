@@ -9,7 +9,7 @@ from typing import TypeAlias
 
 from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by, inert_lines
 from .kanban_actions import Ticket
-from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
+from .keys import BACKSPACE, CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
 from .pager import Pager
 from .places_initiatives import InitiativeCard, mute_rule_key
@@ -170,6 +170,7 @@ class PlacesHub(Pager):
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
         self._said = ""  # what the last key or answer came to, until the next key
+        self._query, self._typing = "", False
         self._dimensions: tuple[int, int] | None = None
         self._scope: tuple[str, str, str] | None = None
         self._generation = -1
@@ -347,6 +348,27 @@ class PlacesHub(Pager):
         if event.name != "focus-out":
             self.say("")
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        if self._typing:  # every printable key is part of the search, q and the digits included
+            if event.name == ESCAPE:
+                self._typing, self._query = False, ""
+            elif event.name == ENTER:
+                self._typing = False
+            elif event.name == BACKSPACE or char:
+                self._query = self._query[:-1] if event.name == BACKSPACE else self._query + char
+                self._seek(0)
+            return True
+        if char == "/" and self._pane.items and not self._pane.loading:
+            self.disarm()
+            self._pane.detail = False
+            self._typing, self._query = True, ""
+            return True
+        if self._query and self._confirmation is None:
+            if char in ("n", "N"):
+                self._seek(1 if char == "n" else -1)
+                return True
+            if event.name == ESCAPE:
+                self._query = ""
+                return True
         if char == "q":
             self.disarm()
             return False
@@ -358,6 +380,7 @@ class PlacesHub(Pager):
         pane = self._pane
         if char and char in "12345[]":
             self.disarm()
+            self._query = ""
             index = PLACES_ORDER.index(self.place)
             self.select_place(PLACES_ORDER[(index + (1 if char == "]" else -1)) % len(PLACES_ORDER)]
                               if char in "[]" else PLACES_ORDER[int(char) - 1])
@@ -424,6 +447,22 @@ class PlacesHub(Pager):
                         pane.detail_top = 0
                         pane.new_below = False
         return True
+
+    def _matches(self) -> list[int]:
+        needle = self._query.casefold()
+        return [i for i, row in enumerate(self._pane.items) if needle and needle in f"{row.title} {row.state}".casefold()]
+
+    def _seek(self, step: int) -> None:
+        """Select the next match: the current row or after it while typing (step 0), else one match on or back."""
+        pane, found = self._pane, self._matches()
+        if not found:
+            return
+        if step < 0:
+            index = next((i for i in reversed(found) if i < pane.index), found[-1])
+        else:
+            index = next((i for i in found if i >= pane.index + step), found[0])
+        if index != pane.index:
+            pane.index, pane.detail_top, pane.new_below = index, 0, False
 
     def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
         if event.pressed:
@@ -544,6 +583,14 @@ class PlacesHub(Pager):
             notices = [] if pane.loading else [pane.notice]
             if pane.new_below and not pane.loading:
                 notices.insert(0, "new below")
+            if not pane.loading and pane.items:
+                if self._typing or self._query:
+                    found = self._matches()
+                    at = found.index(pane.index) + 1 if pane.index in found else 0
+                    hits = f"match {at}/{len(found)}, n/N" if found else "no match"
+                    notices.insert(0, f"/{self._query}" + ("" if self._typing and not self._query else f"  {hits}"))
+                elif self._dimensions is not None and len(pane.items) > self._room(self._dimensions[1]):
+                    notices.insert(0, f"{pane.index + 1}/{len(pane.items)}")
             notice = self._said or " · ".join(filter(None, notices))
             style = theme.warn if self._said else theme.muted
         step, move = ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
