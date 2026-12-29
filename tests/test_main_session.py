@@ -1735,11 +1735,10 @@ class AnswerTests(BoardCase):
         self.wake(first)
         self.wake(second)
         self.person("Blue.")
-        self.person("I meant the paint")
+        self.person(first)
         self.assertEqual(self.answer(first)["action"], "modify")
-        [body] = self.state(first)[1]
-        for words in ("Blue.", "I meant the paint"):
-            self.assertIn(words, body)
+        self.assertEqual(self.state(first)[1], ["Blue."])
+        self.assertEqual(self.state(second), ("blocked", []))
         self.person("Left.")
         self.answer(second)
         self.assertEqual(self.state(second)[1], ["Left."], "what went to the first is not for the second")

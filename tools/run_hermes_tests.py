@@ -16,7 +16,7 @@ import sys
 import tempfile
 import zipfile
 
-MODULES = ("test_main_session", "test_handover_answer_binding", "test_everyday_requests", "test_open_goals", "test_outcome_card", "test_card_contract")
+MODULES = ("test_main_session", "test_handover_answer_binding", "test_handover_answer_clarification", "test_everyday_requests", "test_open_goals", "test_outcome_card", "test_card_contract")
 CHILD = """
 import sys, unittest
 hermes, omh, tests, module = sys.argv[1:]
@@ -49,7 +49,8 @@ def main() -> int:
             home = work / module
             (home / ".hermes").mkdir(parents=True)
             env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT") if name in os.environ}
-            env |= {"HOME": str(home), "HERMES_HOME": str(home / ".hermes"), "PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            env |= {"HOME": str(home), "HERMES_HOME": str(home / ".hermes"),
+                    "HERMES_KANBAN_HOME": str(home / ".hermes"), "OMH_HOME": str(home / ".omh"), "TMPDIR": str(home), "PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1",
                     "PYTHONPATH": str(hermes), "HERMES_DISABLE_LAZY_INSTALLS": "1",
                     "OMH_TEST_HERMES_STOCK_REPO": str(hermes), "OMH_TEST_HERMES_STOCK_PYTHON": str(python)}
             print(f"== {module}", flush=True)

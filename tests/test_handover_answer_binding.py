@@ -24,16 +24,16 @@ def setUpModule():
 class MessageTests(unittest.TestCase):
     def test_a_shared_wait_is_not_a_link(self):
         turn = main_session._Turn(('local', 'one', ''), 'key', frozenset(), 'default', Path.cwd(), '', None,
-                                  session='example', answer='Alpha: blue.', waiting={'a': ('board', 1)},
+                                  session='example', persons=True, answer='Alpha: blue.', waiting={'a': ('board', 1)},
                                   questions={'a': ('Alpha', 'Red or blue?')})
         turn.before = replace(turn, answer='Beta status?')
         with patch.dict(main_session._earlier, {turn.conversation: turn}):
             self.assertEqual(main_session._bound_words(turn, 'a'), 'Alpha: blue.')
-            turn.answer = 'Alpha'
+            turn.answer = 'a'
             turn.before.answer = 'Blue.'
             self.assertIn('Blue.', main_session._bound_words(turn, 'a'))
             turn.before.waiting = {'a': ('board', 2)}
-            self.assertEqual(main_session._bound_words(turn, 'a'), 'Alpha')
+            self.assertEqual(main_session._bound_words(turn, 'a'), '')
 
     def test_only_a_named_choice_follows_a_clarification(self):
         for words in ('Beta status?', 'The blue folder is missing', 'Blue?', 'or'):
@@ -41,8 +41,7 @@ class MessageTests(unittest.TestCase):
         self.assertTrue(main_session._choice('Blue.', 'Red or blue?'))
 
 
-@unittest.skipUnless(find_spec('hermes_cli'), 'needs Hermes board and session hooks')
-class AnswerBindingTests(unittest.TestCase):
+class BoardAnswers:
     def setUp(self):
         self.chat = base.BoardCase()
         self.addCleanup(self.chat.doCleanups)
@@ -57,7 +56,7 @@ class AnswerBindingTests(unittest.TestCase):
         self.waiting.add(tid)
         return tid
 
-    def drain(self, *messages):
+    def drain(self, *messages, replace_frame=None):
         from hermes_cli import plugins
         from omh.plugin_bundle import omh
 
@@ -68,7 +67,7 @@ class AnswerBindingTests(unittest.TestCase):
                 self.chat.names(base.steer('\n'.join(messages)))
             for tid in self.waiting:
                 self.refused(tid)
-            if len(messages) == 1:
+            if len(messages) == 1 and replace_frame is None:
                 self.chat.person(messages[0])
             return
         from agent.interrupt_control import InterruptControlMixin
@@ -87,7 +86,7 @@ class AnswerBindingTests(unittest.TestCase):
             for text in messages:
                 self.assertTrue(agent.steer(text))
             self.assertTrue(_deliver_pending_steer_at_tool_tail(agent, rows))
-            self.chat.names(*rows)
+            self.chat.names(*(rows if replace_frame is None else [base.steer(replace_frame)]))
 
     def delivered(self, tid, text):
         from tools.kanban_tools import _handle_unblock
@@ -108,11 +107,14 @@ class AnswerBindingTests(unittest.TestCase):
         self.assertEqual(self.chat.answer(tid)['action'], 'block')
         self.assertEqual(self.chat.state(tid), ('blocked', []))
 
+
+@unittest.skipUnless(find_spec('hermes_cli'), 'needs Hermes board and session hooks')
+class AnswerBindingTests(BoardAnswers, unittest.TestCase):
     def test_clarification(self):
         b = self.ask('Beta', 'Which month?')
         self.chat.person('Blue.')
-        self.chat.person('I meant Alpha')
-        self.delivered(self.a, "I meant Alpha\n\n(The person's message before that one: Blue.)")
+        self.chat.person(self.a)
+        self.delivered(self.a, 'Blue.')
         self.assertEqual(self.chat.state(b), ('blocked', []))
 
     def test_wrong_board_and_actor(self):
@@ -127,7 +129,9 @@ class AnswerBindingTests(unittest.TestCase):
         with self.chat.chat():
             self.chat.names(base.steer('Cancel'))
         self.chat.person('I meant Alpha')
-        self.delivered(self.a, 'I meant Alpha')
+        self.refused(self.a)
+        self.chat.person(self.a)
+        self.refused(self.a)
 
     def test_superseded_turn(self):
         self.chat.person('Blue.')
@@ -139,8 +143,8 @@ class AnswerBindingTests(unittest.TestCase):
     def test_steer_then_clarify(self):
         self.chat.person('Beta status?')
         self.drain('Blue.')
-        self.chat.person('I meant Alpha')
-        self.delivered(self.a, "I meant Alpha\n\n(The person's message before that one: Blue.)")
+        self.chat.person(self.a)
+        self.delivered(self.a, 'Blue.')
 
     def test_changed_choice(self):
         self.chat.person('Blue.')

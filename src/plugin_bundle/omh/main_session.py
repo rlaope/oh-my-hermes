@@ -399,7 +399,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         del _earlier[next(iter(_earlier))]
     return {"context": "[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
                        f"one, call {_ANSWER} with its task_id: the worker gets the person's own words. If it could mean more than "
-                       f"one, or may not be an answer, ask which one is meant. If it changes what a card asks for, call {_NOTE}. Never answer in the "
+                       f"one, or may not be an answer, ask for the card ID and answer together. If it changes what a card asks for, call {_NOTE}. Never answer in the "
                        "person's place."}
 
 
@@ -830,38 +830,45 @@ def _same_writer(turn: _Turn) -> bool:
 
 
 def _choice(words: str, question: str) -> bool:
-    """Only a whole offered choice, not a sentence that happens to mention one."""
+    """Legacy short alternatives, only as a whole answer, never searched inside prose."""
     choice = words.rstrip(".!").casefold()
-    return bool(re.fullmatch(r"[\w-]+", choice)) and choice in _options(question)
-
-
-def _options(question: str) -> set[str]:
     parts = re.split(r" or |[/|]", question.rstrip("?？").casefold())
-    return {part.strip() for part in parts} if len(parts) > 1 else set()
+    return len(parts) > 1 and bool(re.fullmatch(r"[\w-]+", choice)) and any(choice == part.strip() for part in parts)
 
 
-def _bound_words(turn: _Turn, task: str) -> str:
+def _direct_words(turn: _Turn, task: str, *, require_target: bool = False) -> str:
     words = turn.answer
-    if not turn.session or turn.closed or _earlier.get(turn.conversation) is not turn:
-        return ""
-    if (not words or words.endswith(("?", "？")) or any(mark in words for mark in _JOINED)
+    if (not turn.persons or not words or words.endswith(("?", "？")) or any(mark in words for mark in _JOINED)
             or words.startswith((">", "[System note:", "[Quoted message]", "[kanban]", "```", "[Replying to"))):
         return ""
     ids = set(re.findall(r"(?<![a-zA-Z0-9_])t_[0-9a-f]{8}(?![a-zA-Z0-9_])", words))
     named = ids or {tid for tid, (title, _) in turn.questions.items() if title and re.search(
         rf"(?<!\w){re.escape(title)}(?!\w)", words, re.IGNORECASE)}
-    if named and named != {task}:
-        return ""
-    if not named and len(turn.questions) > 1:
+    if named:
+        # A mention alone cannot distinguish a clarification from a changed answer.
+        label = task if ids else turn.questions[task][0]
+        separator = r"\s*[:：]\s*" if require_target or not ids else r"(?:\s*[:：]\s*|\s+)"
+        if named != {task} or not re.match(rf"{re.escape(label)}{separator}\w", words, re.IGNORECASE):
+            return ""
+    elif require_target or len(turn.questions) > 1:
         choices = {tid for tid, (_, question) in turn.questions.items() if _choice(words, question)}
         if choices != {task}:
             return ""
-    before = turn.before
-    question = turn.questions[task][1]
-    if (named and before and before.waiting.get(task) == turn.waiting.get(task) and _choice(before.answer, question)
-            and _options(question).isdisjoint(re.findall(r"[\w-]+", words.casefold()))):
-        return f"{words}\n\n(The person's message before that one: {before.answer})"
     return words
+
+
+def _bound_words(turn: _Turn, task: str) -> str:
+    if not turn.session or turn.closed or not turn.persons or _earlier.get(turn.conversation) is not turn:
+        return ""
+    # Only a bare destination can refer back. Never append history to a new answer.
+    titles = {tid for tid, (title, _) in turn.questions.items() if title and title.casefold() == turn.answer.casefold()}
+    if turn.answer != task and titles != {task}:
+        return _direct_words(turn, task)
+    before = turn.before
+    if (not before or before.conversation != turn.conversation or task not in before.waiting
+            or before.waiting[task] != turn.waiting.get(task)):
+        return ""
+    return _direct_words(before, task, require_target=True)
 
 
 def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:

@@ -5128,9 +5128,12 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
-  When several workers are waiting, give the card ID with your answer. A short
-  choice like “Blue” followed by “I meant Paint” can travel with that clarification
-  if the same Paint question still offers that choice. Other chat history stays out.
+  When several workers are waiting, use `card ID: answer`. A card ID alone is
+  not an answer. It or an exact, unique title can clarify the immediately preceding
+  message if that message already addressed the same question (`ID: answer` or
+  `title: answer`) or was a short choice offered by only that question. The worker
+  gets the original answer once. A new answer replaces it, never appends to it.
+  If uncertain, send the card ID and answer together rather than a reference in prose.
   In a local chat, Hermes can also deliver a single-line answer mid-turn via
   Steer. If Hermes cannot confirm the source, combines messages into one drain,
   or the target is unclear, send the answer again in a new turn with the card ID.
