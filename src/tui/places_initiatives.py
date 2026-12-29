@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Literal
 
-from ..system.local_store import file_lock
+from ..system.local_store import atomic_write_json, file_lock
 from .places_store import (
     MAX_LINES,
     MAX_PENDING_SUGGESTIONS,
@@ -184,6 +184,31 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
     dismissed = {key: parse_strict_iso_timestamp(seen) for key, seen in saved.items()} if isinstance(saved, dict) else {}
     muted = {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else set()
     return "ok", {key: seen for key, seen in dismissed.items() if seen is not None}, muted
+
+
+def visits_path(preferences: Path) -> Path:
+    return preferences.with_name(f"{preferences.stem}.visits.json")
+
+
+def read_visits(path: Path) -> dict[str, float]:
+    """When each Place was last looked at. Anything unreadable counts as no visit, so nothing is marked new."""
+    try:
+        if _has_symlink_boundary(path) or path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {place: float(at) for place, at in data.items() if isinstance(at, (int, float))}
+
+
+def write_visits(path: Path, stamps: Mapping[str, float]) -> None:
+    """Keep the newest visit of each Place. Losing it only leaves rows marked, so a failure is silent."""
+    with suppress(OSError):
+        if _has_symlink_boundary(path) or path.is_symlink():
+            return
+        atomic_write_json(path, {**read_visits(path), **stamps}, private=True)
 
 
 def _snooze(entry: str) -> tuple[str, float] | None:

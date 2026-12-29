@@ -32,6 +32,9 @@ The glyph and the word carry the state; color only repeats it, so `NO_COLOR` los
 | `●` | read or healthy |
 | `·` | quiet, paused, dismissed or muted; sorted last |
 
+A row that happened since the last time its place was looked at says `new` in the state column. Looking never
+marks anything read. The first visit marks nothing.
+
 ## Focus
 
 Exactly one pane is focused and looks focused. The other keeps a dim pointer.

@@ -14,7 +14,8 @@ from omh.tui.kanban_actions import Ticket, TicketRef
 from omh.tui.keys import CHAR, END, ENTER, ESCAPE, PAGE_DOWN, Key
 from omh.tui.places_hub import SIZE_NOTICE, PlacesHub
 from omh.tui.places_initiatives import (
-    InitiativeCard, InitiativePreferenceStore, durable_card_key, project_initiatives,
+    InitiativeCard, InitiativePreferenceStore, durable_card_key, project_initiatives, read_visits, visits_path,
+    write_visits,
 )
 from omh.tui.places_reader import PlacesSnapshot, ReaderFence
 from omh.tui.places_store import (
@@ -635,6 +636,30 @@ class PlacesHubTests(unittest.TestCase):
         press(hub, "z")
         self.assertEqual(asked, ["z"])
         self.assertIn("Snooze? [y/Esc]", draw(hub, 120, 40))
+
+    def test_rows_newer_than_the_last_visit_say_new_and_stay_unread(self) -> None:
+        old = replace(RUN, id="old", job_id="old", job_name="Old job", delivered_at=10)
+        fresh = replace(RUN, id="fresh", job_id="fresh", job_name="Fresh job", delivered_at=30)
+        hub = PlacesHub("inbox", visited={"inbox": 20.0})
+        hub.take(snapshot(inbox=inbox(fresh, old)))
+        screen = draw(hub, 80, 24)
+        self.assertEqual(screen.count("new · Unread"), 1)
+        self.assertIn("new · Unread", screen.split("Old job")[0])  # on the newer row only
+        self.assertEqual(screen.count("Unread"), 2)  # looking marked nothing read
+        self.assertEqual(hub.looked, {"inbox"})
+        first = PlacesHub("inbox")  # no earlier visit: nothing is called new
+        first.take(snapshot(inbox=inbox(fresh, old)))
+        assert_excludes(self, draw(first, 80, 24), "new · ")
+
+    def test_visits_survive_a_reload_and_a_broken_file_marks_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = visits_path(Path(root) / "default.json")
+            self.assertEqual(read_visits(path), {})
+            write_visits(path, {"inbox": 5.0})
+            write_visits(path, {"signals": 7.0})
+            self.assertEqual(read_visits(path), {"inbox": 5.0, "signals": 7.0})
+            path.write_text("{half", encoding="utf-8")
+            self.assertEqual(read_visits(path), {})
 
     def test_a_dismissed_signal_can_be_brought_back(self) -> None:
         store = InitiativePreferenceStore()

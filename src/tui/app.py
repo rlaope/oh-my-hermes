@@ -2750,6 +2750,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._places_bots: BoardReader | None = None
         self._places_callbacks: SimpleQueue[Callable[[], None]] | None = None
         self._places_cancel_landing: Callable[[], None] | None = None
+        self._places_visit: tuple[Path, PlacesHub] | None = None  # stamped when Places closes
         self._places_last: PlaceName | None = None
         self._places_cache: dict[PlaceName, PlacesSnapshot] = {}
         self._places_prefs: dict[tuple[Path | None, str], InitiativePreferenceStore] = {}
@@ -13010,7 +13011,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _open_places(self, place: PlaceName | None = None) -> None:
         from .places_hub import ITEM_CHANGED, SIZE_NOTICE, PlacesHub
-        from .places_initiatives import InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing
+        from .places_initiatives import (
+            InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing, read_visits, visits_path)
         from .places_reader import PlacesReader
 
         if not PlacesHub.fits(*self.size):
@@ -13212,11 +13214,13 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm,
-                        on_copy=lambda text: self._copy_selection(text).text)
+                        on_copy=lambda text: self._copy_selection(text).text,
+                        visited=read_visits(visits_path(prefs_path)) if prefs_path is not None else None)
         hub.ticket_board_ok = False
         hub.resize(*self.size)
         self._show_pager(hub)
         self._places_reader, self._places_callbacks = reader, callbacks
+        self._places_visit = (visits_path(prefs_path), hub) if prefs_path is not None else None
         self.set_places_view_invalidator(invalidate)
         select(selected)
         self._places_cancel_landing = cancel_landing
@@ -13279,6 +13283,13 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _stop_places(self) -> None:
         self._places_view_invalidator = None
+        if self._places_visit is not None:
+            from .places_initiatives import write_visits
+
+            path, hub = self._places_visit
+            self._places_visit = None
+            if hub.looked:
+                write_visits(path, dict.fromkeys(hub.looked, time.time()))
         if self._places_reader is not None:
             self._places_reader.stop()
         if self._places_bots is not None:

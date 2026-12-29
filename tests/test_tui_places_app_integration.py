@@ -21,7 +21,7 @@ from omh.tui.app import DRAFT_KEPT_NOTICE, DRAFT_WITH_IMAGES_KEPT_NOTICE, Attach
 from omh.tui.gateway import Event, Response, ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
-from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path
+from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path, read_visits, visits_path
 
 
 class PlacesAppTests(unittest.TestCase):
@@ -629,6 +629,10 @@ class PlacesAppTests(unittest.TestCase):
         assert reader is not None
         self.assertTrue(reader.wait_idle())
         press_on(app, "q")
+        # Closing remembers which places were looked at, so the next open can mark what is new.
+        prefs = preferences_path(omh_home, "default")
+        assert prefs is not None
+        self.assertIn("signals", read_visits(visits_path(prefs)))
         # Quiet chip in Chat reflects the 0 active signals count.
         self.assertEqual((app._places_inbox, app._places_signals), (0, 0))
 

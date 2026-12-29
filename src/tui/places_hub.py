@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
@@ -71,6 +71,7 @@ class _Item:
     detail_error: str = ""
     ref: str = ""  # what `c` copies when the target does not say
     job: str = ""  # set on the row that stands for a job with earlier runs
+    at: float = 0.0  # when it last happened, to mark what is new since the last visit
 
 
 @dataclass
@@ -142,7 +143,8 @@ def _inbox_item(entry: InboxEntry) -> _Item:
     said = next((line.strip(" #*->`|") for line in entry.preview.splitlines() if line.strip(" #*->`|=_")), "")
     title = " · ".join(filter(None, (entry.job_name or entry.job_id, _age(entry.delivered_at), said)))
     return _Item(entry.id, title, state, glyph, entry.preview,
-                 f"{entry.source} · session …{entry.session_id[-8:]}", entry)
+                 f"{entry.source} · session …{entry.session_id[-8:]}", entry,
+                 at=entry.delivered_at or 0.0)
 
 
 def _job(entry: InboxEntry) -> str:
@@ -188,7 +190,7 @@ def _artifact_item(entry: ArtifactEntry) -> _Item:
     if entry.created_at:
         age = time.strftime("%m-%d %H:%M", time.localtime(entry.created_at))
     title = " · ".join(filter(None, (name or entry.title, age)))
-    return _Item(entry.id, title, state, "!" if entry.oversized else "·", text, meta, entry)
+    return _Item(entry.id, title, state, "!" if entry.oversized else "·", text, meta, entry, at=entry.created_at or 0.0)
 
 
 _URGENT_FIRST = "✗!◆○●·"
@@ -214,7 +216,8 @@ def _execution_glyph(status: str, error: str, delivery: str) -> str:
 
 def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
     covered = {(card.source, card.incident_key) for card in snapshot.initiatives if card.place == "signals"}
-    rows = [_Item(card.id, card.title, card.status, _card_glyph(card), card.summary, card.attribution, card)
+    rows = [_Item(card.id, card.title, card.status, _card_glyph(card), card.summary, card.attribution, card,
+                  at=card.last_seen_at or 0.0)
             for card in snapshot.initiatives if card.place == "signals" and not (card.dismissed or card.muted)]
     # One row per muted rule, last: what it hides stays out of the way, and `u` there takes the mute back.
     muted: dict[str, InitiativeCard] = {}
@@ -229,16 +232,18 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
         rows.extend(_Item(f"incident:{row.id}", cron_title(names, row.profile, row.job_id,
                           row.last_seen_at or row.first_seen_at, row.error),
                           row.state, "●" if row.state in ("resolved", "closed") else "✗", row.error,
-                          f"{row.failure_type} · {row.job_id}", ref=row.job_id)
+                          f"{row.failure_type} · {row.job_id}", ref=row.job_id,
+                          at=row.last_seen_at or row.first_seen_at or 0.0)
                     for row in signals.incidents
                     if ("cron_incident", f"incident:{row.job_id}:{row.error_sig}") not in covered)
         rows.extend(_Item(f"execution:{row.execution_id}", cron_title(names, row.profile, row.job_id,
                           row.ended_at or row.started_at, row.error), row.status,
                           _execution_glyph(row.status, row.error, row.delivery_outcome), row.error,
-                          f"{row.delivery_outcome or row.source} · {row.job_id}", ref=row.job_id)
+                          f"{row.delivery_outcome or row.source} · {row.job_id}", ref=row.job_id,
+                          at=row.ended_at or row.started_at or 0.0)
                     for row in signals.executions
                     if ("cron_execution", f"exec:{row.job_id}:{row.execution_id}") not in covered)
-        rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "!" if row.status == "pending" else "·", row.description, row.source)
+        rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "!" if row.status == "pending" else "·", row.description, row.source, at=row.created_at or 0.0)
                     for row in signals.suggestions
                     if ("suggestion", f"suggestion:{row.dedup_key}") not in covered)
         rows.extend(_Item(f"conduit:{row.id}", row.title, "Unavailable" if row.encrypted_or_unavailable else row.kind,
@@ -283,6 +288,7 @@ class PlacesHub(Pager):
         prepare_action: Callable[[str, ActionTarget], str | None] | None = None,
         on_confirm: Callable[[str, ActionTarget], None] | None = None,
                  on_copy: Callable[[str], str] | None = None,
+        visited: Mapping[PlaceName, float] | None = None,
     ) -> None:
         super().__init__("Places", ())
         self.place = place
@@ -293,6 +299,8 @@ class PlacesHub(Pager):
         self.prepare_action = prepare_action
         self.on_confirm = on_confirm
         self.on_copy = on_copy
+        self.visited = dict(visited or {})  # when each place was last looked at; never touches read state
+        self.looked: set[PlaceName] = set()  # places shown this time, to stamp on close
         self.bot_view = BoardView()
         self._panes: dict[PlaceName, _Pane] = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
         self._bot_panes: dict[BoardView, _Pane] = {self.bot_view: _Pane()}
@@ -363,6 +371,7 @@ class PlacesHub(Pager):
             self._bot_panes = {self.bot_view: _Pane()}
             self._landing = None
             self._runs, self._open_jobs = (), set()
+            self.visited, self.looked = {}, set()
         self._scope = scope
         self._scope_ok = snapshot.inspection.ok
         pane = self._pane
@@ -417,6 +426,7 @@ class PlacesHub(Pager):
         pane = self._pane
         pane.loading = False
         pane.replace(items)
+        self.looked.add(self.place)
         if self._landing is not None and self._landing[0] == self.place and items:
             _, target_id = self._landing
             pane.index = next((i for i, row in enumerate(items)
@@ -721,6 +731,9 @@ class PlacesHub(Pager):
                     Span(sanitize_inline(item.title), theme.menu_current if current else theme.text))
             # A long title gives way to the state: the state keeps STATE_COLS, or whatever a short title leaves it.
             state = sanitize_inline(item.state).replace("_", " ")
+            seen = self.visited.get(self.place)
+            if seen is not None and item.at > seen:  # a word, so it reads without colour
+                state = f"new · {state}" if len(state) <= STATE_COLS - 6 else f"new {state}"
             state = truncate(state, max(STATE_COLS, cols - line_width(head) - 2))
             tail = (Span(f"  {state}", theme.muted),) if state else ()
             lead.append((*truncate_line(head, cols - line_width(tail)), *tail))
