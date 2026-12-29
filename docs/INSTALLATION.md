@@ -5158,6 +5158,14 @@ chats, but not Hermes' own terminal chat (`hermes`).
   hours for all of them together, and none for 7 days after one you did not
   answer. In between, ask the chat how it stands. A worker's other known ways to
   message you are refused; a script it writes itself is not looked into.
+- With `cron_repair: on` beside `main_session: free`, the same schedule also
+  watches your scheduled jobs. A job that fails twice in a row becomes one task
+  that a worker repairs, with a check that passes only after a run that worked.
+  That run closes the task; another failure wakes it, at most 6 times in 24
+  hours. The worker is told to run and send nothing, and its known ways
+  to do so are refused; a script it writes itself is not looked into. Paused and removed
+  jobs are left alone, and an archived task stays dismissed until the job has
+  worked again. The setting is off unless you turn it on.
 - An objective with a number, such as "get the start time below a second", is an
   Outcome. The chat proposes a command of your project that prints the number, a
   target and a budget in tokens for all runs together; OMH measures and shows

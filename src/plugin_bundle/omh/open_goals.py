@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
+from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
@@ -177,6 +177,9 @@ def this_run(home: Path) -> str:
 def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, Any] | None:
     name, home = str(kwargs.get("tool_name") or ""), runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True)
     if not (until := this_run(home)):
+        task = os.environ.get("HERMES_KANBAN_TASK", "")
+        if task and _sends(name, args) and str((_card(home) or {}).get("idempotency_key") or "").startswith(f"{cron_repair.BY}:"):
+            return main_session._refuse(f"A repair of a cron job sends nothing and runs no job, so {name} does not do that here.")
         return None
     card = _card(home) or {}
     if card.get("status") == "archived":
@@ -190,10 +193,14 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
         return main_session._refuse("This goal has no end, so it is never complete. Park it with kanban_schedule.")
     if name == "kanban_block" and card and (why := _no_question(home, card, until, args.get("kind"))):
         return main_session._refuse(why)
-    if _SENDS.fullmatch(name) or (name in ("terminal", "execute_code") and _SHELL.search(str(args.get("command") or args.get("code") or ""))):
+    if _sends(name, args):
         return main_session._refuse(f"A goal messages nobody and files nothing beside its card, so {name} does not do that here. Go on in this "
                                     "card. What the person has to know goes into kanban_complete, or kanban_block when you need them.")
     return None
+
+
+def _sends(name: str, args: Mapping[str, Any]) -> bool:
+    return bool(_SENDS.fullmatch(name) or (name in ("terminal", "execute_code") and _SHELL.search(str(args.get("command") or args.get("code") or ""))))
 
 
 def _held(home: Path, card: Mapping[str, Any], session: str, tool: str) -> str:
@@ -322,6 +329,7 @@ def look(home: Path) -> str:
                 if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
                     line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
+    lines += main_session._safe(cron_repair.tend, home, now, failed=["- cron repair: OMH could not look at the cron jobs"]) or []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
 
 
