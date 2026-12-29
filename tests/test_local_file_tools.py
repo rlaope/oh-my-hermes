@@ -463,7 +463,12 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
                      "Do this without reading src/rates.py.", "Never repair src/rates.py.",
                      "Do not use the tools.", "No access to files.", "Do not call read_file.",
                      "Do this without modifying src/rates.py.", "Do this without touching the file.",
-                     "Don't use `patch`.", "Never invoke the write_file tool."):
+                     "Don't use `patch`.", "Never invoke the write_file tool.", "Do not run any tools.",
+                     "No file edits.", "No file modifications.", "Do not make any changes.", "Don't make edits.",
+                     "Only inspect the code.", "Only suggest changes.", "Show a patch without applying it.",
+                     "Wait for me to approve.", "Do not make changes to input.py.", "파일 수정 금지.", "코드 수정 없이 설명해주세요.",
+                     "수정하면 안 됩니다.", "파일 편집 없이 검토해주세요.", "파일 수정은 금지합니다.",
+                     "Do not make changes to input files.", "Show the diff only.", "Provide only a patch."):
             for focused in ("", "focused"):
                 for tool in ("read_file", "patch"):
                     batch = self._batch(tool)
@@ -480,7 +485,9 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
         for extra in ("", "\n> No tools.", "\n```text\nDo not call tools.\n```",
                       "\n<omh-context>\nNo file access.", " Do not use shell commands.",
                       " Use only the source tree for reference.", " Return without modifying the input.",
-                      " Compute the result without modifying values."):
+                      " Compute the result without modifying values.", " Do not make changes to the input.",
+                      " Do not make any changes to other files.", " Apply the rate without applying tax.",
+                      " 입력값 변경 없이 합계를 계산해 주세요.", " 다른 파일 수정 금지."):
             with self.subTest(extra=extra):
                 batch = self._batch("read_file")
                 batch[0]["content"] = "Fix the validation routine in validator.py." + extra

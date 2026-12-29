@@ -389,8 +389,14 @@ _NAMED_CHANGE = re.compile(
 _REVIEW = re.compile(
     r"[?？]|\b(?:read[- ]?only|only read\b|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
     r"(?:do not|don['’]t|never|no)\s+(?:edit|write|patch|modify|apply|change|touch|(?:repair|access|read|open)\b))"
-    r"|\b(?:(?:do not|don['’]t|never)\s+(?:use|call|invoke)|without(?:\s+(?:using|calling|invoking))?|no)"
+    r"|\b(?:(?:do not|don['’]t|never)\s+(?:use|call|invoke|run)|without(?:\s+(?:using|calling|invoking|running))?|no)"
     r"\s+(?:(?:any|the)\s+)?(?:external\s+|file\s+)?`?(?:tools?|read_file|patch|write_file|search_files)\b"
+    r"|\bno +file +(?:edits?|changes?|modifications?|writes?)\b(?! +(?:outside|except|beyond)\b)"
+    r"|\b(?:do not|don['’]t|never) +make +(?:any +)?(?:file +)?(?:edits?|changes?|modifications?)\b"
+    r"(?! +to +(?:any +)?(?:other +files|(?:the +)?(?:input|values?))(?:[.!](?: |$)|$))"
+    r"|\b(?:show|provide|suggest) +(?:only +(?:a |the )?(?:diff|patch)|(?:a |the )?(?:diff|patch) +only)\b"
+    r"|\bonly +(?:inspect|suggest +changes)\b|\bwithout +applying +(?:it|(?:the +)?(?:patch|diff|changes))\b"
+    r"|\bwait +for +me +to +(?:approve|confirm)\b"
     r"|\bwithout\s+(?:accessing|reading|opening)\b"
     r"|\bwithout\s+(?:touching|modifying)\s+(?:(?:any|the|that)\s+)?(?:(?:local|project)\s+)?"
     r"(?:files?|workspace|repo(?:sitory)?|disk|`?[\w./-]{1,140}\.[a-z0-9]{1,16})\b"
@@ -401,6 +407,8 @@ _REVIEW = re.compile(
     r"(?:my |user |explicit |prior )*(?:approval|confirmation|permission|OK)\b"
     r"|\b(?:after|until|unless) +I +(?:approve|confirm)\b"
     r"|(?:읽기 전용|검토만|설명만|하지\s*마|지\s*말|승인\s*받|승인\s*후|먼저\s*물어)"
+    r"|(?:^|[.!:,] +)(?:(?:파일|코드|소스|저장소)(?:을|를|은|는)? *)?(?:수정|변경|편집|쓰기|열람|읽기)(?:은|는|을|를)? *"
+    r"(?:금지|없이|하면 *안 *(?:돼|됩|된))"
     r"|(?:도구|툴|파일\s*접근)\s*(?:사용\s*)?(?:없이|금지)", re.I,
 )
 _OTHER_FILES = re.compile(
