@@ -5788,18 +5788,24 @@ def _multiple_complete_domain_intents_decision(
     )
 
 
+@lru_cache(maxsize=256)
+def _compact_fast_path_term(term: str) -> str:
+    """Cache only fixed vocabulary, never a request or its normalized text."""
+    return _fast_path_compact(term)
+
+
+def _has_fast_path_term(text: str, terms: tuple[str, ...], compact: str | None = None) -> bool:
+    if compact is None:
+        compact = _fast_path_compact(text)
+    return any(term in text or _compact_fast_path_term(term) in compact for term in terms)
+
+
 def _feedback_triage_fast_path_signal(text: str) -> bool:
-    compact = _fast_path_compact(text)
-    return any(term in text or _fast_path_compact(term) in compact for term in _FEEDBACK_TRIAGE_FAST_PATH_TERMS)
+    return _has_fast_path_term(text, _FEEDBACK_TRIAGE_FAST_PATH_TERMS)
 
 
 def _ecosystem_identity_connector_fast_path_signal(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(
-        term in text or _fast_path_compact(term) in compact
-        for term in _cues.IDENTITY_CONNECTORS
-    )
+    return _has_fast_path_term(_fast_path_text(message), _cues.IDENTITY_CONNECTORS)
 
 
 # Which OMH capability family a request names. Keys are the canonical family
@@ -6126,8 +6132,7 @@ def _product_shaping_fast_path_decision(
 
 
 def _product_shaping_fast_path_signal(text: str) -> bool:
-    compact = _fast_path_compact(text)
-    return any(term in text or _fast_path_compact(term) in compact for term in _PRODUCT_SHAPING_FAST_PATH_TERMS)
+    return _has_fast_path_term(text, _PRODUCT_SHAPING_FAST_PATH_TERMS)
 
 
 def _workflow_learning_feedback_fast_path_decision(
@@ -6212,22 +6217,15 @@ def _workflow_learning_fast_path_signal(text: str) -> bool:
     compact = _fast_path_compact(text)
     if not text:
         return False
-    if _explicit_missed_route_learning_request(text):
-        return True
-    has_learning_subject = any(
-        term in text or _fast_path_compact(term) in compact for term in _WORKFLOW_LEARNING_FAST_PATH_TERMS
-    )
-    if not has_learning_subject:
-        return False
-    return any(
-        term in text or _fast_path_compact(term) in compact for term in _WORKFLOW_LEARNING_FAST_PATH_ACTION_TERMS
+    return _explicit_missed_route_learning_request(text) or (
+        _has_fast_path_term(text, _WORKFLOW_LEARNING_FAST_PATH_TERMS, compact)
+        and _has_fast_path_term(text, _WORKFLOW_LEARNING_FAST_PATH_ACTION_TERMS, compact)
     )
 
 
 def _explicit_missed_route_learning_request(text: str) -> bool:
     if not is_missed_route_feedback(text):
         return False
-    compact = _fast_path_compact(text)
     explicit_markers = (
         "missed route",
         "missed workflow",
@@ -6242,7 +6240,7 @@ def _explicit_missed_route_learning_request(text: str) -> bool:
         "라우터가 잘못",
         "워크플로 잘못",
     )
-    return any(marker in text or _fast_path_compact(marker) in compact for marker in explicit_markers)
+    return _has_fast_path_term(text, explicit_markers)
 
 
 def _workflow_learning_fast_path_next_action(message: str) -> str:
@@ -6295,15 +6293,11 @@ def _guarded_operator_fast_path_blocked(message: str) -> bool:
 
 
 def _feedback_triage_fast_path_blocked(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(blocker in text or _fast_path_compact(blocker) in compact for blocker in _FEEDBACK_TRIAGE_FAST_PATH_BLOCKERS)
+    return _has_fast_path_term(_fast_path_text(message), _FEEDBACK_TRIAGE_FAST_PATH_BLOCKERS)
 
 
 def _product_shaping_fast_path_blocked(message: str) -> bool:
-    text = _fast_path_text(message)
-    compact = _fast_path_compact(text)
-    return any(blocker in text or _fast_path_compact(blocker) in compact for blocker in _PRODUCT_SHAPING_FAST_PATH_BLOCKERS)
+    return _has_fast_path_term(_fast_path_text(message), _PRODUCT_SHAPING_FAST_PATH_BLOCKERS)
 
 
 def _first_guarded_operator_fast_path_index(guards: tuple[Any, ...]) -> int | None:
