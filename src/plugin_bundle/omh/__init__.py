@@ -145,6 +145,12 @@ def _register_optional_hook(ctx: _PluginContext, hook_name: str, callback: objec
         return
 
 
+def _register_answer_observer(ctx: _PluginContext, callback: object) -> None:
+    # Not part of the minimum host contract. Never infer a drain from a prompt marker.
+    if _host_supports_hook("on_steer_drained", require_declared=True):
+        _register_optional_hook(ctx, "on_steer_drained", callback)
+
+
 def _context_managers(ctx: object) -> list[object]:
     """Return the plugin manager(s) reachable from ``ctx`` (including the memory-provider collector path)."""
     candidates = [ctx]
@@ -642,6 +648,7 @@ def register(ctx: _PluginContext) -> None:
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
     from . import cache_breaks, main_session, memory_flush
+    _register_answer_observer(ctx, main_session.steer_drained)
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:

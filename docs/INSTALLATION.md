@@ -5128,6 +5128,17 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
+  When several workers are waiting, use `card ID: answer`. A card ID alone is
+  not an answer. It or an exact, unique title can clarify the immediately preceding
+  message if that message already addressed the same question (`ID: answer` or
+  `title: answer`) or was a short choice offered by only that question. The worker
+  gets the original answer once. A new answer replaces it, never appends to it.
+  If uncertain, send the card ID and answer together rather than a reference in prose.
+  In a local chat, Hermes can also deliver a single-line answer mid-turn via
+  Steer. If Hermes cannot confirm the source, combines messages into one drain,
+  or the target is unclear, send the answer again in a new turn with the card ID.
+  OMH checks the question before commenting. Hermes resumes by card ID, not by
+  question, so a new block between that check and resume can still race it.
 - What one go cannot settle stays open: "keep the docs in step with the code", "get
   the site ready by Friday". It is one task on the board with a line `Stays open:`,
   and workers come back to it, also after a restart or a day without Hermes. A
