@@ -29,7 +29,7 @@ from ..surfaces.mobile_status import (
     run_probe,
     tmux_path,
 )
-from .common import _paths, _wants_json, add_command, add_flag
+from .common import _paths, _wants_json, add_command, add_flag, add_group
 
 NO_TMUX_NOTE = "omh mobile: tmux is not available here, so this session will not survive a dropped connection."
 NO_HERMES_NOTE = "omh mobile: `hermes` is not on this computer's PATH, so the Hermes Agent TUI cannot open."
@@ -417,11 +417,10 @@ def _connection_lines(connections: dict[str, Any], *, dry_run: bool, paired: int
 
 
 def _add_mobile_commands(sub) -> None:
-    mobile = sub.add_parser(
-        "mobile",
+    mobile_sub = add_group(
+        sub, "mobile",
         help="App-facing: status and the terminal session for the omh-mobile phone app (over SSH).",
     )
-    mobile_sub = mobile.add_subparsers(dest="mobile_command", required=True)
 
     status = add_command(
         mobile_sub, "status", cmd_mobile_status,

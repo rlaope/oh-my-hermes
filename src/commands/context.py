@@ -12,7 +12,7 @@ from ..runtime.context_budget_plan import (
 
 from ..context import build_context_brief
 from ..workflows.hermes_achievements import observe_achievements
-from .common import _action_label, _paths, _print_json, _wants_json, add_command, add_flag
+from .common import _action_label, _paths, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def cmd_context_brief(args: argparse.Namespace) -> int:
@@ -145,8 +145,7 @@ def _print_must_keep_delta(delta: object) -> None:
 
 
 def _add_context_commands(sub) -> None:
-    context = sub.add_parser("context", help="Build compact Hermes-facing OMH context for wrappers or plugin hosts.")
-    context_sub = context.add_subparsers(dest="context_command", required=True)
+    context_sub = add_group(sub, "context", help="Build compact Hermes-facing OMH context for wrappers or plugin hosts.")
 
     brief = add_command(context_sub, "brief", cmd_context_brief, "Show the OMH mental model and optional message route hint.")
     brief.add_argument("message", nargs="*", help="Optional current user request to route without echoing raw prompt text.")

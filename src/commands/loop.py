@@ -39,6 +39,7 @@ from .common import (
     add_text_or_json_arguments,
     add_command,
     add_flag,
+    add_group,
     command_errors,
 )
 from .loop_driver import add_driver_commands
@@ -381,8 +382,7 @@ def _loop_action(sub, name, handler, *, queue: bool = False) -> argparse.Argumen
 
 
 def _add_loop_commands(sub) -> None:
-    loop = sub.add_parser("loop", help="Assess, start, inspect, and advance loopable goal control-plane records.")
-    loop_sub = loop.add_subparsers(dest="loop_command", required=True)
+    loop_sub = add_group(sub, "loop", help="Assess, start, inspect, and advance loopable goal control-plane records.")
 
     add_driver_commands(loop_sub)
     start = add_command(loop_sub, "start", cmd_loop_start)
@@ -443,8 +443,7 @@ def _add_loop_commands(sub) -> None:
     tick.add_argument("--workflow-pattern", choices=LOOP_WORKFLOW_PATTERNS, default="single_step")
     tick.add_argument("--note", default="")
 
-    sticky_rule = loop_sub.add_parser("sticky-rule")
-    sticky_rule_sub = sticky_rule.add_subparsers(dest="sticky_rule_command", required=True)
+    sticky_rule_sub = add_group(loop_sub, "sticky-rule")
 
     sticky_rule_declare = _loop_action(sticky_rule_sub, "declare", cmd_loop_sticky_rule_declare)
     sticky_rule_declare.add_argument("--rule-id", required=True)
@@ -464,8 +463,7 @@ def _add_loop_commands(sub) -> None:
     goal_driver_observe.add_argument("--observation-json", required=True)
     add_revision_guard_arguments(goal_driver_observe)
 
-    queue = loop_sub.add_parser("queue")
-    queue_sub = queue.add_subparsers(dest="queue_command", required=True)
+    queue_sub = add_group(loop_sub, "queue")
 
     queue_list = _loop_action(queue_sub, "list", cmd_loop_queue_list)
     add_flag(queue_list, "--include-observed")

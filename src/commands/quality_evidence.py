@@ -54,7 +54,7 @@ from ..quality.memory_evidence import (
     format_memory_evidence_summary,
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
-from .common import _has_generic_failure_signal, _paths, _json_ok, _print_json, _print_requested_json, _wants_json, add_flag, command_errors
+from .common import _has_generic_failure_signal, _paths, _json_ok, _print_json, _print_requested_json, _wants_json, add_flag, add_group, command_errors
 from .self_check import add_self_check
 
 
@@ -448,15 +448,14 @@ def _reply_lint_input(args: argparse.Namespace) -> tuple[dict[str, Any], list[di
 
 def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register the operator-only quality evidence control-plane commands."""
-    quality = sub.add_parser(
-        "quality-evidence",
+    commands = add_group(
+        sub, "quality-evidence",
         help="Prepare or assess quality evidence and run local self-checks (operator/backend).",
         description=(
             "Operator/backend commands for prepared quality evidence. Preparation and assessment "
             "do not run tests, review, CI, merge, or any runtime dispatch."
         ),
     )
-    commands = quality.add_subparsers(dest="quality_evidence_command", required=True)
     add_self_check(commands)
     prepare = commands.add_parser(
         "prepare",

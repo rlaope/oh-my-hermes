@@ -23,7 +23,7 @@ from ..workflows.systematic_review import (
     parse_reviewer_models,
     prepare_tasks,
 )
-from .common import _has_generic_failure_signal, _print_requested_json, command_errors
+from .common import _has_generic_failure_signal, _print_requested_json, add_group, command_errors
 
 
 def _screening_merge_exit_code(payload: Any) -> int:
@@ -145,8 +145,8 @@ def _render_merge_text(payload: dict[str, Any]) -> str:
 
 
 def add_screening_commands(research_sub) -> None:
-    screening = research_sub.add_parser(
-        "screening",
+    screening_sub = add_group(
+        research_sub, "screening",
         help="Two-reviewer title/abstract screening for the systematic-review skill (freeze, prepare, merge).",
         description=(
             "Agent-facing backend for the systematic-review skill. freeze writes the criteria once, prepare writes "
@@ -154,7 +154,6 @@ def add_screening_commands(research_sub) -> None:
             "No network or model call."
         ),
     )
-    screening_sub = screening.add_subparsers(dest="screening_command", required=True)
 
     freeze = screening_sub.add_parser(
         "freeze",

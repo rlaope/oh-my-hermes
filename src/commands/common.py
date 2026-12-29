@@ -29,6 +29,20 @@ def _command_hermes_session_id() -> str:
     return os.environ.get("HERMES_SESSION_ID", "").strip()
 
 
+def add_group(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    dest: str | None = None,
+    **options: str,
+) -> argparse._SubParsersAction[argparse.ArgumentParser]:
+    """Register a command group that requires a subcommand."""
+    group = sub.add_parser(name, **options)
+    if dest is None:
+        dest = name.replace("-", "_") + "_command"
+    return group.add_subparsers(dest=dest, required=True)
+
+
 def add_command(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],
     name: str,

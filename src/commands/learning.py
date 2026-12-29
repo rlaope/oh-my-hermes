@@ -79,6 +79,7 @@ from .common import (
     add_command,
     add_event_metadata,
     add_flag,
+    add_group,
     command_errors,
 )
 
@@ -651,11 +652,10 @@ def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
 
 
 def _add_skill_draft_commands(learning_sub) -> None:
-    skill_draft = learning_sub.add_parser(
-        "skill-draft",
+    skill_draft_sub = add_group(
+        learning_sub, "skill-draft",
         help="Turn an explicitly identified proven workflow into an inactive, reviewable skill draft.",
     )
-    skill_draft_sub = skill_draft.add_subparsers(dest="skill_draft_command", required=True)
 
     new = add_command(
         skill_draft_sub, "new", cmd_learning_skill_draft_new,
@@ -720,11 +720,10 @@ def _add_review_metadata(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_learning_commands(sub) -> None:
-    learning = sub.add_parser(
-        "learning",
+    learning_sub = add_group(
+        sub, "learning",
         help="Record workflow learning traces, evals, improvement candidates, and regression cases.",
     )
-    learning_sub = learning.add_subparsers(dest="learning_command", required=True)
 
     route_signal = add_command(
         learning_sub, "route-signal", cmd_learning_route_signal,
@@ -746,11 +745,10 @@ def _add_learning_commands(sub) -> None:
     record.add_argument("--outcome", choices=("unknown", "useful", "not_useful", "blocked", "failed"), default="unknown")
     record.add_argument("--feedback-summary", default="")
 
-    recap = learning_sub.add_parser(
-        "recap",
+    recap_sub = add_group(
+        learning_sub, "recap",
         help="Build, list, or show the bounded completion recap for one stored runtime run.",
     )
-    recap_sub = recap.add_subparsers(dest="recap_command", required=True)
 
     recap_build = add_command(
         recap_sub, "build", cmd_learning_recap_build,
@@ -883,8 +881,7 @@ def _add_learning_commands(sub) -> None:
     )
     add_flag(calibration, "--json", "Print the full machine-readable payload.")
 
-    regression = learning_sub.add_parser("regression", help="Manage deterministic workflow regression cases.")
-    regression_sub = regression.add_subparsers(dest="regression_command", required=True)
+    regression_sub = add_group(learning_sub, "regression", help="Manage deterministic workflow regression cases.")
 
     regression_add = add_command(regression_sub, "add", cmd_learning_regression_add, "Create a regression case from a learning trace.")
     regression_add.add_argument("trace_id")
@@ -901,8 +898,7 @@ def _add_learning_commands(sub) -> None:
     regression_replay = add_command(regression_sub, "replay", cmd_learning_regression_replay, "Replay local workflow regression cases.")
     regression_replay.add_argument("--limit", type=int, default=None)
 
-    index = learning_sub.add_parser("index", help="Check or rebuild the local workflow learning index.")
-    index_sub = index.add_subparsers(dest="index_command", required=True)
+    index_sub = add_group(learning_sub, "index", help="Check or rebuild the local workflow learning index.")
 
     add_command(index_sub, "check", cmd_learning_index_check, "Validate learning_index.json against local learning records.")
 

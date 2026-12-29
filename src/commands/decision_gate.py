@@ -12,7 +12,7 @@ from ..workflows.decision_gate_receipts import (
 from ..system.record_revision import record_revision_of
 from ..workflows.decision_gates import latest_gate_in, read_decision_gates
 from ..wrapper.sessions import consume_connector_decision_receipt, read_wrapper_session
-from .common import _paths, _json_ok, _print_json as _print_json
+from .common import _paths, _json_ok, _print_json as _print_json, add_group
 
 
 def apply_connector_decision_answer(paths, *, trusted_now: str = "", **raw_payload):
@@ -81,11 +81,10 @@ def cmd_runtime_decision_gate_answer(args: argparse.Namespace) -> int:
 
 def add_runtime_decision_gate_commands(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register the agent/operator-only structured connector ingress."""
-    gate = runtime_sub.add_parser(
-        "decision-gate",
+    gate_sub = add_group(
+        runtime_sub, "decision-gate", dest="runtime_decision_gate_command",
         help="Agent/operator surface for authenticated connector decisions; never accepts free-form chat text.",
     )
-    gate_sub = gate.add_subparsers(dest="runtime_decision_gate_command", required=True)
     answer = gate_sub.add_parser("answer", help="Append an authenticated connector-bound answer and consume it once.")
     answer.add_argument("--gate-id", required=True)
     answer.add_argument("--expected-resume-digest", required=True)

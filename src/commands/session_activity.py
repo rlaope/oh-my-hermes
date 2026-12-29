@@ -15,7 +15,7 @@ from ..workflows.session_activity_receipts import (
     read_session_activity_receipts,
     session_activity_evidence,
 )
-from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
@@ -68,11 +68,10 @@ def cmd_runtime_session_receipt_list(args: argparse.Namespace) -> int:
 
 
 def add_runtime_session_receipt_commands(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    receipt = runtime_sub.add_parser(
-        "session-receipt",
+    receipt_sub = add_group(
+        runtime_sub, "session-receipt",
         help="Ingest or list host-supplied session_activity_receipt/v1 payloads. OMH validates what it is handed; it collects nothing.",
     )
-    receipt_sub = receipt.add_subparsers(dest="session_receipt_command", required=True)
 
     ingest = add_command(
         receipt_sub, "ingest", cmd_runtime_session_receipt_ingest,

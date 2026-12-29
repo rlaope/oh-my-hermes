@@ -21,7 +21,7 @@ from ..release import (
     skill_content_smoke,
 )
 from ..release_install_smoke import install_script_smoke_plan, run_install_script_smoke
-from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
 from .release_notes import add_release_notes_commands
 
 
@@ -204,8 +204,7 @@ def cmd_release_drift(args: argparse.Namespace) -> int:
 
 
 def _add_release_commands(sub) -> None:
-    release = sub.add_parser("release", help="Plan or run release smoke checks for real Hermes installation paths.")
-    release_sub = release.add_subparsers(dest="release_command", required=True)
+    release_sub = add_group(sub, "release", help="Plan or run release smoke checks for real Hermes installation paths.")
     add_release_notes_commands(release_sub)
 
     drift = add_command(

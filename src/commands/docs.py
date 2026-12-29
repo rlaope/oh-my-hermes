@@ -20,6 +20,7 @@ from .common import (
     add_text_or_json_arguments,
     add_command,
     add_flag,
+    add_group,
     command_errors,
 )
 
@@ -530,8 +531,7 @@ def cmd_docs_hermes_skill_parity(args: argparse.Namespace) -> int:
 
 
 def _add_docs_commands(sub) -> None:
-    docs = sub.add_parser("docs", help="Render or check generated OMH workflow reference docs.")
-    docs_sub = docs.add_subparsers(dest="docs_command", required=True)
+    docs_sub = add_group(sub, "docs", help="Render or check generated OMH workflow reference docs.")
 
     claims = add_command(
         docs_sub, "claims", cmd_docs_claims,
@@ -668,8 +668,7 @@ def _add_docs_commands(sub) -> None:
 def _add_harness_commands(sub) -> None:
     from .mcp_tool_name_compatibility import add_harness_mcp_tool_name_compatibility_command
 
-    harness = sub.add_parser("harness", help="List, inspect, and validate workflow harness contracts.")
-    harness_sub = harness.add_subparsers(dest="harness_command", required=True)
+    harness_sub = add_group(sub, "harness", help="List, inspect, and validate workflow harness contracts.")
 
     harness_list = add_command(harness_sub, "list", cmd_harness_list, "List built-in workflow harness contracts.")
     add_text_or_json_arguments(harness_list)

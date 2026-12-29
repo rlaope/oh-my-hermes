@@ -97,6 +97,7 @@ from .common import (
     add_event_input,
     add_event_metadata,
     add_flag,
+    add_group,
     add_json_flag,
     command_errors,
 )
@@ -3756,11 +3757,10 @@ def _add_failure_recovery_arguments(parser) -> None:
 
 
 def _add_executors_commands(coding_sub) -> None:
-    executors = coding_sub.add_parser(
-        "executors",
+    executors_sub = add_group(
+        coding_sub, "executors",
         help="List, opt in to, remove, and check user-declared or preset coding harness executors.",
     )
-    executors_sub = executors.add_subparsers(dest="executors_command", required=True)
 
     listing = add_command(
         executors_sub, "list", cmd_coding_executors_list,
@@ -3799,17 +3799,15 @@ def _add_coding_commands(sub) -> None:
     from .paired_run import add_coding_paired_run_command
     from .work_campaign import add_work_campaign_command
 
-    coding = sub.add_parser("coding", help="Prepare executor-neutral or tracked coding handoff artifacts.")
-    coding_sub = coding.add_subparsers(dest="coding_command", required=True)
+    coding_sub = add_group(sub, "coding", help="Prepare executor-neutral or tracked coding handoff artifacts.")
     add_coding_paired_run_command(coding_sub)
     add_work_campaign_command(coding_sub)
     _add_executors_commands(coding_sub)
 
-    fanout = coding_sub.add_parser(
-        "fanout",
+    fanout_sub = add_group(
+        coding_sub, "fanout",
         help="Validate and freeze a proposed parallel work split into a fanout contract (agent/backend surface).",
     )
-    fanout_sub = fanout.add_subparsers(dest="fanout_command", required=True)
     clarifications = add_command(
         fanout_sub, "clarifications", cmd_coding_fanout_clarifications,
         "Root session: render one bounded delegated question.",
@@ -4166,14 +4164,13 @@ def _add_coding_commands(sub) -> None:
     )
     add_json_flag(model_route)
 
-    category_maestro = coding_sub.add_parser(
-        "category-maestro",
+    category_maestro_sub = add_group(
+        coding_sub, "category-maestro",
         help=(
             "Operator category->model chains for the Maestro dispatch lane "
             "(the same category mixture the Hermes-native delegation lane routes by)."
         ),
     )
-    category_maestro_sub = category_maestro.add_subparsers(dest="category_maestro_command", required=True)
     category_maestro_show = add_command(
         category_maestro_sub, "show", cmd_coding_category_maestro,
         "Render the effective category table per dispatchable profile, operator overrides marked.",
@@ -4215,11 +4212,10 @@ def _add_coding_commands(sub) -> None:
         "Walk each profile's categories with numbered choices on a terminal (Enter keeps the current chain).",
     )
 
-    model_routing = coding_sub.add_parser(
-        "model-routing",
+    model_routing_sub = add_group(
+        coding_sub, "model-routing",
         help="Inspect local model routing readiness or reset stored owner-choice metadata.",
     )
-    model_routing_sub = model_routing.add_subparsers(dest="model_routing_command", required=True)
     model_routing_status = add_command(
         model_routing_sub, "status", cmd_coding_model_routing_status,
         "Explain discovered/confirmed models, Hermes aliases, Maestro recommendations, and stored owner choices.",
@@ -4409,19 +4405,16 @@ def _add_coding_commands(sub) -> None:
         help="JSON object with kind, status, and evidence_ref for an ocr_output or transcript handoff.",
     )
 
-    governance = coding_sub.add_parser("governance", help="Discover explicit-root project governance for prepared handoffs.")
-    governance_sub = governance.add_subparsers(dest="governance_command", required=True)
+    governance_sub = add_group(coding_sub, "governance", help="Discover explicit-root project governance for prepared handoffs.")
     discover = add_command(governance_sub, "discover", cmd_coding_governance_discover)
     discover.add_argument("--project-root", required=True, help="Explicit project root to inspect read-only.")
     discover.add_argument("--governance-default", choices=("not_applicable", "accept", "decline"), default="not_applicable")
 
-    templates = coding_sub.add_parser("templates", help="Show prepared product-family coding templates.")
-    templates_sub = templates.add_subparsers(dest="templates_command", required=True)
+    templates_sub = add_group(coding_sub, "templates", help="Show prepared product-family coding templates.")
     show_template = add_command(templates_sub, "show", cmd_coding_templates_show)
     show_template.add_argument("--family", choices=PRODUCT_FAMILIES, required=True)
 
-    quality_harness = coding_sub.add_parser("quality-harness", help="Show prepared product-family quality harness guidance.")
-    quality_harness_sub = quality_harness.add_subparsers(dest="quality_harness_command", required=True)
+    quality_harness_sub = add_group(coding_sub, "quality-harness", help="Show prepared product-family quality harness guidance.")
     show_quality_harness = add_command(quality_harness_sub, "show", cmd_coding_quality_harness_show)
     show_quality_harness.add_argument("--family", choices=PRODUCT_FAMILIES, required=True)
 
@@ -4439,8 +4432,7 @@ def _add_coding_commands(sub) -> None:
     _add_dynamic_workflow_command(coding_sub)
     _add_capability_snapshot_commands(coding_sub)
 
-    lifecycle = coding_sub.add_parser("lifecycle")
-    lifecycle_sub = lifecycle.add_subparsers(dest="lifecycle_command", required=True)
+    lifecycle_sub = add_group(coding_sub, "lifecycle")
 
     lifecycle_start = add_command(lifecycle_sub, "start", cmd_coding_lifecycle_start)
     _add_coding_request(lifecycle_start, "Coding task description to prepare for Codex lifecycle tracking.")
@@ -4517,11 +4509,10 @@ def _add_coding_commands(sub) -> None:
 
 
 def _add_capability_snapshot_commands(coding_sub) -> None:
-    snapshots = coding_sub.add_parser(
-        "capability-snapshot",
+    snapshot_sub = add_group(
+        coding_sub, "capability-snapshot",
         help="Prepare, persist, inspect, or validate metadata-only executor capability snapshots.",
     )
-    snapshot_sub = snapshots.add_subparsers(dest="capability_snapshot_command", required=True)
 
     prepare = add_command(snapshot_sub, "prepare", cmd_coding_capability_snapshot_prepare, "Build a capability snapshot without writing it.")
     _add_capability_snapshot_build_arguments(prepare)

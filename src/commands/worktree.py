@@ -7,7 +7,7 @@ from ..executors import CODING_EXECUTOR_TARGETS
 from ..core.errors import OmhError
 from ..worktree_creator import list_worktree_records
 from ..wrapper.worktree_binding import build_worktree_executor_binding
-from .common import _paths, _json_ok, _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, add_group, command_errors
 
 
 def cmd_worktree_list(args: argparse.Namespace) -> int:
@@ -43,11 +43,10 @@ def cmd_worktree_bind(args: argparse.Namespace) -> int:
 
 
 def _add_worktree_commands(sub) -> None:
-    worktree = sub.add_parser(
-        "worktree",
+    worktree_sub = add_group(
+        sub, "worktree",
         help="Observe worktree isolation evidence and bind coding handoffs (creation is deferred to native Hermes/Git tooling).",
     )
-    worktree_sub = worktree.add_subparsers(dest="worktree_command", required=True)
 
     listing = add_command(worktree_sub, "list", cmd_worktree_list, "List recent observed OMH worktree records.")
     listing.add_argument("--limit", type=int, default=20)

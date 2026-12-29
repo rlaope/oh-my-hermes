@@ -14,7 +14,7 @@ from ..workflows.workflow_artifact_operations import (
     WorkflowArtifactOperationError,
     run_workflow_artifact_operation,
 )
-from .common import _paths, _json_ok, _print_json as _print_json
+from .common import _paths, _json_ok, _print_json as _print_json, add_group
 
 
 _MAX_INPUT_BYTES: Final = 262_144
@@ -63,11 +63,10 @@ def add_runtime_workflow_artifact_commands(
     runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
     """Register the agent/operator workflow-artifact command group."""
-    artifact = runtime_sub.add_parser(
-        "workflow-artifact",
+    workflows = add_group(
+        runtime_sub, "workflow-artifact", dest="workflow",
         help="Agent/operator surface for bounded metadata-only workflow artifacts; it never executes or schedules work.",
     )
-    workflows = artifact.add_subparsers(dest="workflow", required=True)
     for workflow, operations in WORKFLOW_ARTIFACT_OPERATIONS.items():
         workflow_parser = workflows.add_parser(workflow)
         operation_sub = workflow_parser.add_subparsers(dest="operation", required=True)

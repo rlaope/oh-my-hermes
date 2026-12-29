@@ -14,7 +14,7 @@ from ..mcp_bridge import (
     record_mcp_host_session,
     run_stdio_mcp_server,
 )
-from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_mcp_manifest(args: argparse.Namespace) -> int:
@@ -94,11 +94,7 @@ def cmd_mcp_sessions(args: argparse.Namespace) -> int:
 
 
 def _add_mcp_commands(sub) -> None:
-    mcp = sub.add_parser(
-        "mcp",
-        help="Expose the optional OMH MCP bridge manifest or stdio server for capable hosts.",
-    )
-    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_sub = add_group(sub, "mcp", help="Expose the optional OMH MCP bridge manifest or stdio server for capable hosts.")
 
     manifest = add_command(
         mcp_sub, "manifest", cmd_mcp_manifest,

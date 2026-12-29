@@ -91,7 +91,7 @@ from ..system.stdin_probe import stdin_is_tty
 from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg
 from ..tui.theme import DEFAULT_LAUNCH, LAUNCH_PRESETS, Theme, build_theme, with_launch_look, without_colour
-from .common import _has_generic_failure_signal, _paths, add_command, add_flag
+from .common import _has_generic_failure_signal, _paths, add_command, add_flag, add_group
 from .language import language_from_env, normalize_language, tr
 from .model_chain_picker import pick_chains_interactively
 
@@ -1346,11 +1346,10 @@ def _add_model_chains_commands(sub) -> None:
 
     # The provider record lives beside the chains because it is what reorders
     # them, and `show` already prints it.
-    provider = chains_sub.add_parser(
-        "provider",
+    provider_sub = add_group(
+        chains_sub, "provider", dest="model_chains_provider_command",
         help="Record what this machine's providers serve, or leave one out.",
     )
-    provider_sub = provider.add_subparsers(dest="model_chains_provider_command", required=True)
 
     provider_set = add_command(provider_sub, "set", cmd_model_chains_provider_set, "Record one provider id as serving one model family.")
     provider_set.add_argument("provider", help="Provider id as Hermes names it (a `providers.<id>` key).")

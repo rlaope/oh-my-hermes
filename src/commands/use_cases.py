@@ -18,7 +18,7 @@ from ..use_cases import (
     write_all_use_case_artifacts,
     write_use_case_artifact,
 )
-from .common import _action_label, _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
+from .common import _action_label, _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_cases_list(args: argparse.Namespace) -> int:
@@ -440,8 +440,7 @@ def _route_summary(route: dict[str, object]) -> str:
 
 
 def _add_cases_commands(sub) -> None:
-    cases = sub.add_parser("cases", help="List, inspect, or recommend the G1-G10 Hermes use-case catalog.")
-    cases_sub = cases.add_subparsers(dest="cases_command", required=True)
+    cases_sub = add_group(sub, "cases", help="List, inspect, or recommend the G1-G10 Hermes use-case catalog.")
 
     list_cmd = add_command(cases_sub, "list", cmd_cases_list)
     add_flag(list_cmd, "--json", "Print the full machine-readable use-case catalog.")

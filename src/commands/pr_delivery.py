@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..plugin_bundle.omh import pr_delivery
-from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
 ADOPT_SCHEMA_VERSION = "omh_pr_delivery_adopt/v1"
@@ -350,14 +350,13 @@ def _print_scope(*, on: bool) -> None:
 
 def add_pr_delivery_commands(capability_policy_sub) -> None:
     """Register `show`, `on` and `off` under `omh capability-policy pr-delivery`."""
-    group = capability_policy_sub.add_parser(
-        "pr-delivery",
+    sub = add_group(
+        capability_policy_sub, "pr-delivery",
         help=(
             "Operator: show or change whether this profile's bot may push its own branch and open and update "
             "its own pull request when nobody can answer. Off by default; only you can change it."
         ),
     )
-    sub = group.add_subparsers(dest="pr_delivery_command", required=True)
     show = add_command(sub, "show", cmd_pr_delivery_show, "Show this profile's PR delivery grant and its fixed scope.")
     add_flag(show, "--json", "Print the machine-readable grant status.")
     turn_on = add_command(

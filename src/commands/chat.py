@@ -82,6 +82,7 @@ from .common import (
     add_event_input,
     add_event_metadata,
     add_flag,
+    add_group,
     command_errors,
 )
 from .runtime import _validate_runtime_names
@@ -1132,8 +1133,7 @@ def _add_skill_policy(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_chat_commands(sub) -> None:
-    chat = sub.add_parser("chat", help="Turn wrapper chat events into OMH routing, handoff, and status envelopes.")
-    chat_sub = chat.add_subparsers(dest="chat_command", required=True)
+    chat_sub = add_group(sub, "chat", help="Turn wrapper chat events into OMH routing, handoff, and status envelopes.")
 
     route = add_command(chat_sub, "route", cmd_chat_route, "Route a plain chat message to the most relevant OMH workflow.")
     route.add_argument("message", nargs="*", help="Chat message to route before dispatching to Hermes.")
@@ -1240,11 +1240,10 @@ def _add_chat_commands(sub) -> None:
     codex_followup.add_argument("--evidence-ref", action="append", help="Evidence reference for the observed session/log/source.")
     _add_codex_review_options(codex_followup)
 
-    route_questions = chat_sub.add_parser(
-        "route-questions",
+    route_questions_sub = add_group(
+        chat_sub, "route-questions",
         help="Export the shipped routing corpora as typed route questions, and score answers against them.",
     )
-    route_questions_sub = route_questions.add_subparsers(dest="route_questions_command", required=True)
 
     route_questions_export = add_command(
         route_questions_sub, "export", cmd_chat_route_questions_export,
@@ -1313,8 +1312,7 @@ def _add_chat_commands(sub) -> None:
     route_questions_report.add_argument("--output", default=None, help="Write the full report JSON to this path.")
     add_flag(route_questions_report, "--json", "Print the full report to stdout instead of a summary.")
 
-    session = chat_sub.add_parser("session")
-    session_sub = session.add_subparsers(dest="session_command", required=True)
+    session_sub = add_group(chat_sub, "session")
 
     session_start = add_command(session_sub, "start", cmd_chat_session_start)
     session_start.add_argument("message", nargs="*", help="Chat message to bind to a wrapper session.")

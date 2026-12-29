@@ -182,6 +182,7 @@ from .common import (
     _wants_json,
     add_command,
     add_flag,
+    add_group,
     command_errors,
 )
 from .language import LANGUAGE_CODES, MESSAGES, _messages, language_from_env, normalize_language, tr
@@ -7245,11 +7246,10 @@ def _add_top_level_commands(sub) -> None:
     list_cmd = add_command(sub, "list", cmd_list, "Show the installed managed skill manifest.")
     add_flag(list_cmd, "--json", "Print the full machine-readable manifest.")
 
-    skill_profile = sub.add_parser(
-        "skill-profile",
+    skill_profile_sub = add_group(
+        sub, "skill-profile",
         help="Inspect or explicitly reconcile the installed core/full skill profile.",
     )
-    skill_profile_sub = skill_profile.add_subparsers(dest="skill_profile_command", required=True)
     skill_profile_status = add_command(
         skill_profile_sub, "status", cmd_skill_profile_status,
         "Show the requested profile, the effective installed profile, and retained exceptions.",
@@ -7296,11 +7296,10 @@ def _add_top_level_commands(sub) -> None:
         cmd_capability_policy_status,
     )
 
-    capability_policy = sub.add_parser(
-        "capability-policy",
+    capability_policy_sub = add_group(
+        sub, "capability-policy",
         help="Show or change which OMH capability families this install offers.",
     )
-    capability_policy_sub = capability_policy.add_subparsers(dest="capability_policy_command", required=True)
     capability_policy_status = add_command(
         capability_policy_sub, "status", cmd_capability_policy_status,
         "Show each capability family, whether it is offered, and the command that flips it.",
@@ -7370,8 +7369,7 @@ def _add_top_level_commands(sub) -> None:
     add_flag(probe, "--roadmap", "Include next actions that separate product setup gaps from missing host/runtime evidence.")
     add_flag(probe, "--json", "Print the full machine-readable capability payload.")
 
-    profile = sub.add_parser("profile", help="List or inspect optional visible team role/profile packs.")
-    profile_sub = profile.add_subparsers(dest="profile_command", required=True)
+    profile_sub = add_group(sub, "profile", help="List or inspect optional visible team role/profile packs.")
     profile_list = add_command(profile_sub, "list", cmd_profile_list)
     add_flag(profile_list, "--json", "Print the full machine-readable profile pack catalog.")
     profile_inspect = add_command(profile_sub, "inspect", cmd_profile_inspect)

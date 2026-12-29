@@ -24,7 +24,7 @@ from ..profiles.pack import (
     setup_profile_pack_export_report,
     write_setup_profile_pack,
 )
-from .common import _paths, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group
 from .quickstart import _color, _use_color
 
 
@@ -69,11 +69,10 @@ def cmd_setup_profile_apply(args: argparse.Namespace) -> int:
 
 
 def add_setup_profile_commands(sub: argparse._SubParsersAction) -> None:
-    setup_profile = sub.add_parser(
-        "setup-profile",
+    setup_profile_sub = add_group(
+        sub, "setup-profile",
         help="Export this machine's configured OMH profile, or apply an exported one.",
     )
-    setup_profile_sub = setup_profile.add_subparsers(dest="setup_profile_command", required=True)
 
     export = add_command(
         setup_profile_sub, "export", cmd_setup_profile_export,

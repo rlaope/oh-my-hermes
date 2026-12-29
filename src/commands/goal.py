@@ -37,6 +37,7 @@ from .common import (
     add_revision_guard_arguments,
     add_command,
     add_flag,
+    add_group,
     add_json_flag,
     command_errors,
 )
@@ -268,8 +269,7 @@ def _coordination_board_limit(args: argparse.Namespace) -> int:
 
 
 def _add_goal_commands(sub) -> None:
-    goal = sub.add_parser("goal", help="Manage durable local goal ledgers and completion gates.")
-    goal_sub = goal.add_subparsers(dest="goal_command", required=True)
+    goal_sub = add_group(sub, "goal", help="Manage durable local goal ledgers and completion gates.")
 
     goal_create = add_command(goal_sub, "create", cmd_goal_create)
     goal_create.add_argument("--goal-id", default="")

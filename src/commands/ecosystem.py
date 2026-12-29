@@ -12,7 +12,7 @@ from ..catalogs.awesome_hermes_agent import (
 )
 from ..catalogs.awesome_hermes_agent_outcomes import awesome_hermes_plugin_outcomes
 from ..core.errors import OmhError
-from .common import _print_requested_json, add_command, add_flag
+from .common import _print_requested_json, add_command, add_flag, add_group
 from .plugin_catalog import _add_plugin_catalog_commands
 
 
@@ -129,14 +129,12 @@ def cmd_ecosystem_awesome_outcomes(args: argparse.Namespace) -> int:
 
 
 def _add_ecosystem_commands(sub) -> None:
-    ecosystem = sub.add_parser("ecosystem", help="Inspect external Hermes ecosystem catalogs against OMH surfaces.")
-    ecosystem_sub = ecosystem.add_subparsers(dest="ecosystem_command", required=True)
+    ecosystem_sub = add_group(sub, "ecosystem", help="Inspect external Hermes ecosystem catalogs against OMH surfaces.")
 
-    awesome = ecosystem_sub.add_parser(
-        "awesome-hermes",
+    awesome_sub = add_group(
+        ecosystem_sub, "awesome-hermes", dest="awesome_command",
         help="Compare the awesome-hermes-agent catalog with OMH workflow surfaces.",
     )
-    awesome_sub = awesome.add_subparsers(dest="awesome_command", required=True)
 
     summary = add_command(awesome_sub, "summary", cmd_ecosystem_awesome_summary, "Summarize awesome-hermes-agent coverage.")
     add_flag(summary, "--json", "Print machine-readable coverage summary.")

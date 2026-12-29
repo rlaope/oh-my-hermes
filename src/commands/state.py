@@ -4,7 +4,7 @@ import argparse
 
 from ..core.errors import OmhError as OmhError
 from ..workflow_state import LIFECYCLE_OUTCOMES, WorkflowStateError, clear_workflow_state, finish_workflow_state, list_workflow_states, start_workflow_state
-from .common import _paths, _json_ok, _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, add_group, command_errors
 
 
 def cmd_state_status(args: argparse.Namespace) -> int:
@@ -48,8 +48,7 @@ def cmd_state_clear(args: argparse.Namespace) -> int:
 
 
 def _add_state_commands(sub) -> None:
-    state = sub.add_parser("state", help="Inspect or update lightweight workflow lifecycle state.")
-    state_sub = state.add_subparsers(dest="state_command", required=True)
+    state_sub = add_group(sub, "state", help="Inspect or update lightweight workflow lifecycle state.")
 
     state_status = add_command(state_sub, "status", cmd_state_status)
     state_status.add_argument("--workflow", default=None)

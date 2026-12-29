@@ -87,7 +87,7 @@ from ..workflows.recurring_intents import (
     write_recurring_intent,
 )
 from ..system.local_store import utc_now
-from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_json_flag, command_errors
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_json_flag, add_group, command_errors
 
 
 DEFAULT_OPS_LIST_LIMIT = 20
@@ -792,8 +792,7 @@ def _add_ops_commands(sub) -> None:
     from .skill_pattern_risk_review import add_ops_skill_pattern_risk_review_command
     from .toolcall_rules import add_ops_toolcall_rules_command
 
-    ops = sub.add_parser("ops", help="Create, inspect, validate, and export local operations artifacts.")
-    ops_sub = ops.add_subparsers(dest="ops_command", required=True)
+    ops_sub = add_group(sub, "ops", help="Create, inspect, validate, and export local operations artifacts.")
 
     add_ops_provider_profile_posture_command(ops_sub)
     add_ops_memory_provider_posture_command(ops_sub)

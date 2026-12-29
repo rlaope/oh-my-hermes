@@ -21,7 +21,7 @@ from ..maintenance.update_check import (
     update_check_cache_path,
     write_update_check_policy,
 )
-from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def _status_payload(paths) -> dict[str, object]:
@@ -124,11 +124,10 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
 
 
 def _add_update_check_commands(sub) -> None:
-    group = sub.add_parser(
-        "update-check",
+    group_sub = add_group(
+        sub, "update-check",
         help="Configure the opt-in startup check against the main branch of rlaope/oh-my-hermes.",
     )
-    group_sub = group.add_subparsers(dest="update_check_command", required=True)
 
     status = add_command(group_sub, "status", cmd_update_check_status, "Show the update-check mode, interval, and last known outcome.")
     add_flag(status, "--json", "Print the machine-readable status payload.")

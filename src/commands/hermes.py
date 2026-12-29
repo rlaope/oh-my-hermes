@@ -55,6 +55,7 @@ from .common import (
     add_event_input,
     add_event_metadata,
     add_flag,
+    add_group,
     command_errors,
 )
 
@@ -357,8 +358,7 @@ def cmd_hermes_briefing(args: argparse.Namespace) -> int:
     )
 
 def _add_hermes_commands(sub) -> None:
-    hermes = sub.add_parser("hermes", help="Build Hermes-facing plan and readiness scaffolds for natural-language work.")
-    hermes_sub = hermes.add_subparsers(dest="hermes_command", required=True)
+    hermes_sub = add_group(sub, "hermes", help="Build Hermes-facing plan and readiness scaffolds for natural-language work.")
 
     add_command(hermes_sub, "readiness", cmd_hermes_readiness, "Inspect Hermes Agent runtime surfaces and OMH reinforcement coverage.")
 

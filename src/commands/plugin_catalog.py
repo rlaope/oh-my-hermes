@@ -36,7 +36,7 @@ from ..workflows.plugin_catalog_snapshots import (
     PluginCatalogSnapshotError,
     load_plugin_catalog_snapshot,
 )
-from .common import _print_json, _wants_json
+from .common import _print_json, _wants_json, add_group
 
 
 def cmd_ecosystem_plugin_catalog_coverage(args: argparse.Namespace) -> int:
@@ -78,11 +78,10 @@ def _emit(args: argparse.Namespace, payload: dict[str, Any]) -> None:
 
 
 def _add_plugin_catalog_commands(ecosystem_sub) -> None:
-    plugin_catalog = ecosystem_sub.add_parser(
-        "plugin-catalog",
+    plugin_catalog_sub = add_group(
+        ecosystem_sub, "plugin-catalog",
         help="Reconcile a supplied host plugin catalog snapshot with OMH workflow ownership.",
     )
-    plugin_catalog_sub = plugin_catalog.add_subparsers(dest="plugin_catalog_command", required=True)
 
     coverage = plugin_catalog_sub.add_parser(
         "coverage",

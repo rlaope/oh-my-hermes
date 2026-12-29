@@ -4,7 +4,7 @@ import argparse
 
 from ..core.errors import OmhError
 from ..playbooks import inspect_playbook, list_playbooks, recommend_playbooks
-from .common import _action_label, _print_requested_json, add_command, add_flag, command_errors
+from .common import _action_label, _print_requested_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_playbook_list(args: argparse.Namespace) -> int:
@@ -129,8 +129,7 @@ def _short_summary(value: str, *, limit: int) -> str:
 
 
 def _add_playbook_commands(sub) -> None:
-    playbook = sub.add_parser("playbook", help="Recommend or inspect complete Hermes workflow playbooks.")
-    playbook_sub = playbook.add_subparsers(dest="playbook_command", required=True)
+    playbook_sub = add_group(sub, "playbook", help="Recommend or inspect complete Hermes workflow playbooks.")
 
     playbook_list = add_command(playbook_sub, "list", cmd_playbook_list)
     add_flag(playbook_list, "--json", "Print the full machine-readable playbook catalog.")

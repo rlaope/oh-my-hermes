@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from ..core.errors import OmhError
 from ..menubar_app import setup_menubar_app, start_menubar_app, stop_menubar_app, uninstall_menubar_app
 from ..menubar_status import build_menubar_status_payload, read_process_overlay_file
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 _TABLE_VALUE_DISPLAY_LIMIT = 48
@@ -59,8 +59,7 @@ def cmd_menubar_uninstall(args: argparse.Namespace) -> int:
 
 
 def _add_menubar_commands(sub) -> None:
-    menubar = sub.add_parser("menubar", help="Install or inspect the OMH menu bar helper.")
-    menubar_sub = menubar.add_subparsers(dest="menubar_command", required=True)
+    menubar_sub = add_group(sub, "menubar", help="Install or inspect the OMH menu bar helper.")
 
     status = add_command(menubar_sub, "status", cmd_menubar_status, "Show the OMH menu bar status summary.")
     status.add_argument("--limit", type=int, default=3, help="Maximum recent runtime runs to inspect.")

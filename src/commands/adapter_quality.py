@@ -6,7 +6,7 @@ from pathlib import Path
 
 from omh.adapter_quality import build_adapter_quality_delivery_card, build_adapter_quality_observation, link_adapter_quality_session, prepare_adapter_quality_delivery, record_adapter_quality_delivery, write_adapter_quality_observation
 
-from .common import _paths, _json_ok, _print_json as _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_group, command_errors
 
 
 def cmd_adapter_quality_observe(args: argparse.Namespace) -> int:
@@ -54,8 +54,7 @@ def cmd_adapter_quality_link(args: argparse.Namespace) -> int:
 
 
 def _add_adapter_quality_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    quality = sub.add_parser("adapter-quality", help="Record adapter-owned web, desktop, and app quality evidence.")
-    commands = quality.add_subparsers(dest="adapter_quality_command", required=True)
+    commands = add_group(sub, "adapter-quality", help="Record adapter-owned web, desktop, and app quality evidence.")
     observe = add_command(commands, "observe", cmd_adapter_quality_observe, "Validate a metadata-only adapter quality manifest.")
     observe.add_argument("--manifest", required=True)
     link = add_command(commands, "link", cmd_adapter_quality_link, "Link one wrapper session to adapter quality state.")

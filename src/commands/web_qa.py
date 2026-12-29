@@ -28,7 +28,7 @@ from omh.workflows.web_visual_qa_contracts import (
 
 from .browser_skill_promotion import add_browser_skill_promotion_commands
 from .browser_workflow_learning import add_browser_trace_commands
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 from .web_qa_observations import add_web_qa_observation_commands
 
 
@@ -331,11 +331,7 @@ def _print_card_or_summarize(args: argparse.Namespace, card: JsonObject) -> None
 
 
 def _add_web_qa_commands(sub) -> None:
-    web_qa = sub.add_parser(
-        "web-qa",
-        help="Prepare and record screenshot-backed web visual QA evidence packages.",
-    )
-    web_qa_sub = web_qa.add_subparsers(dest="web_qa_command", required=True)
+    web_qa_sub = add_group(sub, "web-qa", help="Prepare and record screenshot-backed web visual QA evidence packages.")
 
     package = add_command(web_qa_sub, "package", cmd_web_qa_package, "Create a web_visual_qa_package/v2 from supplied metadata.")
     package.add_argument("--package-id", default="")

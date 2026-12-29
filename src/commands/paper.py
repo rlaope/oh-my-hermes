@@ -21,7 +21,7 @@ from ..paper_learning import (
     validate_paper_learning_store,
     write_paper_learning_record,
 )
-from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 DEFAULT_PAPER_LIST_LIMIT = 20
@@ -216,8 +216,8 @@ def cmd_paper_audit(args: argparse.Namespace) -> int:
 
 
 def _add_paper_commands(sub) -> None:
-    paper = sub.add_parser(
-        "paper",
+    paper_sub = add_group(
+        sub, "paper",
         help="Record and resume paper-learning reading progress: one card plus a chunk ledger per paper.",
         description=(
             "Durable store for the paper-learning skill: one paper_learning_card/v1 plus an append-only chunk ledger "
@@ -225,7 +225,6 @@ def _add_paper_commands(sub) -> None:
             "recorded next section. The source file is hashed for identity, never parsed."
         ),
     )
-    paper_sub = paper.add_subparsers(dest="paper_command", required=True)
     audit_init = paper_sub.add_parser("audit-init", help="Agent infrastructure: create all-unknown audit inputs; no evaluation.")
     audit_init.add_argument("--out", required=True)
     audit_init.add_argument("--metric", choices=("acc", "acc_norm"), default="acc")

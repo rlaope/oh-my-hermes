@@ -124,6 +124,7 @@ from .common import (
     add_text_or_json_arguments,
     add_command,
     add_flag,
+    add_group,
     add_json_flag,
     command_errors,
 )
@@ -1414,8 +1415,7 @@ def _add_runtime_commands(sub) -> None:
     from .session_activity import add_runtime_session_receipt_commands
     from .workflow_artifacts import add_runtime_workflow_artifact_commands
 
-    runtime = sub.add_parser("runtime", help="Read and record local prepared-vs-observed runtime evidence.")
-    runtime_sub = runtime.add_subparsers(dest="runtime_command", required=True)
+    runtime_sub = add_group(sub, "runtime", help="Read and record local prepared-vs-observed runtime evidence.")
 
     runtime_status = add_command(runtime_sub, "status", cmd_runtime_status, "Inspect local runtime store paths and state.")
     add_text_or_json_arguments(runtime_status)
@@ -1643,14 +1643,13 @@ def _add_runtime_commands(sub) -> None:
     )
     add_flag(runtime_team_readiness, "--all", "Inspect all runtime targets.")
 
-    runtime_todo = runtime_sub.add_parser(
-        "todo",
+    todo_sub = add_group(
+        runtime_sub, "todo", dest="runtime_todo_command",
         help=(
             "Agent/operator surface: declare, clear, or read the metadata-only plan todo "
             "list rendered by OMH HUD surfaces."
         ),
     )
-    todo_sub = runtime_todo.add_subparsers(dest="runtime_todo_command", required=True)
     todo_set = add_command(
         todo_sub, "set", cmd_runtime_todo_set,
         "Write the todo list (agent/operator surface; items are declarations, not evidence).",
@@ -1682,15 +1681,14 @@ def _add_runtime_commands(sub) -> None:
             ),
         )
 
-    runtime_verdict = runtime_sub.add_parser(
-        "verdict",
+    verdict_sub = add_group(
+        runtime_sub, "verdict", dest="runtime_verdict_command",
         help=(
             "Agent/operator surface: read the verification verdicts, review finding sets, and QA "
             "results sessions declared through `omh_todo action=record`. Read-only; every row is a "
             "model declaration, never observed evidence."
         ),
     )
-    verdict_sub = runtime_verdict.add_subparsers(dest="runtime_verdict_command", required=True)
     verdict_show = add_command(
         verdict_sub, "show", cmd_runtime_verdict_show,
         help=(

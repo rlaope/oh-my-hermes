@@ -28,7 +28,7 @@ from ..codegraph.uml import (
     render_plantuml,
     render_uml_text,
 )
-from .common import _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
+from .common import _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_codegraph_build(args: argparse.Namespace) -> int:
@@ -109,11 +109,7 @@ def cmd_codegraph_uml(args: argparse.Namespace) -> int:
 
 
 def _add_codegraph_commands(sub) -> None:
-    codegraph = sub.add_parser(
-        "codegraph",
-        help="Build static local codegraph artifacts for prepared coding context.",
-    )
-    codegraph_sub = codegraph.add_subparsers(dest="codegraph_command", required=True)
+    codegraph_sub = add_group(sub, "codegraph", help="Build static local codegraph artifacts for prepared coding context.")
 
     build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Build a static local Python AST codegraph.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")

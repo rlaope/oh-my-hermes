@@ -22,7 +22,7 @@ from ..quality.cross_harness_benchmark_input import (
     decode_benchmark_bytes,
 )
 from ..quality.cross_harness_benchmark_values import JsonValue
-from .common import add_flag
+from .common import add_flag, add_group
 
 
 INPUT_SCHEMA: Final = "cross_harness_benchmark_cli_input/v1"
@@ -228,15 +228,14 @@ def _print_json(value: dict[str, JsonValue]) -> None:
 def _add_benchmark_commands(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
-    benchmark = sub.add_parser(
-        "benchmark",
+    commands = add_group(
+        sub, "benchmark",
         help="Agent/operator-facing offline benchmark validation and scoring (does not execute agents).",
         description=(
             "Agent/operator-facing offline benchmark assessment. It reads exactly one explicit "
             "JSON envelope and does not execute agents, dispatch work, read runtime state, or write artifacts."
         ),
     )
-    commands = benchmark.add_subparsers(dest="benchmark_command", required=True)
     _add_benchmark_command(
         commands,
         "validate",

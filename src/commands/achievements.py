@@ -15,7 +15,7 @@ from ..workflows.hermes_achievements import (
     render_achievements_markdown,
     snapshot_freshness_text,
 )
-from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def cmd_achievements_summary(args: argparse.Namespace) -> int:
@@ -126,11 +126,10 @@ def cmd_achievements_export(args: argparse.Namespace) -> int:
 
 
 def _add_achievements_commands(sub) -> None:
-    achievements = sub.add_parser(
-        "achievements",
+    achievements_sub = add_group(
+        sub, "achievements",
         help="Observe local hermes-achievements plugin badges without rescanning Hermes session history.",
     )
-    achievements_sub = achievements.add_subparsers(dest="achievements_command", required=True)
 
     summary = add_command(achievements_sub, "summary", cmd_achievements_summary, "Summarize observed unlocks, top tier, and recent unlocks.")
     summary.add_argument("--recent", type=int, default=5, help="Maximum recent unlocks to include.")

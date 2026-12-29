@@ -9,7 +9,7 @@ from ..plugin_observations import (
     read_plugin_host_observations,
     record_plugin_host_observation,
 )
-from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_plugin_observe_host(args: argparse.Namespace) -> int:
@@ -49,11 +49,7 @@ def cmd_plugin_observations(args: argparse.Namespace) -> int:
 
 
 def _add_plugin_commands(sub) -> None:
-    plugin = sub.add_parser(
-        "plugin",
-        help="Record host-observed OMH plugin load/use evidence without claiming execution.",
-    )
-    plugin_sub = plugin.add_subparsers(dest="plugin_command", required=True)
+    plugin_sub = add_group(sub, "plugin", help="Record host-observed OMH plugin load/use evidence without claiming execution.")
 
     observe_host = add_command(
         plugin_sub, "observe-host", cmd_plugin_observe_host,

@@ -31,7 +31,7 @@ from ..workflows.research_receipt_check import (
     ReceiptCheckInputError,
     check_draft_receipts,
 )
-from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_requested_json, command_errors
+from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_requested_json, add_group, command_errors
 from .research_screening import add_screening_commands
 
 
@@ -214,20 +214,18 @@ def _render_litqa2_grade(payload: dict[str, Any]) -> str:
 
 
 def _add_research_commands(sub) -> None:
-    research = sub.add_parser(
-        "research",
+    research_sub = add_group(
+        sub, "research",
         help="Agent infrastructure: check research drafts against fetch receipts; score research on LitQA2.",
         description=(
             "Agent-facing backend for the research skills. Normal use is asking Hermes for research; "
             "these commands verify what a session's web tools really opened and grade benchmark answers."
         ),
     )
-    research_sub = research.add_subparsers(dest="research_command", required=True)
-    receipts = research_sub.add_parser(
-        "receipts",
+    receipts_sub = add_group(
+        research_sub, "receipts",
         help="Fetch receipts (research_fetch_receipt/v1) recorded by post_tool_call for web tools.",
     )
-    receipts_sub = receipts.add_subparsers(dest="receipts_command", required=True)
     verify = receipts_sub.add_parser(
         "verify",
         help="Check every citation in a draft against the session tree's fetch receipts; exit 0 only when all were fetched.",
@@ -246,16 +244,11 @@ def _add_research_commands(sub) -> None:
     verify.add_argument("--json", action="store_true", help="Print the citation_receipt_check/v1 payload.")
     verify.set_defaults(func=cmd_research_receipts_verify)
 
-    evaluation = research_sub.add_parser(
-        "eval",
-        help="Score the research workflow on a pinned benchmark sample.",
-    )
-    eval_sub = evaluation.add_subparsers(dest="eval_command", required=True)
-    litqa2 = eval_sub.add_parser(
-        "litqa2",
+    eval_sub = add_group(research_sub, "eval", help="Score the research workflow on a pinned benchmark sample.")
+    litqa2_sub = add_group(
+        eval_sub, "litqa2",
         help="LitQA2: freeze a seeded sample into task files, then grade both arms' answers.",
     )
-    litqa2_sub = litqa2.add_subparsers(dest="litqa2_command", required=True)
     prepare = litqa2_sub.add_parser(
         "prepare",
         help="Write task files, an answer key and a manifest for a seeded LitQA2 sample into an empty DIR.",

@@ -27,7 +27,7 @@ from ..maintenance.auto_resume_state import (
 )
 from ..system.stdin_probe import stdin_is_tty
 from ..tui import shell_hook
-from .common import _json_ok, _print_json as _print_json, _wants_json, add_command, add_flag
+from .common import _json_ok, _print_json as _print_json, _wants_json, add_command, add_flag, add_group
 
 STATUS_SCHEMA = "omh_auto_resume_status/v1"
 # Set inside a Hermes or OMH TUI session, or on CI: a shell there is not a terminal the person reopened.
@@ -165,11 +165,10 @@ def cmd_auto_resume_shell_start(args: argparse.Namespace) -> int:
 
 
 def _add_auto_resume_commands(sub) -> None:
-    group = sub.add_parser(
-        "auto-resume",
+    group_sub = add_group(
+        sub, "auto-resume",
         help="Whether a dropped OMH session reopens by itself, and the opt-in shell hook for new terminals.",
     )
-    group_sub = group.add_subparsers(dest="auto_resume_command", required=True)
 
     status = add_command(group_sub, "status", cmd_auto_resume_status, "Show the mode, the shell hooks and the dropped sessions waiting.")
     add_flag(status, "--json", "Print the machine-readable status payload.")

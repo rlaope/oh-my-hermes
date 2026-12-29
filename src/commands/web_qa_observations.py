@@ -29,7 +29,7 @@ from omh.workflows.web_qa_observation_store import (
     read_web_qa_observation,
 )
 
-from .common import _json_ok, _print_json as _print_json, command_errors
+from .common import _json_ok, _print_json as _print_json, add_group, command_errors
 
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -112,11 +112,10 @@ def cmd_web_qa_motion_gate(args: argparse.Namespace) -> int:
 
 def add_web_qa_observation_commands(parent_subparsers) -> None:
     """Add ``observation plan/import/show/compare`` below an existing web-QA parser."""
-    observation = parent_subparsers.add_parser(
-        "observation",
+    sub = add_group(
+        parent_subparsers, "observation", dest="web_qa_observation_command",
         help="Prepare, import, inspect, and compare managed host-owned web-QA observations.",
     )
-    sub = observation.add_subparsers(dest="web_qa_observation_command", required=True)
 
     plan = sub.add_parser("plan", help="Normalize a plan and report whether its run identity is already completed.")
     _project_root(plan)
@@ -142,11 +141,10 @@ def add_web_qa_observation_commands(parent_subparsers) -> None:
     compare.add_argument("--deployment-observation-json", metavar="PATH", default="", help="Explicit host-observed closed deployment record for a canary candidate; never a success flag.")
     compare.set_defaults(func=cmd_web_qa_observation_compare)
 
-    motion = sub.add_parser(
-        "motion",
+    motion_sub = add_group(
+        sub, "motion", dest="web_qa_motion_command",
         help="Agent/operator: import and gate metadata-only motion_interaction_capture/v1 records for one planned cell.",
     )
-    motion_sub = motion.add_subparsers(dest="web_qa_motion_command", required=True)
     motion_import = motion_sub.add_parser("import", help="Admit one host motion-capture receipt against a plan cell and the checkout revision; stores no media.")
     _project_root(motion_import)
     motion_import.add_argument("--plan-json", required=True, metavar="PATH")

@@ -14,7 +14,7 @@ from ..materials import (
     validate_materials_store,
     write_material_artifact,
 )
-from .common import _paths, _json_ok, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, add_flag, add_group, command_errors
 
 
 DEFAULT_MATERIALS_LIST_LIMIT = 20
@@ -150,11 +150,7 @@ def _limit_from_args(args: argparse.Namespace, *, default: int) -> int | None:
 
 
 def _add_materials_commands(sub) -> None:
-    materials = sub.add_parser(
-        "materials",
-        help="Create, inspect, validate, and export material-processing artifacts.",
-    )
-    materials_sub = materials.add_subparsers(dest="materials_command", required=True)
+    materials_sub = add_group(sub, "materials", help="Create, inspect, validate, and export material-processing artifacts.")
 
     plan = add_command(
         materials_sub, "plan", cmd_materials_plan,
