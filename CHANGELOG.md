@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Recover a missed owner question.** The existing goals loop can retry an unanswered question once on the original chat route for adopted goals and explicitly enrolled native tasks. Paused or muted work stays quiet (#4251).
+- **Doctor recognizes actual Hermes usage.** Native callbacks record session and task identity without copying model text or adding receipts to tool results. Repeated identical observations are sampled (#4240 by @bovali, #4233).
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).
