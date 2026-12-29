@@ -8,7 +8,8 @@ import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const mock = mockAck(mockPort(), "x1", "op-only");
+const MOCK = mockPort();
+const mock = mockAck(MOCK, "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; account?: string };
