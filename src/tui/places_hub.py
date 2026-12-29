@@ -204,6 +204,9 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
                           "·", "" if row.encrypted_or_unavailable else row.text, row.source)
                     for row in signals.conduit_events
                     if ("conduit_inbox", f"conduit:{row.id}") not in covered)
+    # A dismissal stays listed, dimmed, so `u` can take it back.
+    rows.extend(_Item(f"dismissed:{card.id}", f"Dismissed: {card.title}", "", "·", card.summary, card.attribution, card)
+                for card in snapshot.initiatives if card.place == "signals" and card.dismissed and not card.muted)
     rows.extend(_Item(f"muted:{rule}", f"Muted: {card.title}", "", "·", card.summary, card.attribution, card)
                 for rule, card in muted.items())
     # What failed or needs you leads, quiet and paused rows close the list; ties keep their order.
@@ -689,6 +692,8 @@ class PlacesHub(Pager):
         if isinstance(target, InitiativeCard):
             if target.muted:
                 return ("u unmute", "s stage")
+            if target.dismissed:
+                return ("u restore", "s stage")
             act = ("d/u dismiss/mute",) if target.status == "active" else ()
             ticket = act and target.structured_diagnosis and self.ticket_board_ok
             return (*act, "s stage", *(("p ticket",) if ticket else ()))

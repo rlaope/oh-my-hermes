@@ -11,7 +11,7 @@ from omh.tui.escapes import strip_escapes
 from omh.tui.kanban_actions import Ticket, TicketRef
 from omh.tui.keys import CHAR, END, ENTER, ESCAPE, PAGE_DOWN, Key
 from omh.tui.places_hub import SIZE_NOTICE, PlacesHub
-from omh.tui.places_initiatives import InitiativeCard
+from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore
 from omh.tui.places_reader import PlacesSnapshot, ReaderFence
 from omh.tui.places_store import (
     ArtifactEntry, ArtifactsProjection, ExecutionRecord, InboxEntry, InboxProjection, InspectionVerdict,
@@ -534,3 +534,16 @@ class PlacesHubTests(unittest.TestCase):
         self.assertNotIn("j/k", screen)
         hub.take(snapshot("signals"))
         self.assertIn("Nothing needs you.", draw(hub))
+
+    def test_a_dismissed_signal_can_be_brought_back(self) -> None:
+        store = InitiativePreferenceStore()
+        store.dismiss("key", 5.0)
+        self.assertTrue(store.restore("key"))
+        self.assertEqual(store.snapshot()[0], {})
+        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron",
+                              status="dismissed", dismissed=True)
+        hub = PlacesHub("signals")
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        screen = draw(hub)
+        self.assertIn("Dismissed: Backup failed", screen)
+        self.assertIn("u restore", screen)
