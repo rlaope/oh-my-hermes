@@ -1864,7 +1864,9 @@ def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
     """
     if not any(mark in part for mark in _STORE_GLOB):
         return False
-    if _STORE_DIR in part:
+    # Away from the store, a glob that spells its name counts only if it can expand to it: `test_pr_delivery*`
+    # and a jq `test("pr_delivery.*")` cannot. fnmatch reads no braces, so a brace word spelling it counts.
+    if _STORE_DIR in part and (near_store or any(_STORE_DIR in word and "{" in word for word in part.split())):
         return True
     if not fnmatch.fnmatchcase(_STORE_DIR, part):
         return False

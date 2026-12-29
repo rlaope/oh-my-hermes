@@ -98,10 +98,10 @@ ORDINARY = (
     "echo hi >> ~/Vault/note.md", "git -C ~/Vault commit -am x", "echo 'export A=1' >> ~/.zshrc", "npm install -g cowsay", "pip install yt-dlp",
     "env A=1 osascript -e beep", "sh -c 'open -a Notes'", 'zsh -lc "cd ~/Downloads && rm a.zip"', "python3 -c 'print(3>2)'", "echo $((3>2))",
     "[[ 3 > 2 ]] && open -a Mail", "rsync -a ~/Pictures nas:/backup", "ssh nas 'rm x'", "find ~/Downloads -name '*.dmg' -delete", "python3 tidy.py",
-    "pytest -q", "echo 'unfinished", "")
+    "pytest -q", "git push", "git push --dry-run origin HEAD", "echo 'unfinished", "")
 # Ordinary edits of a project, typed inside it.
 PROJECT = (
-    "git commit -am x", "git add -A && git commit -m y", "git checkout -b f", "git push", "git -C ~/code/app pull", "sed -i '' s/a/b/ src/x.py",
+    "git commit -am x", "git add -A && git commit -m y", "git checkout -b f", "git -C ~/code/app pull", "sed -i '' s/a/b/ src/x.py",
     "sed -i.bak -e s/a/b/ src/x.py", "perl -pi -e s/a/b/ src/x.py", "echo x > src/x.py", "printf x >> README.md", "cat > src/new.py <<'EOF'\nprint(1)\nEOF",
     "cat <<EOF > src/new.py\nx\nEOF", "npm install react", "pnpm add zod", "uv add rich", "rm src/x.py", "mv src/x.py src/y.py", "mkdir -p src/lib",
     "touch src/a.py", "cp /tmp/x src/", "patch -p1 < /tmp/d.diff", "git apply /tmp/d.diff", "env A=1 git commit -m x", "sh -c 'echo x > src/x.py'",

@@ -45,7 +45,7 @@ _LOOKS = 12
 # stands for one thing counts anywhere in it, `terminal` only as the whole name (Stripe has one too), and GitHub and its like go by what the
 # tool writes. In doubt the chat keeps the tool.
 _WORK = re.compile(
-    r"execute_code|delegate_task|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
+    r"execute_code|delegate_task|lsp_\w+|omh_(?!remember$|memory$|status$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
     r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|"
     r"desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
     r"neovim|xcode[^_]*|language_server|local_files|claude_code|codex)(?:_[^_]+)*|"
