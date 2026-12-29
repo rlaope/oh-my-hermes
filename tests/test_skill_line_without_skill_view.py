@@ -88,7 +88,7 @@ class DecidedSkillWithoutSkillViewTests(unittest.TestCase):
             context = self._context("Buy a domain, no shell commands.", FILES)
         self.assertNotIn("omh-terminal", context)
         self.assertIn("omh-spend-gate", context)
-        self.assertIn("ask the person", context)
+        self.assertIn(skill_shortlist._GATE_FIRST_STEP["spend-gate"], context)
 
     @mock.patch.dict("os.environ", LEAN)
     def test_quoted_refusals_and_other_sessions_keep_their_terminal_route(self) -> None:

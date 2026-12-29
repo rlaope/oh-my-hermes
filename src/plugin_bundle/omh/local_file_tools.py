@@ -387,12 +387,13 @@ _NAMED_CHANGE = re.compile(
     r"(?:(?:shorten|convert)\b|use\b[^\n.!]{1,96}\bby (?:changing|editing|replacing|updating)\b)", re.I,
 )
 _REVIEW = re.compile(
-    r"[?？]|\b(?:read[- ]?only|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
-    r"(?:do not|don['’]t|never|no)\s+(?:edit|write|patch|modify|apply|change|touch))"
+    r"[?？]|\b(?:read[- ]?only|only read\b|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
+    r"(?:do not|don['’]t|never|no)\s+(?:edit|write|patch|modify|apply|change|touch|(?:repair|access|read|open)\b))"
     r"|\b(?:(?:do not|don['’]t|never)\s+(?:use|call|invoke)|without(?:\s+(?:using|calling|invoking))?|no)"
-    r"\s+(?:any\s+)?(?:external\s+|file\s+)?tools?\b"
-    r"|\b(?:(?:do not|don['’]t|never)\s+(?:access|read|open)|without\s+(?:accessing|reading|opening|touching|modifying))"
-    r"\s+(?:(?:any|the)\s+)?(?:(?:local|project)\s+)?(?:files?|workspace|repo(?:sitory)?|disk)\b"
+    r"\s+(?:(?:any|the)\s+)?(?:external\s+|file\s+)?`?(?:tools?|read_file|patch|write_file|search_files)\b"
+    r"|\bwithout\s+(?:accessing|reading|opening)\b"
+    r"|\bwithout\s+(?:touching|modifying)\s+(?:(?:any|the|that)\s+)?(?:(?:local|project)\s+)?"
+    r"(?:files?|workspace|repo(?:sitory)?|disk|`?[\w./-]{1,140}\.[a-z0-9]{1,16})\b"
     r"|\b(?:no file access|(?:use only|using only|work only from|rely only on) "
     r"(?:this |(?:the )?(?:provided|supplied|pasted|inline) )(?:source|code|snippet|text))\b"
     r"|\b(?:ask(?: me)?|confirm) +(?:first|before)\b|\b(?:approval|permission|confirmation) +(?:first|required)\b"
@@ -445,6 +446,20 @@ _INDIRECT_EDIT = re.compile(
 )
 
 
+_FUNCTION_SITE = re.compile(
+    r"\b[a-z_]\w{0,63}\((?:[a-z_]\w{0,63}(?:, *[a-z_]\w{0,63}){0,15})?\) +in +@", re.I,
+)
+
+
+def _function_list(listed: str, count: int) -> bool:
+    """Bind every named function to its own file, with no unpaired references."""
+    reduced, matches = _FUNCTION_SITE.subn("@", listed)
+    return (matches == count
+            and bool(re.fullmatch(r"(?:please +)?(?:fix|repair|correct) +@(?:, +@)*,? +and +@"
+                                  r"(?: +for +[a-z][\w -]{0,79})?", reduced, re.I))
+            and not re.search(r"\b(?:context|comparison|only|illustration|reading|inspection)\b", reduced, re.I))
+
+
 def _focused_targets(text: str) -> list[str]:
     """Bind each path to the same imperative, including one after a symptom description."""
     paths = _SOURCE.findall(text)
@@ -462,8 +477,8 @@ def _focused_targets(text: str) -> list[str]:
         if _PATCH_EXISTING.match(clause) and _SOURCE.findall(clause) == paths:
             if len(paths) > 1:
                 listed = _SOURCE.sub("@", clause.rstrip(".!")).replace("`", "")
-                if (not re.fullmatch(r"(?:please +)?(?:fix|repair|correct) +[^.!?@]*@(?:, +@)*,? +and +@",
-                                     listed, re.I)
+                if (not (_function_list(listed, len(paths)) or re.fullmatch(
+                        r"(?:please +)?(?:fix|repair|correct) +[^.!?@]*@(?:, +@)*,? +and +@", listed, re.I))
                         or re.search(r"\b(?:except|exclude|ignore|skip|reference|preserve|leave|keep)\b", listed, re.I)):
                     return []
             return paths

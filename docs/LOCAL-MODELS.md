@@ -82,7 +82,9 @@ or `plugins.entries.omh.settings.local_profile`):
      replacement code or infer a test outcome.
    - In focused mode, a direct English repair request listing two to four
      Python files can receive these reminders while retaining all file
-     tools. The hints ask the model to trace cases such as ties, missing
+     tools. A list may pair each named function with its file, as in
+     “Repair parse(s) in parser.py and emit(rows) in writer.py.”
+     The hints ask the model to trace cases such as ties, missing
      keys, unequal lengths or a zero remainder when the corresponding
      operations appear in a complete read. The focused repair reminder
      includes at most two distinct checks. It distinguishes reductions

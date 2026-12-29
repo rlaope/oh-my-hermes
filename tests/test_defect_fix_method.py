@@ -155,8 +155,8 @@ class PreLlmCallTests(unittest.TestCase):
         self.assertNotIn("omh-terminal", context)
         method = context[context.index(HEAD):].split("\n", 1)[0]
         self.assertLess(len(method), 260)
-        for word in ("scope", "Trace", "variants", "boundaries", "execution"):
-            self.assertIn(word, method)
+        self.assertEqual(method, llm_hooks._LOCAL_FILE_METHOD)
+        self.assertNotIn(METHOD_BLOCK, context)
         self.assertNotIn("omh_gather_evidence", context)
         self.assertNotIn("Run impacted tests", context)
         self.assertNotIn(HEAD, self.context(message, first=False, tool_names=files))

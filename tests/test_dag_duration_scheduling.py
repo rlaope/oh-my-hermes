@@ -113,12 +113,14 @@ class SchedulingTests(unittest.TestCase):
     def test_define_can_use_prior_bound_children_without_adopting_them(self) -> None:
         with homes() as home:
             slots_table(home)
-            ledger = history(home.omh)
+            # Define persists the canonical workspace, including the drive on Windows.
+            workspace = home.omh.parent
+            ledger = history(home.omh, workspace=str(workspace.resolve()))
             home.hermes.joinpath("config.yaml").write_text(
                 "delegation:\n  max_concurrent_children: 1\nplugins:\n  entries:\n    omh:\n"
                 "      settings:\n        dag_schedule: duration\n", encoding="utf-8")
             with patch.object(dag_tool, "_children", return_value=ledger), \
-                    patch.object(dag_tool, "_workspace_root", return_value="/repo"), \
+                    patch.object(dag_tool, "_workspace_root", return_value=str(workspace)), \
                     patch.object(dag_tool, "_duration_routes", return_value={"quick": ("p", "m", "high")}):
                 result = call(action="define", run="goal", nodes=graph())
             self.assertTrue(result["scheduling"]["applied"])

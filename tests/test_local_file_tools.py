@@ -313,6 +313,31 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
                 self.assertNotIn("local_file_step", result["reason"])
                 self.assertEqual(result["request"]["tools"], stock)
 
+    def test_focused_repair_treats_each_named_function_and_file_as_one_target(self) -> None:
+        stock = local_file_tools.compact_file_tools(self.request["tools"])
+        pair = "Repair render(rows) in src/html.py and format_rows(rows, width) in src/text.py"
+        for text, paths in (
+            (pair + ".", ["src/html.py", "src/text.py"]),
+            (pair + " for a small display. Do not edit other files.", ["src/html.py", "src/text.py"]),
+            ("Please repair `parse(s)` in `a.py`, emit() in b.py, and check(x) in c.py.",
+             ["a.py", "b.py", "c.py"]),
+        ):
+            with self.subTest(text=text):
+                self.request["messages"] = [{"role": "user", "content": text}]
+                self.assertEqual(local_file_tools._focused_targets(text), paths)
+                result = self._apply(session_id="file-guidance", OMH_LOCAL_FILE_EDITS="focused")
+                self.assertEqual(result["request"]["tools"], stock)
+                self.assertIn("local_file_step", result["reason"])
+                self.assertNotIn("local_file_step", self._apply(session_id="file-guidance")["reason"])
+        for suffix in (" for reference.", " for context only.", " after approval.", ". Do not modify rows.",
+                       ". Ask me first.", ". Do not read src/text.py.", ". Only read the first file.",
+                       ". Review only.", ". No tools.", ". Also see helper.py."):
+            with self.subTest(suffix=suffix):
+                self.request["messages"] = [{"role": "user", "content": pair + suffix}]
+                result = self._apply(session_id="file-guidance", OMH_LOCAL_FILE_EDITS="focused")
+                self.assertNotIn("local_file_step", result["reason"])
+                self.assertEqual(result["request"]["tools"], stock)
+
     def test_focused_multiple_repairs_check_a_successful_subset_once(self) -> None:
         code = "def total(x):\n    return x * 5"
         reads = self._batch("read_file")
@@ -432,10 +457,30 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
                 updated = self._apply(session_id="file-guidance")["request"]
                 self.assertEqual(updated["tools"], local_file_tools.compact_file_tools(self.request["tools"]))
 
+    def test_named_access_and_tool_vetoes_cover_every_file_step(self) -> None:
+        compact = local_file_tools.compact_file_tools(self.request["tools"])
+        for veto in ("Do not read src/rates.py.", "Never open that file.", "Don't access the source.",
+                     "Do this without reading src/rates.py.", "Never repair src/rates.py.",
+                     "Do not use the tools.", "No access to files.", "Do not call read_file.",
+                     "Do this without modifying src/rates.py.", "Do this without touching the file.",
+                     "Don't use `patch`.", "Never invoke the write_file tool."):
+            for focused in ("", "focused"):
+                for tool in ("read_file", "patch"):
+                    batch = self._batch(tool)
+                    batch[0]["content"] = "Fix src/rates.py. " + veto
+                    for rows in (batch[:1], batch):
+                        with self.subTest(veto=veto, mode=focused, tool=tool, length=len(rows)):
+                            self.request["messages"] = rows
+                            result = self._apply(session_id="file-guidance", OMH_LOCAL_FILE_EDITS=focused)
+                            self.assertNotIn("local_file_step", result["reason"])
+                            self.assertEqual(result["request"]["messages"], rows)
+                            self.assertEqual(result["request"]["tools"], compact)
+
     def test_examples_and_unrelated_limits_preserve_ordinary_file_guidance(self) -> None:
         for extra in ("", "\n> No tools.", "\n```text\nDo not call tools.\n```",
                       "\n<omh-context>\nNo file access.", " Do not use shell commands.",
-                      " Use only the source tree for reference."):
+                      " Use only the source tree for reference.", " Return without modifying the input.",
+                      " Compute the result without modifying values."):
             with self.subTest(extra=extra):
                 batch = self._batch("read_file")
                 batch[0]["content"] = "Fix the validation routine in validator.py." + extra

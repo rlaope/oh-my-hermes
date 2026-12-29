@@ -30,8 +30,11 @@ class CodegraphLanguageCoverageTests(unittest.TestCase):
     def test_the_skills_state_the_static_language_boundary(self):
         for skill in ("omh-codebase-uml", "omh-codegraph-refresh"):
             with self.subTest(skill=skill):
-                self.assertIn("Python and TypeScript/TSX", _text(skill))
-                self.assertIn("static relative imports and re-exports", _text(skill))
+                content = _text(skill).casefold()
+                for language in ("python", "typescript", "tsx"):
+                    self.assertIn(language, content)
+                self.assertRegex(content, r"static[^.\n]{0,80}relative[^.\n]{0,80}import")
+                self.assertIn("re-export", content)
 
 
 class DebuggingReferencesTests(unittest.TestCase):

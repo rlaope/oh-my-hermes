@@ -112,6 +112,7 @@ class WorkResumeTest(unittest.TestCase):
         with sqlite3.connect(self.hermes / "state.db") as connection:
             connection.execute("ALTER TABLE sessions ADD COLUMN cwd TEXT")
             connection.execute("UPDATE sessions SET cwd = ? WHERE id IN ('here', 'exact')", (root,))
+        connection.close()
         for row in rows[1:]:
             self.declare(row["id"], texts=(row["id"],), done=0)
         work = self.resume("here", limit=4)["work"]
@@ -120,6 +121,19 @@ class WorkResumeTest(unittest.TestCase):
         self.assertEqual(self.resume("here", limit=1)["work"], work[:1])
         self.assertEqual(work[-1]["proximity"], "other or unknown repository")
         self.assertNotIn(root, json.dumps(work))
+
+    def test_stored_workspace_identity_is_independent_of_the_reader_os(self):
+        for root, equivalent, clone in (
+            ("/projects/a/widget", "/projects/a/./widget", "/projects/b/widget"),
+            (r"C:\work\widget", "C:/work/widget", "D:/work/widget"),
+            (r"\\server\share\widget", r"\\server\share\.\widget", r"\\other\share\widget"),
+        ):
+            with self.subTest(root=root):
+                self.assertEqual(work_resume._absolute(root), work_resume._absolute(equivalent))
+                self.assertTrue(work_resume._absolute(root))
+                self.assertNotEqual(work_resume._absolute(root), work_resume._absolute(clone))
+        for invalid in ("../widget", "/projects/a/../widget", "C:widget", r"C:\work\..\widget"):
+            self.assertFalse(work_resume._absolute(invalid))
 
     def test_only_an_explicit_attended_request_gets_bounded_choices_from_other_sessions(self):
         from omh.plugin_bundle.omh.hooks import llm_hooks

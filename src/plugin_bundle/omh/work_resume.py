@@ -44,7 +44,7 @@ import re
 import sqlite3
 import time
 from datetime import datetime
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 
@@ -280,7 +280,7 @@ def _absolute(value: object) -> str:
     # matching by basename. Same-named clones remain distinct.
     if not isinstance(value, str) or not value or "\0" in value:
         return ""
-    path = Path(value) if value.startswith("/") else PureWindowsPath(value)
+    path = PurePosixPath(value) if value.startswith("/") else PureWindowsPath(value)
     return str(path) if path.is_absolute() and ".." not in path.parts else ""
 
 
