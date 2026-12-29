@@ -745,6 +745,29 @@ mod tests {
         assert!(DshChat::start(&tmp, Some("session-x --yolo"), |_| {}).is_err());
     }
 
+    #[cfg(unix)]
+    fn scripted_chat(tmp: &Path, script: PathBuf, resume: Option<&str>) -> (DshChat, Arc<Mutex<Vec<Event>>>) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let o = out.clone();
+        let chat = DshChat(Arc::new(Inner {
+            _folder_use: None,
+            cwd: tmp.to_path_buf(),
+            patch: tmp.join(".omher").join("dsh").join("headless.patch.yml"),
+            launch: vec![script.into()],
+            path_env: std::env::var_os("PATH").unwrap_or_default(),
+            state: Mutex::new(Dsh::new(&tmp.to_string_lossy(), resume)),
+            sink: Arc::new(Mutex::new(Box::new(move |x| {
+                if let ChatOut::Event(e) = x {
+                    o.lock().unwrap().push(e)
+                }
+            }))),
+            run: Mutex::new(None),
+        }));
+        (chat, out)
+    }
+
     /// A stand-in harness on pipes: reads the message from stdin, prints a recorded run, and the chat shows it;
     /// the next message carries the session id the first one reported.
     #[cfg(unix)]
@@ -765,24 +788,7 @@ mod tests {
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = Arc::new(Mutex::new(Vec::<Event>::new()));
-        let o = out.clone();
-        let chat = DshChat(Arc::new(Inner {
-            _folder_use: None,
-            cwd: tmp.clone(),
-            patch: tmp.join(".omher").join("dsh").join("headless.patch.yml"),
-            launch: vec![script.clone().into()],
-            path_env: std::env::var_os("PATH").unwrap_or_default(),
-            state: Mutex::new(Dsh::new(&tmp.to_string_lossy(), None)),
-            sink: Arc::new(Mutex::new(Box::new(move |x| {
-                if let ChatOut::Event(e) = x {
-                    o.lock().unwrap().push(e)
-                }
-            }))),
-            run: Mutex::new(None),
-        }));
+        let (chat, out) = scripted_chat(&tmp, script, None);
         let ends = || out.lock().unwrap().iter().filter(|e| s(e, "event") == "turn.end").count();
         let wait = |n: usize| {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -968,25 +974,8 @@ mod tests {
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = Arc::new(Mutex::new(Vec::<Event>::new()));
-        let o = out.clone();
         let old = "session-0badbeef-0000-4000-8000-000000000003";
-        let chat = DshChat(Arc::new(Inner {
-            _folder_use: None,
-            cwd: tmp.clone(),
-            patch: tmp.join(".omher").join("dsh").join("headless.patch.yml"),
-            launch: vec![script.clone().into()],
-            path_env: std::env::var_os("PATH").unwrap_or_default(),
-            state: Mutex::new(Dsh::new(&tmp.to_string_lossy(), Some(old))),
-            sink: Arc::new(Mutex::new(Box::new(move |x| {
-                if let ChatOut::Event(e) = x {
-                    o.lock().unwrap().push(e)
-                }
-            }))),
-            run: Mutex::new(None),
-        }));
+        let (chat, out) = scripted_chat(&tmp, script, Some(old));
         chat.input(Input::Send { text: "Reply with exactly: ok".into(), images: vec![], id: String::new() }).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while (out.lock().unwrap().iter().all(|e| s(e, "event") != "turn.end") || chat.0.run.lock().unwrap().is_some()) && Instant::now() < deadline {
