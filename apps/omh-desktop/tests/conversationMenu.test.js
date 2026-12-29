@@ -198,3 +198,55 @@ test("a sidebar share, copy and fork stay bound to the chosen row while navigati
   menu.sync()
   assert.equal(menu.active(), false)
 })
+
+test("one click archives and restores the chosen row without activating it or losing its section", () => {
+  for (const groupBy of ["status", "projects"]) {
+    const { s, row, shelf, storage } = fixture()
+    s.groupBy = groupBy
+    shelf.set(row.id, { alias:"Notes & ideas", section:"Work" })
+    const notices = []
+    const menu = conversationMenu(s, {
+      title, blocked:() => false, ref:() => undefined, render:() => sidebar(s),
+      notify:text => notices.push(text), action:assert.fail,
+    })
+    const target = {index:"1", conversation:row.id, operation:"archive"}
+    assert.match(sidebar(s), /data-action="threadArchive"\s+data-index="1" data-conversation="b" data-operation="archive"\s+aria-label="Archive · Notes &amp; ideas"/)
+    menu.quickArchive(target, false)
+    assert.equal(s.c.stored, "a")
+    assert.equal(conversationShelf({...s}, storage).get(row.id).archived, true)
+    assert.doesNotMatch(sidebar(s), /data-action="session:1"/)
+    s.folded = new Set(["@archive"])
+    assert.match(sidebar(s), /data-operation="restore"\s+aria-label="Restore to sidebar · Notes &amp; ideas"/)
+    menu.quickArchive(target, false)
+    menu.quickArchive({...target, operation:"restore"}, false)
+    assert.deepEqual(conversationShelf({...s}, storage).get(row.id), {alias:"Notes & ideas", section:"Work"})
+    assert.equal(s.c.stored, "a")
+    assert.equal(notices.length, 2)
+  }
+})
+
+test("a stale, busy, offline or blocked quick action cannot hide a conversation", () => {
+  const {s, row, shelf} = fixture()
+  const chat = s.c
+  const target = {index:"0", conversation:"a", operation:"archive"}
+  const menu = conversationMenu(s, {
+    title, blocked:() => s.restoring, ref:() => chat, render:assert.fail, notify:assert.fail,
+  })
+  for (const key of ["pending", "creating", "pasting", "running", "decisions"]) {
+    assert.match(sidebar(s), /data-conversation="a"/)
+    chat[key] = key === "decisions" ? [{}] : true
+    assert.doesNotMatch(sidebar(s), /data-conversation="a"/)
+    menu.quickArchive(target)
+    chat[key] = key === "decisions" ? [] : false
+  }
+  s.restoring = true
+  menu.quickArchive(target)
+  s.restoring = false
+  s.offline = true
+  assert.doesNotMatch(sidebar(s), /threadArchive/)
+  menu.quickArchive(target)
+  s.offline = false
+  s.sessions = [row, s.sessions[0]]
+  menu.quickArchive(target)
+  assert.equal(shelf.revision, 0)
+})

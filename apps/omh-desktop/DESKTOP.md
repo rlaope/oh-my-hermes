@@ -108,6 +108,11 @@ without a reliable path. The sidebar never resumes a chat to discover its direct
 Choose a group heading to collapse it. The plus button starts a draft in that project
 or selects it for your current unsent draft. Sending is still a separate action.
 
+Hover over an idle conversation or focus it with Tab. Select **Archive** beside
+**…** to move it to **Archived** without opening it. Expand **Archived** and
+select **Restore to sidebar** to bring it back. Running conversations and
+those waiting for your input stay visible.
+
 Right-click a conversation, use its **…** menu or press Shift+F10 on the row.
 Pin it, give it a sidebar name, mark it unread, organize it in a section or
 archive it. These choices belong to the local profile. Restoring a chat from

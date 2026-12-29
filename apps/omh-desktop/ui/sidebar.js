@@ -1,5 +1,5 @@
 import { sidebarGrip } from "./sidebarResize.js"
-import { conversationShelf, menuIcon } from "./conversationMenu.js"
+import { archiveAction, archiveBlocked, conversationShelf, menuIcon } from "./conversationMenu.js"
 import { hasDraft } from "./tabs.js"
 import { updateNotice } from "./updates.js"
 import { isProjectPath } from "./project.js"
@@ -127,7 +127,12 @@ function thread(s, { session, i, live, status }) {
     "wide thread " + (!s.page && s.c === live ? "sel" : ""),
     name + " · " + status + (request ? " · " + request : ""),
   )
-  return `<div class="conversationRow" data-index="${i}">${open}
+  const operation = archiveAction(s, session, live, status)
+  const label = operation === "archive" ? "Archive" : "Restore to sidebar"
+  const quick = operation ? `<button type="button" class="threadArchive" data-action="threadArchive"
+    data-index="${i}" data-conversation="${esc(session.id)}" data-operation="${operation}"
+    aria-label="${label} · ${esc(name)}" title="${label}">${menuIcon(operation === "archive" ? "archive" : "refresh")}</button>` : ""
+  return `<div class="conversationRow" data-index="${i}">${open}${quick}
     <button type="button" class="threadMenu" data-action="threadMenu:${i}" aria-haspopup="menu"
       aria-expanded="false" aria-label="Actions for ${esc(name)}" title="Conversation actions">${icon("dots")}</button></div>`
 }
@@ -340,6 +345,7 @@ export function sidebar(s) {
         l.stored === c.stored &&
         l.title === c.title &&
         l.running === liveWorking(c) &&
+        l.archiveBlocked === archiveBlocked(c) &&
         l.waiting === c.decisions?.length &&
         l.request === requestLabel(c) &&
         l.cwd === c.info?.cwd &&
@@ -352,6 +358,7 @@ export function sidebar(s) {
     stored: c.stored,
     title: c.title,
     running: liveWorking(c),
+    archiveBlocked: archiveBlocked(c),
     waiting: c.decisions?.length,
     request: requestLabel(c),
     cwd: c.info?.cwd,

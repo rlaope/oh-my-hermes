@@ -40,12 +40,13 @@ test("release notes match every packaged version and work without an update chec
 
 test("migrate older Desktop installs and announce upgrades once per device, never downgrades", () => {
   for (const [version, expanded] of [
-    [null, ["022", "021", "020"]],
-    ["0.1.9", ["022", "021", "020"]],
-    ["0.1.19", ["022", "021", "020"]],
-    ["0.1.20", ["022", "021"]],
-    ["0.1.21", ["022"]],
-    ["0.1.22", []],
+    [null, ["023", "022", "021", "020"]],
+    ["0.1.9", ["023", "022", "021", "020"]],
+    ["0.1.19", ["023", "022", "021", "020"]],
+    ["0.1.20", ["023", "022", "021"]],
+    ["0.1.21", ["023", "022"]],
+    ["0.1.22", ["023"]],
+    ["0.1.23", []],
   ]) {
     const storage = device(version)
     storage.setItem("omh.desktop.reopen.v1.another-profile", "unrelated private content")
@@ -55,7 +56,7 @@ test("migrate older Desktop installs and announce upgrades once per device, neve
       assert.doesNotMatch(html, /unrelated private content/)
       assert.match(html, /Review file edits.*Track work/)
       assert.deepEqual([...html.matchAll(/data-row="release-(\d+)" open/g)].map(match => match[1]), expanded)
-      assert.match(html, /Also in 0\.1\.22.*Also in 0\.1\.21.*Also in 0\.1\.20/)
+      assert.match(html, /Also in 0\.1\.23.*Also in 0\.1\.22.*Also in 0\.1\.21.*Also in 0\.1\.20/s)
       assert.match(html, /Focus on one conversation.*reasoning level.*bot’s recent work/s)
       opened++
     }, true), true)
