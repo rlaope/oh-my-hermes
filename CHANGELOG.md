@@ -4,6 +4,24 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 7.0.2 - 2026-12-29
+
+Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).
+The 7.0.1 tag was superseded before stable publication. If you're upgrading
+from 7.0.0, the following changes are especially useful.
+
+- **Handover replaces `/persistent outcome` for measured goals.** Existing
+  watches end at their next check. With `omh handover on`, describe the target
+  in chat and review the proposed measurement and token budget before approving it.
+  To enable handover in Discord, Telegram or Slack after a 7.0.0 install, run
+  `omh handover off` and then `omh handover on` once after updating.
+- **Project memory reuses checks within a lookup.** Each result still has to
+  meet its review and access rules.
+- **The code graph follows TypeScript and TSX imports.** After a graph build,
+  an edit request can show likely callers and a related test.
+- **DAG checks can compare a failing test with a passing control.** OMH records
+  what ran before and after the fix and flags results when the workspace changes.
+
 ## 7.0.1 - 2026-12-29
 
 - **Reviewed project memory reuses work within a lookup.** When several entries
