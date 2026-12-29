@@ -8,6 +8,7 @@
 // 5. x -> confirm -> the row goes (thread.remove); Cancel keeps it and sends nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> threads-{menu,states-dark,states-light,confirm}.png
 import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -79,6 +80,86 @@ async function seed(page: Page) {
     ],
   });
   return { notes, nightly, slack, docs, og };
+}
+
+test("a direct thread handover is not a chat send or a draft replay", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await mock("mock.projects", { bot: "kami", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });
+  await setup(page);
+  await page.getByTestId("composer").fill("untouched");
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handov");
+  await expect(page.locator(".sk-row").filter({ hasText: "handover" }).first()).toBeVisible({ timeout: 2500 });
+  await box.press("Enter");
+  await box.pressSequentially("Use B for save and regression only.");
+  await box.press("Enter");
+  await expect(page.getByTestId("handover-receipt").first()).toBeVisible();
+  await expect(box).toHaveValue("");
+  const sent = async () => (await calls("thread.handover")).filter((x) => x.params.text);
+  expect((await sent()).map((x) => x.params.text)).toEqual(["/handover Use B for save and regression only."]);
+  expect(await calls("chat.send")).toHaveLength(0);
+  await box.fill("/handover A draft");
+  await page.getByTestId("thread-back").click();
+  await expect(page.getByTestId("composer")).toHaveValue("untouched");
+  await page.getByTestId(`thread-row-${id}`).click();
+  await box.press("Enter");
+  expect(await sent()).toHaveLength(1);
+});
+
+test("a bound thread receipt opens the confirmed card", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "default", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await mock("mock.projects", { bot: "default", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });
+  let receipt = { state: "filed", project: "Demo", task: "t_abc01234", title: "Atomic save and reload regression only", board: "default", status: "ready" };
+  let body = "Exclude A and UI changes";
+  let sent = 0;
+  const opened: string[] = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const p = JSON.parse(String(raw));
+      const answer = (result: unknown) => ws.send(JSON.stringify({ id: p.id, ok: true, result }));
+      if (p.op === "thread.handover") {
+        if (p.text) {
+          sent++;
+          if (process.env.OMH_TEST_HERMES_STOCK_REPO) {
+            const result = runStock(p);
+            receipt = result.receipt;
+            body = result.body;
+            expect(result.cards).toBe(1);
+            expect(result.submissions).toBe(1);
+            expect(body).toContain(id);
+            expect(body).toContain("because writes race");
+          }
+          return answer({ state: "checking" });
+        }
+        return answer(receipt);
+      }
+      if (p.op === "kanban.show") {
+        opened.push(`${p.bot}/${p.board}/${p.task}`);
+        return answer({ board: receipt.board, task: { id: receipt.task, title: receipt.title, body, status: receipt.status,
+          assignee: "default", events: [], comments: [], parents: [], children: [] } });
+      }
+      server.send(raw);
+    });
+  });
+  await setup(page);
+  await page.getByTestId("bot-default").click();
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handover Use B for save and regression only.");
+  await box.press("Enter");
+  const line = page.getByTestId("handover-receipt");
+  await line.getByText("Check receipt").click();
+  await line.getByText(/Atomic save/).click();
+  await expect(page.getByRole("dialog").getByText(/Exclude A and UI changes/).first()).toBeVisible();
+  expect(opened).toContain(`default/default/${receipt.task}`);
+  expect(sent).toBe(1);
+});
+
+function runStock(frame: unknown) {
+  const script = "import sys,json; from tests.test_omher_thread_handover import native; print(json.dumps(native(json.load(sys.stdin))))";
+  return JSON.parse(execFileSync("python3", ["-c", script], { cwd: "../..", input: JSON.stringify(frame), encoding: "utf8", timeout: 65000 }));
 }
 
 test.beforeEach(async () => {

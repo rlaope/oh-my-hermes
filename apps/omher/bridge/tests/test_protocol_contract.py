@@ -25,6 +25,7 @@ BRIDGE_EXTRAS: dict[str, str] = {
     "projects.list": "src/threads/types.ts ThreadOps",
     "thread.create": "src/threads/types.ts ThreadOps",
     "thread.list": "src/threads/types.ts ThreadOps",
+    "thread.handover": "src/threads/types.ts ThreadOps",
     "thread.move": "src/threads/types.ts ThreadOps",
     "thread.open": "src/threads/types.ts ThreadOps",
     "thread.project": "src/threads/types.ts ThreadOps",

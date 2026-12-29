@@ -1645,6 +1645,19 @@ class SubagentEvents(unittest.TestCase):
 
 
 class DocPins(unittest.TestCase):
+    def test_thread_handover_stages_only_on_the_local_connection(self) -> None:
+        self.assertEqual(DOC.read_text(encoding="utf-8").count("\n119.1. `thread.handover`"), 1)
+        source, _, methods = _bridge_ast()
+        op = methods["op_thread_handover"]
+        body = "\n".join(source.splitlines()[op.lineno - 1:op.end_lineno])
+        for fence in ("self.local_desktop", "self.read_only", "ws not in self.clients", "thread_record_ids",
+                      '"plugin.omh.stage_thread_handover"', "binding.issue", "op_kanban_show"):
+            self.assertIn(fence, body)
+        calls = [node for node in ast.walk(op) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+        self.assertFalse({call.func.attr for call in calls} & {"_kanban_run", "op_chat_send", "op_chat_steer"})
+        submit, = [call for call in calls if call.func.attr == "_submit"]
+        self.assertEqual(ast.unparse(submit), "self._submit(conn, main, relay.PREFIX + ticket, ticket, queued=True)")
+
     def test_boundary_doc_states_each_rule(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in RULES:

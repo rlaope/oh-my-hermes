@@ -220,9 +220,13 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     try:
         directive = _pre_tool_call(kwargs, timing)
     except Exception:  # Hermes runs the call when this hook raises
+        if main_session.relay_create(kwargs):
+            return {"action": "block", "message": "Thread card checks failed."}
         if refused := main_session.held(kwargs):
             return refused
         raise
+    if directive and directive.get("action") != "block" and main_session.relay_create(kwargs):
+        return {"action": "block", "message": "Competing card directives. Check the original thread."}
     # After the gates, so nothing here can skip one: a person's free chat refuses work tools and passes on an answer.
     if not directive or directive.get("action") != "block":
         free_chat = main_session.before_tool(kwargs, _tool_arguments(kwargs))
