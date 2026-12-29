@@ -86,6 +86,9 @@ changed source.
 | `chain_table_rows()` / `MODEL_DISPLAY_LABELS` in `src/catalogs/model_chain_table.py` and `SHIPPED_MODEL_RECOMMENDATIONS` via `tools/render_site_model_chains.py` | `site/docs/model-routing/index.html` region `omh:site-model-chains` (Pages re-renders it on every deploy) | `uv run python tools/render_site_model_chains.py --write` | local `tools/render_site_model_chains.py --check`; renderer/catalog invariants in `tests/test_site_model_chains.py` (no committed-byte CI gate) |
 | `SHIPPED_MODEL_RECOMMENDATIONS` in `src/coding/model_recommendations.py` via `src/catalogs/model_chain_table.py` | marked chain-table region of `docs/INSTALLATION.md` (the public chain table; the READMEs link to it) | `uv run python -m omh.cli docs chain-table` | `docs chain-table --check`; round-trip equality in `tests/test_model_chain_table.py` |
 
+- The Pages GEO build adds skill dates and commit links from first-parent
+  changes to `SKILL.md` and `references/full-contract.md`. It requires full
+  history. Scheduled builds alone never advance those dates.
 - Static locale catalogs are all-or-nothing: missing/invalid inputs are errors,
   and block publication. Keep all nine catalogs in sync with the published
   language registry. Never publish fixture translations. `--root` and

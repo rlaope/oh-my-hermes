@@ -2770,6 +2770,25 @@ a.reference-link:hover,
   text-transform: uppercase;
 }
 
+.skills-page .docs-hero > p {
+  max-width: var(--measure);
+  color: var(--muted);
+}
+
+.skills-page .skill-updates {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.skill-updates strong {
+  color: var(--ink);
+}
+
+.skill-updates a {
+  color: var(--accent);
+}
+
 .skill-card__source {
   margin-top: 14px !important;
   font-size: 13px !important;

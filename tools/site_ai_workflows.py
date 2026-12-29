@@ -92,6 +92,42 @@ AGENTS = Workflow(
             ("omh-agent-debug", "omh-agent-ops-review", "omh-run-efficiency"),
             ("/faq/#model-usage", "Why extra models can appear in usage reports"),
         ),
+        Question(
+            "false-success", "False positives in CI",
+            "Why did a coding agent report success when checkout still fails?",
+            "Check which revision and test the agent ran. Reproduce the duplicate charge on the original "
+            "revision and run the same test on the patch. If both runs pass, trace the simulated timeout "
+            "through the payment adapter. A fallback that returns an empty result could hide the failure "
+            "from both the test and the agent.",
+            "Compare these two CI logs with the retry test. Show where it checks the number of charges, "
+            "identify any skipped assertions and propose a test that fails on the original revision.",
+            ("omh-app-debugging", "omh-failure-signal-audit", "omh-build-failure-triage"),
+            ("/faq/#check-results", "Checking the evidence behind a result"),
+        ),
+        Question(
+            "rollout", "Review and rollout",
+            "How do I review and roll out a fix written by an AI agent?",
+            "Ask the reviewer to check the exact commit that passed CI. In the pull request, identify "
+            "the retry cases tested and any live payment behavior still untested. Plan a limited rollout "
+            "with a named owner. Watch duplicate charges alongside failed orders so a drop in successful "
+            "payments cannot masquerade as a fix.",
+            "Draft the checkout PR from these test results. Propose a rollout with a stop rule for "
+            "duplicate charges and a rollback owner. Leave deployment for a separate approval.",
+            ("omh-commit-pr-authoring", "omh-production-audit", "omh-deploy-and-monitor"),
+            ("/use-cases/coding/", "From coding handoff to verification"),
+        ),
+        Question(
+            "skill-updates", "Keeping skills current",
+            "How do I check whether my Hermes Agent skills are up to date?",
+            "Compare your installed OMH version and profile with the published release for your channel. "
+            "A skill change on the main branch can precede a release. Run `omh update` to refresh managed "
+            "skills, finish active work and reopen the terminal. Run `omh doctor` in the same profile, "
+            "then try the original task to confirm the behavior you need.",
+            "Check whether the latest released code review instructions are available in this profile. "
+            "Show the source revision and local evidence, and tell me what still needs a restart.",
+            ("omh-docs", "omh-doctor", "omh-skill-health"),
+            ("/faq/#update-stale", "Why a running session can keep older behavior"),
+        ),
     ),
 )
 
@@ -163,6 +199,30 @@ APPS = Workflow(
             ("omh-skill-eval", "omh-skill-health"),
             ("/docs/skills/", "Browse skill instructions and example requests"),
         ),
+        Question(
+            "multimodal-inputs", "Receipts and screenshots",
+            "How should a multimodal support assistant handle an unreadable receipt?",
+            "Keep the original image and the extracted fields distinct. If the purchase date is blurry, "
+            "mark it unknown and ask for the missing detail before applying the return window. Check "
+            "what information may leave the team before sharing a screenshot with a model provider. "
+            "Verify any redaction on the actual file that would be sent.",
+            "Review this sample receipt for a return. List readable fields, flag uncertain digits and "
+            "draft a follow-up question. Keep the image local and do not send a reply.",
+            ("omh-media-input", "omh-data-share-review", "omh-support-operations"),
+            ("/faq/#safe-report", "Choosing what to share in a report"),
+        ),
+        Question(
+            "accessible-citations", "Accessible citations",
+            "How do I test an AI answer with long citations on mobile?",
+            "Render the reply with a long translated policy title and several source links. Check that "
+            "the return deadline and its exception stay together when the text wraps. Follow each link "
+            "by keyboard and check the destination. A screenshot can show clipping, while a screen reader "
+            "test can tell you whether two links sound identical.",
+            "Prepare a mobile review of this answer in English and Korean. Verify the translated exception, "
+            "capture the narrow layout and list keyboard and screen reader checks that still need a run.",
+            ("omh-localization-review", "omh-visual-qa", "omh-accessibility-audit"),
+            ("/docs/design-orchestration/#evidence-title", "Evidence for a rendered design"),
+        ),
     ),
 )
 
@@ -233,6 +293,30 @@ LOCAL = Workflow(
             "from reproduced results and draft a checklist for testing the most relevant change.",
             ("omh-research-department", "omh-source-finder", "omh-model-optimization"),
             ("/docs/model-routing/#missing", "How OMH handles unavailable models"),
+        ),
+        Question(
+            "research-updates", "Checking AI research",
+            "How do I verify AI news about a faster open-weight model?",
+            "Trace the headline to the paper, model card and current runtime documentation. Record "
+            "publication and retrieval dates separately. Compare the paper’s hardware, batch size, "
+            "precision and output length with your workload. If the paper reports throughput on many "
+            "GPUs, leave the latency of a single ticket on your GPU open until you measure it.",
+            "Check this speed claim against the latest paper revision and the serving engine’s release "
+            "notes. Cite the benchmark table and identify what I need to reproduce on one GPU.",
+            ("omh-web-research", "omh-paper-learning", "omh-repro-audit"),
+            ("/docs/local-models/#boundary", "Interpreting results from a specific benchmark"),
+        ),
+        Question(
+            "model-decision-report", "Weekly model report",
+            "How do I turn weekly AI updates into a model adoption decision?",
+            "Start the report with what changed since the previous review. For each candidate, pair the "
+            "dated announcement with a result on your own tickets or mark the test pending. Recommend "
+            "keeping the current model, testing a candidate or rolling it out. Include the evaluation "
+            "files and check that the report links to the exact runs behind its recommendation.",
+            "Draft a one-page model decision for this week using the supplied release notes and test "
+            "results. List missing comparisons, check the attachments and leave the report unpublished.",
+            ("omh-decide", "omh-report-package", "omh-deliverable-package"),
+            ("/use-cases/company-ops/", "Decision briefs and operating reviews"),
         ),
     ),
 )

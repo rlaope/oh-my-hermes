@@ -115,6 +115,19 @@ class SiteSkillGuideTests(unittest.TestCase):
                         [body] = re.findall(rf'<p class="skill-example__{label}">(.*?)</p>', card)
                         self.assertEqual(html.unescape(re.sub(r"<[^>]+>", "", body)), expected.replace("`", ""))
 
+    def test_related_links_come_from_public_skill_references(self) -> None:
+        records = {r["name"]: r for r in self.records}
+        for name, record in records.items():
+            card = self.page.split(f'id="{name}"', 1)[1].split("</details>", 1)[0]
+            linked = dict(record["related_links"])
+            with self.subTest(skill=name):
+                self.assertNotIn(name, linked)
+                self.assertTrue(set(record["related"]) <= linked.keys())
+                for neighbor, path in linked.items():
+                    self.assertTrue(neighbor in record["related"] or name in records[neighbor]["related"])
+                    self.assertEqual(path, self.mod.skill_path(records[neighbor]))
+                    self.assertIn(f'href="{path}">{neighbor}</a>', card)
+
     def test_shared_rail_lines_do_not_repeat_across_cards(self) -> None:
         counts: dict[str, int] = {}
         for rec in self.records:

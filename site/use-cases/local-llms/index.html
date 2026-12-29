@@ -60,7 +60,7 @@
         "@context": "https://schema.org",
         "@type": "ItemList",
         "name": "Local LLMs, fine-tuning and inference with Hermes Agent",
-        "numberOfItems": 5,
+        "numberOfItems": 7,
         "itemListElement": [
           {
             "@type": "ListItem",
@@ -91,6 +91,18 @@
             "position": 5,
             "name": "How can I track AI model releases and decide when to switch?",
             "url": "https://omher.app/use-cases/local-llms/#model-releases"
+          },
+          {
+            "@type": "ListItem",
+            "position": 6,
+            "name": "How do I verify AI news about a faster open-weight model?",
+            "url": "https://omher.app/use-cases/local-llms/#research-updates"
+          },
+          {
+            "@type": "ListItem",
+            "position": 7,
+            "name": "How do I turn weekly AI updates into a model adoption decision?",
+            "url": "https://omher.app/use-cases/local-llms/#model-decision-report"
           }
         ]
       }
@@ -120,6 +132,8 @@
         <a href="#quantization">Quantization</a>
         <a href="#inference">Serving benchmarks</a>
         <a href="#model-releases">New model releases</a>
+        <a href="#research-updates">Checking AI research</a>
+        <a href="#model-decision-report">Weekly model report</a>
       </aside>
 
       <article class="docs-content">
@@ -134,6 +148,8 @@
         <a href="#quantization">Quantization</a>
         <a href="#inference">Serving benchmarks</a>
         <a href="#model-releases">New model releases</a>
+        <a href="#research-updates">Checking AI research</a>
+        <a href="#model-decision-report">Weekly model report</a>
         </nav>
 
         <section class="docs-section ai-question" id="local-setup">
@@ -184,6 +200,26 @@
           </blockquote>
           <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-research-department"><code>omh-research-department</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-source-finder"><code>omh-source-finder</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-model-optimization"><code>omh-model-optimization</code></a></p>
           <a class="text-link" href="/docs/model-routing/#missing">How OMH handles unavailable models</a>
+        </section>
+
+        <section class="docs-section ai-question" id="research-updates">
+          <h2>How do I verify AI news about a faster open-weight model?</h2>
+          <p>Trace the headline to the paper, model card and current runtime documentation. Record publication and retrieval dates separately. Compare the paper’s hardware, batch size, precision and output length with your workload. If the paper reports throughput on many GPUs, leave the latency of a single ticket on your GPU open until you measure it.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Check this speed claim against the latest paper revision and the serving engine’s release notes. Cite the benchmark table and identify what I need to reproduce on one GPU.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-web-research"><code>omh-web-research</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-paper-learning"><code>omh-paper-learning</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-repro-audit"><code>omh-repro-audit</code></a></p>
+          <a class="text-link" href="/docs/local-models/#boundary">Interpreting results from a specific benchmark</a>
+        </section>
+
+        <section class="docs-section ai-question" id="model-decision-report">
+          <h2>How do I turn weekly AI updates into a model adoption decision?</h2>
+          <p>Start the report with what changed since the previous review. For each candidate, pair the dated announcement with a result on your own tickets or mark the test pending. Recommend keeping the current model, testing a candidate or rolling it out. Include the evaluation files and check that the report links to the exact runs behind its recommendation.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Draft a one-page model decision for this week using the supplied release notes and test results. List missing comparisons, check the attachments and leave the report unpublished.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-decide"><code>omh-decide</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-report-package"><code>omh-report-package</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-deliverable-package"><code>omh-deliverable-package</code></a></p>
+          <a class="text-link" href="/use-cases/company-ops/">Decision briefs and operating reviews</a>
         </section>
 
         <section class="docs-section" id="related">

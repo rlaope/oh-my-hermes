@@ -17,6 +17,7 @@ skill never needs a site edit.
   sitemap page) and `llms-full.txt` (the same pages as plain text) for AI
   agents and answer engines;
 - adds `<lastmod>` to every sitemap entry from the page's last git commit;
+- links each public skill to the latest mainline change to its instructions or examples;
 - adds a `BreadcrumbList` JSON-LD block to every indexable page below the
   home page that does not already carry one.
 """
@@ -101,7 +102,10 @@ def skill_summary(record: dict) -> str:
     """Keep the guide's description, shipped example and citation together."""
     description = record["summary"] or record["hook"]
     example = f' Example: “{record["prompt"]}”' if record["prompt"] else ""
-    return f'- {record["name"]}: {description}{example} <{ORIGIN}{skills.skill_path(record)}>'
+    if not example and record["triggers"]:
+        example = " Trigger phrases: " + ", ".join(record["triggers"]) + "."
+    changed = f' Source updated {record["revision"][0]}.' if "revision" in record else ""
+    return f'- {record["name"]}: {description}{example}{changed} <{ORIGIN}{skills.skill_path(record)}>'
 
 
 # (page, pattern, replacement template); each pattern must match exactly once,
@@ -309,7 +313,7 @@ def section_for(path: str) -> str:
     return "More"
 
 
-def render_llms(site: Path) -> str:
+def render_llms(site: Path, records: list[dict] | None = None) -> str:
     urls = sitemap_urls(site)
     grouped: dict[str, list[str]] = {}
     counts = Counter(locale_for(url_path(url)) for url in urls)
@@ -336,6 +340,15 @@ def render_llms(site: Path) -> str:
         "",
     ]
     parts += [f"- {line}" for line in INSTALL]
+    if records:
+        latest = max(r["revision"][0] for r in records)
+        parts += [
+            "", "## Skill updates", "",
+            f"The guide is rebuilt from {len(records)} public skills on every deployment. "
+            f"The latest change to skill instructions or example contracts landed on {latest}. "
+            "Each card links to its source change. "
+            "[Browse skill history](https://github.com/rlaope/oh-my-hermes/commits/main/skills/).",
+        ]
     for name in order:
         if name in grouped:
             parts += ["", f"## {name}", "", *grouped[name]]
@@ -345,14 +358,15 @@ def render_llms(site: Path) -> str:
     return "\n".join(parts) + "\n"
 
 
-def render_llms_full(site: Path) -> str:
+def render_llms_full(site: Path, records: list[dict] | None = None) -> str:
     parts = ["# Oh My Hermes (OMH) and omher: full site text", "", f"> {DEFINITION}", ""]
     for url in sitemap_urls(site):
         if FULL_TEXT_SKIP.match(url_path(url)) or locale_for(url_path(url)):
             continue
         page = parse(local(site, url))
         if url_path(url) == SKILL_GUIDE:
-            records = skills.records(SKILLS)
+            if records is None:
+                records = skills.records(SKILLS)
             body = "\n".join(
                 [f"{len(records)} OMH skills. Each link opens the skill's guide and source.", ""]
                 + [skill_summary(record) for record in records]
@@ -367,6 +381,39 @@ def render_llms_full(site: Path) -> str:
 
 
 # ---------------------------------------------------------------- sitemap lastmod
+
+
+def skill_revisions(root: Path) -> dict[str, tuple[str, str]]:
+    """One history walk. A merge counts when the public files change on the first parent."""
+    if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"], cwd=root, text=True).strip() != "false":
+        raise ValueError("Skill update dates require full git history")
+    history = subprocess.check_output(
+        ["git", "log", "--first-parent", "--no-renames", "--format=@%cs %H", "--name-only", "--",
+         "skills/*/SKILL.md", "skills/*/references/full-contract.md"],
+        cwd=root, encoding="utf-8", timeout=120,
+    )
+    revisions = {}
+    current = None
+    for line in history.splitlines():
+        stamp = re.fullmatch(r"@(\d{4}-\d{2}-\d{2}) ([0-9a-f]{40})", line)
+        if stamp:
+            current = (stamp[1], stamp[2])
+        path = re.fullmatch(r"skills/([^/]+)/(?:SKILL\.md|references/full-contract\.md)", line)
+        if current and path:
+            revisions.setdefault(path[1], current)
+    return revisions
+
+
+def publish_skill_dates(site: Path, root: Path) -> list[dict]:
+    records = skills.records(root / "skills")
+    revisions = skill_revisions(root)
+    for record in records:
+        if record["name"] not in revisions:
+            raise ValueError(f"Missing skill source history for {record['name']}")
+        record["revision"] = revisions[record["name"]]
+    for source, body in skills.pages(records).items():
+        (site / source.relative_to(skills.ROOT / "site")).write_text(body, encoding="utf-8")
+    return records
 
 
 def last_commit_date(source: Path, root: Path = ROOT) -> str | None:
@@ -461,19 +508,26 @@ def add_breadcrumbs(site: Path) -> int:
 
 
 def build(site: Path, root: Path = ROOT) -> None:
+    records = publish_skill_dates(site, root) if ORIGIN + SKILL_GUIDE in sitemap_urls(site) else []
+    source_dates: dict[str, str] = {}
+    for record in records:
+        for path in (SKILL_GUIDE, skills.lane_path(skills.lane_key(record))):
+            source_dates[path] = max(source_dates.get(path, ""), record["revision"][0])
+
     def date_for(url: str) -> str | None:
         # Locale lastmod is already the max of real English/catalog/partial
         # commits. Never query a nonexistent generated locale git path.
         if locale_for(url_path(url)):
             return None
         built = local(site, url)
-        return last_commit_date(root / "site" / built.relative_to(site), root=root)
+        page_date = last_commit_date(root / "site" / built.relative_to(site), root=root)
+        return max(page_date or "", source_dates.get(url_path(url), "")) or None
 
     sitemap = site / "sitemap.xml"
     sitemap.write_text(add_lastmod(sitemap.read_text(encoding="utf-8"), date_for), encoding="utf-8")
     crumbs = add_breadcrumbs(site)
-    (site / "llms.txt").write_text(render_llms(site), encoding="utf-8")
-    (site / "llms-full.txt").write_text(render_llms_full(site), encoding="utf-8")
+    (site / "llms.txt").write_text(render_llms(site, records), encoding="utf-8")
+    (site / "llms-full.txt").write_text(render_llms_full(site, records), encoding="utf-8")
     dated = sitemap.read_text(encoding="utf-8").count("<lastmod>")
     print(f"geo: llms.txt + llms-full.txt, {dated} lastmod, {crumbs} breadcrumb block(s)")
 

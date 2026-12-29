@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -173,6 +174,27 @@ class SiteGeoTests(unittest.TestCase):
                 else:
                     self.assertNotIn("Example: “", line)
 
+    def test_skill_history_uses_changes_to_instructions_or_examples_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=root, text=True,
+                ).strip()
+
+            git("init", "-q")
+            base = root / "skills/omh-guide"
+            (base / "references").mkdir(parents=True)
+            for rel in ("SKILL.md", "references/full-contract.md", "references/other.md"):
+                (base / rel).write_text(rel, encoding="utf-8")
+                git("add", "skills")
+                git("commit", "-qm", rel)
+                if rel != "references/other.md":
+                    revision = (git("log", "-1", "--format=%cs"), git("rev-parse", "HEAD"))
+                self.assertEqual(self.mod.skill_revisions(root), {"omh-guide": revision})
+
     def test_full_text_separates_skill_and_guide_labels(self) -> None:
         page = self.mod._Page()
         page.feed(
@@ -261,6 +283,17 @@ class SiteGeoTests(unittest.TestCase):
                     self.assertIn(f"]({url})", llms)
             full = (site / "llms-full.txt").read_text(encoding="utf-8")
             self.assertLess(len(full.encode("utf-8")), 400_000)
+            self.assertIn("## Skill updates", llms)
+            revisions = self.mod.skill_revisions(ROOT)
+            guide = (site / "docs/skills/index.html").read_text(encoding="utf-8")
+            for rec in self.mod.skills.records():
+                date, sha = revisions[rec["name"]]
+                url = ORIGIN + self.mod.skills.skill_path(rec)
+                lane = self.mod.local(site, url.split("#")[0]).read_text(encoding="utf-8")
+                for body in (guide, lane):
+                    card = body.split(f'id="{rec["name"]}"', 1)[1].split("</details>", 1)[0]
+                    self.assertIn(f'/commit/{sha}">Source updated <time datetime="{date}">{date}</time>', card)
+                self.assertIn(f"Source updated {date}. <{url}>", full)
             faq = (site / "faq/index.html").read_text(encoding="utf-8")
             fragments = re.findall(r'<section class="faq-page__item" id="([^"]+)"', faq)
             self.assertTrue(fragments)

@@ -98,7 +98,7 @@ def _frontmatter(text: str) -> dict[str, str]:
     if not match:
         return fields
     for line in match.group(1).splitlines():
-        found = re.match(r"\s*(name|description|category|role|phase):\s*(.*)$", line)
+        found = re.match(r"\s*(name|description|category|role|phase|related_skills):\s*(.*)$", line)
         if found and found.group(1) not in fields:
             value = found.group(2).strip()
             if len(value) >= 2 and value[0] == value[-1] == '"':
@@ -189,6 +189,7 @@ def skill_record(path: Path) -> dict:
         "hook": hook,
         "summary": summary,
         "triggers": triggers[:MAX_TRIGGERS],
+        "related": [s.strip() for s in front.get("related_skills", "").strip("[]").split(",") if s.strip()],
         "lane": _lane(sections),
         "why": why,
         "when": when,
@@ -212,6 +213,18 @@ def records(root: Path = SKILLS) -> list[dict]:
             seen[line] = seen.get(line, 0) + 1
     for rec in raw:
         rec["done"] = [line for line in rec["done"] if seen[line] < SHARED_LINE][:MAX_BULLETS]
+    # Link only published cards. A skill can also be found from another
+    # skill's references without implying a new routing rule in Hermes.
+    by_name = {r["name"]: r for r in raw}
+    for rec in raw:
+        rec["related"] = [n for n in rec["related"] if n in by_name and n != rec["name"]]
+        rec["references"] = []
+    for rec in raw:
+        for name in rec["related"]:
+            by_name[name]["references"].append(rec["name"])
+    for rec in raw:
+        related = rec["related"] or rec["references"][:3]
+        rec["related_links"] = [(name, skill_path(by_name[name])) for name in related]
     return raw
 
 
@@ -255,6 +268,10 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
             '<h4>Example</h4><div class="skill-example">'
             f'<p class="skill-example__prompt">{_inline(rec["prompt"], names, href)}</p>{expected}</div>'
         )
+    elif rec["triggers"]:
+        question = next((t for t in rec["triggers"] if t.startswith(("what ", "how "))), None)
+        if question:
+            blocks.append(f'<h4>Try asking</h4><p>{html.escape(question[:1].upper() + question[1:])}?</p>')
     if rec["avoid"]:
         items = "".join(f"<li>{_inline(s, names, href)}</li>" for s in rec["avoid"])
         blocks.append(f"<h4>Not for</h4><ul>{items}</ul>")
@@ -264,6 +281,12 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
     if rec["triggers"]:
         chips = "".join(f"<code>{html.escape(t)}</code>" for t in rec["triggers"])
         blocks.append(f'<p class="skill-card__say"><span>Say</span>{chips}</p>')
+    if rec["related_links"]:
+        related = " · ".join(
+            f'<a class="skill-ref" href="{html.escape(path)}">{html.escape(label)}</a>'
+            for label, path in rec["related_links"]
+        )
+        blocks.append(f'<h4>Related skills</h4><p>{related}</p>')
     source = f"https://github.com/rlaope/oh-my-hermes/blob/main/skills/{name}"
     links = [
         f'<a href="{html.escape(skill_path(rec))}">Link to {name}</a>',
@@ -271,6 +294,12 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
     ]
     if rec["contract_example"]:
         links.append(f'<a href="{source}/references/full-contract.md#examples">Example source</a>')
+    if "revision" in rec:
+        date, commit = rec["revision"]
+        links.append(
+            f'<a href="https://github.com/rlaope/oh-my-hermes/commit/{commit}">'
+            f'Source updated <time datetime="{date}">{date}</time></a>'
+        )
     blocks.append(f'<p class="skill-card__source">{" · ".join(links)}</p>')
     return (
         f'<details class="skill-card" id="{name}" data-lane="{lane_key}">'
@@ -468,12 +497,29 @@ def lane_file(key: str) -> Path:
     return PAGE.parent / LANE_PAGES[key][0] / "index.html"
 
 
+def update_note(recs: list[dict]) -> str:
+    recent = sorted((r for r in recs if "revision" in r), key=lambda r: r["revision"][0], reverse=True)
+    history = '<a href="https://github.com/rlaope/oh-my-hermes/commits/main/skills/">View skill history</a>'
+    note = "This guide stays current with OMH. Every deployment rebuilds it from the skill files on main."
+    if not recent:
+        return f'<p class="skill-updates">{note} {history}</p>'
+    date = recent[0]["revision"][0]
+    links = " · ".join(
+        f'<a href="{skill_path(r)}">{html.escape(r["name"])}</a>'
+        for r in recent[:3] if r["revision"][0] == date
+    )
+    return (
+        f'<p class="skill-updates">{note} {history}<br>'
+        f'<strong>Latest source changes · <time datetime="{date}">{date}</time></strong> · {links}</p>'
+    )
+
+
 def render(recs: list[dict]) -> str:
     names = {r["name"] for r in recs}
     total = len(recs)
     description = (
         f"Search {total} {SITE_NAME} skills for Hermes Agent by task. "
-        "Browse example prompts, expected results and links to the original skill instructions."
+        "Browse recent updates, example prompts, expected results and original skill instructions."
     )
     by_lane: dict[str, list[dict]] = {full: [] for full, _, _ in LANES}
     for rec in recs:
@@ -551,6 +597,8 @@ def render(recs: list[dict]) -> str:
             <a href="/docs/skill-router/">selects skills</a> and uses
             <a href="/docs/model-routing/">model chains</a>.
           </p>
+          {update_note(recs)}
+          <a class="text-link" href="/use-cases/ai-agents/#skill-updates">Check your installed skills</a>
         </header>
 
         <div class="skill-tools" role="search">
@@ -639,6 +687,7 @@ def render_lane(recs: list[dict], key: str) -> str:
             Ask Hermes in your own words or name a skill. Open a card for its instructions and
             examples. Each example describes the expected behavior of the skill.{guide_html}
           </p>
+          {update_note(members)}
         </header>
 
         <section class="docs-section skill-lane" id="lane-{key}" data-lane-group="{key}">

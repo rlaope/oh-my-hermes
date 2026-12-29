@@ -60,7 +60,7 @@
         "@context": "https://schema.org",
         "@type": "ItemList",
         "name": "Multi-agent workflows in Hermes Agent",
-        "numberOfItems": 5,
+        "numberOfItems": 8,
         "itemListElement": [
           {
             "@type": "ListItem",
@@ -91,6 +91,24 @@
             "position": 5,
             "name": "Why is my AI agent repeating tools and spending more tokens?",
             "url": "https://omher.app/use-cases/ai-agents/#agent-observability"
+          },
+          {
+            "@type": "ListItem",
+            "position": 6,
+            "name": "Why did a coding agent report success when checkout still fails?",
+            "url": "https://omher.app/use-cases/ai-agents/#false-success"
+          },
+          {
+            "@type": "ListItem",
+            "position": 7,
+            "name": "How do I review and roll out a fix written by an AI agent?",
+            "url": "https://omher.app/use-cases/ai-agents/#rollout"
+          },
+          {
+            "@type": "ListItem",
+            "position": 8,
+            "name": "How do I check whether my Hermes Agent skills are up to date?",
+            "url": "https://omher.app/use-cases/ai-agents/#skill-updates"
           }
         ]
       }
@@ -120,6 +138,9 @@
         <a href="#context-engineering">Context and memory</a>
         <a href="#agent-evals">Coding agent evaluation</a>
         <a href="#agent-observability">Debugging and costs</a>
+        <a href="#false-success">False positives in CI</a>
+        <a href="#rollout">Review and rollout</a>
+        <a href="#skill-updates">Keeping skills current</a>
       </aside>
 
       <article class="docs-content">
@@ -134,6 +155,9 @@
         <a href="#context-engineering">Context and memory</a>
         <a href="#agent-evals">Coding agent evaluation</a>
         <a href="#agent-observability">Debugging and costs</a>
+        <a href="#false-success">False positives in CI</a>
+        <a href="#rollout">Review and rollout</a>
+        <a href="#skill-updates">Keeping skills current</a>
         </nav>
 
         <section class="docs-section ai-question" id="model-routing">
@@ -184,6 +208,36 @@
           </blockquote>
           <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-agent-debug"><code>omh-agent-debug</code></a> · <a href="/docs/skills/automation-and-status/#omh-agent-ops-review"><code>omh-agent-ops-review</code></a> · <a href="/docs/skills/automation-and-status/#omh-run-efficiency"><code>omh-run-efficiency</code></a></p>
           <a class="text-link" href="/faq/#model-usage">Why extra models can appear in usage reports</a>
+        </section>
+
+        <section class="docs-section ai-question" id="false-success">
+          <h2>Why did a coding agent report success when checkout still fails?</h2>
+          <p>Check which revision and test the agent ran. Reproduce the duplicate charge on the original revision and run the same test on the patch. If both runs pass, trace the simulated timeout through the payment adapter. A fallback that returns an empty result could hide the failure from both the test and the agent.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Compare these two CI logs with the retry test. Show where it checks the number of charges, identify any skipped assertions and propose a test that fails on the original revision.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-app-debugging"><code>omh-app-debugging</code></a> · <a href="/docs/skills/automation-and-status/#omh-failure-signal-audit"><code>omh-failure-signal-audit</code></a> · <a href="/docs/skills/coding-handoff/#omh-build-failure-triage"><code>omh-build-failure-triage</code></a></p>
+          <a class="text-link" href="/faq/#check-results">Checking the evidence behind a result</a>
+        </section>
+
+        <section class="docs-section ai-question" id="rollout">
+          <h2>How do I review and roll out a fix written by an AI agent?</h2>
+          <p>Ask the reviewer to check the exact commit that passed CI. In the pull request, identify the retry cases tested and any live payment behavior still untested. Plan a limited rollout with a named owner. Watch duplicate charges alongside failed orders so a drop in successful payments cannot masquerade as a fix.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Draft the checkout PR from these test results. Propose a rollout with a stop rule for duplicate charges and a rollback owner. Leave deployment for a separate approval.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-commit-pr-authoring"><code>omh-commit-pr-authoring</code></a> · <a href="/docs/skills/automation-and-status/#omh-production-audit"><code>omh-production-audit</code></a> · <a href="/docs/skills/coding-handoff/#omh-deploy-and-monitor"><code>omh-deploy-and-monitor</code></a></p>
+          <a class="text-link" href="/use-cases/coding/">From coding handoff to verification</a>
+        </section>
+
+        <section class="docs-section ai-question" id="skill-updates">
+          <h2>How do I check whether my Hermes Agent skills are up to date?</h2>
+          <p>Compare your installed OMH version and profile with the published release for your channel. A skill change on the main branch can precede a release. Run <code>omh update</code> to refresh managed skills, finish active work and reopen the terminal. Run <code>omh doctor</code> in the same profile, then try the original task to confirm the behavior you need.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Check whether the latest released code review instructions are available in this profile. Show the source revision and local evidence, and tell me what still needs a restart.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-docs"><code>omh-docs</code></a> · <a href="/docs/skills/automation-and-status/#omh-doctor"><code>omh-doctor</code></a> · <a href="/docs/skills/automation-and-status/#omh-skill-health"><code>omh-skill-health</code></a></p>
+          <a class="text-link" href="/faq/#update-stale">Why a running session can keep older behavior</a>
         </section>
 
         <section class="docs-section" id="related">
