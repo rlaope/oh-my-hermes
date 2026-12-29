@@ -12,7 +12,9 @@ from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
 from .pager import Pager
-from .places_initiatives import InitiativeCard, mute_rule_key
+from .places_initiatives import (
+    _FAILED_DELIVERY_OUTCOMES, _FAILURE_EXECUTION_STATUSES, InitiativeCard, UrgencyTier, mute_rule_key,
+)
 from .places_reader import PlacesSnapshot
 from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sanitize_inline
 from .session_picker import pointer
@@ -96,9 +98,30 @@ def _artifact_item(entry: ArtifactEntry) -> _Item:
     return _Item(entry.id, entry.title, state, "!" if entry.oversized else "·", text, meta, entry)
 
 
+_URGENT_FIRST = "✗!◆○●·"
+
+
+def _card_glyph(card: InitiativeCard) -> str:
+    if card.status == "resolved":
+        return "●"
+    if card.urgency == UrgencyTier.FAILURE_OR_WATCH:
+        return "✗" if card.source in ("cron_incident", "cron_execution") else "!"
+    return "!" if card.urgency == UrgencyTier.WAITING_OR_REVIEW else "·"
+
+
+def _watch_glyph(health: str) -> str:
+    return {"needs_action": "!", "retrying_transient": "○", "healthy_quiet": "●"}.get(health, "·")
+
+
+def _execution_glyph(status: str, error: str, delivery: str) -> str:
+    if error or status in _FAILURE_EXECUTION_STATUSES or delivery.strip().lower() in _FAILED_DELIVERY_OUTCOMES:
+        return "✗"
+    return {"claimed": "○", "running": "○", "completed": "●"}.get(status, "·")
+
+
 def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
     covered = {(card.source, card.incident_key) for card in snapshot.initiatives if card.place == "signals"}
-    rows = [_Item(card.id, card.title, card.status, "!", card.summary, card.attribution, card)
+    rows = [_Item(card.id, card.title, card.status, _card_glyph(card), card.summary, card.attribution, card)
             for card in snapshot.initiatives if card.place == "signals" and not (card.dismissed or card.muted)]
     # One row per muted rule, last: what it hides stays out of the way, and `u` there takes the mute back.
     muted: dict[str, InitiativeCard] = {}
@@ -107,16 +130,16 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
             muted.setdefault(mute_rule_key(card), card)
     signals = snapshot.signals
     if signals is not None:
-        rows.extend(_Item(f"watch:{row.id}", row.job_name, row.health, "!", row.summary)
+        rows.extend(_Item(f"watch:{row.id}", row.job_name, row.health, _watch_glyph(row.health), row.summary)
                     for row in signals.watches if ("watch", f"watch:{row.job_id}") not in covered)
-        rows.extend(_Item(f"incident:{row.id}", row.job_id, row.state, "✗", row.error, row.failure_type)
+        rows.extend(_Item(f"incident:{row.id}", row.job_id, row.state, "●" if row.state in ("resolved", "closed") else "✗", row.error, row.failure_type)
                     for row in signals.incidents
                     if ("cron_incident", f"incident:{row.job_id}:{row.error_sig}") not in covered)
         rows.extend(_Item(f"execution:{row.execution_id}", row.job_id, row.status,
-                          "✗" if row.error else "·", row.error, row.delivery_outcome or row.source)
+                          _execution_glyph(row.status, row.error, row.delivery_outcome), row.error, row.delivery_outcome or row.source)
                     for row in signals.executions
                     if ("cron_execution", f"exec:{row.job_id}:{row.execution_id}") not in covered)
-        rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "+", row.description, row.source)
+        rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "!" if row.status == "pending" else "·", row.description, row.source)
                     for row in signals.suggestions
                     if ("suggestion", f"suggestion:{row.dedup_key}") not in covered)
         rows.extend(_Item(f"conduit:{row.id}", row.title, "Unavailable" if row.encrypted_or_unavailable else row.kind,
@@ -125,7 +148,8 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
                     if ("conduit_inbox", f"conduit:{row.id}") not in covered)
     rows.extend(_Item(f"muted:{rule}", f"Muted: {card.title}", "", "·", card.summary, card.attribution, card)
                 for rule, card in muted.items())
-    return tuple(rows)
+    # What failed or needs you leads, quiet and paused rows close the list; ties keep their order.
+    return tuple(sorted(rows, key=lambda item: _URGENT_FIRST.index(item.glyph)))
 
 
 def _bot_item(profile: Profile, profiles: Sequence[Profile]) -> _Item:
