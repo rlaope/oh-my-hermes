@@ -47,22 +47,32 @@ class AnswerBindingTests(unittest.TestCase):
         self.chat = base.BoardCase()
         self.addCleanup(self.chat.doCleanups)
         self.chat.setUp()
+        self.waiting = set()
         self.a = self.ask('Alpha', 'Red or blue?')
 
     def ask(self, title, question):
         tid = self.chat.task(title)
         self.chat.work(tid, ask=question)
         self.chat.wake(tid)
+        self.waiting.add(tid)
         return tid
 
     def drain(self, *messages):
-        from agent.interrupt_control import InterruptControlMixin
-        from agent.turn_iteration_prep import _deliver_pending_steer_at_tool_tail
         from hermes_cli import plugins
         from omh.plugin_bundle import omh
 
         if 'on_steer_drained' not in plugins.VALID_HOOKS:
-            self.skipTest('Hermes predates the drain observer')
+            # Older hosts can only present an unverified row. Exercise the refusal
+            # and require a fresh direct message rather than skipping this host.
+            with self.chat.chat():
+                self.chat.names(base.steer('\n'.join(messages)))
+            for tid in self.waiting:
+                self.refused(tid)
+            if len(messages) == 1:
+                self.chat.person(messages[0])
+            return
+        from agent.interrupt_control import InterruptControlMixin
+        from agent.turn_iteration_prep import _deliver_pending_steer_at_tool_tail
         agent = InterruptControlMixin()
         agent.session_id, agent.platform, agent._current_turn_id = base.SESSION, 'local', f'turn-{self.chat.turns}'
         rows = [{'role': 'tool', 'content': 'result', 'tool_call_id': 'sample'}]
@@ -87,6 +97,7 @@ class AnswerBindingTests(unittest.TestCase):
         _handle_unblock({'task_id': tid, **directive['args']})
         self.assertEqual(self.chat.answer(tid)['action'], 'block')
         self.assertEqual(self.chat.state(tid), ('ready', [text]))
+        self.waiting.remove(tid)
         with base.kbc.connect_closing() as conn:
             context = base.kb.build_worker_context(conn, tid)
         self.assertEqual(context.count(text), 1)
