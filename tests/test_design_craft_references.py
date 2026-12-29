@@ -14,6 +14,7 @@ because the nearest upstream is Sustainable-Use-licensed and OMH is MIT.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import re
 import unittest
@@ -97,9 +98,7 @@ class DesignSystemContractTests(unittest.TestCase):
         # Empty sections are decisions; existing UI without a contract stops
         # and asks; a code value outside the contract is drift.
         self.assertIn("silence is not a decision", _unwrapped(content))
-        self.assertIn("Never decide silently", content)
-        self.assertIn("drift", content)
-        self.assertIn("observed-only", content)
+        assert_contains(self, content, "Never decide silently", "drift", "observed-only")
 
     def test_new_contracts_use_the_format_sections_in_the_format_order(self) -> None:
         # Hermes bundles `design-md` for Google's DESIGN.md format under the
@@ -209,27 +208,22 @@ class DesignSystemContractTests(unittest.TestCase):
 
     def test_lint_is_evidence_only_from_a_run_and_file_mechanics_defer_to_design_md(self) -> None:
         content = _unwrapped(_reference("frontend", "references/design-system-contract.md"))
-        self.assertIn("For a file in the format, when Hermes' bundled `design-md` skill is available", content)
-        self.assertIn("A file in the earlier OMH layout is not handed to it", content)
-        self.assertIn("`npx -y @google/design.md lint DESIGN.md`", content)
-        self.assertIn("the lint status is `not_observed`", content)
-        self.assertIn("OMH itself runs no package and makes no network call", content)
-        self.assertIn("never for the rendered UI", content)
-        self.assertIn("google-labs-code/design.md@", content)
-        self.assertIn("NousResearch/hermes-agent@", content)
+        assert_contains(self, content,
+            "For a file in the format, when Hermes' bundled `design-md` skill is available",
+            "A file in the earlier OMH layout is not handed to it", "`npx -y @google/design.md lint DESIGN.md`",
+            "the lint status is `not_observed`", "OMH itself runs no package and makes no network call",
+            "never for the rendered UI", "google-labs-code/design.md@", "NousResearch/hermes-agent@",
+        )
 
     def test_the_overview_carries_the_taste_direction_the_rubric_judges_by(self) -> None:
         # The rubric judges inside the claimed direction, so the contract
         # must have a place to declare it — including borrowed elements.
         content = _reference("frontend", "references/design-system-contract.md")
-        self.assertIn("the chosen taste direction (primary", content)
-        self.assertIn("borrowed", content)
+        assert_contains(self, content, "the chosen taste direction (primary", "borrowed")
 
     def test_typography_covers_cjk_metrics_not_just_fallbacks(self) -> None:
         content = _reference("frontend", "references/design-system-contract.md")
-        self.assertIn("CJK", content)
-        self.assertIn("word-break", content)
-        self.assertIn("truncation", content)
+        assert_contains(self, content, "CJK", "word-break", "truncation")
 
     def test_no_frontend_text_points_at_a_numbered_design_md_section(self) -> None:
         # Section numbers named the earlier 0-8 layout and mean something
@@ -259,8 +253,7 @@ class TasteFoundationsTests(unittest.TestCase):
     def test_examples_are_optional_and_repairs_retain_the_existing_direction(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("established direction for a repair", content)
-        self.assertIn("combined, adapted or set aside", content)
+        assert_contains(self, content, "established direction for a repair", "combined, adapted or set aside")
         for direction in ("Operational", "Minimalist", "Premium", "Bold"):
             self.assertIn(direction, content, direction)
 
@@ -283,16 +276,12 @@ class TasteFoundationsTests(unittest.TestCase):
 
     def test_operational_fit_depends_on_legible_status_and_figures(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("status remains distinct", content)
-        self.assertIn("figures line up", content)
-        self.assertIn("existing palette and typeface", content)
-        self.assertIn("chosen tokens in `DESIGN.md`", content)
+        assert_contains(self, content, "status remains distinct", "figures line up")
+        assert_contains(self, content, "existing palette and typeface", "chosen tokens in `DESIGN.md`")
 
     def test_review_prompts_locate_harm_and_keep_valid_choices(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("Retain aligned peers", content)
-        self.assertIn("monochrome", content)
-        self.assertIn("actual font and fallback", content)
+        assert_contains(self, content, "Retain aligned peers", "monochrome", "actual font and fallback")
         for prompt in (
             "Framework blue",
             "`#3B82F6`",
@@ -312,26 +301,23 @@ class TuiCraftTests(unittest.TestCase):
     def test_default_widgets_and_mixed_borders_are_evaluated_in_context(self) -> None:
         content = _unwrapped(_reference("frontend", "references/tui-craft.md"))
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("Keep a default widget", content)
-        self.assertIn("Mixed weights", content)
-        self.assertIn("focus remains clear without color", content)
-        self.assertIn("muted-color ladder", content)
+        assert_contains(self, content,
+            "Keep a default widget", "Mixed weights", "focus remains clear without color", "muted-color ladder",
+        )
         for aesthetic in ("Minimal utility", "Modern product", "Retro terminal", "Dense operational"):
             self.assertIn(aesthetic, content, aesthetic)
 
     def test_box_drawing_color_floor_and_keyboard_states(self) -> None:
         content = _reference("frontend", "references/tui-craft.md")
-        self.assertIn("box-drawing family", content)
-        self.assertIn("256-color fallback", content)
-        self.assertIn("Test without a pointer", content)
-        self.assertIn("return to keyboard control", content)
-        self.assertIn("Cursor-only focus", content)
+        assert_contains(self, content,
+            "box-drawing family", "256-color fallback", "Test without a pointer", "return to keyboard control",
+            "Cursor-only focus",
+        )
 
     def test_verification_names_sizes_and_the_squeeze_defect_class(self) -> None:
         content = _reference("frontend", "references/tui-craft.md")
         self.assertIn("80x24 and 120x40 when unspecified", _unwrapped(content))
-        self.assertIn("screenshot-equivalent", content)
-        self.assertIn("Short-terminal squeeze", content)
+        assert_contains(self, content, "screenshot-equivalent", "Short-terminal squeeze")
         self.assertIn("prepared claim, not an observed one", _unwrapped(content))
 
     def test_tui_review_extends_the_anti_slop_checklist(self) -> None:
@@ -361,23 +347,20 @@ class ScreenshotLoopTests(unittest.TestCase):
         self.assertIn(DESIGN_NAMED_BAR, _unwrapped(content))
         self.assertIn("1440px, 768px, and 375px", _unwrapped(content))
         self.assertIn("approved differences", content)
-        self.assertIn("no unresolved defects", content)
-        self.assertIn("outstanding defects and missing evidence", content)
+        assert_contains(self, content, "no unresolved defects", "outstanding defects and missing evidence")
         # The web widths are the counterpart of the TUI's named sizes.
         self.assertIn("80x24 and 120x40", _unwrapped(content))
 
     def test_live_environment_comes_before_the_code(self) -> None:
         content = _reference("frontend", "references/screenshot-loop.md")
-        self.assertIn("Live environment first", content)
-        self.assertIn("working blind", content)
+        assert_contains(self, content, "Live environment first", "working blind")
 
     def test_comparison_target_precedence_ends_at_the_contract_gate(self) -> None:
         # Supplied target first, DESIGN.md second, and no target at all is a
         # stop — iterating toward an unstated target converges on generic.
         content = _reference("frontend", "references/screenshot-loop.md")
         self.assertIn("A user-supplied mock", content)
-        self.assertIn("Otherwise `DESIGN.md` is the target", content)
-        self.assertIn("Neither exists: stop", content)
+        assert_contains(self, content, "Otherwise `DESIGN.md` is the target", "Neither exists: stop")
 
     def test_findings_are_triaged_with_captures_attached(self) -> None:
         content = _reference("frontend", "references/screenshot-loop.md")
@@ -396,17 +379,15 @@ class ScreenshotLoopTests(unittest.TestCase):
 
     def test_frontend_body_carries_the_loop_hook(self) -> None:
         body = _body("frontend")
-        self.assertIn("references/screenshot-loop.md", body)
-        self.assertIn("1440/768/375px", body)
-        self.assertIn("approved differences", body)
-        self.assertIn("budget limit", body)
+        assert_contains(self, body,
+            "references/screenshot-loop.md", "1440/768/375px", "approved differences", "budget limit",
+        )
 
 
 class ReferenceTokenExtractionTests(unittest.TestCase):
     def test_extraction_covers_static_and_live_references(self) -> None:
         content = _reference("frontend", "references/reference-token-extraction.md")
-        self.assertIn("Static reference", content)
-        self.assertIn("Live URL reference", content)
+        assert_contains(self, content, "Static reference", "Live URL reference")
         self.assertIn("OMH itself never launches a browser", _unwrapped(content))
         self.assertIn("never copy logos", content)
 
@@ -414,8 +395,7 @@ class ReferenceTokenExtractionTests(unittest.TestCase):
         # "reference-fidelity mode" was a dangling capability name; the QA
         # request is stated through the artifacts visual-qa actually owns.
         content = _reference("frontend", "references/reference-token-extraction.md")
-        self.assertIn("visual_qa_plan/v1", content)
-        self.assertIn("visual-fidelity review perspective", content)
+        assert_contains(self, content, "visual_qa_plan/v1", "visual-fidelity review perspective")
         self.assertNotIn("reference-fidelity mode", content)
 
 
@@ -446,15 +426,12 @@ class DesignCritiqueRubricTests(unittest.TestCase):
         self.assertIn("omh-frontend/references/taste-foundations.md", content)
         for direction in ("operational", "minimalist/editorial", "premium/soft", "bold/expressive"):
             self.assertIn(direction, content, direction)
-        self.assertIn("judge inside it", content)
-        self.assertIn("smallest change", content)
-        self.assertIn("never passes work", content)
+        assert_contains(self, content, "judge inside it", "smallest change", "never passes work")
 
     def test_the_rubric_question_is_the_named_bar(self) -> None:
         content = _reference("visual-qa", "references/design-critique-rubric.md")
         self.assertIn(DESIGN_NAMED_BAR, content)
-        self.assertIn("deliberate flat", content)
-        self.assertIn("applicable axis", content)
+        assert_contains(self, content, "deliberate flat", "applicable axis")
 
 
 class VisualVerdictContractTests(unittest.TestCase):
@@ -462,11 +439,9 @@ class VisualVerdictContractTests(unittest.TestCase):
         # A band or a letter grade makes two rounds incomparable, so the score
         # is pinned as a whole number and the object ships alone.
         content = _reference("visual-qa", "references/visual-verdict-contract.md")
-        self.assertIn("```json", content)
-        self.assertIn('"score"', content)
-        self.assertIn('"verdict"', content)
-        self.assertIn('"differences"', content)
-        self.assertIn("an integer from 0 to 100", content)
+        assert_contains(self, content,
+            "```json", '"score"', '"verdict"', '"differences"', "an integer from 0 to 100",
+        )
         self.assertIn("Not a band, not a letter, not a range", _unwrapped(content))
         self.assertIn("one JSON object and nothing else", _unwrapped(content))
 
@@ -490,11 +465,10 @@ class VisualVerdictContractTests(unittest.TestCase):
 
     def test_pixel_diff_is_demoted_to_hotspot_localization(self) -> None:
         content = _unwrapped(_reference("visual-qa", "references/visual-verdict-contract.md"))
-        self.assertIn("Pixel diff is the secondary aid", content)
-        self.assertIn("answers where two images differ", content)
-        self.assertIn("it never produces the `score`", content)
-        self.assertIn("a region with no diff is still judged on the rubric axes", content)
-        self.assertIn("design-critique-rubric.md", content)
+        assert_contains(self, content,
+            "Pixel diff is the secondary aid", "answers where two images differ", "it never produces the `score`",
+            "a region with no diff is still judged on the rubric axes", "design-critique-rubric.md",
+        )
 
     def test_the_contract_stays_prepared_and_executor_neutral(self) -> None:
         content = _unwrapped(_reference("visual-qa", "references/visual-verdict-contract.md"))
@@ -504,19 +478,17 @@ class VisualVerdictContractTests(unittest.TestCase):
 
     def test_the_rubric_separates_evidence_from_preference_before_scoring(self) -> None:
         content = _reference("visual-qa", "references/design-critique-rubric.md")
-        self.assertIn("omh-visual-qa/references/visual-verdict-contract.md", content)
-        self.assertIn("90 is the pass line", content)
-        self.assertIn("Fit to the brief", content)
-        self.assertIn("Separate taste preferences", content)
-        self.assertIn("reason for exclusions", content)
+        assert_contains(self, content,
+            "omh-visual-qa/references/visual-verdict-contract.md", "90 is the pass line", "Fit to the brief",
+            "Separate taste preferences", "reason for exclusions",
+        )
 
     def test_visual_qa_body_carries_the_threshold_and_the_pointer(self) -> None:
         body = _body("visual-qa")
-        self.assertIn("references/visual-verdict-contract.md", body)
-        self.assertIn("integer 0-100 score", body)
-        self.assertIn("Hold 90 as the pass line", body)
-        self.assertIn("rescoring the same captures is not a new round", body)
-        self.assertIn("Pixel diff localizes hotspots only", body)
+        assert_contains(self, body,
+            "references/visual-verdict-contract.md", "integer 0-100 score", "Hold 90 as the pass line",
+            "rescoring the same captures is not a new round", "Pixel diff localizes hotspots only",
+        )
 
 
 class SkillBodyPointerTests(unittest.TestCase):
@@ -524,8 +496,7 @@ class SkillBodyPointerTests(unittest.TestCase):
         body = _body("frontend")
         self.assertIn(DESIGN_NAMED_BAR, body)
         self.assertIn(TASK_FIT, body)
-        self.assertIn("references/design-system-contract.md", body)
-        self.assertIn("references/taste-foundations.md", body)
+        assert_contains(self, body, "references/design-system-contract.md", "references/taste-foundations.md")
         self.assertIn("references/reference-token-extraction.md", body)
         self.assertIn("no component code before the contract exists", body)
 
@@ -546,8 +517,7 @@ class SkillBodyPointerTests(unittest.TestCase):
                 if t.skill_name == "visual-qa"}
         reference = _unwrapped(refs["references/award-judging-model.md"])
         self.assertIn("estimated axis change", reference)
-        self.assertIn("ties and uncertainty", reference)
-        self.assertIn("cannot establish that a tool caused a score", reference)
+        assert_contains(self, reference, "ties and uncertainty", "cannot establish that a tool caused a score")
         self.assertIn("applicable rules", _body("visual-qa"))
 
     def test_quality_gate_body_points_at_the_rubric(self) -> None:

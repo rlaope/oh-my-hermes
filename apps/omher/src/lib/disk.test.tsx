@@ -10,9 +10,7 @@ const chip = (d: DiskState) => renderToStaticMarkup(<DiskChipView d={d} onOpen={
 describe("disk chip", () => {
   it("shows while the disk is low or critical, with the free space", () => {
     const low = chip({ level: "low", free_bytes: 12.4e9, volume: "/" });
-    expect(low).toContain('data-testid="disk-chip"');
-    expect(low).toContain('data-level="low"');
-    expect(low).toContain("12 GB free");
+    for (const fragment of ['data-testid="disk-chip"', 'data-level="low"', "12 GB free"]) expect(low).toContain(fragment);
     expect(chip({ level: "critical", free_bytes: 4.5e9, volume: "/" })).toContain("4.5 GB free");
   });
   it("hides when the disk is fine", () => {

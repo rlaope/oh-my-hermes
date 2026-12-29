@@ -18,8 +18,9 @@ from unittest.mock import patch
 from _vt_screen import VTOverflow, VTScreen
 
 from omh.tui import screen as screen_module
-from omh.tui.screen import LiveRegion, paint_line
+from omh.tui.screen import LiveRegion, paint_line, SYNC_BEGIN, SYNC_END
 from omh.tui.style import SGR_RESET, Line, Span, Style, fill
+from omh.tui.wallpaper import Cell
 
 _CSI = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])")
 RED_BOLD = Style(fg="#ff0000", bold=True)
@@ -63,8 +64,6 @@ class SynchronizedOutputTests(unittest.TestCase):
     """Every frame that paints rows is one synchronized update (DECSET 2026), so a terminal shows it whole."""
 
     def test_every_painting_frame_is_wrapped_and_a_cursor_only_move_is_not(self) -> None:
-        from omh.tui.screen import SYNC_BEGIN, SYNC_END
-
         harness = Harness(history=3)
         harness.render(plain("one", "two"), cursor=(1, 0))
         harness.render(plain("one", "TWO"), cursor=(1, 0))
@@ -80,8 +79,6 @@ class SynchronizedOutputTests(unittest.TestCase):
         self.assertEqual(SYNC_END, "\x1b[?2026l")
 
     def test_a_flush_and_the_frame_under_it_are_one_write(self) -> None:
-        from omh.tui.screen import SYNC_BEGIN, SYNC_END
-
         harness = Harness(history=9)
         harness.render(plain("f1", "f2", "one", "two"), cursor=(3, 0))
         written = len(harness.writes)
@@ -122,7 +119,6 @@ class SynchronizedOutputTests(unittest.TestCase):
 
     def test_a_pager_frame_is_wrapped_too(self) -> None:
         from omh.tui.pager import Pager
-        from omh.tui.screen import SYNC_BEGIN, SYNC_END
         from omh.tui.theme import DEFAULT_THEME
 
         pager = Pager("t", plain("a", "b"))
@@ -428,8 +424,6 @@ class GroundTests(unittest.TestCase):
         self.assertEqual((harness.screen.scrollback, harness.screen.lines()), (history, shown))
 
     def test_a_new_ground_reaches_the_flushed_rows_and_the_wallpaper_comes_back_on_them(self) -> None:
-        from omh.tui.wallpaper import Cell
-
         harness = Harness(rows=8, at_top=True)
         harness.region = LiveRegion(harness._write, at_top=True, ground=GROUND)
         glyph = (Cell(1, 15, "@", "#445566"),)
@@ -472,8 +466,6 @@ class GroundTests(unittest.TestCase):
         self.assertNotIn(screen_module.SYNC_BEGIN, harness.writes[-1], "nothing painted again: the bytes as before")
 
     def test_a_blanked_wallpaper_cell_is_the_cell_an_erase_leaves(self) -> None:
-        from omh.tui.wallpaper import Cell
-
         glyph = "#445566"
         with self.subTest("taken off (no wallpaper)"):
             harness = Harness(rows=8, at_top=True)
@@ -999,9 +991,6 @@ class BidiGuardTests(unittest.TestCase):
 
 class EscapeGuardTests(unittest.TestCase):
     def test_a_sequence_inside_span_text_never_reaches_the_terminal(self) -> None:
-        from omh.tui.screen import paint_line
-        from omh.tui.style import Span
-
         painted = paint_line((Span("\x1b[31mred\x1b[0m \x1b]8;;http://x\x07link\x1b]8;;\x07 \x1b[2Jdone"),), 40)
         self.assertNotIn("[31m", painted)
         self.assertNotIn("]8;;", painted)

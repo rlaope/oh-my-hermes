@@ -20,15 +20,13 @@ from ..runtime.run_health import (
     validate_run_health_summary,
 )
 from ..system.paths import OmhPaths
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _json_ok, _print_json as _print_json, _wants_json, add_command, add_json_flag, command_errors
 
 
 def cmd_runtime_health_summary(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         raw = _health_input(args)
         summary = build_run_health_summary(parse_run_health_input(raw))
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     # A projection this surface just built should never fail its own validator.
     # Checking anyway is what keeps the read path and the write path from
     # drifting: the CLI refuses to render a summary it could not read back.
@@ -36,8 +34,7 @@ def cmd_runtime_health_summary(args: argparse.Namespace) -> int:
     if errors:
         raise OmhError("; ".join(errors))
     if _wants_json(args):
-        _print_json(summary)
-        return 0
+        return _json_ok(summary)
     print(render_run_health_summary_text(summary))
     return 0
 
@@ -84,12 +81,11 @@ def _recorded_run_health_input(run_id: str, paths: OmhPaths) -> dict[str, object
 
 
 def add_runtime_health_summary_command(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    health = runtime_sub.add_parser(
-        "health-summary",
-        help="Agent/operator surface: explain run or fanout health from recorded metadata only.",
+    health = add_command(
+        runtime_sub, "health-summary", cmd_runtime_health_summary,
+        "Agent/operator surface: explain run or fanout health from recorded metadata only.",
     )
     input_source = health.add_mutually_exclusive_group(required=True)
     input_source.add_argument("--input", help="Path to a legacy run_health_input/v1 or v2 JSON file.")
     input_source.add_argument("--run-id", help="Fanout or paired-run id to project through recorded critical-path evidence.")
-    health.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    health.set_defaults(func=cmd_runtime_health_summary)
+    add_json_flag(health)

@@ -156,9 +156,7 @@ class EffectAdapter:
 
 class BrowserEffectAttemptsTests(unittest.TestCase):
     def setUp(self):
-        self.temp = TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        self.home = Path(self.enterContext(TemporaryDirectory()))
         self.adapter = EffectAdapter()
         self.now = 1800000000.0
         self.manager = BrowserSessionManager(BrowserLeaseStore(self.home), self.adapter, clock=lambda: self.now)

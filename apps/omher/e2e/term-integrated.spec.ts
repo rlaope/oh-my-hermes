@@ -10,11 +10,10 @@
 //      is the most visible one.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
+import { show, typeLine as run } from "./terminal-actions";
+import { feed, mock, modKey, newTerminal, openApp, pointAt, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Flow = { op: "feed" | "ack"; id: number; bytes: number };
 type Call = { op: string; id?: number; cols?: number; rows?: number; bytes?: number };
@@ -29,22 +28,10 @@ const MESSAGE = 64 * 1024;
 /** FLOW_HIGH in src-tauri/src/sessions.rs: the shell stops reading a program this far ahead of the page. */
 const FLOW_HIGH = 2 * MIB;
 
-const show = async (page: Page, id: string) => {
-  await page.getByTestId(`session-${id}`).locator(".ss-open").click();
-  await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
-};
 const settings = async (page: Page) => {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 };
-/** Type a line at the shown terminal's prompt. */
-const run = async (page: Page, line: string) => {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(line);
-  await page.keyboard.press("Enter");
-};
-
 test.describe("credit through the engine's feed", () => {
   test.use({ colorScheme: "dark" });
 

@@ -46,9 +46,7 @@ class ReadinessMatrixTestsMixin:
     def test_coherently_forged_public_bundle_cannot_authenticate(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             forged = copy.deepcopy(matrix)
             forged_task = "task-forged"
             forged_revision = "revision-forged"
@@ -102,9 +100,7 @@ class ReadinessMatrixTestsMixin:
                 postcondition_observed_at="2026-08-26T10:59:59Z",
             )
             rows[2] = external_row("ci", stale)
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             self.assertEqual(matrix["verdict"], "HOLD")
             widened = copy.deepcopy(matrix)
             widened["evidence_fresh_after"] = "2026-08-26T10:00:00Z"
@@ -120,9 +116,7 @@ class ReadinessMatrixTestsMixin:
     def test_authentication_binds_all_mutable_verdict_authority_fields(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             mutations = []
             changed_created = copy.deepcopy(matrix)
             changed_created["created_at"] = "2026-08-26T12:30:00Z"
@@ -182,9 +176,7 @@ class ReadinessMatrixTestsMixin:
 
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             hostile = HostileTrustContext("operator-readiness", TRUST_KEY)
 
             errors = validate_readiness_matrix(matrix, trusted_context=hostile)

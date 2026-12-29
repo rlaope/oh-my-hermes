@@ -29,74 +29,40 @@ BRIEFING_VOCABULARY_LOCALES: Final[tuple[str, ...]] = ("en", "ko", "ja", "zh", "
 
 DEFAULT_LOCALE: Final[str] = "en"
 
+
+def _labels(en: str, ko: str, ja: str, zh: str, es: str, fr: str, de: str) -> dict[str, str]:
+    """Order short labels as English, Korean, Japanese, Chinese, Spanish, French and German."""
+    return {"en": en, "ko": ko, "ja": ja, "zh": zh, "es": es, "fr": fr, "de": de}
+
+
 # The ten steps `_progress_steps` returns, in ladder order. The keys are the
 # step ids exactly as the briefing payload spells them, plus the one blocker id
 # that is not a ladder step.
 STEP_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
-    "plan": {
-        "en": "plan", "ko": "계획", "ja": "計画", "zh": "计划",
-        "es": "plan", "fr": "plan", "de": "Plan",
-    },
-    "handoff": {
-        "en": "handoff", "ko": "작업 인계", "ja": "引き継ぎ", "zh": "任务交接",
-        "es": "traspaso", "fr": "transmission", "de": "Übergabe",
-    },
-    "workspace_isolation": {
-        "en": "workspace isolation", "ko": "작업 폴더 분리", "ja": "作業フォルダの分離", "zh": "工作目录隔离",
-        "es": "aislamiento del espacio de trabajo", "fr": "isolation de l'espace de travail",
-        "de": "Arbeitsbereich-Isolierung",
-    },
-    "dispatch": {
-        "en": "dispatch", "ko": "작업 지시", "ja": "作業の発行", "zh": "任务下发",
-        "es": "envío", "fr": "envoi", "de": "Beauftragung",
-    },
-    "executor_result": {
-        "en": "executor result", "ko": "실행 결과", "ja": "実行結果", "zh": "执行结果",
-        "es": "resultado del ejecutor", "fr": "résultat de l'exécuteur", "de": "Ausführungsergebnis",
-    },
-    "verification": {
-        "en": "verification", "ko": "검증", "ja": "検証", "zh": "验证",
-        "es": "verificación", "fr": "vérification", "de": "Verifikation",
-    },
-    "review": {
-        "en": "review", "ko": "리뷰", "ja": "レビュー", "zh": "评审",
-        "es": "revisión", "fr": "revue", "de": "Review",
-    },
-    "ci": {
-        "en": "CI", "ko": "CI", "ja": "CI", "zh": "CI",
-        "es": "CI", "fr": "CI", "de": "CI",
-    },
-    "merge_ready": {
-        "en": "merge readiness", "ko": "머지 준비", "ja": "マージ準備", "zh": "合并就绪",
-        "es": "preparación para la fusión", "fr": "prêt à fusionner", "de": "Merge-Bereitschaft",
-    },
-    "merged": {
-        "en": "merged", "ko": "머지 완료", "ja": "マージ済み", "zh": "已合并",
-        "es": "fusionado", "fr": "fusionné", "de": "gemergt",
-    },
-    "executor_session_error": {
-        "en": "executor session error", "ko": "실행 세션 오류", "ja": "実行セッションのエラー", "zh": "执行会话错误",
-        "es": "error de sesión del ejecutor", "fr": "erreur de session d'exécuteur",
-        "de": "Fehler der Ausführungssitzung",
-    },
+    "plan": _labels("plan", "계획", "計画", "计划", "plan", "plan", "Plan"),
+    "handoff": _labels("handoff", "작업 인계", "引き継ぎ", "任务交接", "traspaso", "transmission", "Übergabe"),
+    "workspace_isolation": _labels("workspace isolation", "작업 폴더 분리", "作業フォルダの分離", "工作目录隔离",
+        "aislamiento del espacio de trabajo", "isolation de l'espace de travail", "Arbeitsbereich-Isolierung"),
+    "dispatch": _labels("dispatch", "작업 지시", "作業の発行", "任务下发", "envío", "envoi", "Beauftragung"),
+    "executor_result": _labels("executor result", "실행 결과", "実行結果", "执行结果",
+        "resultado del ejecutor", "résultat de l'exécuteur", "Ausführungsergebnis"),
+    "verification": _labels("verification", "검증", "検証", "验证", "verificación", "vérification", "Verifikation"),
+    "review": _labels("review", "리뷰", "レビュー", "评审", "revisión", "revue", "Review"),
+    "ci": dict.fromkeys(BRIEFING_VOCABULARY_LOCALES, "CI"),
+    "merge_ready": _labels("merge readiness", "머지 준비", "マージ準備", "合并就绪",
+        "preparación para la fusión", "prêt à fusionner", "Merge-Bereitschaft"),
+    "merged": _labels("merged", "머지 완료", "マージ済み", "已合并", "fusionado", "fusionné", "gemergt"),
+    "executor_session_error": _labels("executor session error", "실행 세션 오류", "実行セッションのエラー", "执行会话错误",
+        "error de sesión del ejecutor", "erreur de session d'exécuteur", "Fehler der Ausführungssitzung"),
 }
 
 # What stopped a step, from `blockers[].kind`. Distinct words on purpose: a
 # reader decides whether to act from this one, and "failed" and "cancelled"
 # call for different actions.
 BLOCKER_KIND_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
-    "failed": {
-        "en": "failed", "ko": "실패", "ja": "失敗", "zh": "失败",
-        "es": "falló", "fr": "échec", "de": "fehlgeschlagen",
-    },
-    "blocked": {
-        "en": "blocked", "ko": "차단됨", "ja": "ブロック", "zh": "被阻塞",
-        "es": "bloqueado", "fr": "bloqué", "de": "blockiert",
-    },
-    "cancelled": {
-        "en": "cancelled", "ko": "취소됨", "ja": "キャンセル", "zh": "已取消",
-        "es": "cancelado", "fr": "annulé", "de": "abgebrochen",
-    },
+    "failed": _labels("failed", "실패", "失敗", "失败", "falló", "échec", "fehlgeschlagen"),
+    "blocked": _labels("blocked", "차단됨", "ブロック", "被阻塞", "bloqueado", "bloqué", "blockiert"),
+    "cancelled": _labels("cancelled", "취소됨", "キャンセル", "已取消", "cancelado", "annulé", "abgebrochen"),
 }
 
 
@@ -231,87 +197,42 @@ STATUS_BOARD_COPY: Final[Mapping[str, Mapping[str, str]]] = {
 # records. They overlap without matching, so they get their own table rather
 # than one merged table with entries that only some callers may use.
 RUNTIME_EVENT_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
-    "runtime_start": {
-        "en": "runtime start", "ko": "런타임 시작", "ja": "ランタイム開始", "zh": "运行时启动",
-        "es": "inicio del entorno", "fr": "démarrage du runtime", "de": "Runtime-Start",
-    },
-    "worktree_creation": {
-        "en": "worktree creation", "ko": "작업 폴더 생성", "ja": "作業フォルダの作成", "zh": "工作目录创建",
-        "es": "creación del worktree", "fr": "création du worktree", "de": "Worktree-Erstellung",
-    },
-    "worker_dispatch": {
-        "en": "worker dispatch", "ko": "작업자 배정", "ja": "ワーカーの割り当て", "zh": "工作单元下发",
-        "es": "envío del worker", "fr": "envoi du worker", "de": "Worker-Beauftragung",
-    },
-    "worker_result": {
-        "en": "worker result", "ko": "작업자 결과", "ja": "ワーカーの結果", "zh": "工作单元结果",
-        "es": "resultado del worker", "fr": "résultat du worker", "de": "Worker-Ergebnis",
-    },
-    "verification": {
-        "en": "verification", "ko": "검증", "ja": "検証", "zh": "验证",
-        "es": "verificación", "fr": "vérification", "de": "Verifikation",
-    },
-    "review": {
-        "en": "review", "ko": "리뷰", "ja": "レビュー", "zh": "评审",
-        "es": "revisión", "fr": "revue", "de": "Review",
-    },
-    "ci": {
-        "en": "CI", "ko": "CI", "ja": "CI", "zh": "CI",
-        "es": "CI", "fr": "CI", "de": "CI",
-    },
-    "merge_readiness": {
-        "en": "merge readiness", "ko": "머지 준비", "ja": "マージ準備", "zh": "合并就绪",
-        "es": "preparación para la fusión", "fr": "prêt à fusionner", "de": "Merge-Bereitschaft",
-    },
-    "merge": {
-        "en": "merge", "ko": "머지", "ja": "マージ", "zh": "合并",
-        "es": "fusión", "fr": "fusion", "de": "Merge",
-    },
+    "runtime_start": _labels("runtime start", "런타임 시작", "ランタイム開始", "运行时启动",
+        "inicio del entorno", "démarrage du runtime", "Runtime-Start"),
+    "worktree_creation": _labels("worktree creation", "작업 폴더 생성", "作業フォルダの作成", "工作目录创建",
+        "creación del worktree", "création du worktree", "Worktree-Erstellung"),
+    "worker_dispatch": _labels("worker dispatch", "작업자 배정", "ワーカーの割り当て", "工作单元下发",
+        "envío del worker", "envoi du worker", "Worker-Beauftragung"),
+    "worker_result": _labels("worker result", "작업자 결과", "ワーカーの結果", "工作单元结果",
+        "resultado del worker", "résultat du worker", "Worker-Ergebnis"),
+    "verification": dict(STEP_LABELS["verification"]),
+    "review": dict(STEP_LABELS["review"]),
+    "ci": dict(STEP_LABELS["ci"]),
+    "merge_readiness": dict(STEP_LABELS["merge_ready"]),
+    "merge": _labels("merge", "머지", "マージ", "合并", "fusión", "fusion", "Merge"),
 }
 
 # The labels that structure a rendered briefing line. Separate from the names
 # they introduce: a reader who understands "workspace isolation" still has to
 # be told whether it stopped or has simply not happened.
 LINE_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
-    "stopped": {
-        "en": "Stopped", "ko": "중단", "ja": "停止", "zh": "已停止",
-        "es": "Detenido", "fr": "Arrêté", "de": "Gestoppt",
-    },
-    "remaining": {
-        "en": "Remaining", "ko": "잔여", "ja": "残り", "zh": "剩余",
-        "es": "Restante", "fr": "Restant", "de": "Ausstehend",
-    },
-    "action": {
-        "en": "Action", "ko": "조치", "ja": "対応", "zh": "处理",
-        "es": "Acción", "fr": "Action", "de": "Aktion",
-    },
-    "action_none": {
-        "en": "none", "ko": "불필요", "ja": "不要", "zh": "无需处理",
-        "es": "ninguna", "fr": "aucune", "de": "keine",
-    },
+    "stopped": _labels("Stopped", "중단", "停止", "已停止", "Detenido", "Arrêté", "Gestoppt"),
+    "remaining": _labels("Remaining", "잔여", "残り", "剩余", "Restante", "Restant", "Ausstehend"),
+    "action": _labels("Action", "조치", "対応", "处理", "Acción", "Action", "Aktion"),
+    "action_none": _labels("none", "불필요", "不要", "无需处理", "ninguna", "aucune", "keine"),
     # A whole sentence rather than a `label: value` pair like its neighbours,
     # because it reports the absence of the things those pairs list. There is no
     # value to put after a colon; the point is that the lists are empty.
-    "nothing_left": {
-        "en": "Nothing left to do — this run is finished",
-        "ko": "남은 작업 없음 — 이 실행은 끝났습니다",
-        "ja": "残作業なし — この実行は完了しました",
-        "zh": "没有待办事项 — 本次运行已结束",
-        "es": "No queda nada por hacer: esta ejecución ha terminado",
-        "fr": "Plus rien à faire — cette exécution est terminée",
-        "de": "Nichts mehr zu tun — dieser Lauf ist abgeschlossen",
-    },
+    "nothing_left": _labels("Nothing left to do — this run is finished", "남은 작업 없음 — 이 실행은 끝났습니다",
+        "残作業なし — この実行は完了しました", "没有待办事项 — 本次运行已结束",
+        "No queda nada por hacer: esta ejecución ha terminado", "Plus rien à faire — cette exécution est terminée",
+        "Nichts mehr zu tun — dieser Lauf ist abgeschlossen"),
     # The team-path line reports the RUNTIME LADDER, which is a different set
     # from the progress steps the `Remaining:` line reports. Without a word
     # naming which one it is, the two lines read as one contradicting itself.
-    "team_path": {
-        "en": "Hermes team path", "ko": "Hermes 팀 경로", "ja": "Hermes チーム経路", "zh": "Hermes 团队路径",
-        "es": "ruta de equipo de Hermes", "fr": "parcours d'équipe Hermes", "de": "Hermes-Teampfad",
-    },
-    "observations": {
-        "en": "observed", "ko": "관측됨", "ja": "観測済み", "zh": "已观测",
-        "es": "observado", "fr": "observé", "de": "beobachtet",
-    },
+    "team_path": _labels("Hermes team path", "Hermes 팀 경로", "Hermes チーム経路", "Hermes 团队路径",
+        "ruta de equipo de Hermes", "parcours d'équipe Hermes", "Hermes-Teampfad"),
+    "observations": _labels("observed", "관측됨", "観測済み", "已观测", "observado", "observé", "beobachtet"),
 }
 
 # What the reader is being asked to do. Keyed by `next_action`, which is an OPEN
@@ -321,75 +242,48 @@ LINE_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
 # an unrecognized token must not reach a chat bubble just because nobody
 # enumerated it here, which is what happened to `show_runtime_handoff`.
 ACTION_LABELS: Final[Mapping[str, Mapping[str, str]]] = {
-    "unknown": {
-        "en": "check the current status", "ko": "현재 상태 확인", "ja": "現在の状況を確認",
-        "zh": "确认当前状态", "es": "revisar el estado actual", "fr": "vérifier l'état actuel",
-        "de": "aktuellen Status prüfen",
-    },
-    "accept_or_revise_plan": {
-        "en": "approve the plan, or ask for changes", "ko": "계획 승인, 또는 수정 요청",
-        "ja": "計画を承認、または修正を依頼", "zh": "批准计划，或提出修改",
-        "es": "aprobar el plan o pedir cambios", "fr": "approuver le plan ou demander des modifications",
-        "de": "Plan freigeben oder Änderungen anfordern",
-    },
-    "choose_executor": {
-        "en": "choose which coding agent runs this", "ko": "어떤 코딩 에이전트가 실행할지 선택",
-        "ja": "どのコーディングエージェントが実行するかを選択", "zh": "选择由哪个编码代理执行",
-        "es": "elegir qué agente de código lo ejecuta", "fr": "choisir quel agent de code exécute la tâche",
-        "de": "wählen, welcher Coding-Agent das ausführt",
-    },
-    "prepare_handoff": {
-        "en": "none — the handoff is being prepared", "ko": "불필요 — 작업 인계 준비 중",
-        "ja": "不要 — 引き継ぎを準備中", "zh": "无需处理 — 正在准备任务交接",
-        "es": "ninguna — se está preparando el traspaso", "fr": "aucune — la transmission est en préparation",
-        "de": "keine — die Übergabe wird vorbereitet",
-    },
-    "show_prompt_handoff": {
-        "en": "approve to start, or adjust the scope", "ko": "시작 승인, 또는 범위 조정",
-        "ja": "開始を承認、または範囲を調整", "zh": "批准开始，或调整范围",
-        "es": "aprobar el inicio o ajustar el alcance", "fr": "approuver le démarrage ou ajuster le périmètre",
-        "de": "Start freigeben oder den Umfang anpassen",
-    },
-    "show_status": {
-        "en": "none", "ko": "불필요", "ja": "不要", "zh": "无需处理",
-        "es": "ninguna", "fr": "aucune", "de": "keine",
-    },
-    "report_completion_with_evidence": {
-        "en": "none — the result is being reported", "ko": "불필요 — 결과 보고 중",
-        "ja": "不要 — 結果を報告中", "zh": "无需处理 — 正在报告结果",
-        "es": "ninguna — se está informando el resultado", "fr": "aucune — le résultat est en cours de rapport",
-        "de": "keine — das Ergebnis wird berichtet",
-    },
+    "unknown": _labels("check the current status", "현재 상태 확인", "現在の状況を確認", "确认当前状态",
+        "revisar el estado actual", "vérifier l'état actuel", "aktuellen Status prüfen"),
+    "accept_or_revise_plan": _labels("approve the plan, or ask for changes", "계획 승인, 또는 수정 요청",
+        "計画を承認、または修正を依頼", "批准计划，或提出修改",
+        "aprobar el plan o pedir cambios", "approuver le plan ou demander des modifications",
+        "Plan freigeben oder Änderungen anfordern"),
+    "choose_executor": _labels("choose which coding agent runs this", "어떤 코딩 에이전트가 실행할지 선택",
+        "どのコーディングエージェントが実行するかを選択", "选择由哪个编码代理执行",
+        "elegir qué agente de código lo ejecuta", "choisir quel agent de code exécute la tâche",
+        "wählen, welcher Coding-Agent das ausführt"),
+    "prepare_handoff": _labels("none — the handoff is being prepared", "불필요 — 작업 인계 준비 중",
+        "不要 — 引き継ぎを準備中", "无需处理 — 正在准备任务交接",
+        "ninguna — se está preparando el traspaso", "aucune — la transmission est en préparation",
+        "keine — die Übergabe wird vorbereitet"),
+    "show_prompt_handoff": _labels("approve to start, or adjust the scope", "시작 승인, 또는 범위 조정",
+        "開始を承認、または範囲を調整", "批准开始，或调整范围",
+        "aprobar el inicio o ajustar el alcance", "approuver le démarrage ou ajuster le périmètre",
+        "Start freigeben oder den Umfang anpassen"),
+    "show_status": dict(LINE_LABELS["action_none"]),
+    "report_completion_with_evidence": _labels("none — the result is being reported", "불필요 — 결과 보고 중",
+        "不要 — 結果を報告中", "无需处理 — 正在报告结果",
+        "ninguna — se está informando el resultado", "aucune — le résultat est en cours de rapport",
+        "keine — das Ergebnis wird berichtet"),
     # Runtime-composed prefixes. The event after the colon is named separately
     # through `RUNTIME_EVENT_LABELS`, so these read as a sentence with a blank.
-    "surface_runtime_failure": {
-        "en": "look at the failure on {event}", "ko": "{event}에서 난 실패 확인",
-        "ja": "{event} の失敗を確認", "zh": "查看 {event} 的失败",
-        "es": "revisar el fallo en {event}", "fr": "examiner l'échec sur {event}",
-        "de": "den Fehler bei {event} ansehen",
-    },
-    "surface_runtime_blocker": {
-        "en": "clear the blocker on {event}", "ko": "{event} 차단 해제",
-        "ja": "{event} のブロックを解除", "zh": "解除 {event} 的阻塞",
-        "es": "desbloquear {event}", "fr": "débloquer {event}",
-        "de": "die Blockade bei {event} auflösen",
-    },
-    "surface_runtime_cancellation": {
-        "en": "restart {event}, or drop it", "ko": "{event} 재시작, 또는 중단 확정",
-        "ja": "{event} を再実行、または取りやめ", "zh": "重启 {event}，或放弃",
-        "es": "reiniciar {event} o descartarlo", "fr": "relancer {event} ou l'abandonner",
-        "de": "{event} neu starten oder verwerfen",
-    },
-    "record_runtime_observation": {
-        "en": "none — waiting on {event}", "ko": "불필요 — {event} 대기 중",
-        "ja": "不要 — {event} を待機中", "zh": "无需处理 — 等待 {event}",
-        "es": "ninguna — a la espera de {event}", "fr": "aucune — en attente de {event}",
-        "de": "keine — wartet auf {event}",
-    },
-    "report_runtime_observed": {
-        "en": "none", "ko": "불필요", "ja": "不要", "zh": "无需处理",
-        "es": "ninguna", "fr": "aucune", "de": "keine",
-    },
+    "surface_runtime_failure": _labels("look at the failure on {event}", "{event}에서 난 실패 확인",
+        "{event} の失敗を確認", "查看 {event} 的失败",
+        "revisar el fallo en {event}", "examiner l'échec sur {event}",
+        "den Fehler bei {event} ansehen"),
+    "surface_runtime_blocker": _labels("clear the blocker on {event}", "{event} 차단 해제",
+        "{event} のブロックを解除", "解除 {event} 的阻塞",
+        "desbloquear {event}", "débloquer {event}",
+        "die Blockade bei {event} auflösen"),
+    "surface_runtime_cancellation": _labels("restart {event}, or drop it", "{event} 재시작, 또는 중단 확정",
+        "{event} を再実行、または取りやめ", "重启 {event}，或放弃",
+        "reiniciar {event} o descartarlo", "relancer {event} ou l'abandonner",
+        "{event} neu starten oder verwerfen"),
+    "record_runtime_observation": _labels("none — waiting on {event}", "불필요 — {event} 대기 중",
+        "不要 — {event} を待機中", "无需处理 — 等待 {event}",
+        "ninguna — a la espera de {event}", "aucune — en attente de {event}",
+        "keine — wartet auf {event}"),
+    "report_runtime_observed": dict(LINE_LABELS["action_none"]),
 }
 
 # `show_runtime_handoff` means the same thing to a reader as its prompt-only
@@ -459,6 +353,8 @@ def _normalized(locale: str) -> str:
     be refused. A render is the wrong place to raise, so this maps what it can
     and lets `_lookup` fall back to English for the rest.
     """
-    token = str(locale or "").strip().lower().replace("-", "_")
-    base = token.split("_", 1)[0]
-    return base if base in BRIEFING_VOCABULARY_LOCALES else DEFAULT_LOCALE
+    token = str(locale or "").strip().lower()
+    # All supported tags have a two-letter base, optionally followed by a suffix.
+    if len(token) > 2 and token[2] in "-_":
+        token = token[:2]
+    return token if token in BRIEFING_VOCABULARY_LOCALES else DEFAULT_LOCALE

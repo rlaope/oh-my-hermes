@@ -127,6 +127,9 @@ def clean_text(text: str) -> str:
     the terminal is not this function's: `screen.paint_line` strips every row,
     whatever produced it.
     """
+    # None of the escape introducers, tabs or bidi controls are printable.
+    if type(text) is str and text.isprintable():
+        return text
     return "".join(ch for ch in strip_escapes(text).expandtabs(TAB_CELLS) if not is_unpainted(ch))
 
 

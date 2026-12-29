@@ -20,7 +20,7 @@ from ..goal_ledger import (
     record_goal_checkpoint,
     slop_cleanup_obligation_criterion,
 )
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..quality.working_tree_fingerprint import working_tree_content_fingerprint
 from ..system.local_store import utc_now
 from ..workflows.coordination_board import (
@@ -29,7 +29,18 @@ from ..workflows.coordination_board import (
     render_coordination_board_text,
 )
 from ..workflows.goal_journey import build_goal_journey, render_goal_journey_text
-from .common import _paths, _print_json, _wants_json, add_revision_guard_arguments
+from .common import (
+    _paths,
+    _json_ok,
+    _print_json,
+    _wants_json,
+    add_revision_guard_arguments,
+    add_command,
+    add_flag,
+    add_group,
+    add_json_flag,
+    command_errors,
+)
 
 
 def cmd_goal_create(args: argparse.Namespace) -> int:
@@ -37,7 +48,7 @@ def cmd_goal_create(args: argparse.Namespace) -> int:
     criteria: list = list(args.criterion or [])
     if args.obligation:
         criteria.append(slop_cleanup_obligation_criterion(args.obligation))
-    try:
+    with command_errors(ValueError):
         goal = create_goal_ledger(
             paths,
             args.objective,
@@ -47,10 +58,7 @@ def cmd_goal_create(args: argparse.Namespace) -> int:
             objective_summary=args.summary or None,
             linked_runtime_runs=args.linked_runtime_run or [],
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"goal": goal, "completion_gate": build_goal_completion_gate(paths, goal["goal_id"])})
-    return 0
+    return _json_ok({"goal": goal, "completion_gate": build_goal_completion_gate(paths, goal["goal_id"])})
 
 
 def _mutation_payload(paths, goal_id: str, goal: dict, outcome: dict) -> dict:
@@ -78,7 +86,7 @@ def cmd_goal_checkpoint(args: argparse.Namespace) -> int:
     fingerprint = working_tree_content_fingerprint()
     if not fingerprint.authoritative or fingerprint.fingerprint is None:
         raise OmhError(f"working tree fingerprint is unavailable: {fingerprint.state}")
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         goal = record_goal_checkpoint(
             paths,
             args.goal_id,
@@ -93,8 +101,6 @@ def cmd_goal_checkpoint(args: argparse.Namespace) -> int:
             mutation_id=args.mutation_id or None,
             outcome=outcome,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(_mutation_payload(paths, args.goal_id, goal, outcome))
     return 0 if outcome.get("applied") else 1
 
@@ -102,7 +108,7 @@ def cmd_goal_checkpoint(args: argparse.Namespace) -> int:
 def cmd_goal_blocker(args: argparse.Namespace) -> int:
     paths = _paths(args)
     outcome: dict = {}
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         goal = record_goal_blocker(
             paths,
             args.goal_id,
@@ -115,14 +121,12 @@ def cmd_goal_blocker(args: argparse.Namespace) -> int:
             mutation_id=args.mutation_id or None,
             outcome=outcome,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(_mutation_payload(paths, args.goal_id, goal, outcome))
     return 0 if outcome.get("applied") else 1
 
 
 def cmd_goal_complete(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         result = complete_goal_ledger(
             _paths(args),
             args.goal_id,
@@ -130,8 +134,6 @@ def cmd_goal_complete(args: argparse.Namespace) -> int:
             expected_revision=args.expected_revision,
             mutation_id=args.mutation_id or None,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(result)
     return 0 if result["completed"] else 1
 
@@ -139,7 +141,7 @@ def cmd_goal_complete(args: argparse.Namespace) -> int:
 def cmd_goal_cancel(args: argparse.Namespace) -> int:
     paths = _paths(args)
     outcome: dict = {}
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         goal = cancel_goal_ledger(
             paths,
             args.goal_id,
@@ -148,8 +150,6 @@ def cmd_goal_cancel(args: argparse.Namespace) -> int:
             mutation_id=args.mutation_id or None,
             outcome=outcome,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     payload = _mutation_payload(paths, args.goal_id, goal, outcome)
     payload["cancelled"] = bool(outcome.get("applied"))
     _print_json(payload)
@@ -167,7 +167,7 @@ def cmd_goal_fail(args: argparse.Namespace) -> int:
     """
     paths = _paths(args)
     outcome: dict = {}
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         goal = fail_goal_ledger(
             paths,
             args.goal_id,
@@ -178,8 +178,6 @@ def cmd_goal_fail(args: argparse.Namespace) -> int:
             mutation_id=args.mutation_id or None,
             outcome=outcome,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     payload = _mutation_payload(paths, args.goal_id, goal, outcome)
     payload["failed"] = bool(outcome.get("applied"))
     _print_json(payload)
@@ -191,24 +189,21 @@ def cmd_goal_status(args: argparse.Namespace) -> int:
     wants_text = bool(getattr(args, "text", False))
     if wants_text and not args.goal_id:
         raise OmhError("--text renders one goal; pass --goal GOAL_ID")
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         if args.goal_id:
             card = build_goal_status_card(paths, args.goal_id)
             if wants_text:
                 print(render_goal_status_text(card))
                 return 0
-            _print_json(
+            return _json_ok(
                 {
                     "goal": read_goal_ledger(paths, args.goal_id),
                     "completion_gate": build_goal_completion_gate(paths, args.goal_id),
                     "status_card": card,
                 }
             )
-            return 0
         goals = list_goal_ledgers(paths)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "goals": [
                 {
@@ -222,30 +217,24 @@ def cmd_goal_status(args: argparse.Namespace) -> int:
             ]
         }
     )
-    return 0
 
 
 def cmd_goal_journey(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         # The wall clock is read here, in the command, and passed in: the
         # projection itself never reads one, so a test can pin freshness and
         # two reads of an unchanged goal stay comparable.
         journey = build_goal_journey(paths, args.goal_id, now=utc_now())
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
-        _print_json({"journey": journey})
-        return 0
+        return _json_ok({"journey": journey})
     print(render_goal_journey_text(journey))
     return 0
 
 
 def cmd_goal_continue(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         _print_json({"continuation": build_goal_continuation(_paths(args), args.goal_id)})
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
@@ -280,10 +269,9 @@ def _coordination_board_limit(args: argparse.Namespace) -> int:
 
 
 def _add_goal_commands(sub) -> None:
-    goal = sub.add_parser("goal", help="Manage durable local goal ledgers and completion gates.")
-    goal_sub = goal.add_subparsers(dest="goal_command", required=True)
+    goal_sub = add_group(sub, "goal", help="Manage durable local goal ledgers and completion gates.")
 
-    goal_create = goal_sub.add_parser("create")
+    goal_create = add_command(goal_sub, "create", cmd_goal_create)
     goal_create.add_argument("--goal-id", default="")
     goal_create.add_argument("--objective", required=True)
     goal_create.add_argument("--summary", default="")
@@ -296,9 +284,8 @@ def _add_goal_commands(sub) -> None:
         default="",
         help="Arm a required obligation; slop-cleanup adds AC-SLOP, which an ai-slop-cleaner outcome record satisfies.",
     )
-    goal_create.set_defaults(func=cmd_goal_create)
 
-    goal_checkpoint = goal_sub.add_parser("checkpoint")
+    goal_checkpoint = add_command(goal_sub, "checkpoint", cmd_goal_checkpoint)
     goal_checkpoint.add_argument("--goal", dest="goal_id", required=True)
     goal_checkpoint.add_argument("--summary", required=True)
     goal_checkpoint.add_argument("--criterion", action="append")
@@ -307,60 +294,49 @@ def _add_goal_commands(sub) -> None:
     goal_checkpoint.add_argument("--notes-summary", default="")
     goal_checkpoint.add_argument("--linked-runtime-run", default="")
     add_revision_guard_arguments(goal_checkpoint)
-    goal_checkpoint.set_defaults(func=cmd_goal_checkpoint)
 
-    goal_blocker = goal_sub.add_parser("blocker")
+    goal_blocker = add_command(goal_sub, "blocker", cmd_goal_blocker)
     goal_blocker.add_argument("--goal", dest="goal_id", required=True)
     goal_blocker.add_argument("--summary", required=True)
     goal_blocker.add_argument("--attempted-recovery", default="")
     goal_blocker.add_argument("--missing-authority", default="")
     goal_blocker.add_argument("--evidence-ref", action="append")
-    goal_blocker.add_argument("--mark-goal-blocked", action="store_true")
+    add_flag(goal_blocker, "--mark-goal-blocked")
     add_revision_guard_arguments(goal_blocker)
-    goal_blocker.set_defaults(func=cmd_goal_blocker)
 
-    goal_complete = goal_sub.add_parser("complete")
+    goal_complete = add_command(goal_sub, "complete", cmd_goal_complete)
     goal_complete.add_argument("--goal", dest="goal_id", required=True)
     goal_complete.add_argument("--evidence-ref", action="append")
     add_revision_guard_arguments(goal_complete)
-    goal_complete.set_defaults(func=cmd_goal_complete)
 
-    goal_cancel = goal_sub.add_parser("cancel")
+    goal_cancel = add_command(goal_sub, "cancel", cmd_goal_cancel)
     goal_cancel.add_argument("--goal", dest="goal_id", required=True)
     goal_cancel.add_argument("--reason", default="")
     add_revision_guard_arguments(goal_cancel)
-    goal_cancel.set_defaults(func=cmd_goal_cancel)
 
-    goal_fail = goal_sub.add_parser(
-        "fail",
-        help="Terminally fail a goal: the objective cannot be met at all (distinct from cancel or blocker).",
+    goal_fail = add_command(
+        goal_sub, "fail", cmd_goal_fail,
+        "Terminally fail a goal: the objective cannot be met at all (distinct from cancel or blocker).",
     )
     goal_fail.add_argument("--goal", dest="goal_id", required=True)
     goal_fail.add_argument("--summary", required=True)
     goal_fail.add_argument("--reason-code", required=True, choices=sorted(GOAL_FAILURE_REASON_CODES))
     goal_fail.add_argument("--evidence-ref", action="append")
     add_revision_guard_arguments(goal_fail)
-    goal_fail.set_defaults(func=cmd_goal_fail)
 
-    goal_status = goal_sub.add_parser("status")
+    goal_status = add_command(goal_sub, "status", cmd_goal_status)
     goal_status.add_argument("--goal", dest="goal_id", default="")
     # JSON stays the default: `goal` is a control-plane group and wrappers parse
     # it, so flipping the default would break them. `--text` is the opt-in for a
     # human or a messenger relay, which is where escaped JSON is unreadable.
-    goal_status.add_argument(
-        "--text",
-        action="store_true",
-        help="Render one goal as readable lines instead of the machine payload (requires --goal).",
-    )
-    goal_status.set_defaults(func=cmd_goal_status)
+    add_flag(goal_status, "--text", "Render one goal as readable lines instead of the machine payload (requires --goal).")
 
-    goal_continue = goal_sub.add_parser("continue")
+    goal_continue = add_command(goal_sub, "continue", cmd_goal_continue)
     goal_continue.add_argument("--goal", dest="goal_id", required=True)
-    goal_continue.set_defaults(func=cmd_goal_continue)
 
-    goal_board = goal_sub.add_parser(
-        "board",
-        help="Show active, blocked, dependency-gated, and next-ready work as one board (read-only).",
+    goal_board = add_command(
+        goal_sub, "board", cmd_goal_board,
+        "Show active, blocked, dependency-gated, and next-ready work as one board (read-only).",
     )
     goal_board.add_argument(
         "--limit",
@@ -368,18 +344,12 @@ def _add_goal_commands(sub) -> None:
         default=COORDINATION_BOARD_DEFAULT_LIMIT,
         help=f"Maximum items to display (default: {COORDINATION_BOARD_DEFAULT_LIMIT}).",
     )
-    goal_board.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    goal_board.set_defaults(func=cmd_goal_board)
+    add_json_flag(goal_board)
 
-    goal_journey = goal_sub.add_parser("journey")
+    goal_journey = add_command(goal_sub, "journey", cmd_goal_journey)
     goal_journey.add_argument("--goal", dest="goal_id", required=True)
     # New surface, so DIRECTION applies without a compatibility exception:
     # plain text is the default user experience and the machine payload is the
     # opt-in. The older `goal` subcommands keep their JSON default because
     # wrappers already parse them.
-    goal_journey.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the machine-readable goal_journey/v1 payload instead of readable lines.",
-    )
-    goal_journey.set_defaults(func=cmd_goal_journey)
+    add_flag(goal_journey, "--json", "Print the machine-readable goal_journey/v1 payload instead of readable lines.")

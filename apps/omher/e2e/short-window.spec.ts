@@ -2,25 +2,9 @@
 // scrolled to and pressed, on a phone and in a desktop window down to its least height (520px); the Room settings
 // popover ends inside the window with Save in reach.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<{ ok: boolean }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-}
+const mock = mockReply(mockPort(), "x1", "checked-ack");
 
 async function rooms(n: number) {
   for (let i = 0; i < n; i++) await mock("mock.roomSeed", { room_id: `room-short-${i}`, name: `Room ${i + 1}` });
@@ -243,8 +227,7 @@ test.describe("a short desktop window", () => {
     await rooms(1);
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.goto("/");
-    await page.getByTestId("side-room-room-short-0").click();
-    await page.getByTestId("room-settings-btn").click();
+    for (const id of ["side-room-room-short-0", "room-settings-btn"]) await page.getByTestId(id).click();
     const pop = page.getByTestId("room-settings-pop");
     for (const height of [600, 520]) {
       await page.setViewportSize({ width: 1280, height });

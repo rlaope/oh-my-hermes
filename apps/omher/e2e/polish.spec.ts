@@ -1,31 +1,15 @@
 // The v0.2 polish pass: what each fix promises, measured. (The sidebar split is in sessions.spec.ts, the graph in
 // runs.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open, draftSession } from "./chat-actions";
+import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+const mock = mockAck(MOCK, "x1", "with-params");
+test.beforeEach(mockResetHook(mock));
 
 test("the first-run screen is drawn in the person's theme: light, though the app has not mounted", async ({ page }) => {
   // `__OMHER_GATE__` stands in for the Tauri shell and reports Hermes missing: the setup screen shows and <App>
@@ -50,13 +34,7 @@ test("the first-run screen is drawn in the person's theme: light, though the app
 
 test("no bots: the empty pane says, in one line, that Hermes has no bot and where to connect one", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {
@@ -315,13 +293,7 @@ test("five asks: the Needs list ends on the third, whole, and a '+2 more' row op
   // away) ask at once
   const extra = ["n1", "n2", "n3", "n4", "n5"];
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {
@@ -437,10 +409,7 @@ test.skip("a running terminal session's dot: 6px, solid, inside its tile, readab
       theme,
     );
     await open(page);
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-grok").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await draftSession(page, "grok");
     await page.getByTestId("session-go").click();
     const dot = page.locator("[data-testid=session-list] [data-testid=live-dot]").first();
     await expect(dot).toBeVisible();
@@ -492,8 +461,7 @@ test("an answer being written shows a whole line at a time in one bubble, never 
   // whole lines only: the half-typed last line and the commentary before the tool call are not there
   await expect(live).toContainText("expired keep-alive connections.");
   await expect(live).toContainText("Cause: upstream connection reuse");
-  await expect(live).not.toContainText("raised the idle");
-  await expect(live).not.toContainText("check the gateway log");
+  for (const text of ["raised the idle", "check the gateway log"]) await expect(live).not.toContainText(text);
   // and the caret ends its last line, not a line of its own
   const caret = await live.locator(".b").evaluate((el) => {
     const on = (e: Element) => getComputedStyle(e, "::after").content !== "none";

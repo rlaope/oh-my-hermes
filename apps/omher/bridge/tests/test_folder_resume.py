@@ -90,8 +90,7 @@ class FolderResume(BridgeCase):
         self.addCleanup(self.tmp.cleanup)
 
     async def test_folder_open_returns_the_stored_id(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = ok(await s.req("folder.open", bot="kami", cwd=self.folder))
             self.assertEqual(r["stored"], "stored-folder-0")
             self.assertTrue(r["session"].startswith("f"))
@@ -185,8 +184,7 @@ class FolderResume(BridgeCase):
             self.assertEqual(env.clients["kami"].find("session.resume"), [])
 
     async def test_no_state_db_means_no_resume(self):
-        async with ResumeEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ResumeEnv()) as (env, s):
             r = await s.req("folder.resume", bot="kami", cwd=self.folder, stored="stored-folder-0")
             self.assertEqual(r["error"]["code"], "not_found")
             self.assertEqual(env.clients["kami"].find("session.resume"), [])
@@ -226,8 +224,7 @@ class FolderResume(BridgeCase):
         """folder.open writes the record (bot, real folder, stored id) in omher's own folder, mode 600, replaced
         whole; thread.list never lists a recorded folder chat as a thread, even on a fresh connection that has not
         attached it, so folder.resume still takes it afterwards."""
-        async with ResumeEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ResumeEnv()) as (env, s):
             r = ok(await s.req("folder.open", bot="kami", cwd=self.folder))
             path = env.bridge.omher_home / ob.FOLDER_CHATS_FILE
             if os.name == "posix":  # Windows reports its own modes for a chmod
@@ -259,15 +256,7 @@ class FolderResume(BridgeCase):
             env.recorded((self.folder, "stored-folder-0"))
             await env.bridge._conn("kami")
             c = env.clients["kami"]
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.resume":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.resume")
             p = {"bot": "kami", "cwd": self.folder, "stored": "stored-folder-0"}
             a = asyncio.ensure_future(env.bridge.op_folder_resume(dict(p)))
             b = asyncio.ensure_future(env.bridge.op_folder_resume(dict(p)))

@@ -111,9 +111,7 @@ class LedgerEnv(Env):
 
 class LostTurnAfterCrash(BridgeCase):
     async def test_main_chat_lost_turn_is_shown_and_discard_lets_the_waiting_message_run(self):
-        async with LedgerEnv() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(LedgerEnv()) as (env, s):
             r = await s.req("chat.send", bot="kami", text="hello")
             self.assertEqual(r["result"], {"input_id": env.clients["kami"].find("prompt.submit")[0]["input_id"],
                                            "admission_key": ob._work_hash("a1")[:24]})
@@ -153,8 +151,7 @@ class LostTurnAfterCrash(BridgeCase):
             self.assertEqual(len(c.find("prompt.resolve_unknown")), 1)
 
     async def test_a_send_before_any_open_still_learns_the_pause(self):
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             await s.req("chat.send", bot="kami", text="hello")
             await env.restart_after_crash()
             s = await self.open(env)
@@ -162,8 +159,7 @@ class LostTurnAfterCrash(BridgeCase):
             self.assertIs(r["result"]["paused"], True)
 
     async def test_a_turn_settled_elsewhere_counts_as_discarded(self):
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             await s.req("chat.send", bot="kami", text="hello")
             await env.restart_after_crash()
             s = await self.open(env)
@@ -174,8 +170,7 @@ class LostTurnAfterCrash(BridgeCase):
             self.assertEqual(d["result"], {"discarded": 1})
 
     async def test_another_refusal_is_an_error_and_keeps_the_pause(self):
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             await s.req("chat.send", bot="kami", text="hello")
             await env.restart_after_crash()
             s = await self.open(env)
@@ -194,8 +189,7 @@ class LostTurnAfterCrash(BridgeCase):
             self.assertIs(r["result"]["paused"], True)
 
     async def test_a_thread_lost_in_a_crash_is_shown_and_discarded_in_that_thread_only(self):
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             tid = (await s.req("thread.create", bot="kami"))["result"]["thread"]
             await s.req("chat.send", bot="kami", session=tid, text="build it")
             await env.restart_after_crash()
@@ -217,8 +211,7 @@ class QueuedWithoutLostTurn(BridgeCase):
     async def test_a_follow_up_queued_behind_a_running_turn_is_shown_without_a_pause(self):
         """A normal chat: a turn runs and a follow-up waits in Hermes' queue behind it. Nothing is lost, so nothing is
         paused; a reopen still shows the follow-up (it is not in the transcript yet), at the same time every read."""
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             await s.req("chat.send", bot="kami", text="first")
             r = await s.req("chat.send", bot="kami", text="second", queued=True)
             self.assertEqual(set(r["result"]), {"input_id", "admission_key"})  # no `paused`
@@ -232,8 +225,7 @@ class QueuedWithoutLostTurn(BridgeCase):
 
     async def test_hermes_saying_the_lost_turn_is_gone_unpauses_the_chat_at_once(self):
         """Discarded elsewhere (Hermes' Desktop, `/discard`): Hermes' `session.info` carries the new `pending`."""
-        async with LedgerEnv() as env:
-            s = await self.open(env)
+        async with self.connected(LedgerEnv()) as (env, s):
             await s.req("chat.send", bot="kami", text="hello")
             await env.restart_after_crash()
             s = await self.open(env)

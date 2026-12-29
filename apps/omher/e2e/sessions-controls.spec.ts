@@ -2,17 +2,16 @@
 // effort next to the model, the agent's own `/` commands, the branch and context line, a message sent while a
 // turn runs, and the model menu's search and provider groups.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 async function mock(op: string): Promise<{ calls?: { op: string; input?: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<string>((res) => {
     ws.onmessage = (m) => res(String(m.data));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -21,9 +20,7 @@ async function mock(op: string): Promise<{ calls?: { op: string; input?: Record<
   return JSON.parse(reply).result ?? {};
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const inputs = (page: Page) =>
   page.evaluate(() =>
@@ -44,12 +41,8 @@ async function running(page: Page, agent: "claude" | "codex" | "omo" = "claude",
     [folder, agent],
   );
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
@@ -152,13 +145,10 @@ test("the line under the box shows the branch and the context the agent counted"
   await expect(page.getByTestId("session-branch")).toHaveText("feat/session-controls");
   await expect(page.getByTestId("session-usage")).toHaveText(/^\d+k \/ 1M · \d+%$/);
   // a folder that is not a repository: no branch
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-codex").click();
+  for (const id of ["session-new", "session-agent-codex"]) await page.getByTestId(id).click();
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/notes"));
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("session-usage")).toBeVisible();
   await expect(page.getByTestId("session-branch")).toHaveCount(0);

@@ -5,29 +5,16 @@
 // (`orch-audit-<what>-<OMHER_SHOT_TAG>-<theme>.png`), taken before its first assertion so the old tree writes the
 // before shots too. omher only shows what the agent does: nothing here picks a mode or steers a subagent.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -42,13 +29,9 @@ async function session(page: Page, agent: string, theme: string, first?: string,
     [theme, globals] as const,
   );
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   if (first !== undefined) {
-    await page.getByTestId("composer").fill(first);
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, first);
   }
 }
 
@@ -119,8 +102,7 @@ for (const theme of themes) {
   // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
   test.skip(`O13 Codex running its own config with no approvals says so where the mode is (${theme})`, async ({ page }) => {
     await session(page, "codex", theme, undefined, { __omherMockCodexUnguarded: true });
-    await page.getByTestId("composer").fill("/status");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "/status");
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     const mode = page.getByTestId("session-mode");
     await shot(page, "noapproval", theme);
@@ -152,8 +134,7 @@ for (const theme of themes) {
   // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
   test.skip(`O13 a new Codex session says it from its first session.info, before any turn, whole at 900-1280px (${theme})`, async ({ page }) => {
     await session(page, "codex", theme, undefined, { __omherMockCodexUnguarded: true });
-    await page.getByTestId("composer").fill("Look at the README");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "Look at the README");
     // its first session.info comes before the turn's first event
     const mode = page.getByTestId("session-mode");
     await expect(mode).toHaveText("No approvals · full disk access");

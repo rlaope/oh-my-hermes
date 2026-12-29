@@ -24,13 +24,11 @@ import dataclasses
 import inspect
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_excludes_at, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_workspace
+from _cli_harness import assert_cli_clean_json, cli_homes, run_cli
 from omh.capabilities import projection as projection_module
 from omh.capabilities.projection import (
     CAPABILITY_AUTHORITY_SCHEMA_VERSION,
@@ -142,8 +140,7 @@ class BudgetedProjectionTests(unittest.TestCase):
         dropped = set(roomy.included_capabilities()) - set(tight.included_capabilities())
         self.assertEqual(set(drop["dropped_capabilities"]), dropped)
         self.assertEqual(drop["dropped_count"], len(dropped))
-        self.assertEqual(drop["remaining_bytes"], 3_000)
-        self.assertEqual(drop["budget_bytes"], 200_000)
+        assert_fields(self, drop, remaining_bytes=3_000, budget_bytes=200_000)
 
         budget_exclusions = {
             entry["capability"]
@@ -160,15 +157,13 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], CAPABILITY_PROJECTION_SUMMARY_ONLY_SCHEMA_VERSION)
         self.assertTrue(payload["degraded"])
         self.assertEqual(payload["degraded_reason"], "capability_projection_context_budget_exhausted")
-        self.assertEqual(payload["included"], [])
-        self.assertEqual(payload["included_count"], 0)
+        assert_fields(self, payload, included=[], included_count=0)
 
         drop = payload["budget_drop"]
         self.assertEqual(set(drop["dropped_capabilities"]), set(roomy.included_capabilities()))
         self.assertEqual(drop["dropped_count"], len(roomy.included_capabilities()))
         self.assertGreater(drop["projected_bytes"], drop["remaining_bytes"])
-        self.assertEqual(drop["remaining_bytes"], 10)
-        self.assertEqual(drop["budget_bytes"], 200_000)
+        assert_fields(self, drop, remaining_bytes=10, budget_bytes=200_000)
         self.assertIn("nothing was silently withheld", payload["claim_boundary"])
         self.assertEqual(
             {entry["reason_code"] for entry in payload["exclusions"]},
@@ -182,10 +177,8 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(starved.to_dict()["authority"]["digest"], authority.digest)
 
     def test_the_cli_spends_the_task_budget_through_the_shared_ledger(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli([*base, "capabilities", "project", CODING_REQUEST, "--task-id", "task-a"])
 
@@ -201,10 +194,8 @@ class BudgetedProjectionTests(unittest.TestCase):
             self.assertEqual(run_context_budget(paths, "task-b")["emitted_bytes"], 0)
 
     def test_an_exhausted_task_budget_degrades_the_cli_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
+            base = cli_homes(root / ".omh", root / ".hermes")
             record_context_emission(
                 paths,
                 "task-a",
@@ -219,6 +210,10 @@ class BudgetedProjectionTests(unittest.TestCase):
             self.assertEqual(payload["schema_version"], CAPABILITY_PROJECTION_SUMMARY_ONLY_SCHEMA_VERSION)
             self.assertTrue(payload["degraded"])
             self.assertGreater(payload["budget_drop"]["dropped_count"], 0)
+
+
+def _approve_plan(**options):
+    return approve_capability_authority(task_id="task-1", granted_capabilities=["plan"], **options)
 
 
 class ApprovedAuthorityTests(unittest.TestCase):
@@ -301,8 +296,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
         # The grant identity travels; the grant contents do not. Emitting the
         # granted list would restore the whole-catalog dump the projection
         # exists to remove.
-        self.assertNotIn("granted", payload["authority"])
-        self.assertNotIn("granted_capabilities", payload["authority"])
+        assert_excludes_at(self, payload, ("authority",), "granted", "granted_capabilities")
 
     def test_only_the_approval_constructor_builds_a_grant(self) -> None:
         callers = _function_calls(PROJECTION_SOURCE, "CapabilityAuthority")
@@ -322,9 +316,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
 
         self.assertEqual(attribute_writes, set())
         # The two documented escape hatches out of a frozen dataclass.
-        self.assertNotIn("object.__setattr__", source)
-        self.assertNotIn("dataclasses.replace", source)
-        self.assertNotIn("__dict__", source)
+        assert_excludes(self, source, "object.__setattr__", "dataclasses.replace", "__dict__")
 
     def test_no_other_module_constructs_a_grant(self) -> None:
         src_root = PROJECTION_SOURCE.parents[1]
@@ -342,10 +334,8 @@ class ApprovedAuthorityTests(unittest.TestCase):
         unchanged = authority_change_report(authority.digest, authority)
         changed = authority_change_report("stale-digest", authority)
 
-        self.assertTrue(unchanged["unchanged"])
-        self.assertEqual(unchanged["next_action"], "reuse_projection")
-        self.assertFalse(changed["unchanged"])
-        self.assertEqual(changed["next_action"], "re_approve_capability_authority")
+        assert_field_checks(self, unchanged, unchanged=TRUTHY, next_action="reuse_projection")
+        assert_field_checks(self, changed, unchanged=FALSY, next_action="re_approve_capability_authority")
         self.assertEqual(changed["current_digest"], authority.digest)
         # A digest is all the caller held, so the refusal points at the policy
         # surface instead of re-emitting the grant it is protecting.
@@ -353,9 +343,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
         self.assertNotIn("granted", json.dumps(changed))
 
     def test_the_cli_refuses_a_projection_whose_grant_no_longer_matches(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, _ = run_cli(
                 [*base, "capabilities", "project", CODING_REQUEST, "--authority-digest", "stale-digest"]
@@ -364,8 +352,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
             self.assertEqual(status, 2)
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_capability_authority_change/v1")
-            self.assertFalse(payload["unchanged"])
-            self.assertEqual(payload["approved_digest"], "stale-digest")
+            assert_field_checks(self, payload, unchanged=FALSY, approved_digest="stale-digest")
 
     def test_the_grant_digest_moves_only_when_the_grant_moves(self) -> None:
         offered = sorted(installable_skill_names())
@@ -379,27 +366,16 @@ class ApprovedAuthorityTests(unittest.TestCase):
     def test_an_approved_envelope_pins_the_permission_profile_and_its_digest(self) -> None:
         envelope = {"schema_version": "task_authority_envelope/v1", "permission_profile": "handoff_only"}
 
-        authority = approve_capability_authority(
-            task_id="task-1",
-            granted_capabilities=["plan"],
-            authority_envelope=envelope,
-        )
+        authority = _approve_plan(authority_envelope=envelope)
 
         self.assertEqual(authority.permission_profile, "handoff_only")
         self.assertNotEqual(authority.envelope_digest, "")
         with self.assertRaises(CapabilityProjectionError):
-            approve_capability_authority(
-                task_id="task-1",
-                granted_capabilities=["plan"],
-                permission_profile="full_loop",
-                authority_envelope=envelope,
-            )
+            _approve_plan(permission_profile="full_loop", authority_envelope=envelope)
 
     def test_an_unsupported_permission_profile_is_refused(self) -> None:
         with self.assertRaises(CapabilityProjectionError) as caught:
-            approve_capability_authority(
-                task_id="task-1", granted_capabilities=["plan"], permission_profile="do_anything"
-            )
+            _approve_plan(permission_profile="do_anything")
 
         self.assertIn("full_loop", str(caught.exception))
 
@@ -485,8 +461,7 @@ class ExpansionGuardTests(unittest.TestCase):
             CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000)
         ).to_dict()
 
-        self.assertFalse(payload["expansion"]["automatic"])
-        self.assertEqual(payload["expansion"]["policy"], "explicit_request_only")
+        assert_field_checks(self, payload, "expansion", automatic=FALSY, policy="explicit_request_only")
         self.assertEqual(sorted(payload["expansion"]["expandable"]), sorted(payload["expansion"]["expandable"]))
         for entry in payload["included"]:
             for detail_only in ("triggers", "quality_bar", "safety_rules", "expected_outputs"):
@@ -505,8 +480,7 @@ class ExpansionGuardTests(unittest.TestCase):
 
         self.assertEqual(expanded["schema_version"], CAPABILITY_EXPANSION_SCHEMA_VERSION)
         self.assertEqual(expanded["capability"], target)
-        self.assertTrue(expanded["requested"])
-        self.assertFalse(expanded["automatic"])
+        assert_field_checks(self, expanded, requested=TRUTHY, automatic=FALSY)
         self.assertEqual(expanded["detail"]["id"], target)
         self.assertEqual(expanded["authority_digest"], projection.authority.digest)
         self.assertIn("triggers", expanded["detail"])
@@ -536,19 +510,13 @@ class ExpansionGuardTests(unittest.TestCase):
         self.assertIn("outside the approved authority", str(caught.exception))
 
     def test_the_cli_expands_only_on_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             _status, stdout, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST])
             target = json.loads(stdout)["included"][0]["capability"]
 
-            status, expanded_out, stderr = run_cli(
+            expanded = assert_cli_clean_json(self, run_cli(
                 [*base, "capabilities", "project", CODING_REQUEST, "--expand", target]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            expanded = json.loads(expanded_out)
+            ))
             self.assertEqual(expanded["schema_version"], CAPABILITY_EXPANSION_SCHEMA_VERSION)
             self.assertEqual(expanded["capability"], target)
 
@@ -564,8 +532,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(after["schema_version"], "omh_capability_summary/v1")
         self.assertEqual(after["determinism"], "static_projection_no_runtime_clock")
-        self.assertNotIn("projection", after)
-        self.assertNotIn("included", after)
+        assert_excludes(self, after, "projection", "included")
 
     def test_the_same_request_projects_byte_identically(self) -> None:
         first = project_capabilities(CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000))
@@ -588,9 +555,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
             project_capabilities(CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000), limit=0)
 
     def test_the_cli_defaults_to_plain_text_and_opts_into_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             _status, text, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST], output_json=False)
             _status, machine, _ = run_cli(
@@ -598,8 +563,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
             )
 
             self.assertTrue(text.startswith("OMH capability projection for task "))
-            self.assertIn("Expansion is explicit", text)
-            self.assertIn("Excluded", text)
+            assert_contains(self, text, "Expansion is explicit", "Excluded")
             self.assertEqual(
                 json.loads(machine)["schema_version"], CAPABILITY_PROJECTION_SCHEMA_VERSION
             )

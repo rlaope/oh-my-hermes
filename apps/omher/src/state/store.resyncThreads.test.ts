@@ -2,6 +2,7 @@
 // bridge knows no thread until `thread.list` has listed it and answers `thread.open` of one before then with
 // not_found. The re-read of an open thread ran beside `thread.list`, lost that race, and left a false "not reachable"
 // line on the thread (and its lost turn unseen). It now waits for `thread.list`.
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -15,20 +16,12 @@ function fixture() {
   let listed = false; // the bridge has listed the thread (a new bridge process has not, until thread.list answers)
   const calls: string[] = [];
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: (h) => {
-      status = h;
-      return () => {};
-    },
+    ...testConnection((h) => (event = h), (h) => (status = h)),
     request: (async (op: string) => {
       calls.push(op);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
       if (op === "thread.list") {
         await new Promise((r) => setTimeout(r, 20)); // Hermes' session.list takes a moment
@@ -39,11 +32,7 @@ function fixture() {
         if (!listed) throw { code: "not_found", message: "no such thread" };
         return { thread: "th1", session_id: "th1", title: "Build", cwd: "/w", messages: [], running: false, lost: [{ id: "a1", text: "build it" }], model: "m", provider: "p", reasoning: "" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);

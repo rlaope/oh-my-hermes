@@ -278,6 +278,14 @@ def open_wrapper_session_decision_gate(
     )
 
 
+def _session_result(paths: OmhPaths, session_id: str, session: dict[str, Any]) -> dict[str, object]:
+    return {
+        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
+        "session": session,
+        "status": build_wrapper_session_status(paths, session_id),
+    }
+
+
 def record_plan_decision(
     paths: OmhPaths,
     session_id: str,
@@ -320,12 +328,9 @@ def record_plan_decision(
                 "data": {"status": session["status"], "decision": session["decision"]},
             },
         )
-    return {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "replayed": replayed,
-    }
+    result = _session_result(paths, session_id, session)
+    result["replayed"] = replayed
+    return result
 
 
 def consume_connector_decision_receipt(
@@ -403,12 +408,9 @@ def consume_connector_decision_receipt(
                 "data": {"receipt_id": receipt_id, "decision": session["decision"]},
             },
         )
-    return {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "replayed": replayed,
-    }
+    result = _session_result(paths, session_id, session)
+    result["replayed"] = replayed
+    return result
 
 
 def select_wrapper_session_executor(
@@ -471,12 +473,9 @@ def select_wrapper_session_executor(
                 },
             },
         )
-    return {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "replayed": replayed,
-    }
+    result = _session_result(paths, session_id, session)
+    result["replayed"] = replayed
+    return result
 
 
 def prepare_wrapper_session_handoff(
@@ -540,33 +539,24 @@ def prepare_wrapper_session_handoff(
             raise WrapperSessionError("wrapper session current_run_id is already linked to another wrapper session")
         if not follow_up_message or _prepared_run_message_sha(paths, run_id) == follow_up_sha:
             _ensure_handoff_prepared_event(paths, session, run_id, recovered=True)
-            return {
-                "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-                "session": session,
-                "status": build_wrapper_session_status(paths, session_id),
-                "handoff": report_codex_delegation_lifecycle(paths, run_id),
-                "replayed": False,
-            }
+            result = _session_result(paths, session_id, session)
+            result["handoff"] = report_codex_delegation_lifecycle(paths, run_id)
+            result["replayed"] = False
+            return result
         follow_up = True
     elif session["status"] == "prompt_handoff_prepared":
         if not follow_up_message or _latest_prepared_message_sha(_session_dir(paths, session_id), "prompt_handoff_prepared") == follow_up_sha:
-            return {
-                "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-                "session": session,
-                "status": build_wrapper_session_status(paths, session_id),
-                "handoff": {"prompt_handoff": session.get("prompt_handoff", {})},
-                "replayed": False,
-            }
+            result = _session_result(paths, session_id, session)
+            result["handoff"] = {"prompt_handoff": session.get("prompt_handoff", {})}
+            result["replayed"] = False
+            return result
         follow_up = True
     elif session["status"] == "runtime_handoff_prepared":
         if not follow_up_message or _latest_prepared_message_sha(_session_dir(paths, session_id), "runtime_handoff_prepared") == follow_up_sha:
-            return {
-                "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-                "session": session,
-                "status": build_wrapper_session_status(paths, session_id),
-                "handoff": _runtime_session_handoff_envelope(session.get("runtime_handoff", {})),
-                "replayed": False,
-            }
+            result = _session_result(paths, session_id, session)
+            result["handoff"] = _runtime_session_handoff_envelope(session.get("runtime_handoff", {}))
+            result["replayed"] = False
+            return result
         follow_up = True
     if session["status"] == "executor_choice_required" and not executor_target:
         raise WrapperSessionError("wrapper session requires executor selection before preparing a handoff")
@@ -987,13 +977,9 @@ def _prepare_session_handoff(
             "runtime": {"run_created": False, "reason": "prompt_only_handoff_is_not_lifecycle_backed"},
         }
     )
-    result: dict[str, object] = {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "handoff": envelope,
-        "replayed": replayed,
-    }
+    result = _session_result(paths, session_id, session)
+    result["handoff"] = envelope
+    result["replayed"] = replayed
     prompt_key = "runtime_handoff_prompt" if is_runtime else "prompt_handoff_prompt"
     if include_message and prompt_key in payload:
         result[prompt_key] = payload[prompt_key]
@@ -1331,13 +1317,10 @@ def _link_prepared_handoff_run(
     linked_run_id = prepared["run_id"] or str(session.get("current_run_id", ""))
     if not replayed and linked_run_id:
         _ensure_handoff_prepared_event(paths, session, linked_run_id, recovered=recovered)
-    return {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "handoff": _existing_lifecycle_payload(paths, linked_run_id) if linked_run_id else {},
-        "replayed": replayed,
-    }
+    result = _session_result(paths, session_id, session)
+    result["handoff"] = _existing_lifecycle_payload(paths, linked_run_id) if linked_run_id else {}
+    result["replayed"] = replayed
+    return result
 
 
 def _find_recoverable_prepared_handoff_run(
@@ -1571,9 +1554,7 @@ def _status_from_interaction(interaction: dict[str, object]) -> str:
         return "cancelled"
     if next_action == "answer_clarification":
         return "clarifying"
-    if next_action == "dispatch_to_workflow":
-        return "routed"
-    if str(interaction.get("mode", "")) == "route":
+    if next_action == "dispatch_to_workflow" or str(interaction.get("mode", "")) == "route":
         return "routed"
     if next_action == "present_plan":
         return "plan_presented"
@@ -1619,103 +1600,79 @@ def _session_chat_response(session: dict[str, Any]) -> dict[str, object]:
     raw_source_metadata = session.get("source_metadata", {})
     source_metadata = raw_source_metadata if isinstance(raw_source_metadata, dict) else {}
 
-    def response(**kwargs: object) -> dict[str, object]:
-        return _chat_response(**kwargs, source_metadata=source_metadata)
-
     if status == "plan_presented":
-        return response(
-            kind="plan",
-            headline="I drafted a plan for this request.",
-            body="Please accept or revise the plan before any coding handoff is prepared.",
-            phase="planning",
-            next_action="accept_or_revise_plan",
-            thread_key=thread_key,
-            actions=[
-                _action("accept_plan", "Accept plan", "primary"),
-                _action("revise_plan", "Revise plan", "secondary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="A wrapper session plan is not execution evidence.",
-        )
-    if status == "plan_accepted":
-        return response(
-            kind="handoff",
-            headline="The plan is accepted.",
-            body="I can prepare the selected executor/runtime handoff, but no executor or runtime work is observed yet.",
-            phase="plan_accepted",
-            next_action="prepare_handoff",
-            thread_key=thread_key,
-            actions=[_action("prepare_handoff", "Prepare handoff", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="Plan acceptance is not execution evidence.",
-        )
-    if status == "executor_choice_required":
-        return response(
-            kind="handoff",
-            headline="Choose the coding agent.",
-            body="Keep this in Hermes, hand it to Claude Code, hand it to Codex or an oh-my runtime path, or split it across several agents in parallel before this becomes a prepared coding handoff.",
-            phase="executor_choice_required",
-            next_action="choose_executor",
-            thread_key=thread_key,
-            actions=[
-                _action("choose_executor", "Choose coding agent", "primary"),
-                _action("prepare_agent_board_card", "Split across agents", "secondary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="Choosing a coding agent is not dispatch or implementation evidence.",
-        )
-    if status == "executor_selected":
+        kind = "plan"
+        headline = "I drafted a plan for this request."
+        body = "Please accept or revise the plan before any coding handoff is prepared."
+        phase = "planning"
+        next_action = "accept_or_revise_plan"
+        actions = [
+            _action("accept_plan", "Accept plan", "primary"),
+            _action("revise_plan", "Revise plan", "secondary"),
+            _action("cancel", "Cancel", "secondary"),
+        ]
+        claim_boundary = "A wrapper session plan is not execution evidence."
+    elif status == "plan_accepted":
+        kind = "handoff"
+        headline = "The plan is accepted."
+        body = "I can prepare the selected executor/runtime handoff, but no executor or runtime work is observed yet."
+        phase = "plan_accepted"
+        next_action = "prepare_handoff"
+        actions = [_action("prepare_handoff", "Prepare handoff", "primary"), _action("cancel", "Cancel", "secondary")]
+        claim_boundary = "Plan acceptance is not execution evidence."
+    elif status == "executor_choice_required":
+        kind = "handoff"
+        headline = "Choose the coding agent."
+        body = "Keep this in Hermes, hand it to Claude Code, hand it to Codex or an oh-my runtime path, or split it across several agents in parallel before this becomes a prepared coding handoff."
+        phase = "executor_choice_required"
+        next_action = "choose_executor"
+        actions = [
+            _action("choose_executor", "Choose coding agent", "primary"),
+            _action("prepare_agent_board_card", "Split across agents", "secondary"),
+            _action("cancel", "Cancel", "secondary"),
+        ]
+        claim_boundary = "Choosing a coding agent is not dispatch or implementation evidence."
+    elif status == "executor_selected":
         selected = str(session.get("selected_executor_profile") or "Hermes")
         if session.get("work_owner_mode") == "runtime_handoff":
-            return response(
-                kind="handoff",
-                headline="The runtime choice is recorded.",
-                body=f"I can prepare the {selected} runtime contract next. No runtime work, team, swarm, or worktree is observed yet.",
-                phase="executor_selected",
-                next_action="prepare_handoff",
-                thread_key=thread_key,
-                actions=[_action("prepare_handoff", "Prepare handoff", "primary"), _action("cancel", "Cancel", "secondary")],
-                claim_boundary="Runtime selection is not runtime start, dispatch, or implementation evidence.",
-            )
-        return response(
-            kind="handoff",
-            headline="The executor choice is recorded.",
-            body=f"I can prepare the {selected} handoff next. No executor work is observed yet.",
-            phase="executor_selected",
-            next_action="prepare_handoff",
-            thread_key=thread_key,
-            actions=[_action("prepare_handoff", "Prepare handoff", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="Executor selection is not dispatch evidence.",
-        )
-    if status == "prompt_handoff_prepared":
+            headline = "The runtime choice is recorded."
+            body = f"I can prepare the {selected} runtime contract next. No runtime work, team, swarm, or worktree is observed yet."
+            claim_boundary = "Runtime selection is not runtime start, dispatch, or implementation evidence."
+        else:
+            headline = "The executor choice is recorded."
+            body = f"I can prepare the {selected} handoff next. No executor work is observed yet."
+            claim_boundary = "Executor selection is not dispatch evidence."
+        kind = "handoff"
+        phase = "executor_selected"
+        next_action = "prepare_handoff"
+        actions = [_action("prepare_handoff", "Prepare handoff", "primary"), _action("cancel", "Cancel", "secondary")]
+    elif status == "prompt_handoff_prepared":
         selected = str(session.get("selected_executor_profile") or "executor")
         # Same label seam as the contract path's show-prompt body: the header
         # must read "Prepared prompt for Codex:", never the raw profile id.
         label = executor_label(selected)
         raw_prompt_handoff = session.get("prompt_handoff")
         prompt_handoff = raw_prompt_handoff if isinstance(raw_prompt_handoff, dict) else {}
-        return response(
-            kind="handoff",
-            headline="A prompt handoff is ready.",
-            body=_prompt_handoff_show_body(
-                label,
-                first_line=(
-                    f"The {selected} prompt is prepared for copy/pass-through only; "
-                    "no runtime run or executor evidence exists yet."
-                ),
-                prompt_handoff=prompt_handoff,
-                delegation_payload={},
+        kind = "handoff"
+        headline = "A prompt handoff is ready."
+        body = _prompt_handoff_show_body(
+            label,
+            first_line=(
+                f"The {selected} prompt is prepared for copy/pass-through only; "
+                "no runtime run or executor evidence exists yet."
             ),
-            phase="prompt_handoff_prepared",
-            next_action="show_prompt_handoff",
-            thread_key=thread_key,
-            actions=[
-                _action("show_prompt_handoff", "Show prompt", "primary"),
-                _action("copy_prompt_handoff", "Copy prompt", "secondary"),
-                _action("show_status", "Show status", "secondary"),
-            ],
-            claim_boundary="Prompt handoff is not dispatch, implementation, review, CI, or merge evidence.",
+            prompt_handoff=prompt_handoff,
+            delegation_payload={},
         )
-    if status == "runtime_handoff_prepared":
+        phase = "prompt_handoff_prepared"
+        next_action = "show_prompt_handoff"
+        actions = [
+            _action("show_prompt_handoff", "Show prompt", "primary"),
+            _action("copy_prompt_handoff", "Copy prompt", "secondary"),
+            _action("show_status", "Show status", "secondary"),
+        ]
+        claim_boundary = "Prompt handoff is not dispatch, implementation, review, CI, or merge evidence."
+    elif status == "runtime_handoff_prepared":
         selected = str(session.get("selected_executor_profile") or "runtime")
         primary_action = "start_hermes_coding" if selected == "hermes" else "start_runtime"
         primary_label = "Start Hermes coding" if selected == "hermes" else "Start runtime"
@@ -1725,70 +1682,68 @@ def _session_chat_response(session: dict[str, Any]) -> dict[str, object]:
             if selected == "hermes"
             else f"The {selected} runtime contract is prepared with team/swarm, worker-protocol, and worktree guidance; no runtime evidence exists yet."
         )
-        return response(
-            kind="handoff",
-            headline="A runtime handoff is ready.",
-            body=body,
-            phase="runtime_handoff_prepared",
-            next_action="show_runtime_handoff",
-            thread_key=thread_key,
-            actions=[
-                _action("show_runtime_handoff", "Show runtime", "primary"),
-                *extra_actions,
-                _action(primary_action, primary_label, "primary", enabled=False),
-                _action("prepare_worktree", "Prepare worktree", "secondary", enabled=False),
-                _action("start_team", "Start team", "secondary", enabled=False),
-                _action("start_swarm", "Start swarm", "secondary", enabled=False),
-                _action("show_status", "Show status", "secondary"),
-            ],
-            claim_boundary=(
-                hermes_coding_team_claim_boundary()
-                if selected == "hermes"
-                else "Runtime handoff is not runtime start, worktree creation, worker dispatch, implementation, review, CI, or merge evidence."
-            ),
+        kind = "handoff"
+        headline = "A runtime handoff is ready."
+        body = body
+        phase = "runtime_handoff_prepared"
+        next_action = "show_runtime_handoff"
+        actions = [
+            _action("show_runtime_handoff", "Show runtime", "primary"),
+            *extra_actions,
+            _action(primary_action, primary_label, "primary", enabled=False),
+            _action("prepare_worktree", "Prepare worktree", "secondary", enabled=False),
+            _action("start_team", "Start team", "secondary", enabled=False),
+            _action("start_swarm", "Start swarm", "secondary", enabled=False),
+            _action("show_status", "Show status", "secondary"),
+        ]
+        claim_boundary = (
+            hermes_coding_team_claim_boundary()
+            if selected == "hermes"
+            else "Runtime handoff is not runtime start, worktree creation, worker dispatch, implementation, review, CI, or merge evidence."
         )
-    if status == "revision_requested":
-        return response(
-            kind="clarification",
-            headline="A plan revision was requested.",
-            body="I will keep the request in planning until a revised plan is accepted.",
-            phase="revision_requested",
-            next_action="revise_plan",
-            thread_key=thread_key,
-            actions=[_action("revise_plan", "Revise plan", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="Revision request is not execution evidence.",
-        )
-    if status == "cancelled":
-        return response(
-            kind="status",
-            headline="This wrapper session is cancelled.",
-            body="No handoff or executor work should be inferred from this session.",
-            phase="cancelled",
-            next_action="cancelled",
-            thread_key=thread_key,
-            actions=[],
-            claim_boundary="Cancelled session has no execution evidence.",
-        )
-    if status == "clarifying":
-        return response(
-            kind="clarification",
-            headline="I need one clarification before routing this.",
-            body="Please answer the clarification before any plan or handoff is prepared.",
-            phase="clarifying",
-            next_action="answer_clarification",
-            thread_key=thread_key,
-            actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="No execution has started.",
-        )
-    return response(
-        kind="status",
-        headline="I have a conservative wrapper-session status.",
-        body="Session state is available, but execution claims require linked runtime evidence.",
-        phase="status",
-        next_action="show_status",
+    elif status == "revision_requested":
+        kind = "clarification"
+        headline = "A plan revision was requested."
+        body = "I will keep the request in planning until a revised plan is accepted."
+        phase = "revision_requested"
+        next_action = "revise_plan"
+        actions = [_action("revise_plan", "Revise plan", "primary"), _action("cancel", "Cancel", "secondary")]
+        claim_boundary = "Revision request is not execution evidence."
+    elif status == "cancelled":
+        kind = "status"
+        headline = "This wrapper session is cancelled."
+        body = "No handoff or executor work should be inferred from this session."
+        phase = "cancelled"
+        next_action = "cancelled"
+        actions = []
+        claim_boundary = "Cancelled session has no execution evidence."
+    elif status == "clarifying":
+        kind = "clarification"
+        headline = "I need one clarification before routing this."
+        body = "Please answer the clarification before any plan or handoff is prepared."
+        phase = "clarifying"
+        next_action = "answer_clarification"
+        actions = [_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")]
+        claim_boundary = "No execution has started."
+    else:
+        kind = "status"
+        headline = "I have a conservative wrapper-session status."
+        body = "Session state is available, but execution claims require linked runtime evidence."
+        phase = "status"
+        next_action = "show_status"
+        actions = []
+        claim_boundary = "Wrapper session state is not execution evidence."
+
+    return _chat_response(
+        kind=kind,
+        headline=headline,
+        body=body,
+        phase=phase,
+        next_action=next_action,
         thread_key=thread_key,
-        actions=[],
-        claim_boundary="Wrapper session state is not execution evidence.",
+        actions=actions,
+        claim_boundary=claim_boundary,
+        source_metadata=source_metadata,
     )
 
 

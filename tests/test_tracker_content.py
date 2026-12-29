@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import FALSY, assert_field_checks, assert_fields
 import io
 import json
 from contextlib import redirect_stdout
@@ -7,9 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main  # noqa: E402
 from omh.system.tracker_content import loads_tracker_event_json, normalize_tracker_content  # noqa: E402
@@ -51,12 +50,9 @@ class TrackerContentNormalizationTests(unittest.TestCase):
         changed = normalize_tracker_content(_event(body="changed"), host_context=_host(replay_digest=accepted["canonical_digest"]))
 
         # Then: exact replay is inert, changed bytes fail closed, and ids were not normalized.
-        self.assertEqual(accepted["repository_id"], "repo-e\u0301")
-        self.assertFalse(accepted["truncated"])
-        self.assertEqual(accepted["normalization"], "none")
+        assert_field_checks(self, accepted, repository_id="repo-e\u0301", truncated=FALSY, normalization="none")
         self.assertEqual(replayed["state"], "already_seen")
-        self.assertEqual(changed["state"], "blocked")
-        self.assertEqual(changed["block_reason"], "delivery_conflict")
+        assert_fields(self, changed, state="blocked", block_reason="delivery_conflict")
 
     def test_host_failures_and_invalid_shapes_are_metadata_only_blocks(self) -> None:
         # Given: one valid provider payload and hostile boundary variants.
@@ -83,8 +79,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
             assert result is not None
             self.assertEqual(result["state"], "blocked")
             self.assertEqual(result["block_reason"], reason)
-            self.assertEqual(result["route"], "github-event-ops")
-            self.assertEqual(result["content_parts"], [])
+            assert_fields(self, result, route="github-event-ops", content_parts=[])
 
     def test_pull_request_and_issue_comment_adapters_are_explicitly_supported(self) -> None:
         # Given: the two non-issue event adapters with their declared containers.
@@ -112,9 +107,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
         # Then: both have the fixed metadata route and no authority effect.
         for result in results:
             assert result is not None
-            self.assertEqual(result["state"], "accepted")
-            self.assertEqual(result["route"], "github-event-ops")
-            self.assertEqual(result["authority_effect"], "none")
+            assert_fields(self, result, state="accepted", route="github-event-ops", authority_effect="none")
 
     def test_aggregate_size_depth_and_unsupported_subtype_fail_closed(self) -> None:
         # Given: bounds that are outside the selected title/body parts.
@@ -163,8 +156,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
             loads_tracker_event_json(oversized_json)
         result = normalize_tracker_content(malformed, host_context=_host())
         assert result is not None
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["block_reason"], "malformed")
+        assert_fields(self, result, state="blocked", block_reason="malformed")
 
 
 class TrackerCliIngressTests(unittest.TestCase):

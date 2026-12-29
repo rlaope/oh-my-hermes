@@ -3,10 +3,10 @@ from __future__ import annotations
 import unicodedata
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.plugin_bundle.omh.awareness import (
     _ROUTE_HINT_RULES,
     _data_share_awareness_marked,
@@ -21,32 +21,13 @@ from omh.plugin_bundle.omh.data_share_cues import (
 )
 from omh.routing.localization import normalized_phrase, routing_tokens
 from omh.routing.recommend import _SKILL_OFFERS_ITSELF, recommend_skills
-from omh.skills.catalog import builtin_definitions
-from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
-from omh.wrapper.contract import build_chat_interaction_payload
 
 SKILL = "data-share-review"
 REFERENCE_PATH = "references/data-share-method.md"
 
 
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
-
-
 def _body() -> str:
-    return next(template.content for template in builtin_skill_templates() if template.name == SKILL)
-
-
-def _reference() -> str:
-    return next(
-        template.content
-        for template in builtin_skill_reference_templates()
-        if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-    )
+    return contracts.body(SKILL)
 
 
 def _offered(message: str) -> bool:
@@ -58,20 +39,18 @@ class DataShareReviewCatalogTests(unittest.TestCase):
     """A file leaving the team is redacted only after an observed scan of what leaves."""
 
     def test_each_named_output_has_one_expectation(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertEqual(
             mine.expected_outputs,
             ("field_inventory/v1", "minimization_plan/v1", "residual_scan/v1", "share_record/v1"),
         )
-        for schema in mine.expected_outputs:
-            with self.subTest(schema=schema):
-                self.assertEqual(len([line for line in mine.artifact_expectations if line.startswith(schema)]), 1)
+        contracts.assert_one_expectation_per_output(self, mine)
 
     def test_the_triggers_are_the_routed_phrases(self) -> None:
-        self.assertEqual(_definition(SKILL).triggers, DATA_SHARE_REVIEW_PHRASES)
+        self.assertEqual(contracts.definition(SKILL).triggers, DATA_SHARE_REVIEW_PHRASES)
 
     def test_redacted_needs_an_observed_scan_of_the_file_that_leaves(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertEqual(
             mine.safety_rules[0],
             "Call the output redacted only after an observed residual scan of the exact file that leaves, counted per "
@@ -88,7 +67,7 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         )
 
     def test_the_mapping_stays_local_and_the_record_holds_no_value(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertIn(
             "Keep the pseudonym mapping local, outside the shipped file and its folder; a mapping that travels with "
             "the data reverses it.",
@@ -112,7 +91,7 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         self.assertIn(
             "Run it as a script that reads the source column and the output file and prints one count; never type a "
             "value into a search pattern, which puts it into the session.",
-            _reference(),
+            contracts.reference(SKILL, REFERENCE_PATH),
         )
 
     def test_a_scan_prints_counts_and_its_error_output_returns_too(self) -> None:
@@ -140,11 +119,11 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         )
         self.assertIn(
             "Neither edits a file on disk or a file that leaves, so neither replaces the scan in section 4.",
-            _reference(),
+            contracts.reference(SKILL, REFERENCE_PATH),
         )
 
     def test_the_reference_classes_and_scan_rows_cover_the_same_classes(self) -> None:
-        reference = _reference()
+        reference = contracts.reference(SKILL, REFERENCE_PATH)
         classes = reference.split("## 1. Field classes", 1)[1].split("## 2.", 1)[0]
         scan = reference.split("## 4. Residual scan", 1)[1].split("## 5.", 1)[0]
 
@@ -164,9 +143,9 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         self.assertIn(
             "OMH prepares; the scan runs where the user or the session's tools run, and the file's verdict stays "
             "`not_observed` until its scan counts are observed.",
-            _reference(),
+            contracts.reference(SKILL, REFERENCE_PATH),
         )
-        self.assertNotIn("`prepared`", _reference())
+        self.assertNotIn("`prepared`", contracts.reference(SKILL, REFERENCE_PATH))
         self.assertIn(
             "`omh-security-safety-review` reviews an agent's own exposure, and `omh-legal-compliance-review` reads "
             "the obligations",
@@ -174,7 +153,7 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         )
 
     def test_siblings_are_named_once_each_and_legal_points_back(self) -> None:
-        mine = _definition(SKILL).do_not_use_when
+        mine = contracts.definition(SKILL).do_not_use_when
         for other in (
             "legal-compliance-review",
             "security-safety-review",
@@ -185,7 +164,9 @@ class DataShareReviewCatalogTests(unittest.TestCase):
         ):
             with self.subTest(sibling=other):
                 self.assertEqual(len([text for text in mine if f"`{other}`" in text]), 1)
-        back = [text for text in _definition("legal-compliance-review").do_not_use_when if f"`{SKILL}`" in text]
+        back = [
+            text for text in contracts.definition("legal-compliance-review").do_not_use_when if f"`{SKILL}`" in text
+        ]
         self.assertEqual(
             back,
             [
@@ -199,28 +180,18 @@ class DataShareReviewRoutingTests(unittest.TestCase):
     """Conservative by design: the skill takes nothing another skill holds."""
 
     def test_a_protective_lead_on_a_file_leaving_dispatches_here(self) -> None:
-        for message in INTERVENTIONS:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], SKILL)
+        routes.assert_dispatch(self, SKILL, INTERVENTIONS)
 
     def test_the_same_words_elsewhere_do_not_dispatch_it(self) -> None:
-        for message in NEGATIVES:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertNotEqual(route["action"], "dispatch")
-                self.assertNotEqual(route.get("candidate_skill"), SKILL)
+        routes.assert_no_dispatch_or_candidate(self, SKILL, NEGATIVES)
 
     def test_a_request_another_skill_holds_stays_there(self) -> None:
-        for message, owner in OWNERS:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], owner)
+        routes.assert_dispatch_owners(self, OWNERS)
 
     def test_two_owners_with_a_phrase_each_ask_instead_of_dispatching(self) -> None:
-        route = _route("pseudonymize the customer ids in this dataset before it goes into the fine-tune corpus")
+        route = routes.discord_route(
+            "pseudonymize the customer ids in this dataset before it goes into the fine-tune corpus"
+        )
         self.assertEqual(route["action"], "clarify")
         self.assertEqual(route["candidate_skill"], SKILL)
 
@@ -320,7 +291,7 @@ class DataShareReviewRoutingTests(unittest.TestCase):
     def test_only_words_that_mean_nothing_else_stay_creditable(self) -> None:
         from omh.routing.recommend import _tokens, held_back_trigger_tokens
 
-        creditable = _tokens(" ".join(_definition(SKILL).triggers)) - held_back_trigger_tokens(SKILL)
+        creditable = _tokens(" ".join(contracts.definition(SKILL).triggers)) - held_back_trigger_tokens(SKILL)
         self.assertEqual(
             creditable,
             {
@@ -339,7 +310,10 @@ class DataShareReviewRoutingTests(unittest.TestCase):
         # gave this sentence source-finder's hint while the router dispatched
         # it here; and nothing armed awareness for it on a later turn.
         message = "anonymize the dataset before we upload it to the provider"
-        self.assertEqual((_route(message)["action"], _route(message)["selected_skill"]), ("dispatch", SKILL))
+        self.assertEqual(
+            (routes.discord_route(message)["action"], routes.discord_route(message)["selected_skill"]),
+            ("dispatch", SKILL),
+        )
         self.assertTrue(hinted(message))
         self.assertTrue(awareness_context_matches_message(message))
         rule = next(rule for rule in _ROUTE_HINT_RULES if rule["id"] == "data_share_review")
@@ -347,9 +321,15 @@ class DataShareReviewRoutingTests(unittest.TestCase):
         # The spaced name is no invocation on either surface; the hyphenated
         # name is one on both.
         self.assertFalse(hinted("data share review"))
-        self.assertNotIn(SKILL, (_route("data share review").get("selected_skill"), _route("data share review").get("candidate_skill")))
+        self.assertNotIn(
+            SKILL,
+            (
+                routes.discord_route("data share review").get("selected_skill"),
+                routes.discord_route("data share review").get("candidate_skill"),
+            ),
+        )
         self.assertTrue(hinted("data-share-review"))
-        self.assertEqual(_route("data-share-review")["selected_skill"], SKILL)
+        self.assertEqual(routes.discord_route("data-share-review")["selected_skill"], SKILL)
         for message in (
             # Admitted, but "pseudonymized" is a finished state, not the token cue.
             "redact the names in the pseudonymized export before sending it to the vendor",
@@ -415,7 +395,7 @@ class DataShareReviewKoreanTests(unittest.TestCase):
         return any(hint.get("workflow") == SKILL for hint in awareness_route_hint(message).get("hints", []))
 
     def _named(self, message: str) -> set[str]:
-        route = _route(message)
+        route = routes.discord_route(message)
         handoff = route.get("candidate_handoff") or {}
         return {
             str(route.get("selected_skill") or ""),
@@ -448,7 +428,7 @@ class DataShareReviewKoreanTests(unittest.TestCase):
             "고객 명단 비식별화해서 외부 연구기관에 보내드려 줘",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", SKILL))
                 self.assertTrue(self._hinted(message))
                 self.assertTrue(_data_share_awareness_marked(message))
@@ -554,7 +534,10 @@ class DataShareReviewKoreanTests(unittest.TestCase):
         message = "고객개인정보 지우고 협력업체에 공유해줘"
         self.assertEqual(data_share_phrases_said(message), ["개인정보", "업체"])
         self.assertEqual(data_share_phrases_said("pseudonymized export"), [])
-        self.assertEqual((_route(message)["action"], _route(message)["selected_skill"]), ("dispatch", SKILL))
+        self.assertEqual(
+            (routes.discord_route(message)["action"], routes.discord_route(message)["selected_skill"]),
+            ("dispatch", SKILL),
+        )
         self.assertTrue(self._hinted(message))
 
     def test_the_router_and_the_hint_admit_alike(self) -> None:
@@ -593,7 +576,7 @@ class DataShareReviewInternalDestinationTests(unittest.TestCase):
         return any(hint.get("workflow") == SKILL for hint in awareness_route_hint(message).get("hints", []))
 
     def _named(self, message: str) -> bool:
-        route = _route(message)
+        route = routes.discord_route(message)
         return SKILL in (route.get("selected_skill"), route.get("candidate_skill")) or SKILL in (
             item.get("skill") for item in route.get("recommendations", [])
         )

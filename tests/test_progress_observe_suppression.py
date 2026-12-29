@@ -3,12 +3,10 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _assertions import FALSY, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.executor_progress import compact_suppressed_observation
 
 
@@ -60,8 +58,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_a_suppressed_observation_returns_a_binding_reference(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
 
@@ -70,8 +67,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
             self.assertIn("binding", first)
 
             repeated = self._observe(base, run_id)
-            self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
+            assert_field_checks(self, repeated, reported=FALSY, suppressed_reason="duplicate_transition")
             self.assertNotIn("binding", repeated)
             self.assertEqual(repeated["binding_ref"]["state"], "active")
             # The reference must still carry what the caller needs to correlate
@@ -89,23 +85,18 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
 
     def test_the_reporting_contract_keys_survive_compaction(self) -> None:
         """Existing callers read these three; compaction must not disturb them."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
             self._observe(base, run_id)
 
             repeated = self._observe(base, run_id)
-            self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["reporting_action"], "suppress")
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
-            self.assertEqual(repeated["event"], {})
-            self.assertEqual(repeated["report"], {})
+            assert_field_checks(self, repeated, reported=FALSY, reporting_action="suppress")
+            assert_fields(self, repeated, suppressed_reason="duplicate_transition", event={}, report={})
             self.assertIn("not result", repeated["claim_boundary"])
 
     def test_full_returns_the_complete_binding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
             self._observe(base, run_id)
@@ -118,8 +109,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
 
     def test_a_reported_observation_is_never_compacted(self) -> None:
         """Only silence is cheap; an actual report keeps its full shape."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
 
@@ -153,8 +143,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
         }
         compacted = compact_suppressed_observation(payload)
         self.assertNotIn("binding", compacted)
-        self.assertEqual(compacted["binding_ref"]["report_count"], 3)
-        self.assertEqual(compacted["binding_ref"]["executor_profile"], "codex")
+        assert_fields(self, compacted, "binding_ref", report_count=3, executor_profile="codex")
         for key in ("reported", "suppressed_reason", "reporting_action", "event", "report", "claim_boundary"):
             with self.subTest(key=key):
                 self.assertEqual(compacted[key], payload[key])

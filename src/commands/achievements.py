@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..system.local_store import atomic_write_text
 from ..workflows.hermes_achievements import (
     BADGE_STATES,
@@ -15,14 +15,13 @@ from ..workflows.hermes_achievements import (
     render_achievements_markdown,
     snapshot_freshness_text,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def cmd_achievements_summary(args: argparse.Namespace) -> int:
     payload = observe_achievements(_paths(args), recent_limit=args.recent)
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     summary = payload["summary"]
     print("Hermes achievements (OMH observation)")
     if not payload["observed"]:
@@ -60,7 +59,7 @@ def cmd_achievements_list(args: argparse.Namespace) -> int:
         limit=args.limit,
     )
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": payload["schema_version"],
                 "status": payload["status"],
@@ -71,7 +70,6 @@ def cmd_achievements_list(args: argparse.Namespace) -> int:
                 "evidence_boundary": payload["evidence_boundary"],
             }
         )
-        return 0
     print("Hermes achievements badges (OMH observation)")
     if not badges:
         print("No badges matched the observed artifacts and filters.")
@@ -90,14 +88,13 @@ def cmd_achievements_show(args: argparse.Namespace) -> int:
     if badge is None:
         raise OmhError(f"badge not found in observed artifacts: {args.badge_id}")
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": payload["schema_version"],
                 "badge": badge,
                 "evidence_boundary": payload["evidence_boundary"],
             }
         )
-        return 0
     print(f"Badge: {badge['name']} (`{badge['badge_id']}`)")
     for key in ("category", "tier", "state", "unlocked_at"):
         if badge.get(key):
@@ -129,31 +126,26 @@ def cmd_achievements_export(args: argparse.Namespace) -> int:
 
 
 def _add_achievements_commands(sub) -> None:
-    achievements = sub.add_parser(
-        "achievements",
+    achievements_sub = add_group(
+        sub, "achievements",
         help="Observe local hermes-achievements plugin badges without rescanning Hermes session history.",
     )
-    achievements_sub = achievements.add_subparsers(dest="achievements_command", required=True)
 
-    summary = achievements_sub.add_parser("summary", help="Summarize observed unlocks, top tier, and recent unlocks.")
+    summary = add_command(achievements_sub, "summary", cmd_achievements_summary, "Summarize observed unlocks, top tier, and recent unlocks.")
     summary.add_argument("--recent", type=int, default=5, help="Maximum recent unlocks to include.")
-    summary.add_argument("--json", action="store_true", help="Print the full machine-readable observation payload.")
-    summary.set_defaults(func=cmd_achievements_summary)
+    add_flag(summary, "--json", "Print the full machine-readable observation payload.")
 
-    list_cmd = achievements_sub.add_parser("list", help="List observed badges with optional category/state filters.")
+    list_cmd = add_command(achievements_sub, "list", cmd_achievements_list, "List observed badges with optional category/state filters.")
     list_cmd.add_argument("--category", default=None, help="Only include badges in this category.")
     list_cmd.add_argument("--state", choices=BADGE_STATES, default=None, help="Only include badges in this state.")
     list_cmd.add_argument("--limit", type=int, default=0, help="Maximum badges to include (0 means all).")
-    list_cmd.add_argument("--json", action="store_true", help="Print machine-readable badge list.")
-    list_cmd.set_defaults(func=cmd_achievements_list)
+    add_flag(list_cmd, "--json", "Print machine-readable badge list.")
 
-    show = achievements_sub.add_parser("show", help="Show one observed badge by id or name.")
+    show = add_command(achievements_sub, "show", cmd_achievements_show, "Show one observed badge by id or name.")
     show.add_argument("badge_id")
-    show.add_argument("--json", action="store_true", help="Print the machine-readable badge record.")
-    show.set_defaults(func=cmd_achievements_show)
+    add_flag(show, "--json", "Print the machine-readable badge record.")
 
-    export = achievements_sub.add_parser("export", help="Export the observation payload as JSON or Markdown.")
+    export = add_command(achievements_sub, "export", cmd_achievements_export, "Export the observation payload as JSON or Markdown.")
     export.add_argument("--format", choices=("json", "md"), default="json")
     export.add_argument("--out", default=None, help="Write the export to this path instead of stdout.")
-    export.add_argument("--json", action="store_true", help="Print a machine-readable write receipt with --out.")
-    export.set_defaults(func=cmd_achievements_export)
+    add_flag(export, "--json", "Print a machine-readable write receipt with --out.")

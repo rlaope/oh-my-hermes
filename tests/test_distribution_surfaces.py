@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -112,18 +113,9 @@ class DistributionInstallSurfaceTests(unittest.TestCase):
         for relative in ("docs/INSTALLATION.md", "packaging/npm/README.md"):
             with self.subTest(surface=relative):
                 content = (PROJECT_ROOT / relative).read_text(encoding="utf-8")
-                self.assertIn("OMH_CACHE_DIR", content)
-                self.assertIn(
-                    "~/Library/Caches/oh-my-hermes/npm",
-                    content,
-                )
-                self.assertIn(
-                    "~/.cache/oh-my-hermes/npm",
-                    content,
-                )
-                self.assertIn(
+                assert_contains(self, content,
+                    "OMH_CACHE_DIR", "~/Library/Caches/oh-my-hermes/npm", "~/.cache/oh-my-hermes/npm",
                     "%LOCALAPPDATA%\\oh-my-hermes\\Cache\\npm",
-                    content,
                 )
 
     def test_localized_installers_use_separate_copyable_blocks(self) -> None:
@@ -177,8 +169,7 @@ class DistributionInstallSurfaceTests(unittest.TestCase):
             PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
         ).read_text(encoding="utf-8")
         windows = workflow[workflow.index("test-windows:") :]
-        self.assertIn("actions/setup-node@", windows)
-        self.assertIn("oven-sh/setup-bun@", windows)
+        assert_contains(self, windows, "actions/setup-node@", "oven-sh/setup-bun@")
 
     def test_published_package_manager_commands_are_marked_public(self) -> None:
         html = (PROJECT_ROOT / "site" / "index.html").read_text(

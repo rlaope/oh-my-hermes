@@ -7,26 +7,20 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains
 from _distribution_helpers import (
     NPM_PACKAGE_SOURCE,
     PROJECT_ROOT,
     PROJECT_VERSION,
     RENDER_HOMEBREW,
-    build_wheel,
+    WheelTestCase,
     run,
 )
 
 
-class HomebrewDistributionTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.stack = TemporaryDirectory()
-        self.addCleanup(self.stack.cleanup)
-        self.root = Path(self.stack.name)
-        self.wheel = build_wheel(self.root / "wheel")
-
+class HomebrewDistributionTests(WheelTestCase):
     def _render(self, *arguments: str, check: bool = True):
         if not RENDER_HOMEBREW.is_file():
             raise AssertionError(
@@ -67,17 +61,12 @@ class HomebrewDistributionTests(unittest.TestCase):
             formula,
         )
         self.assertIn(self.wheel.resolve().as_uri(), formula)
-        self.assertIn('depends_on "python@3.14"', formula)
-        self.assertIn(
-            'formula_opt_bin("python@3.14")/"python3.14"',
-            formula,
-        )
+        assert_contains(self, formula, 'depends_on "python@3.14"', 'formula_opt_bin("python@3.14")/"python3.14"')
         self.assertIn(
             'wheel = buildpath/"oh_my_hermes-#{version}-py3-none-any.whl"',
             formula,
         )
-        self.assertIn("cp cached_download, wheel", formula)
-        self.assertIn('ENV["PIP_NO_INDEX"] = "1"', formula)
+        assert_contains(self, formula, "cp cached_download, wheel", 'ENV["PIP_NO_INDEX"] = "1"')
         self.assertIn('shell_output("#{bin}/omh --help")', formula)
 
     def test_renderer_rejects_malformed_production_identity(self) -> None:
@@ -190,15 +179,10 @@ class DistributionReleaseContractTests(unittest.TestCase):
         workflow = (
             PROJECT_ROOT / ".github" / "workflows" / "release.yml"
         ).read_text()
-        self.assertIn(
+        assert_contains(self, workflow,
             'metadata.py --compare-versions "$existing_version" "$OMH_VERSION"',
-            workflow,
+            "ruby -ne 'puts Regexp.last_match(1)", "' \"$formula\"",
         )
-        self.assertIn(
-            "ruby -ne 'puts Regexp.last_match(1)",
-            workflow,
-        )
-        self.assertIn("' \"$formula\"", workflow)
 
     def test_release_serializes_tags_and_refuses_tap_downgrades(
         self,
@@ -214,10 +198,8 @@ class DistributionReleaseContractTests(unittest.TestCase):
         guard = workflow.index('existing_version="$(')
         publish = workflow.index('cp "$RUNNER_TEMP/omh.rb" "$formula"')
         self.assertLess(guard, publish)
-        self.assertIn('test "$version_order" -le 0', workflow)
-        self.assertIn(
-            'cmp "$RUNNER_TEMP/omh.rb" "$tap/Formula/omh.rb"',
-            workflow,
+        assert_contains(self, workflow,
+            'test "$version_order" -le 0', 'cmp "$RUNNER_TEMP/omh.rb" "$tap/Formula/omh.rb"',
         )
 
     def test_release_steps_have_one_complete_ordered_artifact_chain(
@@ -280,55 +262,34 @@ class DistributionReleaseContractTests(unittest.TestCase):
         self.assertLess(bind, first_write)
         self.assertLess(first_write, verify)
         # Generation is bound to the exact tagged checkout and fails closed.
-        self.assertIn(
-            'release evidence-bundle --version "$version" --write \\',
-            workflow,
-        )
-        self.assertIn('--repo-root "$GITHUB_WORKSPACE"', workflow)
-        self.assertIn('assert payload["status"] == "ready"', workflow)
-        self.assertIn('assert payload["publication_ready"] is True', workflow)
-        self.assertIn(
+        assert_contains(self, workflow,
+            'release evidence-bundle --version "$version" --write \\', '--repo-root "$GITHUB_WORKSPACE"',
+            'assert payload["status"] == "ready"', 'assert payload["publication_ready"] is True',
             'assert payload["schema_version"] == "omh_release_evidence_bundle/v2"',
-            workflow,
+            'assert identity["dirty"] is False', 'assert identity["commit_sha"] == sys.argv[2]',
         )
-        self.assertIn('assert identity["dirty"] is False', workflow)
-        self.assertIn('assert identity["commit_sha"] == sys.argv[2]', workflow)
         # The retained bundle names the artifact it covers by digest.
-        self.assertIn('--artifact "$OMH_WHEEL"', workflow)
-        self.assertIn(
-            'assert artifact["sha256"] == "sha256:" + sys.argv[2]',
-            workflow,
-        )
-        self.assertIn(
+        assert_contains(self, workflow,
+            '--artifact "$OMH_WHEEL"', 'assert artifact["sha256"] == "sha256:" + sys.argv[2]',
             'bundle="$OMH_EVIDENCE_HOME/runtime/release-evidence/$OMH_VERSION.json"',
-            workflow,
-        )
-        self.assertIn(
             "omh-release-evidence-$OMH_VERSION.json",
-            workflow,
         )
         # The bundle is uploaded beside the wheel and re-verified on resume.
         self.assertIn(
             '"$OMH_EVIDENCE_ASSET#Release evidence bundle"',
             workflow,
         )
-        self.assertIn('evidence_asset="$(basename "$OMH_EVIDENCE_ASSET")"', workflow)
-        self.assertIn('test "$evidence_count" = 1', workflow)
-        self.assertIn(
+        assert_contains(self, workflow,
+            'evidence_asset="$(basename "$OMH_EVIDENCE_ASSET")"', 'test "$evidence_count" = 1',
             'release_bundle="$verified/$(basename "$OMH_EVIDENCE_ASSET")"',
-            workflow,
-        )
-        self.assertIn(
             "release evidence bundle asset differs from the locally bound bundle",
-            workflow,
         )
 
     def test_ci_lints_distribution_tools(self) -> None:
         workflow = (
             PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
         ).read_text()
-        self.assertIn("ruff check src tests tools packaging", workflow)
-        self.assertIn("ruff check --select F821 apps\n", workflow)
+        assert_contains(self, workflow, "ruff check src tests tools packaging", "ruff check --select F821 apps\n")
 
     def test_ci_styles_formula_before_installing_it(self) -> None:
         workflow = (
@@ -347,8 +308,7 @@ class DistributionReleaseContractTests(unittest.TestCase):
             PROJECT_ROOT / ".github" / "workflows" / "release.yml"
         ).read_text()
         self.assertIn('node-version: "22.14.0"', workflow)
-        self.assertIn("npm install --global npm@11.5.1", workflow)
-        self.assertIn('test "$(npm --version)" = "11.5.1"', workflow)
+        assert_contains(self, workflow, "npm install --global npm@11.5.1", 'test "$(npm --version)" = "11.5.1"')
 
     def test_release_asset_is_verified_before_npm_publication(self) -> None:
         workflow = (
@@ -376,13 +336,9 @@ class DistributionReleaseContractTests(unittest.TestCase):
         ).read_text()
         ci = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text()
         documentation = (PROJECT_ROOT / "docs" / "DISTRIBUTION.md").read_text()
-        self.assertIn(
+        assert_contains(self, release,
             'git show -s --format=%ct "$tag_commit"',
-            release,
-        )
-        self.assertIn(
             'echo "SOURCE_DATE_EPOCH=$source_date_epoch" >> "$GITHUB_ENV"',
-            release,
         )
         self.assertIn(
             'export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"',
@@ -427,10 +383,9 @@ class DistributionReleaseContractTests(unittest.TestCase):
             'test "$tag_commit" = "$(git rev-parse origin/main)"',
         ):
             self.assertIn(contract, workflow)
-        self.assertIn("permissions:\n  contents: read", workflow)
-        self.assertIn(
+        assert_contains(self, workflow,
+            "permissions:\n  contents: read",
             "publish:\n    permissions:\n      contents: write\n      id-token: write",
-            workflow,
         )
 
     def test_manual_release_resume_is_limited_to_release_control_changes(
@@ -452,13 +407,9 @@ class DistributionReleaseContractTests(unittest.TestCase):
             "tools/package_manager/metadata.py",
         ):
             self.assertIn(allowed_path, workflow)
-        self.assertIn(
+        assert_contains(self, workflow,
             'owner_verifier="$RUNNER_TEMP/npm-owner-metadata.py"',
-            workflow,
-        )
-        self.assertIn(
             "git show origin/main:tools/package_manager/metadata.py",
-            workflow,
         )
 
     def test_workflow_actions_are_pinned_to_full_commits(self) -> None:
@@ -493,24 +444,17 @@ class DistributionReleaseContractTests(unittest.TestCase):
 
     def test_ci_dry_runs_exact_distribution_artifacts(self) -> None:
         workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        self.assertIn("distribution:", workflow)
-        self.assertIn("oven-sh/setup-bun", workflow)
-        self.assertIn("tools/package_manager/stage_npm.py", workflow)
-        self.assertIn("npm publish --dry-run", workflow)
-        self.assertIn("brew tap-new --no-git omh/local-qa", workflow)
-        self.assertIn("brew install omh/local-qa/omh", workflow)
-        self.assertIn("brew uninstall omh", workflow)
+        assert_contains(self, workflow,
+            "distribution:", "oven-sh/setup-bun", "tools/package_manager/stage_npm.py", "npm publish --dry-run",
+            "brew tap-new --no-git omh/local-qa", "brew install omh/local-qa/omh", "brew uninstall omh",
+        )
 
     def test_release_workflow_uses_one_staged_wheel(self) -> None:
         workflow = PROJECT_ROOT / ".github" / "workflows" / "release.yml"
         self.assertTrue(workflow.is_file(), "distribution release workflow missing")
         content = workflow.read_text()
-        self.assertIn("npm publish", content)
-        self.assertIn("--provenance", content)
-        self.assertIn("id-token: write", content)
-        self.assertIn(
-            "ssh-key: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}",
-            content,
+        assert_contains(self, content,
+            "npm publish", "--provenance", "id-token: write", "ssh-key: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}",
         )
         self.assertNotIn("HOMEBREW_TAP_TOKEN", content)
         self.assertIn("render_homebrew.py", content)

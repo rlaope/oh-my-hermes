@@ -28,10 +28,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_project_from_name
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _cli_harness import cli_homes, run_cli
 from omh.commands import runtime as runtime_command  # noqa: E402
 from omh.commands.main import build_parser  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402
@@ -238,8 +237,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
     """AC1: for every supported kind, which revision is current is answerable."""
 
     def test_every_supported_kind_names_its_current_and_superseded_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             expected = _two_revisions_of_every_kind(paths)
             records = _by_id(project_generated_artifacts(paths, now=NOW_AFTER_RETENTION))
 
@@ -253,8 +251,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
                     # Two revisions of one thing, not two unrelated artifacts.
                     self.assertEqual(older["revision_line"], newer["revision_line"])
                     self.assertEqual((older["revision_index"], newer["revision_index"]), (1, 2))
-                    self.assertEqual(older["revision_count"], 2)
-                    self.assertEqual(older["lifecycle"], "superseded")
+                    assert_fields(self, older, revision_count=2, lifecycle="superseded")
                     self.assertEqual(newer["lifecycle"], "current")
                     # The replacement relationship is named in both directions.
                     self.assertEqual(older["replaced_by"], newer_id)
@@ -262,8 +259,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
                     self.assertEqual(newer["replaced_by"], "")
 
     def test_every_projected_record_carries_provenance_a_reader_can_follow(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _two_revisions_of_every_kind(paths)
             for record in project_generated_artifacts(paths, now=NOW_AFTER_RETENTION):
                 with self.subTest(artifact_id=record["artifact_id"]):
@@ -277,19 +273,16 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
 
     def test_a_plan_the_producer_already_marked_superseded_is_never_current(self) -> None:
         """The producer's own word wins even when nothing newer sits beside it."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_plan(paths, stamp=OLD_STAMP, token="aaa111", status="superseded")
 
             record = project_generated_artifacts(paths, now=NOW_AFTER_RETENTION)[0]
 
-            self.assertEqual(record["declared_status"], "superseded")
-            self.assertEqual(record["lifecycle"], "superseded")
+            assert_fields(self, record, declared_status="superseded", lifecycle="superseded")
 
     def test_a_line_with_no_distinct_creation_times_keeps_every_member_current(self) -> None:
         """Fail closed: unorderable revisions are never called superseded."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=OLD_STAMP, token="bbb222")
 
@@ -310,8 +303,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
         time and no plan can ever be shown out of retention -- safe, but the
         feature would quietly stop working. This fails instead.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             write_hermes_plan(paths, build_hermes_plan_payload(PLAN_TASK))
 
             record = project_generated_artifacts(paths, now=NOW_AFTER_RETENTION)[0]
@@ -324,8 +316,7 @@ class CleanupPreviewExplainsEveryEntryTests(unittest.TestCase):
     """AC2: nothing is listed without a reason a person can read."""
 
     def test_every_previewed_artifact_explains_its_verdict_in_words(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _two_revisions_of_every_kind(paths)
 
             preview = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)
@@ -346,12 +337,10 @@ class CleanupPreviewExplainsEveryEntryTests(unittest.TestCase):
                     # to hold, so the reader can check the projection's work.
                     reason = str(record["cleanup_reason"])
                     self.assertIn("superseded by", reason)
-                    self.assertIn("no local artifact references it", reason)
-                    self.assertIn("retention window ended", reason)
+                    assert_contains(self, reason, "no local artifact references it", "retention window ended")
 
     def test_an_entry_with_no_eligibility_reason_fails_validation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _two_revisions_of_every_kind(paths)
             preview = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)
 
@@ -385,8 +374,7 @@ class CurrentArtifactIsNeverEligibleTests(unittest.TestCase):
     """AC3, first way to lose something: listing the revision still in use."""
 
     def test_the_current_revision_is_absent_from_the_eligible_set(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old_plan = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             new_plan = _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
@@ -400,8 +388,7 @@ class CurrentArtifactIsNeverEligibleTests(unittest.TestCase):
             self.assertIn("this is the current revision", retained[new_plan.stem]["cleanup_reason"])
 
     def test_a_sole_artifact_with_nothing_to_replace_it_is_never_eligible(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             only = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
 
             preview = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)
@@ -414,8 +401,7 @@ class ReferencedArtifactIsNeverEligibleTests(unittest.TestCase):
     """AC3, second way: listing an artifact a live handoff still points at."""
 
     def test_a_superseded_plan_a_handoff_pack_pins_is_absent_from_the_eligible_set(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old_plan = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
@@ -439,13 +425,11 @@ class ReferencedArtifactIsNeverEligibleTests(unittest.TestCase):
                 {str(reference["ref_kind"]) for reference in pinned["referenced_by"]},
                 {"handoff_context_pack"},
             )
-            self.assertIn("still point at it", pinned["cleanup_reason"])
-            self.assertIn("handoff_context_pack", pinned["cleanup_reason"])
+            assert_contains_at(self, pinned, ("cleanup_reason",), "still point at it", "handoff_context_pack")
 
     def test_a_variant_pinning_its_parent_plan_keeps_that_plan_off_the_eligible_set(self) -> None:
         """A second, independent reference family, matched on a different field."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             parent_path = _write_plan(
                 paths, stamp=OLD_STAMP, token="parent", task=VARIANT_PARENT_TASK, status="accepted"
             )
@@ -487,8 +471,7 @@ class ReferencedArtifactIsNeverEligibleTests(unittest.TestCase):
         duplicate would be kept forever, and each one would print a reason
         pointing at a sibling's pin.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             oldest = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             middle = _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
             newest = _write_plan(paths, stamp="2026-02-01T000000000000Z", token="ccc333")
@@ -511,8 +494,7 @@ class ReferencedArtifactIsNeverEligibleTests(unittest.TestCase):
 
     def test_an_artifact_that_only_names_itself_is_not_treated_as_referenced(self) -> None:
         """Self-reference is not reference; otherwise nothing is ever eligible."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             older = _write_operation(paths, OLD_ISO)
             _write_operation(paths, NEW_ISO)
 
@@ -527,8 +509,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
     """AC3, third way: listing an artifact whose retention window is still open."""
 
     def test_a_superseded_artifact_inside_its_retention_window_is_absent_from_the_eligible_set(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old_plan = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
@@ -537,8 +518,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
 
             self.assertEqual(inside["eligible"], [])
             held = retained[old_plan.stem]
-            self.assertEqual(held["lifecycle"], "superseded")
-            self.assertEqual(held["reference_count"], 0)
+            assert_fields(self, held, lifecycle="superseded", reference_count=0)
             self.assertEqual(held["retention_days"], DEFAULT_RETENTION_DAYS)
             self.assertEqual(held["retention_expires_at"], "2026-01-31T00:00:00Z")
             self.assertIn("retention window until 2026-01-31T00:00:00Z", held["cleanup_reason"])
@@ -548,8 +528,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
             self.assertIn(old_plan.stem, {str(record["artifact_id"]) for record in after["eligible"]})
 
     def test_a_shorter_window_moves_the_boundary_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old_plan = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
@@ -563,8 +542,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
 
     def test_an_artifact_with_no_readable_creation_time_is_kept(self) -> None:
         """No creation time means no window, and no window means never eligible."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             undated = project_artifact_dir(paths, "plans") / "undated-plan.md"
             atomic_write_text(undated, _plan_text(PLAN_TASK, "draft"), private=True)
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
@@ -574,8 +552,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
 
             self.assertEqual(preview["eligible"], [])
             held = retained["undated-plan"]
-            self.assertEqual(held["created_at"], "")
-            self.assertEqual(held["retention_expires_at"], "")
+            assert_fields(self, held, created_at="", retention_expires_at="")
             self.assertIn("cannot be evaluated", held["retention_reason"])
 
     def test_the_validator_refuses_an_eligible_verdict_on_an_unsafe_artifact(self) -> None:
@@ -585,8 +562,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
         transport or a hand edit. Each of the three guards is checked
         independently so a single blanket rule cannot stand in for all of them.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
             eligible = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)["eligible"][0]
@@ -707,8 +683,7 @@ class ProvenanceAndDeterminismTests(unittest.TestCase):
 
     def test_the_same_store_and_the_same_stamp_answer_identically(self) -> None:
         """`now` is a parameter, so nothing here moves between two calls."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _two_revisions_of_every_kind(paths)
 
             first = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)
@@ -718,8 +693,7 @@ class ProvenanceAndDeterminismTests(unittest.TestCase):
             self.assertEqual(first["evaluated_at"], "2026-03-01T00:00:00Z")
 
     def test_a_naive_stamp_is_read_as_utc_rather_than_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
 
             naive = build_generated_artifact_cleanup_preview(paths, now=datetime(2026, 3, 1))
@@ -735,17 +709,13 @@ class ProvenanceAndDeterminismTests(unittest.TestCase):
 
 class CleanupPreviewCommandTests(unittest.TestCase):
     def test_the_command_renders_plain_text_by_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old_plan = _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             new_plan = _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "runtime",
                     "artifacts",
                 ],
@@ -753,24 +723,19 @@ class CleanupPreviewCommandTests(unittest.TestCase):
             )
 
             self.assertEqual(status, 0)
-            self.assertIn("Generated artifacts", stdout)
-            self.assertIn("Safe to remove", stdout)
+            assert_contains(self, stdout, "Generated artifacts", "Safe to remove")
             self.assertIn(old_plan.stem, stdout)
             self.assertIn(new_plan.stem, stdout)
             self.assertIn("dry run", stdout)
 
     def test_the_command_emits_a_payload_that_passes_its_own_validator(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _write_plan(paths, stamp=OLD_STAMP, token="aaa111")
             _write_plan(paths, stamp=NEW_STAMP, token="bbb222")
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "runtime",
                     "artifacts",
                     "--retention-days",
@@ -782,13 +747,10 @@ class CleanupPreviewCommandTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertEqual(status, 0)
             self.assertEqual(validate_generated_artifact_cleanup_preview(payload), [])
-            self.assertEqual(payload["retention_days"], 1)
-            self.assertEqual(payload["artifact_count"], 2)
-            self.assertEqual(payload["eligible_count"], 1)
+            assert_fields(self, payload, retention_days=1, artifact_count=2, eligible_count=1)
 
     def test_the_rendered_text_names_a_reason_for_every_listed_artifact(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _two_revisions_of_every_kind(paths)
             preview = build_generated_artifact_cleanup_preview(paths, now=NOW_AFTER_RETENTION)
 

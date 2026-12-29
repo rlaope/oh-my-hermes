@@ -144,9 +144,7 @@ def load_receipt(paths: OmhPaths, key: ReceiptKey) -> dict[str, Any] | None:
         return None
     if receipt.get("schema_version") != VERIFICATION_RECEIPT_SCHEMA_VERSION:
         return None
-    if receipt.get("receipt_key") != str(key):
-        return None
-    if receipt.get("status") not in RECEIPT_STATUSES:
+    if receipt.get("receipt_key") != str(key) or receipt.get("status") not in RECEIPT_STATUSES:
         return None
     return receipt
 

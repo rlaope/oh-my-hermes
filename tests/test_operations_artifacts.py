@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+from _test_temp_root import temporary_project_from_name
+from _assertions import TRUTHY, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.operations import (
     build_operation_artifact,
     export_operation_artifact_markdown,
@@ -38,6 +38,32 @@ from omh.research_department import (
 )
 
 
+def _observed_artifact(artifact_id, surface, kind, title, *, summary, boundary):
+    return validate_operation_artifact(
+        {
+            "schema_version": "omh_operation_artifact/v1",
+            "artifact_id": artifact_id,
+            "surface": surface,
+            "kind": kind,
+            "title": title,
+            "status": "recorded",
+            "observation_status": "observed",
+            "created_at": "2026-06-11T00:00:00Z",
+            "updated_at": "2026-06-11T00:00:00Z",
+            "source": "",
+            "summary": summary,
+            "inputs_summary": "",
+            "sections": [],
+            "decisions": [],
+            "action_items": [],
+            "metrics": [],
+            "references": [],
+            "assumptions": [],
+            "not_evidence_until_observed": [boundary],
+        }
+    )
+
+
 class OperationsArtifactTests(unittest.TestCase):
     def test_scheduled_ops_blueprint_is_projection_not_runtime_evidence(self) -> None:
         blueprint = build_scheduled_ops_blueprint(
@@ -46,20 +72,17 @@ class OperationsArtifactTests(unittest.TestCase):
         )
 
         self.assertEqual(blueprint["schema_version"], "prepared_native_blueprint/v1")
-        self.assertEqual(blueprint["kind"], "scheduled-ops-blueprint")
-        self.assertEqual(blueprint["observation_status"], "prepared")
+        assert_fields(self, blueprint, kind="scheduled-ops-blueprint", observation_status="prepared")
         self.assertEqual(blueprint["projection"]["authority"], "projection_only")
         self.assertEqual(blueprint["schedule_intent"]["cadence"], "daily")
         self.assertEqual(blueprint["delivery_intent"]["surfaces"], ["slack"])
         self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
         self.assertIn("automation-blueprint", {item["skill"] for item in blueprint["skill_suggestions"]})
         self.assertIn("research", {item["skill"] for item in blueprint["skill_suggestions"]})
-        self.assertIn("host_cron_created", blueprint["not_evidence_until_observed"])
-        self.assertIn("gateway_delivery_sent", blueprint["not_evidence_until_observed"])
-        self.assertIn("source_retrieval_observed", blueprint["not_evidence_until_observed"])
-        self.assertIn("review", blueprint["not_evidence_until_observed"])
-        self.assertIn("ci", blueprint["not_evidence_until_observed"])
-        self.assertIn("merge", blueprint["not_evidence_until_observed"])
+        assert_contains_at(self, blueprint, ("not_evidence_until_observed",),
+            "host_cron_created", "gateway_delivery_sent", "source_retrieval_observed", "review", "ci",
+            "merge",
+        )
         self.assertEqual(blueprint["status_card"]["not_observed"], blueprint["not_evidence_until_observed"])
         self.assertIn("not host cron creation", blueprint["prepared_is_not"])
         self.assertIn("not observed host/runtime execution evidence", blueprint["staged_gap_map_stage_contract"]["implemented"])
@@ -68,12 +91,11 @@ class OperationsArtifactTests(unittest.TestCase):
     def test_staged_gap_map_tracks_implemented_operator_playbooks(self) -> None:
         stages = {item["gap"]: item["stage"] for item in staged_gap_map()}
 
-        self.assertEqual(stages["automation_blueprints"], "implemented")
-        self.assertEqual(stages["github_pr_issue_event_ops"], "implemented")
-        self.assertEqual(stages["durable_agent_board"], "implemented")
-        self.assertEqual(stages["memory_curation"], "implemented")
-        self.assertEqual(stages["voice_operator_guidance"], "implemented")
-        self.assertEqual(stages["observability_cost_latency_evidence"], "implemented")
+        assert_fields(self, stages,
+            automation_blueprints="implemented", github_pr_issue_event_ops="implemented",
+            durable_agent_board="implemented", memory_curation="implemented",
+            voice_operator_guidance="implemented", observability_cost_latency_evidence="implemented",
+        )
         self.assertNotIn("planned", stages.values())
         self.assertNotIn("partial", stages.values())
 
@@ -85,8 +107,7 @@ class OperationsArtifactTests(unittest.TestCase):
             with self.subTest(request=request):
                 blueprint = build_scheduled_ops_blueprint(request, created_at="2026-06-16T00:00:00Z")
 
-                self.assertEqual(blueprint["schedule_intent"]["time_hint"], "")
-                self.assertTrue(blueprint["schedule_intent"]["requires_confirmation"])
+                assert_field_checks(self, blueprint, "schedule_intent", time_hint="", requires_confirmation=TRUTHY)
 
         for request, expected in (
             ("daily check services at 9am", "at 9am"),
@@ -100,8 +121,7 @@ class OperationsArtifactTests(unittest.TestCase):
                 self.assertFalse(blueprint["schedule_intent"]["requires_confirmation"])
 
     def test_scheduled_ops_blueprint_store_round_trips_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             blueprint = build_scheduled_ops_blueprint(
                 "매일 아침 경쟁사 뉴스를 조사해서 변화 있으면 슬랙으로 보내줘",
                 created_at="2026-06-16T00:00:00Z",
@@ -113,8 +133,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(len(list_hermes_ops_blueprints(paths)), 1)
             self.assertTrue(paths.hermes_ops_index_path.exists())
             validation = validate_hermes_ops_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["blueprint_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, blueprint_count=1)
 
             with self.assertRaises(ValueError):
                 write_hermes_ops_blueprint(paths, blueprint)
@@ -166,8 +185,7 @@ class OperationsArtifactTests(unittest.TestCase):
         )
 
         self.assertEqual(plan["schema_version"], "research_department_plan/v1")
-        self.assertEqual(plan["kind"], "research-department-workflow")
-        self.assertEqual(plan["observation_status"], "prepared")
+        assert_fields(self, plan, kind="research-department-workflow", observation_status="prepared")
         self.assertEqual(plan["projection"]["authority"], "projection_only")
         self.assertEqual([role["role"] for role in plan["roles"]], ["scout", "analyst", "briefer"])
         self.assertEqual(plan["cadence_intent"]["cadence"], "daily")
@@ -194,10 +212,8 @@ class OperationsArtifactTests(unittest.TestCase):
             created_at="2026-06-17T00:00:00Z",
         )
 
-        self.assertEqual(plan["synthesis_tool"]["type"], "hermes_synthesis")
-        self.assertEqual(plan["synthesis_tool"]["vendor_hint"], "")
-        self.assertEqual(plan["knowledge_store"]["type"], "local_markdown_folder")
-        self.assertEqual(plan["knowledge_store"]["vendor_hint"], "")
+        assert_fields(self, plan, "synthesis_tool", type="hermes_synthesis", vendor_hint="")
+        assert_fields(self, plan, "knowledge_store", type="local_markdown_folder", vendor_hint="")
         self.assertEqual(validate_research_department_plan(plan), [])
 
     def test_research_department_source_boundaries_shape_lane_skills(self) -> None:
@@ -210,14 +226,12 @@ class OperationsArtifactTests(unittest.TestCase):
         detected = set(plan["source_policy"]["detected_source_types"])
         skills = {item["skill"] for item in plan["skill_chain"]}
         self.assertTrue({"papers", "customer", "competitor", "market"}.issubset(detected))
-        self.assertIn("web-research", skills)
-        self.assertIn("feedback-triage", skills)
+        assert_contains(self, skills, "web-research", "feedback-triage")
         self.assertEqual(plan["source_policy"]["source_boundaries"], ["academic papers", "customer feedback", "competitor updates", "market reports"])
         self.assertEqual(validate_research_department_plan(plan), [])
 
     def test_research_department_plan_store_round_trips_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             plan = build_research_department_plan(
                 "매일 경쟁사와 논문 소식을 수집하고 충돌이 있으면 표시해서 브리핑해줘",
                 created_at="2026-06-17T00:00:00Z",
@@ -229,8 +243,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(len(list_research_department_plans(paths)), 1)
             self.assertTrue(paths.research_department_index_path.exists())
             validation = validate_research_department_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["plan_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, plan_count=1)
 
             with self.assertRaises(ValueError):
                 write_research_department_plan(paths, plan)
@@ -317,8 +330,7 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertEqual(payload, generated)
 
     def test_prepared_operating_rhythm_artifact_round_trips(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             record = build_operation_artifact(
                 surface="operating-rhythm",
@@ -338,8 +350,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(json.loads(paths.operations_index_path.read_text(encoding="utf-8"))["authority"], "cache_only")
 
     def test_same_second_generated_artifact_ids_do_not_overwrite(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             created_at = "2026-06-11T00:00:00Z"
             first = build_operation_artifact(
                 surface="operating-rhythm",
@@ -363,8 +374,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual({record["title"] for record in records}, {"Leadership sync A", "Leadership sync B"})
 
     def test_duplicate_operation_artifact_ids_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             first = build_operation_artifact(
                 surface="operating-rhythm",
                 kind="meeting",
@@ -395,32 +405,12 @@ class OperationsArtifactTests(unittest.TestCase):
         summary = summarize_operation_artifact(record)
 
         self.assertLessEqual(len(summary["summary"]), 240)
-        self.assertEqual(summary["counts"]["sections"], 2)
-        self.assertEqual(summary["counts"]["references"], 1)
+        assert_fields(self, summary, "counts", sections=2, references=1)
 
     def test_observed_operating_rhythm_requires_supplied_evidence(self) -> None:
-        errors = validate_operation_artifact(
-            {
-                "schema_version": "omh_operation_artifact/v1",
-                "artifact_id": "a",
-                "surface": "operating-rhythm",
-                "kind": "retro",
-                "title": "Sprint retro",
-                "status": "recorded",
-                "observation_status": "observed",
-                "created_at": "2026-06-11T00:00:00Z",
-                "updated_at": "2026-06-11T00:00:00Z",
-                "source": "",
-                "summary": "Looks done.",
-                "inputs_summary": "",
-                "sections": [],
-                "decisions": [],
-                "action_items": [],
-                "metrics": [],
-                "references": [],
-                "assumptions": [],
-                "not_evidence_until_observed": ["meeting_held"],
-            }
+        errors = _observed_artifact(
+            "a", "operating-rhythm", "retro", "Sprint retro", summary="Looks done.",
+            boundary="meeting_held",
         )
 
         self.assertIn("observed or mixed artifacts require supplied source", "; ".join(errors))
@@ -512,28 +502,9 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertIn("report packages must not require reliability evidence links", "; ".join(errors))
 
     def test_observed_reliability_artifact_requires_metric_source_or_reference(self) -> None:
-        errors = validate_operation_artifact(
-            {
-                "schema_version": "omh_operation_artifact/v1",
-                "artifact_id": "rel",
-                "surface": "reliability-review",
-                "kind": "slo-review",
-                "title": "API SLO",
-                "status": "recorded",
-                "observation_status": "observed",
-                "created_at": "2026-06-11T00:00:00Z",
-                "updated_at": "2026-06-11T00:00:00Z",
-                "source": "",
-                "summary": "SLO passed.",
-                "inputs_summary": "",
-                "sections": [],
-                "decisions": [],
-                "action_items": [],
-                "metrics": [],
-                "references": [],
-                "assumptions": [],
-                "not_evidence_until_observed": ["slo_pass"],
-            }
+        errors = _observed_artifact(
+            "rel", "reliability-review", "slo-review", "API SLO", summary="SLO passed.",
+            boundary="slo_pass",
         )
 
         self.assertIn("observed reliability artifacts require source, metric, or reference evidence", "; ".join(errors))
@@ -555,8 +526,7 @@ class OperationsArtifactTests(unittest.TestCase):
         )
         legacy["artifact_id"] = "new-legacy-write"
         self.assertEqual(validate_operation_artifact(legacy), [])
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             with self.assertRaisesRegex(ValueError, "new persisted artifacts require omh_operation_artifact/v1"):
                 write_operation_artifact(paths, legacy)
@@ -564,8 +534,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(list_operation_artifacts(paths), [])
 
     def test_index_is_cache_not_authority(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             record = build_operation_artifact(surface="report-package", kind="weekly-report", title="Weekly report")
             write_operation_artifact(paths, record)
             paths.operations_index_path.unlink()
@@ -573,12 +542,10 @@ class OperationsArtifactTests(unittest.TestCase):
             shown = show_operation_artifact(paths, record["artifact_id"])
             self.assertEqual(shown["artifact_id"], record["artifact_id"])
             validation = validate_operations_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["index_authority"], "cache_only")
+            assert_field_checks(self, validation, ok=TRUTHY, index_authority="cache_only")
 
     def test_validate_store_reports_malformed_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             bad_dir = paths.operations_dir / "operating-rhythm"
             bad_dir.mkdir(parents=True)
             (bad_dir / "bad.json").write_text(json.dumps({"schema_version": "wrong"}), encoding="utf-8")

@@ -4,7 +4,9 @@
 // small arrowhead, in the side panel and at full size when the panel is maximised in place (⌘⇧G). Real (redacted) dag runs, real
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Page } from "@playwright/test";
-import { dockPanel } from "./panel-dock";
+import { openKami } from "./chat-actions";
+import { mockReply, mockResetHook, openBridge, trackRequests, rewriteReply as rewrite } from "./bridge-client";
+import { dockPanel, showRunList as showList } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
@@ -16,29 +18,11 @@ const CLI_CODEX = "codex:c5e14c89-54b2-c703-769f-a6207ed501ea";
 const CLI_LIVE = "claude:live-session";
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "r1", "result");
 /** The error code of a mock op that fails. */
 async function mockError(op: string, params: Record<string, unknown>): Promise<string> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<any>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "e1", op, ...params }));
@@ -48,8 +32,7 @@ async function mockError(op: string, params: Record<string, unknown>): Promise<s
 }
 
 async function openRuns(page: Page, bot = "kami") {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   if (bot !== "kami") {
     await page.getByTestId(`bot-${bot}`).click();
     await page.keyboard.press(`${await mod(page)}+Period`);
@@ -66,13 +49,6 @@ async function openRuns(page: Page, bot = "kami") {
 async function mod(page: Page) {
   return (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";
 }
-/** Unfolds the list when it sits folded into the selected plan's header ("All 7 plans ▾"). */
-async function showList(page: Page) {
-  const t = page.getByTestId("run-list-toggle");
-  await expect(t).toBeVisible();
-  if ((await t.getAttribute("aria-expanded")) === "false") await t.click();
-  await expect(page.getByTestId("run-list")).toBeVisible();
-}
 /** A row of the list: by its plan's title (a row shows the goal; the title is in its tooltip), or by its text. */
 const rowOf = (page: Page, text: string | RegExp, testId = "run-row") =>
   typeof text === "string" ? page.locator(`[data-testid="${testId}"][title*="${text}"]`) : page.getByTestId(testId).filter({ hasText: text });
@@ -88,24 +64,6 @@ const full = (page: Page) => page.locator('[data-testid="run-graph-box"].max');
 const nodeOf = (root: ReturnType<typeof panel>, id: string) => root.locator(`[data-testid="run-node"][data-node="${id}"]`);
 /** The glyphs of the terminal's box view: none of them is drawn here. */
 const GLYPHS = /[✓✗●○◌↻←▽╎¦▪▼↓]/;
-/** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
-async function rewrite(page: Page, fix: (op: string, result: any) => void) {
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
-    server.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      const op = ops.get(msg.id);
-      if (msg.ok && op) fix(op, msg.result);
-      ws.send(JSON.stringify(msg));
-    });
-  });
-}
 /** The entrance (boxes one by one, then the lines) is over. */
 const settled = (page: Page) => page.waitForTimeout(1500);
 /** Every CSS transition that is running has finished (the 120ms ease of a box, a line's colour): what is read next
@@ -115,13 +73,7 @@ const eased = (page: Page) => page.evaluate(() => Promise.all(document.getAnimat
 /** Grows the Codex session to 88 sub-runs, as a real one did: 3 still running, 1 failed, 84 done. */
 async function grow88(page: Page) {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const op = ops.get(msg.id);
@@ -143,9 +95,7 @@ async function grow88(page: Page) {
   });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // ---- the tab and the list ----
 
@@ -245,13 +195,7 @@ test("the words are in the string table: Korean, Japanese and Chinese name the t
 test("the run list shows the 12 newest, running first, with 'Show all (N)'", async ({ page }) => {
   // 44 runs, as on a real profile: the mock's own four plus 40 finished copies
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "runs.list" && msg.ok && msg.result.runs.length) {
@@ -288,9 +232,7 @@ test("a selected run folds the list into its header; 'All runs' unfolds it; pick
   await expect(page.getByTestId("panel-runs")).toHaveAttribute("data-list", "closed");
   await expect(toggle).toHaveText("All 7 plans"); // the bot's 4 and the CLI agents' 3
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByTestId("run-row")).toHaveCount(0);
-  await expect(page.getByTestId("cli-run-row")).toHaveCount(0);
-  await expect(page.getByTestId("run-list-more")).toHaveCount(0);
+  for (const id of ["run-row", "cli-run-row", "run-list-more"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(panel(page).getByTestId("run-state")).toHaveText("Running");
   // the run's text starts right under the section title, and its first boxes are on screen with no scrolling
   const head = (await panel(page).getByTestId("run-plan").boundingBox())!;
@@ -361,8 +303,7 @@ test("the run's header is plain text in the app's font: the title leads, a statu
   await expect(head.getByTestId("run-plan-goal")).toContainText("OMH suggests its own skills to Codex fanouts");
   // the "OMH / DAG · 6 tasks" line is gone, and nothing names Hermes
   await expect(head.getByTestId("run-plan-source")).toHaveCount(0);
-  await expect(head).not.toContainText("OMH / DAG");
-  await expect(head).not.toContainText("Hermes");
+  for (const text of ["OMH / DAG", "Hermes"]) await expect(head).not.toContainText(text);
   const look = await head.evaluate((e) => {
     const s = getComputedStyle(e);
     const css = (sel: string) => getComputedStyle(e.querySelector(sel)!);
@@ -574,8 +515,7 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
   }
   await expect(box.locator(".hermes-ic, [data-agent=hermes]")).toHaveCount(0);
   // a category OMH left unnamed is not shown, and no model is named by its id
-  await expect(box.getByTestId("run-canvas")).not.toContainText("unspecified");
-  await expect(box.getByTestId("run-canvas")).not.toContainText("opus-5-5");
+  for (const text of ["unspecified", "opus-5-5"]) await expect(box.getByTestId("run-canvas")).not.toContainText(text);
   // line 3: an icon and a word, then the time
   expect(by["t2-status-update"]).toMatchObject({ status: expect.stringMatching(/^Done \d+m$/), icon: "check" });
   // (a failure its repairs fixed says so before it says how long it took, where the box holds only one of the two)
@@ -1129,13 +1069,7 @@ test("full view: the text under the boxes keeps its own clicks and keys while th
 test("a plan cancelled before anything started says Cancelled, not 'Not started', and offers nothing to start", async ({ page }) => {
   // the mock's plan nobody has started, cancelled
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const op = ops.get(msg.id);
@@ -1153,8 +1087,7 @@ test("a plan cancelled before anything started says Cancelled, not 'Not started'
   await expect(panel(page).locator('[data-testid="run-node"][data-state="cancelled"]')).toHaveCount(6);
   await expect(plan.getByTestId("run-state")).toHaveText("Cancelled");
   await expect(plan).not.toContainText("Not started");
-  await expect(plan.getByTestId("run-plan-start")).toHaveCount(0);
-  await expect(plan.getByTestId("run-plan-edit")).toHaveCount(0);
+  for (const id of ["run-plan-start", "run-plan-edit"]) await expect(plan.getByTestId(id)).toHaveCount(0);
 });
 
 test("clicking a node opens its detail under 'Node details'; a failed node offers 'Ask in chat', which only prefills the composer", async ({ page }) => {
@@ -1196,8 +1129,7 @@ test("clicking a node opens its detail under 'Node details'; a failed node offer
   expect(ring[3]).toBe("1px");
   // the keyboard's focus is a ring of its own, outside the box
   await box.locator('[data-testid="run-node"][data-node="t4-fence"]').focus();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
+  for (const key of ["Tab", "Shift+Tab"]) await page.keyboard.press(key);
   expect(await box.locator('[data-testid="run-node"][data-node="t4-fence"]').evaluate((e) => [getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineWidth, getComputedStyle(e).outlineOffset])).toEqual(["solid", "2px", "2px"]);
   // the failed node: a red "failed", the reason, a quiet prefill button
   await box.locator('[data-testid="run-node"][data-node="t1-discovery"]').click();
@@ -1293,8 +1225,7 @@ test("88 sub-runs: the first 8 rows, running then failed first; 'Show all 88' op
   // the full view shows every sub-run; none has a parent to name
   await box.getByTestId("graph-expand").click();
   await expect(full(page).getByTestId("run-node")).toHaveCount(88);
-  await expect(full(page).getByTestId("run-more")).toHaveCount(0);
-  await expect(full(page).getByTestId("node-parents")).toHaveCount(0);
+  for (const id of ["run-more", "node-parents"]) await expect(full(page).getByTestId(id)).toHaveCount(0);
   await expect(full(page).getByTestId("run-canvas")).not.toContainText("Start node");
   const calls = (await mock("mock.calls")).calls.map((c: any) => c.op);
   expect(calls.filter((op: string) => WRITES.includes(op))).toEqual([]);
@@ -1553,13 +1484,11 @@ test("a delegate fan-out without a dag is its own run of one frontier", async ({
   await expect(box.getByTestId("run-plan-where")).toContainText(" · main");
   await expect(box.getByTestId("run-plan")).not.toContainText("Hermes / helpers");
   await expect(box.getByTestId("run-graph")).toHaveAttribute("data-frontiers", "1");
-  await expect(box.getByTestId("run-edge")).toHaveCount(0);
-  await expect(box.getByTestId("run-deps")).toHaveCount(0);
+  for (const id of ["run-edge", "run-deps"]) await expect(box.getByTestId(id)).toHaveCount(0);
 });
 
 test("a delegate_task in chat: one plain sentence per dag part, a read-only status, and the run opens", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.emit", {
     events: [
       { event: "turn.start", bot: "kami" },

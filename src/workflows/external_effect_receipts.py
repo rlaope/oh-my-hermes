@@ -55,6 +55,7 @@ from typing import Any
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     closed_vocabulary_value,
@@ -299,20 +300,11 @@ def validate_external_effect_receipt(record: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(record, dict):
         return ["external_effect_receipt must be an object"]
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"external_effect_receipt must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(EXTERNAL_EFFECT_RECEIPT_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"external_effect_receipt has unsupported keys: {extra_keys}")
-    missing = sorted(set(EXTERNAL_EFFECT_RECEIPT_KEYS) - set(record))
-    if missing:
-        errors.append(f"external_effect_receipt is missing keys: {missing}")
-    if record.get("schema_version") != EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION:
-        errors.append(f"external_effect_receipt schema_version must be {EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION}")
-    for key in _RECEIPT_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"external_effect_receipt {key} must be a string")
+    _append_record_shape_errors(
+        errors, record, EXTERNAL_EFFECT_RECEIPT_KEYS, EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION,
+        label="external_effect_receipt", raw_keys=RAW_OR_HIDDEN_KEYS,
+        string_fields=_RECEIPT_STRING_FIELDS,
+    )
     if record.get("observed_result") == "requested":
         errors.append("external_effect_receipt observed_result must not be requested; a request is not an observation")
     elif record.get("observed_result") not in RECEIPT_RESULTS:
@@ -532,23 +524,11 @@ def mint_external_effect_receipt_at(
             evidence_refs=evidence_refs,
             summary=summary,
         )
-    except ExternalEffectReceiptError as exc:
+    except (ExternalEffectReceiptError, OSError) as exc:
+        # A lock timeout is an OSError, so it reports a write failure.
         return _mint_failure(
             store_path,
-            outcome="refused",
-            error=str(exc),
-            effect_id=effect_id,
-            action=action,
-            acting_surface=acting_surface,
-            observed_result=observed_result,
-            run_id=run_id,
-        )
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written.
-        return _mint_failure(
-            store_path,
-            outcome="not_written",
+            outcome="refused" if isinstance(exc, ExternalEffectReceiptError) else "not_written",
             error=str(exc),
             effect_id=effect_id,
             action=action,
@@ -590,9 +570,13 @@ def index_external_effect_receipts_by_run(paths: OmhPaths) -> dict[str, list[dic
     and hand each run its own slice.
     """
     receipts, _ = read_external_effect_receipts_result(paths)
+    return _receipts_by(receipts, "run_id")
+
+
+def _receipts_by(receipts: list[dict[str, Any]], field: str) -> dict[str, list[dict[str, Any]]]:
     index: dict[str, list[dict[str, Any]]] = {}
     for receipt in receipts:
-        index.setdefault(str(receipt.get("run_id", "")), []).append(receipt)
+        index.setdefault(str(receipt.get(field, "")), []).append(receipt)
     return index
 
 
@@ -726,28 +710,24 @@ def project_external_effects(
     used when the effect has none, so neither can be mistaken for an
     observation. `succeeded`, `failed`, and `unknown` come only from a receipt.
     """
-    known = read_external_effect_receipts(paths, run_id=str(run_id))
-    counts: dict[str, int] = {}
-    for receipt in known:
-        effect_id = str(receipt.get("effect_id", ""))
-        counts[effect_id] = counts.get(effect_id, 0) + 1
-    # Through `latest_receipt_in` rather than by overwriting a dict in place, so
-    # this projection and runtime validation select an effect's receipt by one
-    # rule instead of two that happen to agree today.
-    latest = {effect_id: latest_receipt_in(known, effect_id) for effect_id in counts}
+    # Keep each effect in append order. Release its history once the shared
+    # selector has picked the receipt that speaks for it.
+    by_effect = _receipts_by(read_external_effect_receipts(paths, run_id=str(run_id)), "effect_id")
+    counts = {effect_id: len(rows) for effect_id, rows in by_effect.items()}
     buckets: dict[str, list[dict[str, Any]]] = {result: [] for result in OBSERVED_RESULTS}
-    for effect_id, receipt in latest.items():
+    for effect_id, count in counts.items():
+        receipt = latest_receipt_in(by_effect.pop(effect_id), effect_id)
         # A result outside the receipt vocabulary is not a sixth state; it is a
         # value with no meaning, and the honest bucket for that is `unknown`.
         result = closed_receipt_value(receipt.get("observed_result"), RECEIPT_RESULTS) or "unknown"
-        row = _observed_effect_row(receipt, counts.get(effect_id, 1))
+        row = _observed_effect_row(receipt, count)
         # Keep the latest row in history even when it cannot back a success.
         if result == "succeeded" and not row["receipt_id"]:
             result = row["observed_result"] = "unknown"
         buckets[result].append(row)
     for requested in requested_effects:
         effect_id = str(requested.get("effect_id", ""))
-        if not effect_id or effect_id in latest:
+        if not effect_id or effect_id in counts:
             continue
         state = str(requested.get("state", "requested"))
         if state not in PROJECTED_RESULTS:
@@ -758,12 +738,8 @@ def project_external_effects(
     return {
         "schema_version": EXTERNAL_EFFECT_PROJECTION_SCHEMA_VERSION,
         "run_id": str(run_id),
-        "requested": buckets["requested"],
-        "attempted": buckets["attempted"],
-        "succeeded": buckets["succeeded"],
-        "failed": buckets["failed"],
-        "unknown": buckets["unknown"],
-        "receipt_count": len(known),
+        **buckets,
+        "receipt_count": sum(counts.values()),
         "effect_count": sum(len(buckets[result]) for result in OBSERVED_RESULTS),
         "claim_boundary": CLAIM_BOUNDARY,
     }

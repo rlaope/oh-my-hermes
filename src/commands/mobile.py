@@ -29,7 +29,7 @@ from ..surfaces.mobile_status import (
     run_probe,
     tmux_path,
 )
-from .common import _paths, _wants_json
+from .common import _paths, _wants_json, add_command, add_flag, add_group
 
 NO_TMUX_NOTE = "omh mobile: tmux is not available here, so this session will not survive a dropped connection."
 NO_HERMES_NOTE = "omh mobile: `hermes` is not on this computer's PATH, so the Hermes Agent TUI cannot open."
@@ -417,20 +417,16 @@ def _connection_lines(connections: dict[str, Any], *, dry_run: bool, paired: int
 
 
 def _add_mobile_commands(sub) -> None:
-    mobile = sub.add_parser(
-        "mobile",
+    mobile_sub = add_group(
+        sub, "mobile",
         help="App-facing: status and the terminal session for the omh-mobile phone app (over SSH).",
     )
-    mobile_sub = mobile.add_subparsers(dest="mobile_command", required=True)
 
-    status = mobile_sub.add_parser(
-        "status",
-        help="Print this computer's host, system, OMH and session state (omh_mobile_status/v1). Local reads only.",
+    status = add_command(
+        mobile_sub, "status", cmd_mobile_status,
+        "Print this computer's host, system, OMH and session state (omh_mobile_status/v1). Local reads only.",
     )
-    status.add_argument(
-        "--json", action="store_true", help="Print the omh_mobile_status/v1 payload as one line (never indented)."
-    )
-    status.set_defaults(func=cmd_mobile_status)
+    add_flag(status, "--json", "Print the omh_mobile_status/v1 payload as one line (never indented).")
 
     session = mobile_sub.add_parser(
         "session",
@@ -442,11 +438,7 @@ def _add_mobile_commands(sub) -> None:
         help="Open the Hermes Agent TUI (`hermes --tui`) instead, in the tmux session "
         f"`{HERMES_MOBILE_SESSION_NAME}`.",
     )
-    session.add_argument(
-        "--print-command",
-        action="store_true",
-        help="Print the command it would run as a JSON array and exit.",
-    )
+    add_flag(session, "--print-command", "Print the command it would run as a JSON array and exit.")
     session.set_defaults(func=cmd_mobile_session)
 
     pair = mobile_sub.add_parser(
@@ -455,33 +447,24 @@ def _add_mobile_commands(sub) -> None:
         help="Add a trusted phone's key to ~/.ssh/authorized_keys for interactive terminal access as this account.",
         description=mobile_pair.ACCESS_NOTICE,
     )
-    pair.add_argument(
-        "--allow-interactive", action="store_true",
-        help="Approve interactive access as this account. Required to add or update a phone key.",
-    )
+    add_flag(pair, "--allow-interactive", "Approve interactive access as this account. Required to add or update a phone key.")
     pair.add_argument("key", nargs="?", help="The line the app copies: 'ssh-ed25519 AAAA… omh-mobile' (in quotes).")
-    pair.add_argument(
-        "--list", action="store_true", help="List tagged keys and check their SSH options against this install."
-    )
-    pair.add_argument("--dry-run", action="store_true", help="Show what would change and change nothing.")
-    pair.add_argument(
-        "--json", action="store_true", help="Print one omh_mobile_pair/v1 or omh_mobile_pairs/v1 (--list) payload."
-    )
+    add_flag(pair, "--list", "List tagged keys and check their SSH options against this install.")
+    add_flag(pair, "--dry-run", "Show what would change and change nothing.")
+    add_flag(pair, "--json", "Print one omh_mobile_pair/v1 or omh_mobile_pairs/v1 (--list) payload.")
     pair.set_defaults(func=cmd_mobile_pair)
 
-    unpair = mobile_sub.add_parser(
-        "unpair",
-        help="Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys and end open phone connections.",
+    unpair = add_command(
+        mobile_sub, "unpair", cmd_mobile_unpair,
+        "Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys and end open phone connections.",
     )
     unpair.add_argument("key", nargs="?", help="The phone's public key line or its SHA256: fingerprint.")
-    unpair.add_argument("--all", action="store_true", help="Remove every line tagged omh-mobile.")
-    unpair.add_argument("--dry-run", action="store_true", help="Show what would be removed and change nothing.")
-    unpair.add_argument("--json", action="store_true", help="Print one omh_mobile_unpair/v1 payload (one line).")
-    unpair.set_defaults(func=cmd_mobile_unpair)
+    add_flag(unpair, "--all", "Remove every line tagged omh-mobile.")
+    add_flag(unpair, "--dry-run", "Show what would be removed and change nothing.")
+    add_flag(unpair, "--json", "Print one omh_mobile_unpair/v1 payload (one line).")
 
-    ssh_command = mobile_sub.add_parser(
-        "ssh-command",
+    add_command(
+        mobile_sub, "ssh-command", cmd_mobile_ssh_command,
         help="The forced command of a paired key: runs `omh mobile status --json`, `omh mobile session` or "
         "`omh mobile session --hermes` as SSH_ORIGINAL_COMMAND names it, and refuses anything else.",
     )
-    ssh_command.set_defaults(func=cmd_mobile_ssh_command)

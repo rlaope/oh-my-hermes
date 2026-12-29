@@ -12,14 +12,12 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.routing.chat import _INSTINCT_LEDGER_HISTORY_PHRASES
-from omh.skills.catalog import builtin_definitions
 from omh.skills.packaging import builtin_skill_reference_templates
-from omh.wrapper.contract import build_chat_interaction_payload
 
 SKILL = "instinct-ledger"
 REFERENCE_PATH = "references/refixed-commits.md"
@@ -142,24 +140,12 @@ PHRASE_NEGATIVES = {
 }
 
 
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
-
-
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
 class InstinctLedgerRoutingTests(unittest.TestCase):
     def test_the_two_requests_dispatch_the_ledger(self) -> None:
-        for message in REACHES_THE_LEDGER:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], SKILL)
+        routes.assert_dispatch(self, SKILL, REACHES_THE_LEDGER)
 
     def test_a_lesson_request_without_a_re_fix_phrase_keeps_its_base_route(self) -> None:
-        route = _route("nightly lessons from merged work")
+        route = routes.discord_route("nightly lessons from merged work")
         self.assertEqual((route["action"], route["selected_skill"], route["candidate_skill"]), ("clarify", "oh-my-hermes", "verification-gate"))
 
     def test_a_re_fix_phrase_without_a_lesson_cue_never_dispatches_the_ledger(self) -> None:
@@ -167,7 +153,7 @@ class InstinctLedgerRoutingTests(unittest.TestCase):
         self.assertEqual(len(REFIX_WITHOUT_LESSONS), 20)
         for message, action, selected, candidate in REVIEWER_30 + REFIX_WITHOUT_LESSONS:
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route["selected_skill"], SKILL)
                 self.assertEqual((route["action"], route["selected_skill"], route["candidate_skill"]), (action, selected, candidate))
 
@@ -175,13 +161,13 @@ class InstinctLedgerRoutingTests(unittest.TestCase):
         self.assertEqual(len(NEGATIONS_THAT_STILL_FLIP), 5)
         for message in NEGATIONS_THAT_STILL_FLIP:
             with self.subTest(message=message):
-                self.assertEqual(_route(message)["selected_skill"], SKILL)
+                self.assertEqual(routes.discord_route(message)["selected_skill"], SKILL)
 
     def test_thirty_other_uses_of_the_same_nouns_keep_their_base_verdict(self) -> None:
         self.assertEqual(len(MUST_NOT_CHANGE), 30)
         for message, action, selected, candidate in MUST_NOT_CHANGE:
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(
                     (route["action"], route["selected_skill"], route["candidate_skill"]),
                     (action, selected, candidate),
@@ -192,31 +178,27 @@ class InstinctLedgerRoutingTests(unittest.TestCase):
         self.assertEqual(english, set(PHRASE_NEGATIVES))
         for phrase, message in PHRASE_NEGATIVES.items():
             with self.subTest(phrase=phrase):
-                self.assertNotEqual(_route(message)["selected_skill"], SKILL)
+                self.assertNotEqual(routes.discord_route(message)["selected_skill"], SKILL)
 
     def test_a_korean_phrase_inside_another_sentence_shape_does_not_dispatch(self) -> None:
         for message in ("다시 고친 것 같은데 또 깨져", "다시 고친 것처럼 보여", "다시 고쳐줘 이 함수"):
             with self.subTest(message=message):
-                self.assertNotEqual(_route(message)["selected_skill"], SKILL)
+                self.assertNotEqual(routes.discord_route(message)["selected_skill"], SKILL)
 
     def test_a_single_noun_never_dispatches_the_ledger(self) -> None:
         for message in ("fix the bug", "write a lesson", "review the commit", "merge it", "교훈 정리해줘"):
             with self.subTest(message=message):
-                self.assertNotEqual(_route(message)["selected_skill"], SKILL)
+                self.assertNotEqual(routes.discord_route(message)["selected_skill"], SKILL)
 
 
 class InstinctLedgerReferenceTests(unittest.TestCase):
     def test_the_reference_ships_and_the_skill_points_at_it(self) -> None:
         paths = {(template.skill_name, template.relative_path) for template in builtin_skill_reference_templates()}
         self.assertIn((SKILL, REFERENCE_PATH), paths)
-        self.assertTrue(any(REFERENCE_PATH in line for line in _definition(SKILL).final_checklist))
+        self.assertTrue(any(REFERENCE_PATH in line for line in contracts.definition(SKILL).final_checklist))
 
     def test_the_reference_carries_the_method(self) -> None:
-        body = next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        )
+        body = contracts.reference(SKILL, REFERENCE_PATH)
         self.assertNotIn("on the first-parent history of the default branch", body)
         for needle in (
             "non-merge fix commits in the window that are reachable from the default branch",
@@ -236,7 +218,7 @@ class InstinctLedgerReferenceTests(unittest.TestCase):
 
 class CodeReviewQualityBarTests(unittest.TestCase):
     def test_the_two_review_rules_are_in_the_quality_bar(self) -> None:
-        bar = " ".join(_definition("code-review").quality_bar)
+        bar = " ".join(contracts.definition("code-review").quality_bar)
         self.assertIn("A fix reaches every place of the same shape", bar)
         self.assertIn("means unknown, never empty, none, or equal", bar)
         self.assertIn("fails closed", bar)

@@ -9,36 +9,18 @@
 // 3. a crash loop ticks nothing and says so; an update in between is named.
 // Shots: OMHER_SHOTS=<dir> -> restore-picker.png, restore-loop.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const WEB = "/home/you/code/web-app";
 const OMH = "/home/you/code/omher";
 const CONV = "aaaaaaaa-1111-4222-8333-444444444444";
 const LAUNCH = 1_900_000_000_000;
-
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 /** The snapshot omher saved: a Claude Code terminal on its conversation, a Shell row, both running, and an ended Grok. */
 const snapshot = (at: number) => ({
@@ -96,15 +78,11 @@ const removed = async (page: Page) => (await calls(page)).filter((c) => c.op ===
 const asked = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.restore.ask") || "null"));
 const crash = (over: Partial<End> = {}): End => ({ unclean: true, loop: false, from: null, launch: LAUNCH, ...over });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a clean quit restores every row as before, with no question", async ({ page }) => {
   await start(page, { unclean: false, loop: false, from: null, launch: LAUNCH });
-  await expect(page.getByTestId("session-s1")).toBeVisible();
-  await expect(page.getByTestId("session-s2")).toBeVisible();
-  await expect(page.getByTestId("session-s3")).toBeVisible();
+  for (const id of ["session-s1", "session-s2", "session-s3"]) await expect(page.getByTestId(id)).toBeVisible();
   expect(await held(page)).toEqual(["s1", "s2", "s3", "s4"]);
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
@@ -150,8 +128,7 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   await page.keyboard.press("Enter");
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("session-s1")).toBeVisible();
-  await expect(page.getByTestId("session-s2")).toHaveCount(0);
-  await expect(page.getByTestId("session-s3")).toHaveCount(0);
+  for (const id of ["session-s2", "session-s3"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
   // the unticked rows go as closed rows go, after the undo window: held meanwhile, with Undo
   const toast = page.getByTestId("restore-fresh-toast");
@@ -165,15 +142,13 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   expect(await asked(page)).toMatchObject({ launch: LAUNCH, pending: false });
   // a reload of the same run does not ask again
   await page.reload();
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await expect(page.getByTestId("session-s1")).toBeVisible();
+  for (const id of ["bot-kami", "session-s1"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
 });
 
 test("Restore all brings every row back as a clean start does", async ({ page }) => {
   await start(page, crash());
-  await page.getByTestId("restore-row-s1").click();
-  await page.getByTestId("restore-all").click();
+  for (const id of ["restore-row-s1", "restore-all"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
   for (const id of ["s1", "s2", "s3"]) await expect(page.getByTestId(`session-${id}`)).toBeVisible();
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", resume: CONV })]);
@@ -212,8 +187,7 @@ test("Decide later: a Needs-you entry, nothing restored or removed, and the ques
   const strip = page.getByTestId("needs-strip");
   // the keyboard lands on the strip that now holds the question
   await expect(strip).toBeFocused();
-  await expect(strip).toContainText("1 needs you");
-  await expect(strip).toContainText("Restore terminals");
+  for (const text of ["1 needs you", "Restore terminals"]) await expect(strip).toContainText(text);
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
   expect(await removed(page)).toEqual([]);
@@ -256,8 +230,7 @@ test("a crash loop ticks nothing and says so; an update in between is named", as
   await page.keyboard.press("Enter");
   await expect(card).toBeVisible();
   // one row ticked on purpose comes back alone
-  await page.keyboard.press(" ");
-  await page.keyboard.press("Enter");
+  for (const key of [" ", "Enter"]) await page.keyboard.press(key);
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("session-s1")).toBeVisible();
   await expect(page.getByTestId("session-s2")).toHaveCount(0);

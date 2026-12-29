@@ -2,16 +2,15 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _assertions import assert_fields
+from _test_temp_root import temporary_path
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 
 
 class WorkflowStateCliTests(unittest.TestCase):
     def test_state_start_writes_authoritative_workflow_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview", "--note", "clarify"])
 
@@ -19,26 +18,19 @@ class WorkflowStateCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             state = json.loads(stdout)["state"]
             self.assertTrue(state["active"])
-            self.assertEqual(state["workflow"], "deep-interview")
-            self.assertEqual(state["note"], "clarify")
+            assert_fields(self, state, workflow="deep-interview", note="clarify")
             self.assertTrue((omh_home / "state" / "deep-interview-state.json").exists())
             self.assertFalse((omh_home / "runtime" / "runs").exists())
 
     def test_state_status_survives_new_cli_invocation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview"])[0], 0)
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "state", "status"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(["--omh-home", str(omh_home), "state", "status"]))
             self.assertEqual(payload["active"][0]["workflow"], "deep-interview")
 
     def test_allowed_transition_auto_completes_source_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview"])[0], 0)
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "ralplan"])[0], 0)
@@ -46,15 +38,13 @@ class WorkflowStateCliTests(unittest.TestCase):
             deep = json.loads((omh_home / "state" / "deep-interview-state.json").read_text(encoding="utf-8"))
             ralplan = json.loads((omh_home / "state" / "ralplan-state.json").read_text(encoding="utf-8"))
             self.assertFalse(deep["active"])
-            self.assertEqual(deep["lifecycle_outcome"], "finished")
-            self.assertEqual(deep["transition_target"], "ralplan")
+            assert_fields(self, deep, lifecycle_outcome="finished", transition_target="ralplan")
             self.assertTrue(ralplan["active"])
 
     def test_accepted_plan_can_start_dag_ulw(self) -> None:
         # The planning skills offer dag-ulw after acceptance; taking the offer must not be refused.
         for planner in ("plan", "ralplan", "refactor-plan"):
-            with self.subTest(planner=planner), TemporaryDirectory() as tmp:
-                omh_home = Path(tmp) / ".omh"
+            with self.subTest(planner=planner), temporary_path(".omh") as omh_home:
 
                 self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", planner])[0], 0)
                 status, _, stderr = run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "dag-ulw"])
@@ -67,8 +57,7 @@ class WorkflowStateCliTests(unittest.TestCase):
                 self.assertTrue(dag["active"])
 
     def test_conflicting_transition_is_denied_with_diagnostic(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview"])[0], 0)
             status, _, stderr = run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "ultrawork"])
@@ -77,24 +66,18 @@ class WorkflowStateCliTests(unittest.TestCase):
             self.assertIn("active workflow deep-interview must finish or be cleared first", stderr)
 
     def test_terminal_outcomes_are_recorded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "ralplan"])[0], 0)
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 ["--omh-home", str(omh_home), "state", "finish", "--workflow", "ralplan", "--outcome", "question_pending", "--note", "waiting"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             state = json.loads(stdout)["state"]
             self.assertFalse(state["active"])
-            self.assertEqual(state["lifecycle_outcome"], "question_pending")
-            self.assertEqual(state["note"], "waiting")
+            assert_fields(self, state, lifecycle_outcome="question_pending", note="waiting")
 
     def test_state_clear_removes_only_target_workflow(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview"])[0], 0)
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "ralplan"])[0], 0)
@@ -107,8 +90,7 @@ class WorkflowStateCliTests(unittest.TestCase):
             self.assertFalse((omh_home / "state" / "ralplan-state.json").exists())
 
     def test_state_reports_malformed_state_without_crashing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             state_dir = omh_home / "state"
             state_dir.mkdir(parents=True)
             (state_dir / "ralplan-state.json").write_text("{not-json", encoding="utf-8")

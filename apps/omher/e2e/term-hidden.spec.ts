@@ -11,11 +11,9 @@
 //   7. with the GPU renderer on, a hidden terminal draws nothing and takes a live GPU context again when shown.
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, newTerminal, openApp } from "./term-find-helpers";
+import { mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Flow = { op: "feed" | "ack"; id: number; bytes: number };
 type Call = { op: string; id?: number };
@@ -39,9 +37,7 @@ async function tagged(page: Page, gpu = false): Promise<string> {
   else {
     const term = page.getByTestId("terminal");
     const before = (await term.count()) ? await term.getAttribute("data-session") : null;
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    for (const id of ["session-new", "session-folder", "session-choose"]) await page.getByTestId(id).click();
     await page.getByTestId("session-agent-claude").click();
     await expect(term).toHaveAttribute("data-session", /./);
     if (before) await expect(term).not.toHaveAttribute("data-session", before);
@@ -276,8 +272,7 @@ test("the bottom panel's terminal, hidden, draws nothing and shows what its shel
   expect((await counts(page)).panel).toEqual({ rows: 0, sel: 0 });
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel")).toBeVisible();
-  await expect(shown).toContainText("line 40 of the build");
-  await expect(shown).toContainText("⠋ building");
+  for (const text of ["line 40 of the build", "⠋ building"]) await expect(shown).toContainText(text);
 });
 
 test("GPU renderer on: a hidden terminal draws nothing and takes a live GPU context again when shown", async ({ page }) => {

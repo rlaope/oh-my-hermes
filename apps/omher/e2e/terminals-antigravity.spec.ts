@@ -9,36 +9,16 @@
 // Shots: OMHER_SHOTS=<dir> -> agy-plus-menu-{dark,light}.png, agy-plus-missing-{dark,light}.png,
 // agy-settings-agents-{dark,light}.png, agy-term-row-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+test.beforeEach(mockResetHook(mock));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function open(page: Page, installed: string[], theme: "dark" | "light" = "dark") {
   await page.addInitScript(
@@ -143,12 +123,10 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Settings › Agents lists Antigravity as an ACP agent (${theme})`, async ({ page }) => {
     await open(page, ["claude", "codex", "omh", "agy"], theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-agents").click();
+    for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
     const row = page.getByTestId("agents-row-agy");
     await expect(row).toBeVisible();
-    await expect(row).toContainText("Antigravity");
-    await expect(row).toContainText("Installed");
+    for (const text of ["Antigravity", "Installed"]) await expect(row).toContainText(text);
     await expect(page.getByTestId("agents-tier-agy")).toHaveText("ACP");
     await expect(row.locator('svg[data-agent]:not([data-agent="letter"])')).toHaveCount(1);
     await row.scrollIntoViewIfNeeded();

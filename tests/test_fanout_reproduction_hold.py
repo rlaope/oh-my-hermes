@@ -13,15 +13,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
+from _fanout_fixtures import _commit_all, _git, _prompted_sidecar as _sidecar, _ready, _write
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import IS_NONE, assert_excludes, assert_field_checks, assert_fields
 from _verification_python import verification_python  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -41,35 +40,6 @@ _REPRO_SCRIPT = "tests/repro_value.py"
 _REPRO_COMMAND = f"{verification_python()} {_REPRO_SCRIPT}"
 _FAILING_REPRO = "raise SystemExit(1)\n"
 _PASSING_REPRO = "raise SystemExit(0)\n"
-
-
-def _write(root: Path, rel: str, text: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
-def _git(repo: Path, *argv: str) -> str:
-    return subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _commit_all(repo: Path, message: str) -> str:
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
-
-
-def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]:
-    return {"status": "ready", "profile": profile}
-
-
-def _sidecar(argv: list[str]) -> Path:
-    match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
-    if match is None:
-        raise AssertionError("missing invocation sidecar path")
-    return Path(match[1])
 
 
 def _units(*, kind: str | None = "reproduction", command: str = _REPRO_COMMAND) -> list[dict[str, object]]:
@@ -172,9 +142,7 @@ class HoldReleaseTests(unittest.TestCase):
 
         receipt = units["repro"]["reproduction"]
         self.assertEqual(receipt["schema_version"], FANOUT_REPRODUCTION_SCHEMA_VERSION)
-        self.assertEqual(receipt["status"], "failure_reproduced")
-        self.assertEqual(receipt["observed_by"], "dispatcher")
-        self.assertEqual(receipt["exit_code"], 1)
+        assert_fields(self, receipt, status="failure_reproduced", observed_by="dispatcher", exit_code=1)
         self.assertEqual(receipt["command"], _REPRO_COMMAND)
         # The edit unit spawned only after the dispatcher ran the command.
         self.assertEqual(harness.calls, ["spawn:repro", "command:repro", "spawn:fix"])
@@ -205,8 +173,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(dry_run=True, run_verification=True)
 
         self.assertEqual(units["repro"]["status"], "dry_run_planned")
-        self.assertEqual(units["repro"]["reproduction"]["status"], "not_observed")
-        self.assertIsNone(units["repro"]["reproduction"]["observed_by"])
+        assert_field_checks(self, units, "repro", "reproduction", status="not_observed", observed_by=IS_NONE)
         self._assert_held(units)
         self.assertEqual(harness.calls, [])
 
@@ -230,9 +197,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(run_verification=True)
 
         receipt = units["repro"]["reproduction"]
-        self.assertEqual(receipt["status"], "not_reproduced")
-        self.assertEqual(receipt["observed_by"], "dispatcher")
-        self.assertEqual(receipt["exit_code"], 0)
+        assert_fields(self, receipt, status="not_reproduced", observed_by="dispatcher", exit_code=0)
         self._assert_held(units)
         self.assertEqual(harness.calls, ["spawn:repro", "command:repro"])
         self.assertEqual([event["status"] for event in harness.reproduction_events()], ["not_observed"])
@@ -244,9 +209,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(run_verification=True)
 
         receipt = units["repro"]["reproduction"]
-        self.assertEqual(receipt["status"], "not_observed")
-        self.assertIsNone(receipt["exit_code"])
-        self.assertEqual(receipt["reason"], "command_missing_binary")
+        assert_field_checks(self, receipt, status="not_observed", exit_code=IS_NONE, reason="command_missing_binary")
         self._assert_held(units)
         self.assertEqual(harness.reproduction_events(), [])
 
@@ -312,8 +275,7 @@ class NonDebuggingContractTests(unittest.TestCase):
         contract = build_fanout_contract(_GOAL, _units(kind=None))
 
         for unit in contract["units"]:
-            self.assertNotIn("kind", unit)
-            self.assertNotIn("reproduction_command", unit)
+            assert_excludes(self, unit, "kind", "reproduction_command")
         self.assertEqual(
             contract["units"][0]["integration_checks"],
             ["unit tests covering the unit's file_scope pass", "no edits outside boundary.file_scope"],

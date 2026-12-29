@@ -130,9 +130,9 @@ red gate. Commands and the generated-artifact map stay in `CLAUDE.md`.
   build cache, such as a new `pyproject.toml` mtime, rebuilds it. So resync
   after the branch's last new file exists, not before. Bisecting across the
   commit that adds a module then shows green-then-red, the exact shape of a
-  real regression. CI cannot reach
-  this state (its test jobs `pip install -e .` on a fresh checkout), so it
-  cannot warn you. A `-P` spawn or the `omh` console script reads the
+  real regression. CI installs a fresh checkout with `uv pip install --no-config`
+  in editable mode using the selected Python, so it cannot warn you about
+  stale strict links. A `-P` spawn or the `omh` console script reads the
   installed generation while in-checkout `uv run … docs --check` reads your
   tree, so every gate is green and one test is red. The canary is
   `tests/test_agent_board_kanban` (case K7 spawns docs gates through `-P`

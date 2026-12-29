@@ -16,8 +16,10 @@ from ..local_store import atomic_write_json, atomic_write_text, utc_now
 from ..memory import validate_handoff_context_pack
 from ..observation_journal import append_observation_event
 from ..paths import OmhPaths, ensure_project_store_ignored, project_artifact_dir, project_identity
+from ..routing import _int_value
 from ..routing.coding_shape import is_coding_shaped_task
 from ..routing.recommend import recommend_skills
+from ._artifact_records import _clone_jsonish
 from ..skills.catalog import (
     DEEP_INTERVIEW_CLARITY_DIMENSIONS,
     DEEP_INTERVIEW_MAX_ROUNDS,
@@ -199,17 +201,6 @@ def _workflow_composition_for(task: str, executor_target: str) -> dict[str, obje
     )
     composition = build_workflow_composition(task, coding_owner=coding_owner)
     return composition if composition.get("state") == "composed" else None
-
-
-def _clone_jsonish(value: Any) -> Any:
-    value_type = type(value)
-    if value_type is dict:
-        return {key: _clone_jsonish(item) for key, item in value.items()}
-    if value_type is list:
-        return [_clone_jsonish(item) for item in value]
-    if value_type is tuple:
-        return tuple(_clone_jsonish(item) for item in value)
-    return value
 
 
 def build_hermes_plan_event_payload(
@@ -1627,21 +1618,6 @@ def _unique_artifact_path(directory: Path, slug: str, suffix: str) -> Path:
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return (slug or "plan")[:64].strip("-") or "plan"
-
-
-def _int_value(value: object, default: int = 0) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
 
 
 def _yaml_string(value: object) -> str:

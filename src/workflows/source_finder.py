@@ -87,81 +87,50 @@ SOURCE_FINDER_PRECEDENCE = {
 }
 
 
+_SOURCE_KIND_ALIASES = {
+    alias: kind
+    for kind, spellings in (
+        ("paper", ("paper", "papers", "research paper", "arxiv", "doi", "pdf paper", "논문")),
+        ("web_link", ("web", "web link", "link", "url", "article", "website")),
+        ("dataset", ("dataset", "datasets", "data", "benchmark")),
+        ("github_repo", ("github", "github repo", "repo", "repository", "oss", "open source")),
+        ("presentation", ("presentation", "presentations", "slides", "public slides", "deck", "ppt", "keynote")),
+        ("docs_spec", ("docs", "documentation", "spec", "specification", "standard", "rfc")),
+        ("unknown", ("unknown",)),
+    )
+    for alias in spellings
+}
+
+
+_ACQUISITION_STATE_ALIASES = {
+    alias: state
+    for state, spellings in (
+        ("candidate_prepared", ("candidate", "prepared", "candidate_prepared")),
+        ("link_observed", ("link", "url", "link_observed")),
+        ("download_link_prepared", ("download_link", "download_link_prepared")),
+        ("download_observed", ("downloaded", "download_observed")),
+        ("file_hash_recorded", ("hash", "file_hash", "file_hash_recorded")),
+        ("text_extraction_observed", ("extracted", "text_extraction", "text_extraction_observed")),
+        ("license_checked", ("license", "license_checked")),
+        ("verification_observed", ("verified", "verification_observed")),
+        ("downstream_selected", ("downstream", "downstream_selected")),
+    )
+    for alias in spellings
+}
+
+
 def normalize_source_kind(kind: str | None) -> str:
     if not kind:
         return "unknown"
     normalized = _key(kind)
-    aliases = {
-        "paper": "paper",
-        "papers": "paper",
-        "research paper": "paper",
-        "arxiv": "paper",
-        "doi": "paper",
-        "pdf paper": "paper",
-        "논문": "paper",
-        "web": "web_link",
-        "web link": "web_link",
-        "link": "web_link",
-        "url": "web_link",
-        "article": "web_link",
-        "website": "web_link",
-        "dataset": "dataset",
-        "datasets": "dataset",
-        "data": "dataset",
-        "benchmark": "dataset",
-        "github": "github_repo",
-        "github repo": "github_repo",
-        "repo": "github_repo",
-        "repository": "github_repo",
-        "oss": "github_repo",
-        "open source": "github_repo",
-        "presentation": "presentation",
-        "presentations": "presentation",
-        "slides": "presentation",
-        "public slides": "presentation",
-        "deck": "presentation",
-        "ppt": "presentation",
-        "keynote": "presentation",
-        "docs": "docs_spec",
-        "documentation": "docs_spec",
-        "spec": "docs_spec",
-        "specification": "docs_spec",
-        "standard": "docs_spec",
-        "rfc": "docs_spec",
-        "unknown": "unknown",
-    }
-    return aliases.get(normalized, "unknown")
+    return _SOURCE_KIND_ALIASES.get(normalized, "unknown")
 
 
 def normalize_acquisition_state(state: str | None, *, provenance: str | None = None) -> str:
     if not state:
         return "candidate_prepared"
     normalized = _key(state).replace(" ", "_")
-    aliases = {
-        "candidate": "candidate_prepared",
-        "prepared": "candidate_prepared",
-        "candidate_prepared": "candidate_prepared",
-        "link": "link_observed",
-        "url": "link_observed",
-        "link_observed": "link_observed",
-        "download_link": "download_link_prepared",
-        "download_link_prepared": "download_link_prepared",
-        "downloaded": "download_observed",
-        "download_observed": "download_observed",
-        "hash": "file_hash_recorded",
-        "file_hash": "file_hash_recorded",
-        "file_hash_recorded": "file_hash_recorded",
-        "extracted": "text_extraction_observed",
-        "text_extraction": "text_extraction_observed",
-        "text_extraction_observed": "text_extraction_observed",
-        "license": "license_checked",
-        "license_checked": "license_checked",
-        "verified": "verification_observed",
-        "verification_observed": "verification_observed",
-        "downstream": "downstream_selected",
-        "downstream_selected": "downstream_selected",
-    }
-    normalized = aliases.get(normalized, "candidate_prepared")
+    normalized = _ACQUISITION_STATE_ALIASES.get(normalized, "candidate_prepared")
     if normalized in _SOURCE_FINDER_PROVENANCE_REQUIRED_STATES and normalize_observation_provenance(provenance) == "unknown":
         return "candidate_prepared"
     return normalized

@@ -20,10 +20,7 @@ import unicodedata
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import assert_cli_json, run_cli
 from omh.memory import approve_project_memory_candidate, build_memory_rollup, stage_memory_demotion
 from omh.plugin_bundle.omh.hermes_memory import HERMES_MEMORY_DELIMITER
 from omh.plugin_bundle.omh.memory_admission import MODEL_CAPTURE_SOURCE, capture_project_memory_candidate
@@ -201,9 +198,7 @@ class OtherCapturePathsAcceptTheSameSentenceTests(unittest.TestCase):
             homes = ["--omh-home", str(root / "store"), "--hermes-home", str(root / "hermes")]
             for summary in (SECOND_PERSON, KOREAN_REQUEST):
                 with self.subTest(summary=summary):
-                    status, stdout, stderr = run_cli([*homes, "memory", "capture", summary])
-                    self.assertEqual(status, 0, stderr)
-                    payload = json.loads(stdout)
+                    payload = assert_cli_json(self, run_cli([*homes, "memory", "capture", summary]))
                     self.assertTrue(payload["captured"], payload)
                     self.assertTrue(payload["auto_approved"], payload)
 

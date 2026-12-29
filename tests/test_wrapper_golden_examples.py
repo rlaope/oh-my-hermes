@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _fixture_files import canonical_json_bytes as _canonical_bytes
+from _assertions import TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -44,8 +46,8 @@ DOMAIN_EXPERT_QUESTIONS = tuple(
 )
 
 
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def _discord_interaction(message, paths, **options):
+    return build_chat_interaction_payload(message, source="discord", source_metadata={}, paths=paths, **options)
 
 
 class DomainExpertQuestionGoldenTests(unittest.TestCase):
@@ -76,18 +78,9 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
 
             for message, workflow, required_input, question in cases:
                 with self.subTest(workflow=workflow, question=question):
-                    baseline = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        source_metadata={},
-                        paths=paths,
-                    )
-                    applied = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        source_metadata={},
-                        paths=paths,
-                        _host_project_binding_factory=lambda: _binding(root),
+                    baseline = _discord_interaction(message, paths)
+                    applied = _discord_interaction(
+                        message, paths, _host_project_binding_factory=lambda: _binding(root),
                     )
                     context = applied["domain_routing_context"]
                     expected_body = question
@@ -159,12 +152,8 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
             root = _repository(Path(tmp) / "unsupported-script-project")
             _approve_profile(root, domain_id="arabic", phrase="طلب غامض")
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            payload = build_chat_interaction_payload(
-                "هذا طلب غامض",
-                source="discord",
-                source_metadata={},
-                paths=paths,
-                _host_project_binding_factory=lambda: _binding(root),
+            payload = _discord_interaction(
+                "هذا طلب غامض", paths, _host_project_binding_factory=lambda: _binding(root),
             )
 
         context = payload["domain_routing_context"]
@@ -226,25 +215,28 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
         from test_domain_routing_context import _binding
 
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        baseline = build_chat_interaction_payload(
-            message,
-            source="discord",
-            source_metadata={},
-            paths=paths,
-        )
-        actual = build_chat_interaction_payload(
-            message,
-            source="discord",
-            source_metadata={},
-            paths=paths,
-            _host_project_binding_factory=lambda: _binding(root),
-        )
+        baseline = _discord_interaction(message, paths)
+        actual = _discord_interaction(message, paths, _host_project_binding_factory=lambda: _binding(root))
 
         self.assertNotIn("domain_routing_context", actual)
         self.assertEqual(_canonical_bytes(actual), _canonical_bytes(baseline))
 
 
+def _shim_options() -> dict:
+    return {
+        "cwd": Path.cwd(),
+        "text": True,
+        "capture_output": True,
+        "check": False,
+    }
+
+
 class WrapperGoldenExampleTests(unittest.TestCase):
+    def _shim_payload(self, result: subprocess.CompletedProcess[str]) -> dict:
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0)
+        return json.loads(result.stdout)
+
     def test_status_ladder_golden_examples_cover_required_scenarios(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], "wrapper_golden_examples/v1")
@@ -270,11 +262,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             response = item["expected_response"]
             self.assertEqual(response["schema_version"], "chat_response/v1")
             self.assertIn(item["source"], {"discord", "slack"})
-            self.assertTrue(item["claim_boundary"])
-            self.assertTrue(item["observed_evidence"])
-            self.assertTrue(item["not_evidence"])
-            self.assertTrue(response["headline"])
-            self.assertTrue(response["body"])
+            assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
+            assert_each_field(self.assertTrue, response, "headline", "body")
             self.assertIsInstance(response["action_ids"], list)
             self.assertNotIn("omh ", json.dumps(item).lower())
             self.assertNotIn("token", json.dumps(item).lower())
@@ -286,8 +275,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             if "expected_deep_interview" in item:
                 interview = item["expected_deep_interview"]
                 self.assertEqual(interview["schema_version"], "deep_interview_contract/v1")
-                self.assertTrue(interview["required"])
-                self.assertEqual(interview["question_style"], "one_question")
+                assert_field_checks(self, interview, required=TRUTHY, question_style="one_question")
 
     def test_discord_and_slack_examples_share_platform_neutral_action_ids(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
@@ -324,10 +312,9 @@ class WrapperGoldenExampleTests(unittest.TestCase):
         steps = {step["id"]: step["state"] for step in item["expected_status_card"]["steps"]}
 
         self.assertEqual(item["expected_status_card"]["severity"], "attention")
-        self.assertEqual(steps["execution"], "complete")
-        self.assertEqual(steps["verification"], "complete")
-        self.assertEqual(steps["review"], "pending")
-        self.assertEqual(steps["merge_ready"], "pending")
+        assert_fields(self, steps,
+            execution="complete", verification="complete", review="pending", merge_ready="pending",
+        )
 
     def test_deep_interview_fixture_is_one_question_before_plan(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
@@ -357,10 +344,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for item in payload["examples"]:
             serialized = json.dumps(item).lower()
-            self.assertTrue(item["user_visible_upgrade"])
-            self.assertTrue(item["claim_boundary"])
-            self.assertNotIn("token", serialized)
-            self.assertNotIn("omh ", serialized)
+            assert_each_field(self.assertTrue, item, "user_visible_upgrade", "claim_boundary")
+            assert_excludes(self, serialized, "token", "omh ")
 
     def test_harness_quality_golden_examples_match_live_contract_sources(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/harness-quality.json").read_text(encoding="utf-8"))
@@ -391,9 +376,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             set(contracts),
             {"chat_interaction/v1", "chat_response/v1", "coding_executor_handoff/v1", "status_card/v1"},
         )
-        self.assertIn("chat_interaction/v1", contracts)
-        self.assertIn("status_card/v1", contracts)
-        self.assertIn("coding_executor_handoff/v1", contracts)
+        assert_contains(self, contracts, "chat_interaction/v1", "status_card/v1", "coding_executor_handoff/v1")
         self.assertIn("chat_response", contracts["chat_interaction/v1"]["required_fields"])
         self.assertIn("claim_boundary", contracts["status_card/v1"]["required_fields"])
         live_handoff = build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex")[
@@ -465,22 +448,12 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, raw_message in cases:
             with self.subTest(script=script):
-                result = subprocess.run(
-                    [sys.executable, script, fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], source)
                 self.assertEqual(payload["redaction_policy"], "metadata_only")
-                self.assertEqual(payload["response"]["kind"], "plan")
-                self.assertTrue(payload["response"]["headline"])
+                assert_field_checks(self, payload, "response", kind="plan", headline=TRUTHY)
                 self.assertTrue(payload["response"]["headline"].startswith("[omh] "))
                 self.assertEqual(payload["usage_trace"]["schema_version"], "omh_usage_trace/v1")
                 self.assertEqual(payload["messenger_rendering"]["schema_version"], "omh_messenger_rendering/v1")
@@ -514,17 +487,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, component_kind in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 native_render = payload["native_render"]
                 registration = payload["native_command_registration"]
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
@@ -598,23 +562,13 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, workflow, next_action, raw_message in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, "--route-hint", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--route-hint", fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 action_ids = {action["id"] for action in payload["actions"]}
 
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], source)
-                self.assertEqual(payload["mode"], "route_hint")
-                self.assertEqual(payload["redaction_policy"], "metadata_only")
+                assert_fields(self, payload, mode="route_hint", redaction_policy="metadata_only")
                 self.assertEqual(payload["response"]["kind"], "workflow_route_hint")
                 self.assertEqual(payload["route_hint"]["primary_workflow"], workflow)
                 self.assertEqual(payload["generic_tool_checkpoint"]["schema_version"], "omh_generic_tool_checkpoint/v1")
@@ -646,23 +600,13 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, raw_message in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, "--route-hint", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--route-hint", fixture], **_shim_options())
+                payload = self._shim_payload(result)
 
                 self.assertEqual(payload["mode"], "route_hint")
                 self.assertEqual(payload["response"]["kind"], "direct_answer_route_hint")
                 self.assertEqual(payload["response"]["headline"], "[omh] no workflow needed.")
-                self.assertEqual(payload["next_action"], "answer_directly")
-                self.assertEqual(payload["actions"], [])
+                assert_fields(self, payload, next_action="answer_directly", actions=[])
                 self.assertIsNone(payload["messenger_rendering"]["primary_action"])
                 self.assertEqual(payload["usage_trace"]["visible_prefix"], "[omh] route_hint")
                 self.assertNotIn(raw_message, result.stdout)
@@ -680,17 +624,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             raw_message = extract_message_text(event)
 
             with self.subTest(item["scenario"]):
-                result = subprocess.run(
-                    [sys.executable, script, "--plugin-interact", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                rendered = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--plugin-interact", fixture], **_shim_options())
+                rendered = self._shim_payload(result)
                 plugin = rendered["plugin_interact"]
                 response = rendered["response"]
                 action_ids = [action["id"] for action in rendered["actions"]]
@@ -750,11 +685,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             response = item["expected_response"]
             self.assertEqual(item["source"], "telegram")
             self.assertEqual(response["schema_version"], "chat_response/v1")
-            self.assertTrue(item["claim_boundary"])
-            self.assertTrue(item["observed_evidence"])
-            self.assertTrue(item["not_evidence"])
-            self.assertTrue(response["headline"])
-            self.assertTrue(response["body"])
+            assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
+            assert_each_field(self.assertTrue, response, "headline", "body")
             self.assertIsInstance(response["action_ids"], list)
             self.assertNotIn("omh ", json.dumps(item).lower())
             self.assertNotIn("token", json.dumps(item).lower())
@@ -773,8 +705,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             if "expected_deep_interview" in item:
                 interview = item["expected_deep_interview"]
                 self.assertEqual(interview["schema_version"], "deep_interview_contract/v1")
-                self.assertTrue(interview["required"])
-                self.assertEqual(interview["question_style"], "one_question")
+                assert_field_checks(self, interview, required=TRUTHY, question_style="one_question")
 
     def test_telegram_hermes_surface_shims_render_fixture_events(self) -> None:
         cases = (
@@ -792,20 +723,12 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 result = subprocess.run(
                     [sys.executable, "examples/telegram-adapter-shim.py", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
+                    **_shim_options(),
                 )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
-                self.assertEqual(payload["source"], "telegram")
-                self.assertEqual(payload["redaction_policy"], "metadata_only")
-                self.assertEqual(payload["response"]["kind"], "plan")
-                self.assertTrue(payload["response"]["headline"])
+                assert_fields(self, payload, source="telegram", redaction_policy="metadata_only")
+                assert_field_checks(self, payload, "response", kind="plan", headline=TRUTHY)
                 self.assertTrue(payload["response"]["headline"].startswith("[omh] "))
                 self.assertEqual(payload["usage_trace"]["schema_version"], "omh_usage_trace/v1")
                 self.assertEqual(payload["messenger_rendering"]["schema_version"], "omh_messenger_rendering/v1")
@@ -823,21 +746,13 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 "--route-hint",
                 "examples/wrapper-events/telegram-route-hint.json",
             ],
-            cwd=Path.cwd(),
-            text=True,
-            capture_output=True,
-            check=False,
+            **_shim_options(),
         )
-
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(result.returncode, 0)
-        payload = json.loads(result.stdout)
+        payload = self._shim_payload(result)
         raw_message = "make an image explaining the cron feature"
 
         self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
-        self.assertEqual(payload["source"], "telegram")
-        self.assertEqual(payload["mode"], "route_hint")
-        self.assertEqual(payload["redaction_policy"], "metadata_only")
+        assert_fields(self, payload, source="telegram", mode="route_hint", redaction_policy="metadata_only")
         self.assertEqual(payload["response"]["kind"], "workflow_route_hint")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
         self.assertEqual(payload["messenger_rendering"]["schema_version"], "messenger_route_hint_rendering/v1")

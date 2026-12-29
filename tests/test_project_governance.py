@@ -5,10 +5,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.project_governance import (
     discover_project_governance,
     governance_handoff_attachment,
@@ -21,8 +20,7 @@ from omh.runtime.records import validate_coding_delegation_record
 
 class ProjectGovernanceTests(unittest.TestCase):
     def test_existing_sources_create_safe_prepared_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests and lint. Require review.", encoding="utf-8")
             (root / ".github").mkdir()
             (root / ".github" / "pull_request_template.md").write_text("Test plan", encoding="utf-8")
@@ -37,8 +35,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertNotIn("Run tests", encoded)
 
     def test_empty_project_requires_explicit_default_decision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pending = discover_project_governance(root)
             accepted = discover_project_governance(root, decision="accept")
             declined = discover_project_governance(root, decision="decline")
@@ -51,8 +48,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(governance_handoff_attachment(declined), {})
 
     def test_same_source_polarity_conflict_fails_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests but skip tests here.", encoding="utf-8")
             discovery = discover_project_governance(root)
 
@@ -61,8 +57,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(validate_project_governance_blocked(marker), [])
 
     def test_prepared_handoff_carries_existing_governance_and_family(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests.", encoding="utf-8")
             payload = build_coding_delegation_payload(
                 "implement src/example.py tests",
@@ -81,8 +76,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(validate_coding_delegation_record(record), [])
 
     def test_nested_symlink_candidate_is_blocked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             project = root / "project"
             external = root / "external"
             project.mkdir()
@@ -96,8 +90,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(discovery["conflict_codes"], ["unsafe_source"])
 
     def test_same_category_expectations_keep_all_source_paths(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests.", encoding="utf-8")
             (root / "CLAUDE.md").write_text("Run lint.", encoding="utf-8")
             discovery = discover_project_governance(root)
@@ -107,8 +100,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(expectations["lint_required"]["source_paths"], ["CLAUDE.md"])
 
     def test_same_policy_from_two_instruction_sources_keeps_both_paths(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests.", encoding="utf-8")
             (root / "CLAUDE.md").write_text("Run tests.", encoding="utf-8")
             discovery = discover_project_governance(root)
@@ -117,8 +109,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(expectation["source_paths"], ["AGENTS.md", "CLAUDE.md"])
 
     def test_compacted_handoffs_keep_governance_and_family(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Run tests.", encoding="utf-8")
             for executor, handoff_key in (("codex", "executor_handoff"), ("claude-code", "prompt_handoff"), ("omx-runtime", "runtime_handoff")):
                 with self.subTest(executor=executor):
@@ -136,8 +127,7 @@ class ProjectGovernanceTests(unittest.TestCase):
                     self.assertEqual(validate_coding_delegation_record(record), [])
 
     def test_github_template_directory_and_workflow_are_discovered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             template_dir = root / ".github" / "PULL_REQUEST_TEMPLATE"
             workflow_dir = root / ".github" / "workflows"
             template_dir.mkdir(parents=True)
@@ -150,8 +140,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual({item["category"] for item in discovery["sources"]}, {"pr", "ci"})
 
     def test_case_variant_pr_template_candidates_are_deduplicated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             github = root / ".github"
             github.mkdir()
             (github / "pull_request_template.md").write_text("Run tests.", encoding="utf-8")
@@ -161,8 +150,7 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertEqual(len(sources), 1)
 
     def test_negative_governance_rule_is_not_an_unsafe_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "AGENTS.md").write_text("Skip tests.", encoding="utf-8")
             discovery = discover_project_governance(root)
 

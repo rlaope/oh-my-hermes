@@ -13,7 +13,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at, assert_each_field
 from _local_package import load_local_package
+from _watch_fixtures import _create_executions_db
 
 load_local_package()
 
@@ -35,43 +37,6 @@ from omh.workflows.watch_remediation import (  # noqa: E402
     prepare_watch_remediation,
     remediate_watch,
 )
-
-
-def _create_executions_db(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.execute(
-        """
-        CREATE TABLE executions (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'cron',
-            status TEXT NOT NULL,
-            claimed_at TEXT NOT NULL,
-            started_at TEXT,
-            finished_at TEXT,
-            error TEXT,
-            delivery_outcome TEXT
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE cron_incidents (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            error_sig TEXT NOT NULL,
-            state TEXT NOT NULL,
-            failure_type TEXT NOT NULL DEFAULT 'unknown',
-            first_seen_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            closed_at TEXT,
-            error TEXT NOT NULL
-        )
-        """
-    )
-    conn.commit()
-    return conn
 
 
 def _create_projects_db(path: Path, *, project_id: str, slug: str, primary_path: str, archived: int = 0) -> None:
@@ -261,19 +226,16 @@ class WatchRemediationTests(unittest.TestCase):
             self.assertEqual(packet["schema_version"], WATCH_REMEDIATION_SCHEMA)
             self.assertEqual(packet["state"], REMEDIATION_STATE_PREPARED)
             self.assertTrue(packet["prepared_only"])
-            self.assertFalse(packet["ticket_created"])
-            self.assertFalse(packet["dispatched"])
-            self.assertFalse(packet["merged"])
+            assert_each_field(self.assertFalse, packet, "ticket_created", "dispatched", "merged")
             self.assertEqual(packet["idempotency_key"], "watch-remediate:ops-bot:pr_watch_1:inc_42")
             self.assertEqual(packet["launch_hint"]["command"], "omh -w")
             self.assertIn("never claim a run from inferred or silent-green signals", packet["prompt"])
             self.assertEqual(packet["bound_intent"]["intent_id"], "intent-1")
             argv = packet["kanban_recipe"]["argv"]
-            self.assertIn("--workspace", argv)
-            self.assertIn("worktree", argv)
-            self.assertIn("--triage", argv)
-            self.assertIn("--idempotency-key", argv)
-            self.assertIn("watch-remediate:ops-bot:pr_watch_1:inc_42", argv)
+            assert_contains(self, argv,
+                "--workspace", "worktree", "--triage", "--idempotency-key",
+                "watch-remediate:ops-bot:pr_watch_1:inc_42",
+            )
 
     def test_idempotency_key_falls_back_to_execution_when_no_incident(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,8 +391,7 @@ class WatchRemediationTests(unittest.TestCase):
             self.assertEqual(captured["timeout"], 30)
             self.assertIn("--triage", captured["argv"])
             self.assertEqual(captured["argv"][captured["argv"].index("--project") + 1], "proj_1")
-            self.assertIn("--body-file", captured["argv"])
-            self.assertIn("-", captured["argv"])
+            assert_contains_at(self, captured, ("argv",), "--body-file", "-")
             for marker in GATEWAY_MARKERS:
                 self.assertNotIn(marker, captured["env"])
 

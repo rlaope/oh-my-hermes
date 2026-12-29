@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import { threadKey } from "../threads/types";
@@ -854,6 +855,13 @@ function fakeBridge() {
   };
 }
 
+async function initializedStore() {
+  const f = fakeBridge();
+  const store = createStore(f.bridge, { now: () => T0 });
+  await store.actions.init();
+  return { f, store };
+}
+
 describe("store", () => {
   it.each(["uncommitted", "last commit"])("rejects an older bridge's %s diff only when Branch was requested", async (scope) => {
     const diff = { path: "/work", branch: "topic", repo: "repo", scope, files: [], patch: "+old", truncated: false };
@@ -873,9 +881,7 @@ describe("store", () => {
   });
 
   it("delivers targeted room pushes without broadcasting an app snapshot, and refreshes the list on broad changes", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     try {
       const seen: BridgeEvent[] = [];
       const off = store.actions.onBridgeEvent((ev) => seen.push(ev));
@@ -925,9 +931,7 @@ describe("store", () => {
   });
 
   it("init loads bots, lists one (the first, no default here), selects it and loads only its chat", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const s = store.getState();
     expect(s.bots.map((b) => b.name)).toEqual(["kami", "friren"]);
     expect(s.ui.roster).toEqual(["kami"]);
@@ -977,9 +981,7 @@ describe("store", () => {
   });
 
   it("reloadBots: the open bot is gone (its computer removed): its chat closes to Home, Settings stays", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.selectBot("friren");
     f.setBotNames(["kami"]);
     await store.actions.reloadBots();
@@ -1054,9 +1056,7 @@ describe("store", () => {
   });
 
   it("thread.removed elsewhere under an open board: the board stays, the typed words move, the unread mark stays", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.selectBot("kami");
     store.dispatch({ type: "ui.thread", bot: "kami", thread: "t1" });
     store.dispatch({ type: "ui.kanbanBoard", show: true });
@@ -1097,9 +1097,7 @@ describe("store", () => {
   });
 
   it("sends a bot edit only to its original recipient across a selection change", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const pending = store.actions.sendTo("friren", "Please update your role");
     await store.actions.selectBot("kami");
     await pending;
@@ -1179,9 +1177,7 @@ describe("store", () => {
   });
 
   it("send adds the user row and calls chat.send with bot + text only", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.send("  hello  ");
     const send = f.calls.find((c) => c.op === "chat.send")!;
     expect(send.params).toEqual({ bot: "kami", text: "hello" });
@@ -1189,9 +1185,7 @@ describe("store", () => {
   });
 
   it("send hoists skill tokens to the front on the wire; the row keeps the typed text, also after a re-read", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.send("before the list $plan"); // names not read yet: sent as typed
     expect(await store.actions.skills("kami")).toHaveLength(2);
     await store.actions.skills("kami");
@@ -1225,9 +1219,7 @@ describe("store", () => {
   });
 
   it("slashCommands reads the bot's `/` menu once, keeps what came, and survives a bridge without the op", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const rows = await store.actions.slashCommands("kami");
     expect(rows.map((r) => r.name)).toEqual(["model", "help"]);
     expect(rows[0]).toMatchObject({ hint: "[model|reset]", kind: "command", prefix: "/" });
@@ -1241,9 +1233,7 @@ describe("store", () => {
   });
 
   it("sendWithFiles attaches each file in order, then sends once; a failed attach sends nothing", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const file = (name: string, attach: "image" | "pdf" | "file", read = async () => "QUJD") =>
       ({ name, size: 3, kind: "file" as const, url: null, attach, read });
     await store.actions.sendWithFiles(" look ", [file("a.png", "image"), file("r.pdf", "pdf")]);
@@ -1376,9 +1366,7 @@ describe("store", () => {
   });
 
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "message", bot: "kami", id: "m-1", text: "answer" });
     await store.actions.selectBot("friren");
     f.emit({ event: "message", bot: "kami", id: "m-2", text: "while away" });
@@ -1403,9 +1391,7 @@ describe("store", () => {
   });
 
   it("approval response calls the bridge and resolves the card", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "approval.request", bot: "kami", request_id: "ap1", title: "t", command: "c", choices: ["once", "deny"] });
     await store.actions.respondApproval("ap1", "deny");
     expect(f.calls.find((c) => c.op === "approval.respond")!.params).toEqual({ bot: "kami", request_id: "ap1", choice: "deny" });
@@ -1492,11 +1478,7 @@ describe("store", () => {
       const saved = new Map<string, string>();
       beforeEach(() => {
         saved.clear();
-        vi.stubGlobal("sessionStorage", {
-          getItem: (k: string) => saved.get(k) ?? null,
-          setItem: (k: string, v: string) => void saved.set(k, v),
-          removeItem: (k: string) => void saved.delete(k),
-        });
+        vi.stubGlobal("sessionStorage", mapStorage(saved));
       });
       afterEach(() => vi.unstubAllGlobals());
       const card = (store: ReturnType<typeof createStore>) => store.getState().chats.kami.items.find((i) => i.kind === "approval");
@@ -1531,9 +1513,7 @@ describe("store", () => {
   });
 
   it("losing the bridge mid-turn ends the turn as interrupted, not done after reconnect", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "turn.start", bot: "kami" });
     f.emit({ event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "sleep 30" });
     expect(store.getState().chats.kami.turn).not.toBeNull();
@@ -1623,9 +1603,7 @@ describe("store", () => {
   });
 
   it("Reply there: the chip goes along as reply_to once, then clears; a turn end re-reads the places", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const a = away("e1", T0 / 1000 - 5, { place: "#og-dev", reply_target: "slack:C1:1794.5" });
     const chip = replyChipFor(a)!;
     expect(chip).toEqual({ session_id: "e1", source: "slack", place: "#og-dev", kind: "thread" });
@@ -1666,9 +1644,7 @@ describe("SESSIONS chats in the same reducer", () => {
   });
 
   it("answers on a session chat go to its route, not to the bridge's main chat", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const got: string[] = [];
     setChatRoute("agent:s9", {
       label: "Claude Code · app",
@@ -1693,9 +1669,7 @@ describe("SESSIONS chats in the same reducer", () => {
   });
 
   it("losing the bridge ends Hermes chats' turns but not a shell agent chat's", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     store.dispatch({ type: "event", ev: { event: "turn.start", bot: "agent:s1" }, now: T0 });
     f.emit({ event: "turn.start", bot: "kami", session: "f1" });
     f.status("closed");

@@ -28,6 +28,7 @@ import re
 import unittest
 from unittest import mock
 
+from _tui_clocks import Clock
 from _tui_lines import RULE_ROW, badge_text, line_text, lines_text, without_badge
 from test_tui_modes import drawn, make_app, show_mode, type_text
 from omh.skin_pack import SKIN_THEMES
@@ -77,14 +78,6 @@ SID = "s"
 
 def rows_of(tool: ToolRow, width: int = 60, theme=THEME, now: float | None = None, expanded: bool = False) -> list:
     return block_rows(ToolGroup([tool], done=tool.status != TOOL_RUNNING), width, theme, expanded, now=now)
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def completed(name: str, result: object, context: str = "x", details: bool = False) -> list[str]:

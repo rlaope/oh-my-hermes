@@ -846,9 +846,7 @@ def _unit_titles(fanout_dir: Path) -> dict[str, str]:
 
 def _finished_seconds(value: Any) -> Any:
     """Observed wall time of a finished unit, floored to whole seconds."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return UNKNOWN
-    if value < 0:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))) or value < 0:
         return UNKNOWN
     return int(value)
 

@@ -469,9 +469,7 @@ def _printf_v_target(words: list[str]) -> tuple[bool, str]:
     index = 1
     while index < len(words):
         token = words[index]
-        if token == "--":
-            return False, ""
-        if not token.startswith("-") or token == "-":
+        if token == "--" or (not token.startswith("-") or token == "-"):
             return False, ""
         if "v" in token[1:]:
             v_pos = token.index("v", 1)
@@ -912,9 +910,7 @@ def _raw_command_word(segment: list[str]) -> str:
             index += 1
             continue
         name = _basename(token.strip("'\"")).lower()
-        if name not in _WRAPPERS:
-            return token
-        if name == "command" and _is_command_lookup(segment[index:]):
+        if name not in _WRAPPERS or (name == "command" and _is_command_lookup(segment[index:])):
             return token
         parsed = _parse_wrapper_options(name, segment[index:])
         if isinstance(parsed, str):
@@ -2070,9 +2066,7 @@ def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
     if not head_tokens or not _PYTHON_EXEC_RE.match(head_tokens[0].replace("\\", "/")):
         return None
     tail_args = _extract_python_tail_args(tail)
-    if tail_args is None:
-        return None
-    if not _valid_python_stdin_args(head_tokens[1:] + tail_args):
+    if tail_args is None or not _valid_python_stdin_args(head_tokens[1:] + tail_args):
         return None
     tag = match.group("tag1") or match.group("tag2")
     strip_tabs = match.group("op") == "<<-"
@@ -2491,9 +2485,7 @@ def _classify_code(code: str) -> tuple[str, str]:
     """Classify Python `execute_code` with trigger details; allow strictly pure local snippets."""
     word_match = _FORGE_WORD.search(code)
     verb_match = _FORGE_VERB.search(code) if word_match else None
-    if not (word_match and verb_match):
-        return LOCAL, ""
-    if _is_safe_pure_python_code(code):
+    if not (word_match and verb_match) or _is_safe_pure_python_code(code):
         return LOCAL, ""
     return (
         UNCLASSIFIED,

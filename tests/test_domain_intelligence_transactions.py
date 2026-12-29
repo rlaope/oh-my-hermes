@@ -4,21 +4,22 @@ import hashlib
 import json
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_omh_workspace, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
+from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_sales
 from omh.paths import resolve_paths
 from omh.workflows.domain_intelligence import (
     approve_domain_candidate,
     build_domain_review,
     build_domain_status,
     canonical_profile_digest,
-    capture_domain_candidate,
     reject_domain_candidate,
     retire_domain_profile,
 )
@@ -28,6 +29,10 @@ from omh.workflows import domain_intelligence_rejection_operations as rejection_
 
 
 LIFECYCLE = "omh.workflows.domain_intelligence_lifecycle"
+
+
+def _interrupt(operation: str, message: str):
+    return patch(f"{LIFECYCLE}.{operation}", side_effect=OSError(message))
 
 
 def _snapshot(root: Path) -> dict[str, bytes]:
@@ -46,36 +51,32 @@ def _operation_digest(operation: dict[str, object]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _retire_payments(paths):
+    return partial(
+        retire_domain_profile,
+        paths,
+        scope_kind="organization",
+        scope_ref="retirement-org",
+        domain_id="payments",
+    )
+
+
+def _first_operation(root, pattern):
+    return next((root / ".omh" / "memory" / "domain-intelligence" / "operations").glob(pattern))
+
+
 @requires_domain_intelligence_store
 class DomainIntelligenceTransactionTests(unittest.TestCase):
     def _replacement(self, root: Path):
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        first = capture_domain_candidate(
-            paths,
-            scope_kind="project",
-            scope_ref="transaction-repo",
-            domain_id="sales",
-            mappings=[("pipeline", "pipeline")],
-        )["candidate"]
+        first = capture_sales_project(paths, "transaction-repo", "pipeline")["candidate"]
         approve_domain_candidate(paths, str(first["candidate_id"]))
-        replacement = capture_domain_candidate(
-            paths,
-            scope_kind="project",
-            scope_ref="transaction-repo",
-            domain_id="sales",
-            mappings=[("forecast", "forecast")],
-        )["candidate"]
+        replacement = capture_sales_project(paths, "transaction-repo", "forecast")["candidate"]
         return paths, replacement
 
     def _active_profile(self, root: Path):
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        candidate = capture_domain_candidate(
-            paths,
-            scope_kind="organization",
-            scope_ref="retirement-org",
-            domain_id="payments",
-            mappings=[("capture", "capture")],
-        )["candidate"]
+        candidate = capture_payment_org(paths, "retirement-org", "capture")["candidate"]
         approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
         return paths, approved["profile"]
 
@@ -89,12 +90,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             "delete_approval_operation",
         )
         for boundary in boundaries:
-            with self.subTest(boundary=boundary), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(boundary=boundary), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         approve_domain_candidate(
                             paths,
@@ -118,21 +116,13 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_legacy_profile_and_review_partial_state_finalizes_pending_candidate(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_candidate_resumable",
-                side_effect=OSError("candidate fault"),
-            ):
+            with _interrupt("write_candidate_resumable", "candidate fault"):
                 with self.assertRaisesRegex(OSError, "candidate fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
-            operation = next(
-                (root / ".omh" / "memory" / "domain-intelligence" / "operations").glob(
-                    "*.json"
-                )
-            )
+            operation = _first_operation(root, "*.json")
             operation.unlink()
             recovered = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             self.assertEqual(recovered["candidate"]["status"], "approved")
@@ -143,13 +133,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_legacy_reconciliation_rejects_coordinated_profile_review_tamper(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_candidate_resumable",
-                side_effect=OSError("candidate fault"),
-            ):
+            with _interrupt("write_candidate_resumable", "candidate fault"):
                 with self.assertRaisesRegex(OSError, "candidate fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
             store = root / ".omh" / "memory" / "domain-intelligence"
@@ -158,7 +144,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["workflow_hints"] = ["deep-interview"]
             profile["payload_digest"] = canonical_profile_digest(profile)
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
             review_path = (
                 store
                 / "reviews"
@@ -166,7 +152,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             )
             review = json.loads(review_path.read_text(encoding="utf-8"))
             review["payload_digest"] = profile["payload_digest"]
-            review_path.write_text(json.dumps(review), encoding="utf-8")
+            write_json_fixture(review_path, review)
             before = _snapshot(root)
 
             with self.assertRaisesRegex(
@@ -180,13 +166,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         self,
     ) -> None:
         for boundary in ("write_archive_idempotent", "write_candidate_resumable"):
-            with self.subTest(boundary=boundary), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(boundary=boundary), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.{boundary}",
-                    side_effect=OSError("approval interrupted"),
-                ):
+                with _interrupt(boundary, "approval interrupted"):
                     with self.assertRaisesRegex(OSError, "approval interrupted"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 with self.assertRaisesRegex(
@@ -195,24 +177,13 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     reject_domain_candidate(paths, str(candidate["candidate_id"]))
 
     def test_interrupted_rejection_fences_same_profile_approval_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidates = [
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref="fenced-rejection",
-                    domain_id="sales",
-                    mappings=[(term, term)],
-                )["candidate"]
+                capture_sales_project(paths, "fenced-rejection", term)["candidate"]
                 for term in ("pipeline", "forecast")
             ]
             rejected, approved = candidates
-            with patch(
-                f"{LIFECYCLE}.delete_rejection_operation",
-                side_effect=OSError("rejection interrupted"),
-            ):
+            with _interrupt("delete_rejection_operation", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(
                         paths,
@@ -235,13 +206,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(decided["decision"], "approved")
 
     def test_completed_approval_journal_fences_retirement_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.delete_approval_operation",
-                side_effect=OSError("approval journal stranded"),
-            ):
+            with _interrupt("delete_approval_operation", "approval journal stranded"):
                 with self.assertRaisesRegex(OSError, "approval journal stranded"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
@@ -268,26 +235,16 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(retired["profile"]["revision"], 3)
 
     def test_interrupted_retirement_fences_replacement_approval_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, _profile = self._active_profile(root)
-            replacement = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="retirement-org",
-                domain_id="payments",
-                mappings=[("refund", "refund")],
-            )["candidate"]
+            replacement = capture_payment_org(paths, "retirement-org", "refund")["candidate"]
             retirement = {
                 "scope_kind": "organization",
                 "scope_ref": "retirement-org",
                 "domain_id": "payments",
                 "reason": "superseded",
             }
-            with patch(
-                f"{LIFECYCLE}.delete_retirement_operation",
-                side_effect=OSError("retirement interrupted"),
-            ):
+            with _interrupt("delete_retirement_operation", "retirement interrupted"):
                 with self.assertRaisesRegex(OSError, "retirement interrupted"):
                     retire_domain_profile(paths, **retirement)
 
@@ -298,13 +255,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
 
             recovered = retire_domain_profile(paths, **retirement)
             self.assertEqual(recovered["decision"], "retired")
-            fresh = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="retirement-org",
-                domain_id="payments",
-                mappings=[("replacement", "replacement")],
-            )["candidate"]
+            fresh = capture_payment_org(paths, "retirement-org", "replacement")["candidate"]
             approved = approve_domain_candidate(paths, str(fresh["candidate_id"]))
             self.assertEqual(approved["profile"]["revision"], 3)
 
@@ -326,19 +277,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             ),
         )
         for name, boundary, original, conflicting, decision in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref=f"mutual-{name}",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )["candidate"]
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError("decision interrupted")
-                ):
+            with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
+                candidate = capture_user_sales(paths, f"mutual-{name}")["candidate"]
+                with _interrupt(boundary, "decision interrupted"):
                     with self.assertRaisesRegex(OSError, "decision interrupted"):
                         original(paths, str(candidate["candidate_id"]))
                 before = _snapshot(root)
@@ -351,13 +292,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(recovered["decision"], decision)
 
     def test_recovery_conflict_preserves_store_byte_for_byte(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_review_idempotent",
-                side_effect=OSError("review fault"),
-            ):
+            with _interrupt("write_review_idempotent", "review fault"):
                 with self.assertRaisesRegex(OSError, "review fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
@@ -368,7 +305,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             )
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["payload_digest"] = "0" * 64
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
             before = _snapshot(root)
             with self.assertRaisesRegex(ValueError, "approval_profile_state_conflict"):
                 approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -376,13 +313,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
 
     def test_immutable_history_and_review_conflicts_fail_closed(self) -> None:
         for artifact in ("history", "review"):
-            with self.subTest(artifact=artifact), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(artifact=artifact), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 store = root / ".omh" / "memory" / "domain-intelligence"
@@ -416,26 +349,18 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             ("schema", "approval_operation_schema_mismatch"),
             ("digest", "approval_operation_digest_mismatch"),
         ):
-            with self.subTest(violation=violation), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(violation=violation), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
-                operation_path = next(
-                    (
-                        root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                    ).glob("*.json")
-                )
+                operation_path = _first_operation(root, "*.json")
                 operation = json.loads(operation_path.read_text(encoding="utf-8"))
                 if violation == "schema":
                     operation["unexpected"] = "metadata"
                 else:
                     operation["target_revision"] = int(operation["target_revision"]) + 1
-                operation_path.write_text(json.dumps(operation), encoding="utf-8")
+                write_json_fixture(operation_path, operation)
                 before = _snapshot(root)
                 with self.assertRaisesRegex(ValueError, expected):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -446,20 +371,12 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             ("timestamp", "invalid_profile_approved_at"),
             ("transition", "approval_operation_transition_mismatch"),
         ):
-            with self.subTest(violation=violation), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(violation=violation), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
-                operation_path = next(
-                    (
-                        root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                    ).glob("*.json")
-                )
+                operation_path = _first_operation(root, "*.json")
                 operation = json.loads(operation_path.read_text(encoding="utf-8"))
                 if violation == "timestamp":
                     operation["target_profile"]["approved_at"] = "not-a-time"
@@ -469,7 +386,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                     operation["target_candidate"]["updated_at"] = "2099-01-01T00:00:00Z"
                 operation["operation_digest"] = _operation_digest(operation)
-                operation_path.write_text(json.dumps(operation), encoding="utf-8")
+                write_json_fixture(operation_path, operation)
                 before = _snapshot(root)
                 with self.assertRaisesRegex(ValueError, expected):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -483,19 +400,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             "delete_rejection_operation",
         )
         for boundary in boundaries:
-            with self.subTest(boundary=boundary), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref="reject-user",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )["candidate"]
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+            with self.subTest(boundary=boundary), temporary_omh_workspace(resolve_paths) as (root, paths):
+                candidate = capture_user_sales(paths, "reject-user")["candidate"]
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         reject_domain_candidate(
                             paths,
@@ -529,31 +436,16 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list(operations.glob("reject_*.json")), [])
 
     def test_rejection_operation_profile_claim_is_validated_before_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="rejection-claim",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
-            with patch(
-                f"{LIFECYCLE}.write_rejection_review_idempotent",
-                side_effect=OSError("rejection interrupted"),
-            ):
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
+            candidate = capture_user_sales(paths, "rejection-claim")["candidate"]
+            with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(paths, str(candidate["candidate_id"]))
-            operation_path = next(
-                (
-                    root / ".omh" / "memory" / "domain-intelligence" / "operations"
-                ).glob("reject_*.json")
-            )
+            operation_path = _first_operation(root, "reject_*.json")
             operation = json.loads(operation_path.read_text(encoding="utf-8"))
             operation["profile_id"] = "diprofile_tampered"
             operation["operation_digest"] = _operation_digest(operation)
-            operation_path.write_text(json.dumps(operation), encoding="utf-8")
+            write_json_fixture(operation_path, operation)
             before = _snapshot(root)
             with self.assertRaisesRegex(
                 ValueError, "rejection_operation_profile_identity"
@@ -563,17 +455,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
 
     def test_transition_scan_fails_closed_on_malformed_or_duplicate_records(self) -> None:
         for violation in ("malformed", "duplicate"):
-            with self.subTest(violation=violation), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(violation=violation), temporary_omh_workspace(resolve_paths) as (root, paths):
                 candidates = [
-                    capture_domain_candidate(
-                        paths,
-                        scope_kind="project",
-                        scope_ref=f"scan-{violation}",
-                        domain_id="sales",
-                        mappings=[(term, term)],
-                    )["candidate"]
+                    capture_sales_project(paths, f"scan-{violation}", term)["candidate"]
                     for term in ("pipeline", "forecast")
                 ]
                 operations = (
@@ -583,10 +467,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     operations.mkdir(mode=0o700, parents=True, exist_ok=True)
                     (operations / "broken.json").write_text("{}", encoding="utf-8")
                 else:
-                    with patch(
-                        f"{LIFECYCLE}.write_rejection_review_idempotent",
-                        side_effect=OSError("rejection interrupted"),
-                    ):
+                    with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                         with self.assertRaisesRegex(OSError, "rejection interrupted"):
                             reject_domain_candidate(
                                 paths, str(candidates[0]["candidate_id"])
@@ -602,23 +483,12 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(_snapshot(root), before)
 
     def test_operation_capacity_fails_before_writes_and_keeps_retry_resumable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidates = [
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref=f"operation-capacity-{index}",
-                    domain_id="sales",
-                    mappings=[("pipeline", "pipeline")],
-                )["candidate"]
+                capture_sales_project(paths, f"operation-capacity-{index}", "pipeline")["candidate"]
                 for index in range(2)
             ]
-            with patch(
-                f"{LIFECYCLE}.write_rejection_review_idempotent",
-                side_effect=OSError("rejection interrupted"),
-            ):
+            with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(paths, str(candidates[0]["candidate_id"]))
             before = _snapshot(root)
@@ -646,18 +516,11 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             "retirement-history",
         )
         for name in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name=name), temporary_root() as root:
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 if name == "approval-profile":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="approval-profile-capacity",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "approval-profile-capacity")["candidate"]
                     action = partial(
                         approve_domain_candidate, paths, str(candidate["candidate_id"])
                     )
@@ -668,25 +531,13 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 elif name == "rejection-review":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="rejection-capacity",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "rejection-capacity")["candidate"]
                     action = partial(
                         reject_domain_candidate, paths, str(candidate["candidate_id"])
                     )
                 else:
                     paths, _profile = self._active_profile(root)
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
 
                 target_kind = (
                     "history"
@@ -717,16 +568,8 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list((store / "operations").glob("*.json")), [])
 
     def test_journaled_decision_rechecks_target_capacity_before_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="journaled-capacity",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
+            candidate = capture_user_sales(paths, "journaled-capacity")["candidate"]
             store = root / ".omh" / "memory" / "domain-intelligence"
             reviews = store / "reviews"
             real_write = rejection_operations.write_rejection_review_idempotent
@@ -756,16 +599,8 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(recovered["decision"], "rejected")
 
     def test_journaled_approval_rechecks_profile_capacity_before_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="journaled-profile-capacity",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
+            candidate = capture_user_sales(paths, "journaled-profile-capacity")["candidate"]
             store = root / ".omh" / "memory" / "domain-intelligence"
             profiles = store / "profiles"
             real_write = approval_operations.write_profile_resumable
@@ -795,8 +630,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_decision_cleanup_uses_anchored_operations_directory(self) -> None:
         cases = ("approval", "rejection", "retirement")
         for name in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name=name), temporary_root() as root:
                 if name == "approval":
                     paths, candidate = self._replacement(root)
                     action = partial(
@@ -804,28 +638,16 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 elif name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="cleanup-rejection",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "cleanup-rejection")["candidate"]
                     action = partial(
                         reject_domain_candidate, paths, str(candidate["candidate_id"])
                     )
                 else:
                     paths, _profile = self._active_profile(root)
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
 
                 boundary = f"delete_{name}_operation"
-                with patch(f"{LIFECYCLE}.{boundary}", side_effect=OSError("stranded")):
+                with _interrupt(boundary, "stranded"):
                     with self.assertRaisesRegex(OSError, "stranded"):
                         action()
 
@@ -864,8 +686,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             "delete_retirement_operation",
         )
         for boundary in boundaries:
-            with self.subTest(boundary=boundary), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(boundary=boundary), temporary_root() as root:
                 paths, _ = self._active_profile(root)
                 kwargs = {
                     "scope_kind": "organization",
@@ -873,9 +694,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     "domain_id": "payments",
                     "reason": "superseded",
                 }
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         retire_domain_profile(paths, **kwargs)
                 operations = (
@@ -921,17 +740,10 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             ),
         )
         for name, boundary, dirname, target_key, action in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name=name), temporary_root() as root:
                 if name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="conflict-user",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "conflict-user")["candidate"]
                     args = (paths, str(candidate["candidate_id"]))
                     kwargs = {}
                 else:
@@ -942,9 +754,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                         "scope_ref": "retirement-org",
                         "domain_id": "payments",
                     }
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError("decision fault")
-                ):
+                with _interrupt(boundary, "decision fault"):
                     with self.assertRaisesRegex(OSError, "decision fault"):
                         action(*args, **kwargs)
                 store = root / ".omh" / "memory" / "domain-intelligence"
@@ -972,18 +782,11 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         self,
     ) -> None:
         for name in ("rejection", "retirement-review", "retirement-history"):
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name=name), temporary_root() as root:
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 if name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="existing-conflict",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "existing-conflict")["candidate"]
                     conflict = (
                         store / "reviews" / f"direview_{candidate['candidate_id']}.json"
                     )
@@ -1004,13 +807,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                             / "history"
                             / f"{profile['profile_id']}_r{profile['revision']}.json"
                         )
-                    action = partial(
-                        retire_domain_profile,
-                        paths,
-                        scope_kind="organization",
-                        scope_ref="retirement-org",
-                        domain_id="payments",
-                    )
+                    action = _retire_payments(paths)
                 conflict.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 conflict.write_text('{"conflict": true}\n', encoding="utf-8")
                 before = _snapshot(root)
@@ -1020,43 +817,22 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list((store / "operations").glob("*.json")), [])
 
     def test_candidate_capacity_rejects_257th_without_hiding_first_256(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             for index in range(256):
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref=f"capacity-{index}",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )
+                capture_user_sales(paths, f"capacity-{index}")
             with self.assertRaisesRegex(ValueError, "candidate_capacity_exceeded"):
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref="capacity-overflow",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )
+                capture_user_sales(paths, "capacity-overflow")
             self.assertEqual(len(build_domain_review(paths, limit=256)["cards"]), 256)
             self.assertEqual(
                 build_domain_status(paths)["counts"]["pending_review"], 256
             )
 
     def test_external_overflow_does_not_hide_valid_pending_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source_paths = resolve_paths(
                 root / "source" / ".omh", root / "source" / ".hermes"
             )
-            candidate = capture_domain_candidate(
-                source_paths,
-                scope_kind="user",
-                scope_ref="overflow-visible",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(source_paths, "overflow-visible")["candidate"]
             paths = resolve_paths(root / "target" / ".omh", root / "target" / ".hermes")
             candidate_dir = (
                 root
@@ -1072,14 +848,8 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 external_id = f"dicand_{index:016x}"
                 if external_id == candidate_id:
                     external_id = "dicand_ffffffffffffffff"
-                (candidate_dir / f"{external_id}.json").write_text(
-                    json.dumps({"candidate_id": external_id}),
-                    encoding="utf-8",
-                )
-            (candidate_dir / f"{candidate_id}.json").write_text(
-                json.dumps(candidate),
-                encoding="utf-8",
-            )
+                write_json_fixture(candidate_dir / f"{external_id}.json", {"candidate_id": external_id})
+            write_json_fixture(candidate_dir / f"{candidate_id}.json", candidate)
 
             review = build_domain_review(paths, limit=256)
             status = build_domain_status(paths)
@@ -1098,8 +868,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_operation_symlink_is_rejected_without_mutating_domain_artifacts(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             operations = root / ".omh" / "memory" / "domain-intelligence" / "operations"
             operations.mkdir(mode=0o700, exist_ok=True)

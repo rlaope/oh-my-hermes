@@ -1,5 +1,7 @@
 // Bots: rename, change the picture, and look through every bot (Settings → All bots / bot page).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,31 +16,10 @@ const PNG = Buffer.from(
   "base64",
 );
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
 
 async function botPage(page: Page, name = "kami") {
   await page.getByTestId("nav-settings").click();
@@ -48,9 +29,7 @@ async function botPage(page: Page, name = "kami") {
 
 test.use({ colorScheme: "dark" });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("rename: pencil, type, Enter saves; the new name shows everywhere and the profile id stays", async ({ page }) => {
   await open(page);
@@ -131,16 +110,10 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
   await open(page);
   await botPage(page);
   const facts = page.getByTestId("bot-facts");
-  await expect(facts).toContainText("141");
-  await expect(facts).toContainText("sessions elsewhere");
-  await expect(facts).toContainText("134");
-  await expect(facts).toContainText("skills");
-  await expect(facts).toContainText("2routines");
+  for (const text of ["141", "sessions elsewhere", "134", "skills", "2routines"])
+    await expect(facts).toContainText(text);
   const places = page.getByTestId("bot-places");
-  await expect(places).toContainText("Slack78");
-  await expect(places).toContainText("Discord48");
-  await expect(places).toContainText("Cron15");
-  await expect(places).toContainText("since");
+  for (const text of ["Slack78", "Discord48", "Cron15", "since"]) await expect(places).toContainText(text);
   await page.getByTestId("bot-open-chat").click();
   await expect(page.getByTestId("settings-view")).toHaveCount(0);
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
@@ -148,17 +121,13 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
 
 test("All bots: a card per bot with status, model and places; search filters; a card opens the bot", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bots").click();
+  for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
   const grid = page.getByTestId("bots-grid");
   // kami, friren, Hermes and OMH TUI (the mention target)
   await expect(grid.locator(".bot-card")).toHaveCount(4);
   await expect(page.getByTestId("settings-nav-bots")).toContainText("4");
   const kami = page.getByTestId("bot-card-kami");
-  await expect(kami).toContainText("Kami");
-  await expect(kami).toContainText("Working");
-  await expect(kami).toContainText("Opus 5.5");
-  await expect(kami).toContainText("78");
+  for (const text of ["Kami", "Working", "Opus 5.5", "78"]) await expect(kami).toContainText(text);
   await expect(page.getByTestId("bot-card-default")).toContainText("Connected");
 
   await page.getByTestId("bots-search").fill("research");

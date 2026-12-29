@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bot, OpMap } from "../../lib/protocol";
 import { bridgeErrorText } from "../../lib/bridge";
 import { folderKey, getStore, useStore } from "../../state/store";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
 
 type ContextSnap = OpMap["session.context"]["result"];
 
@@ -12,6 +12,20 @@ function formatTtl(seconds: number | null): string {
   const mins = Math.round(seconds / 60);
   if (mins < 60) return `${mins}m`;
   return `${Math.round(mins / 60)}h`;
+}
+
+function sessionAction(testId: string, label: Key, disabled: boolean, onClick: () => void) {
+  return (
+    <button
+      type="button"
+      className="pn-btn"
+      disabled={disabled}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {t(label)}
+    </button>
+  );
 }
 
 /** Session controls: live context/prompt-cache breakdown + /btw (with live answer), /compress, /reload-mcp, and branch. */
@@ -172,74 +186,34 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
           {t("ctx.btw")}
         </button>
-        <button
-          type="button"
-          className="pn-btn"
-          disabled={busy}
-          onClick={() =>
-            void runAction(async () => {
-              const res = await getStore().actions.chatCompress(bot.name, session);
-              return res.output || t("ctx.done");
-            })
-          }
-          data-testid="sess-compress-btn"
-        >
-          {t("ctx.compress")}
-        </button>
-        <button
-          type="button"
-          className="pn-btn"
-          disabled={busy}
-          onClick={() =>
-            void runAction(async () => {
-              const res = await getStore().actions.chatBranch(bot.name, { session });
-              return t("ctx.branched", { title: res.title || res.session_id });
-            })
-          }
-          data-testid="sess-branch-btn"
-        >
-          {t("ctx.branch")}
-        </button>
+        {sessionAction("sess-compress-btn", "ctx.compress", busy, () =>
+          void runAction(async () => {
+            const res = await getStore().actions.chatCompress(bot.name, session);
+            return res.output || t("ctx.done");
+          }),
+        )}
+        {sessionAction("sess-branch-btn", "ctx.branch", busy, () =>
+          void runAction(async () => {
+            const res = await getStore().actions.chatBranch(bot.name, { session });
+            return t("ctx.branched", { title: res.title || res.session_id });
+          }),
+        )}
         {confirmReset ? (
           <>
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={busy || chatRunning}
-              onClick={() => {
-                setConfirmReset(false);
-                void runAction(
-                  async () => {
-                    await getStore().actions.chatReset(bot.name, session);
-                    return t("ctx.resetDone");
-                  },
-                  { skipReload: true },
-                );
-              }}
-              data-testid="sess-reset-confirm"
-            >
-              {t("ctx.resetConfirm")}
-            </button>
-            <button
-              type="button"
-              className="pn-btn"
-              disabled={busy}
-              onClick={() => setConfirmReset(false)}
-              data-testid="sess-reset-cancel"
-            >
-              {t("ctx.resetCancel")}
-            </button>
+            {sessionAction("sess-reset-confirm", "ctx.resetConfirm", busy || chatRunning, () => {
+              setConfirmReset(false);
+              void runAction(
+                async () => {
+                  await getStore().actions.chatReset(bot.name, session);
+                  return t("ctx.resetDone");
+                },
+                { skipReload: true },
+              );
+            })}
+            {sessionAction("sess-reset-cancel", "ctx.resetCancel", busy, () => setConfirmReset(false))}
           </>
         ) : (
-          <button
-            type="button"
-            className="pn-btn"
-            disabled={busy || chatRunning}
-            onClick={() => setConfirmReset(true)}
-            data-testid="sess-reset-btn"
-          >
-            {t("ctx.reset")}
-          </button>
+          sessionAction("sess-reset-btn", "ctx.reset", busy || chatRunning, () => setConfirmReset(true))
         )}
       </div>
       {btwOpen && (
@@ -255,15 +229,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
             placeholder={t("ctx.btwPh")}
             data-testid="sess-btw-input"
           />
-          <button
-            type="button"
-            className="pn-btn"
-            disabled={busy || !btwText.trim()}
-            onClick={() => void sendBtw()}
-            data-testid="sess-btw-send"
-          >
-            {t("ctx.btwSend")}
-          </button>
+          {sessionAction("sess-btw-send", "ctx.btwSend", busy || !btwText.trim(), () => void sendBtw())}
         </div>
       )}
       {btwAnswer && (btwAnswer.text || btwAnswer.error) && (

@@ -3,6 +3,7 @@
 // its Stop, and the confirm a Stop asks first. The shell checks again before it ends anything: this side only names
 // the row, the port and the program the person confirmed.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import { createPortal } from "react-dom";
 import { useNarrow } from "../app/narrow";
 import { t } from "../i18n";
@@ -165,14 +166,7 @@ export function PortStopConfirm({ at, port, stop, back, onClose }: { at: { x: nu
   };
   const closeRef = useRef(close);
   closeRef.current = close;
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
+  useEffect(() => watchMenu(ref, () => closeRef.current(), "[data-default]"), []);
   useEffect(() => {
     if (st === "gone" || typeof st === "object") ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
   }, [st]);

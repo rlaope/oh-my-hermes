@@ -2,27 +2,10 @@
 // panel speaks the UI language (its time words, a routine's cadence and last run), a bot with nothing elsewhere gets
 // no note about Slack threads it does not have, and Settings shows whole names (the in-use model, a profile id).
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "u1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "u1", "checked-result");
 
 async function open(page: Page, lang?: string) {
   if (lang) await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
@@ -30,9 +13,7 @@ async function open(page: Page, lang?: string) {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a search with no bot shows its one line between the search and TERMINALS, not under TERMINALS", async ({ page }) => {
   await open(page);
@@ -66,8 +47,7 @@ test("Details on a bot with nothing elsewhere: no Slack-thread note, and its tim
   const note = panel.getByTestId("where-note");
   await expect(note).toContainText("OMH TUI");
   // no "Reply there" / ↗ when there is nothing to reply to or open
-  await expect(note).not.toContainText("↗");
-  await expect(note).not.toContainText("답장");
+  for (const text of ["↗", "답장"]) await expect(note).not.toContainText(text);
 });
 
 test("Details › Routines and the Schedule tab say cadence and last run in the UI language", async ({ page }) => {
@@ -95,9 +75,7 @@ test("Details › Routines and the Schedule tab say cadence and last run in the 
 test("Settings: the in-use model's name is whole, and a profile id chip stays on one line", async ({ page }) => {
   await open(page);
   // OMH TUI runs Sonnet 5.5: the longest of its provider's three names, and the one with the check
-  await page.getByTestId("bot-omh-tui").click();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-providers").click();
+  for (const id of ["bot-omh-tui", "nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
   const on = page.locator("[data-testid=provider-model].on");
   await expect(on).toHaveAttribute("data-id", "Sonnet 5.5");
   const clip = await on.locator(".pv-mn").evaluate((n) => n.scrollWidth - n.clientWidth);

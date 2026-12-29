@@ -70,10 +70,39 @@ plan.
 
 The Windows lane runs the same suite more than twice as slowly as the Linux
 lanes, so it gets its own plan. The `plan` job writes two files into the
-`shard-plan` artifact from the same inventory, timing history, and quarantine:
+`shard-plan` artifact from the same inventory and quarantine. It writes
 `plan.json` with 3 shards for each Linux lane, and `plan-windows.json` with
 6 shards for `windows-3.12`. Both are deterministic, so identical inputs give
-byte-identical plans.
+byte-identical plans. The planner reads the sources, change list and
+quarantine once. Linux uses the maximum time per test across Linux versions
+so Windows-only costs do not skew its plan. Windows retains the conservative
+maximum across all lanes. Both histories use the same 50,000-entry cap per
+file. If the Linux file is absent, including restores of older caches, both
+plans use the combined history. A malformed file fails planning.
+
+The same invocation writes the Windows assignment
+with `--additional-plan 6 90 shard-plan/plan-windows.json`. The planning job
+needs only the Python standard library. Its sparse checkout includes
+`tests` and `tools/test_sharding` with full commit history for the PR diff.
+The aggregate checks out `tools/test_sharding` and reads the uploaded
+plans and results. Test jobs keep the full checkout and history.
+
+With timing history for the selected tests, `--workers 4` converts the
+serial costs below to worker-seconds before balancing. A module that fits
+within half of one worker’s average test load stays on one shard so its
+fixtures run once per lane. Larger modules balance by test ID. If a single
+test exceeds a worker's average share including the serial costs, the
+planner considers how much of its module each shard must run sequentially.
+It prefers the lowest estimated finish bound, breaking ties by shard load.
+Within each shard, workers take the modules with the largest estimated totals first. Each
+module keeps its test order and runs on one worker in that shard. Without
+measurements the original alphabetical queue and count-based weights apply.
+The serial quarantine and the aggregate still use sorted test IDs.
+
+Distribution tests serialize builds that share the checkout's setuptools
+staging area. npm, Bun and Homebrew consumers build one wheel per test
+class and copy it into a fresh directory for each test. The reproducibility
+check builds both artifacts independently on each attempt.
 
 `aggregate.py` binds each lane to the plan it ran (`--lane-plan
 windows-3.12=shard-plan/plan-windows.json`; every other lane uses `--plan`).

@@ -2,6 +2,7 @@
 // turn as lost (`unknown`) and kept every later message of that chat in its queue until someone acknowledged it; omher
 // showed "Read" under the new message, no answer, and lost the message from view after a restart. Now the chat shows
 // it is paused (`lost`), a message sent meanwhile reads "Waiting", and Discard lets the waiting message run.
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -18,17 +19,12 @@ function fixture() {
   const ran: { id: string; role: "user"; text: string; ts: number }[] = [];
   const calls: { op: string; params: any }[] = [];
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string, params: any) => {
       calls.push({ op, params });
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open")
         return {
           session_id: "s-kami",
@@ -52,12 +48,8 @@ function fixture() {
         waiting = [];
         return { discarded: n };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
       if (op === "thread.list") return { threads };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);
@@ -74,13 +66,19 @@ function fixture() {
   };
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
+
+async function openLostChat() {
+  const f = fixture();
+  await f.store.actions.init();
+  await settle();
+  return f;
+}
+
 const users = (f: ReturnType<typeof fixture>) =>
   selectTimeline(f.store.getState(), "kami").filter((i): i is MessageItem => i.kind === "user");
 
 it("a reopened chat with a lost turn is paused, and a message sent to it waits instead of reading Read", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   expect(f.store.getState().chats.kami.lost).toEqual([{ id: "a1", text: "hello" }]);
   await f.store.actions.send("you there?");
   const sent = users(f).find((i) => i.text === "you there?")!;
@@ -89,9 +87,7 @@ it("a reopened chat with a lost turn is paused, and a message sent to it waits i
 });
 
 it("a message still in Hermes' queue comes back on reopen, waiting, and not twice", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   await f.store.actions.send("you there?");
   await f.store.actions.selectBot("kami");
   f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent); // re-read, as after a restart
@@ -103,9 +99,7 @@ it("a message still in Hermes' queue comes back on reopen, waiting, and not twic
 });
 
 it("Discard asks the bridge for that chat, reads it again, and the waiting message reads Read when its turn starts", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   await f.store.actions.send("you there?");
   f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent); // a reopen first: the row comes from Hermes
   await settle();
@@ -126,18 +120,14 @@ it("Discard asks the bridge for that chat, reads it again, and the waiting messa
 });
 
 it("a refused Discard rejects and keeps the chat paused", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   f.refuse(true);
   await expect(f.store.actions.discardLost("kami")).rejects.toMatchObject({ message: "session_busy" });
   expect(f.store.getState().chats.kami.lost).toEqual([{ id: "a1", text: "hello" }]);
 });
 
 it("a thread's Discard names that thread", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   await f.store.actions.discardLost("kami", "stored-th-1").catch(() => {});
   expect(f.calls.filter((c) => c.op === "chat.discard").map((c) => c.params)).toEqual([{ bot: "kami", session: "stored-th-1" }]);
 });
@@ -149,24 +139,15 @@ function normalChat() {
   let messages: Msg[] = [{ id: "1", role: "user", text: "first", ts: 100 }];
   let running = true;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
         return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: true }] };
       if (op === "chat.open") return { session_id: "s-kami", messages, running, lost: [], model: "m", provider: "p", reasoning: "high" };
       if (op === "chat.send") return { input_id: "i1" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
       if (op === "thread.list") return { threads: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);
@@ -236,9 +217,7 @@ it("a row still in Hermes' queue does not decide which local rows the transcript
 });
 
 it("Hermes saying the lost turns changed (chat.lost) updates the open chat, a folder chat's too", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   f.event({ event: "chat.lost", bot: "kami", lost: [] } as BridgeEvent);
   expect(f.store.getState().chats.kami.lost).toEqual([]);
   f.event({ event: "chat.lost", bot: "kami", lost: [{ id: "a5", text: "x" }] } as BridgeEvent);
@@ -251,9 +230,7 @@ it("Hermes saying the lost turns changed (chat.lost) updates the open chat, a fo
 });
 
 it("a bot that comes back re-reads its threads that were open, not only its main chat", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
+  const f = await openLostChat();
   const row = { thread: "th1", title: "t", cwd: "/w", started_at: 1, running: false, needs: false, message_count: 0 };
   f.listThreads([row]); // the bridge lists it again first (store.resyncThreads.test.ts)
   f.store.dispatch({ type: "threads", bot: "kami", threads: [row] });

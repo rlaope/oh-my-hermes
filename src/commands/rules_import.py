@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.external_rule_import import (
     ExternalRuleImportError,
     apply_rule_import,

@@ -143,9 +143,7 @@ describe("pathKey", () => {
   });
 
   it("spells a Windows path with backslashes, keeping the drive root and a share's two leading ones", () => {
-    expect(pathSpelling("C:\\")).toBe("C:\\");
-    expect(pathSpelling("C:/")).toBe("C:\\");
-    expect(pathSpelling("C:\\\\")).toBe("C:\\");
+    for (const path of ["C:\\", "C:/", "C:\\\\"]) expect(pathSpelling(path)).toBe("C:\\");
     expect(pathSpelling("C:\\Users\\you\\app\\")).toBe("C:\\Users\\you\\app");
     expect(pathSpelling("C:/Users//you/app/")).toBe("C:\\Users\\you\\app");
     expect(pathSpelling("\\\\server\\share\\app\\")).toBe("\\\\server\\share\\app");
@@ -392,36 +390,19 @@ describe("spaceBadge", () => {
 });
 
 describe("worktreeParentName", () => {
+  function expectWorktree(path: string, parentName: string, worktreeLabel: string) {
+    expect(worktreeParentName(path)).toEqual({ parentName, worktreeLabel });
+  }
+
   it("detects -worktrees, -wt, .worktrees, and .git-worktrees across POSIX and Windows paths", () => {
-    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes-worktrees/feat/foo")).toEqual({
-      parentName: "oh-my-hermes",
-      worktreeLabel: "feat/foo",
-    });
-    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes-wt/fix-1/")).toEqual({
-      parentName: "oh-my-hermes",
-      worktreeLabel: "fix-1",
-    });
-    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes/.worktrees/feat/bar")).toEqual({
-      parentName: "oh-my-hermes",
-      worktreeLabel: "feat/bar",
-    });
-    expect(worktreeParentName("/Users/x/Desktop/khope/oh-my-hermes/.git-worktrees/hotfix")).toEqual({
-      parentName: "oh-my-hermes",
-      worktreeLabel: "hotfix",
-    });
+    expectWorktree("/Users/x/Desktop/khope/oh-my-hermes-worktrees/feat/foo", "oh-my-hermes", "feat/foo");
+    expectWorktree("/Users/x/Desktop/khope/oh-my-hermes-wt/fix-1/", "oh-my-hermes", "fix-1");
+    expectWorktree("/Users/x/Desktop/khope/oh-my-hermes/.worktrees/feat/bar", "oh-my-hermes", "feat/bar");
+    expectWorktree("/Users/x/Desktop/khope/oh-my-hermes/.git-worktrees/hotfix", "oh-my-hermes", "hotfix");
     // Cross-platform Windows drive + UNC paths
-    expect(worktreeParentName("C:\\code\\my-repo-worktrees\\feat\\win")).toEqual({
-      parentName: "my-repo",
-      worktreeLabel: "feat/win",
-    });
-    expect(worktreeParentName("C:/code/my-repo/.worktrees/fix")).toEqual({
-      parentName: "my-repo",
-      worktreeLabel: "fix",
-    });
-    expect(worktreeParentName("\\\\server\\share\\repo-wt\\exp")).toEqual({
-      parentName: "repo",
-      worktreeLabel: "exp",
-    });
+    expectWorktree("C:\\code\\my-repo-worktrees\\feat\\win", "my-repo", "feat/win");
+    expectWorktree("C:/code/my-repo/.worktrees/fix", "my-repo", "fix");
+    expectWorktree("\\\\server\\share\\repo-wt\\exp", "repo", "exp");
   });
 
   it("returns null for ordinary folders, roots, tilde paths, or empty worktree rest", () => {
@@ -507,9 +488,7 @@ describe("groupSpaces", () => {
 describe("normalizeRemoteCwd & remoteFolderGroups", () => {
   it("defaults empty or whitespace remote cwds to ~ and trims trailing slashes", () => {
     expect(normalizeRemoteCwd(undefined)).toBe("~");
-    expect(normalizeRemoteCwd("")).toBe("~");
-    expect(normalizeRemoteCwd("   ")).toBe("~");
-    expect(normalizeRemoteCwd("~/")).toBe("~");
+    for (const path of ["", "   ", "~/"]) expect(normalizeRemoteCwd(path)).toBe("~");
     expect(normalizeRemoteCwd("~/work/api/")).toBe("~/work/api");
     expect(normalizeRemoteCwd("/srv/app///")).toBe("/srv/app");
     expect(normalizeRemoteCwd("/")).toBe("/");

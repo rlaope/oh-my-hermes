@@ -442,123 +442,130 @@ def _obligation(
     if (obligation_class == "shared_with") != bool(shared_with):
         raise ValueError(f"shared_with must be set exactly for shared obligations: {obligation_id}")
     return ObligationCarrier(
-        obligation_id=obligation_id,
-        source_field=source_field,
-        source_quote=source_quote,
-        obligation_class=obligation_class,
+        obligation_id,
+        source_field,
+        source_quote,
+        obligation_class,
+        shared_with,
+        reason_code,
+        requirements,
+        carried,
+        notes,
+    )
+
+
+# These obligations carry one entry in the same definition field as their source.
+# The section names are part of the frozen contract, independent of the renderer.
+_SAFETY_RULES = ("safety_rules", "Safety rules")
+_RECOVERY_NOTES = ("recovery_notes", "Recovery Notes")
+_FINAL_CHECKLIST = ("final_checklist", "Completion Checklist")
+_QUALITY_BAR = ("quality_bar", "Quality bar")
+_HANDOFF_POLICY = ("handoff_policy", "Handoff policy")
+_DO_NOT_USE_WHEN = ("do_not_use_when", "Do Not Use When")
+_ARTIFACT_EXPECTATIONS = ("artifact_expectations", "Artifact expectations")
+
+
+def _section_obligation(
+    obligation_id: str,
+    target: tuple[str, str],
+    source_quote: str,
+    obligation_class: str,
+    reason_code: str,
+    fragments: tuple[str, ...],
+    text: str,
+    *,
+    shared_with: tuple[str, ...] = (),
+    notes: str = "",
+) -> ObligationCarrier:
+    field_name, section = target
+    return _obligation(
+        obligation_id,
+        field_name,
+        source_quote,
+        obligation_class,
+        reason_code,
+        (SectionRequirement(section, fragments),),
         shared_with=shared_with,
-        reason_code=reason_code,
-        requirements=requirements,
-        carried=carried,
+        carried=(CarriedEntry(field_name, text),),
         notes=notes,
     )
 
 
 _TEAM_OBLIGATIONS = (
-    _obligation(
+    _section_obligation(
         "team.lane_independence",
-        "safety_rules",
+        _SAFETY_RULES,
         "Use parallel lanes only when work is independent.",
         "unique",
         "missing_lane_independence",
-        (SectionRequirement("Safety rules", ("only when work is independent",)),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:coordinated_scope] Use coordination lanes only when work is independent; "
-                "if two lanes are not independent, collapse them under one owner or re-plan before dispatch.",
-            ),
-        ),
+        ("only when work is independent",),
+        "[capability:coordinated_scope] Use coordination lanes only when work is independent; "
+        "if two lanes are not independent, collapse them under one owner or re-plan before dispatch.",
         notes=(
             "Distinct from the target's pre-existing file/ownership disjointness rules: this is the "
             "work-independence precondition for opening coordination lanes at all."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "team.collision_prevention",
-        "safety_rules",
+        _SAFETY_RULES,
         "Keep shared-file edits under one owner.",
         "unique",
         "missing_collision_prevention",
-        (SectionRequirement("Safety rules", ("shared-file edits under one owner",)),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:coordinated_scope] Keep shared-file edits under one owner; if integration "
-                "reveals a shared-file conflict, stop lane fan-out and reassign ownership before continuing.",
-            ),
-        ),
+        ("shared-file edits under one owner",),
+        "[capability:coordinated_scope] Keep shared-file edits under one owner; if integration "
+        "reveals a shared-file conflict, stop lane fan-out and reassign ownership before continuing.",
     ),
-    _obligation(
+    _section_obligation(
         "team.not_observed_labeling",
-        "safety_rules",
+        _SAFETY_RULES,
         "Record unobserved delegation as not_observed.",
         "shared_with",
         "missing_not_observed_labeling",
-        (SectionRequirement("Safety rules", ("unobserved delegation as not_observed",)),),
+        ("unobserved delegation as not_observed",),
+        "[capability:coordinated_scope] Record unobserved delegation as not_observed; a delegation "
+        "record exists only when separate participants are observed.",
         shared_with=("ultraprocess",),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:coordinated_scope] Record unobserved delegation as not_observed; a delegation "
-                "record exists only when separate participants are observed.",
-            ),
-        ),
         notes=(
             "Also carries team.artifact_expectations -- 'delegation record only when separate participants "
             "are observed'. ultraprocess's evidence duty is carried by its own delivery_boundary line, so "
             "removal fires exactly this code."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "team.failure_propagation",
-        "recovery_notes",
+        _RECOVERY_NOTES,
         "If a worker has no ACK or result, mark that lane not_observed or blocked rather than infer progress.",
         "unique",
         "missing_failure_propagation",
-        (SectionRequirement("Recovery Notes", ("rather than infer progress",)),),
-        carried=(
-            CarriedEntry(
-                "recovery_notes",
-                "[capability:coordinated_scope] If a coordinated worker has no ACK or result, mark that "
-                "lane not_observed or blocked rather than infer progress.",
-            ),
-        ),
+        ("rather than infer progress",),
+        "[capability:coordinated_scope] If a coordinated worker has no ACK or result, mark that "
+        "lane not_observed or blocked rather than infer progress.",
         notes=(
             "Near-overlap decision: the target's pre-existing recovery line exposes retry/reassignment; "
             "team's duty adds the anti-inference rule ('rather than infer progress'), which the pre-fold "
             "contract does not carry, so this stays counted per the plan's §8.3 row."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "team.integrated_status",
-        "final_checklist",
+        _FINAL_CHECKLIST,
         "The integrated status names which lanes are observed, blocked, or still prepared_not_observed.",
         "unique",
         "missing_integrated_status",
-        (SectionRequirement("Completion Checklist", ("integrated status names which",)),),
-        carried=(
-            CarriedEntry(
-                "final_checklist",
-                "[capability:coordinated_scope] The integrated status names which coordination lanes are "
-                "observed, blocked, or still prepared_not_observed.",
-            ),
-        ),
+        ("integrated status names which",),
+        "[capability:coordinated_scope] The integrated status names which coordination lanes are "
+        "observed, blocked, or still prepared_not_observed.",
     ),
-    _obligation(
+    _section_obligation(
         "team.coordinator_role",
-        "quality_bar",
+        _QUALITY_BAR,
         "Keep Hermes as coordinator and status narrator while coding lanes become runtime handoffs with explicit ownership.",
         "unique",
         "missing_coordinator_role",
-        (SectionRequirement("Quality bar", ("coordinator and status narrator",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:coordinated_scope] Keep Hermes as coordinator and status narrator for lane "
-                "framing and status while coding lanes become runtime handoffs with explicit ownership.",
-            ),
-        ),
+        ("coordinator and status narrator",),
+        "[capability:coordinated_scope] Keep Hermes as coordinator and status narrator for lane "
+        "framing and status while coding lanes become runtime handoffs with explicit ownership.",
         notes="Also carries team.handoff_policy -- 'Use Hermes for lane framing and status; ...'.",
     ),
     _obligation(
@@ -618,138 +625,93 @@ _TEAM_OBLIGATIONS = (
 )
 
 _ULTRAPROCESS_OBLIGATIONS = (
-    _obligation(
+    _section_obligation(
         "ultraprocess.single_cycle_stop",
-        "quality_bar",
+        _QUALITY_BAR,
         "Complete exactly one plan-to-PR delivery cycle, then stop with status, evidence gaps, or a next recommended workflow.",
         "unique",
         "missing_single_cycle_stop",
-        (SectionRequirement("Quality bar", ("exactly one plan-to-PR delivery cycle",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:delivery_boundary] Complete exactly one plan-to-PR delivery cycle, then stop "
-                "with status, evidence gaps, or a next recommended workflow.",
-            ),
-        ),
+        ("exactly one plan-to-PR delivery cycle",),
+        "[capability:delivery_boundary] Complete exactly one plan-to-PR delivery cycle, then stop "
+        "with status, evidence gaps, or a next recommended workflow.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.loop_boundary",
-        "safety_rules",
+        _SAFETY_RULES,
         "Do not continue into a repeated feedback loop; recommend `loop` when the user wants ongoing cycles.",
         "unique",
         "missing_loop_boundary",
-        (SectionRequirement("Safety rules", ("repeated feedback loop", "recommend `ulw-loop`")),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:delivery_boundary] Do not continue into a repeated feedback loop; recommend "
-                "`ulw-loop` when the user wants ongoing cycles.",
-            ),
-        ),
+        ("repeated feedback loop", "recommend `ulw-loop`"),
+        "[capability:delivery_boundary] Do not continue into a repeated feedback loop; recommend "
+        "`ulw-loop` when the user wants ongoing cycles.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.research_first",
-        "quality_bar",
+        _QUALITY_BAR,
         "Start with codebase/source research and a ralplan-style decision record before implementation handoff.",
         "unique",
         "missing_research_first",
-        (SectionRequirement("Quality bar", ("codebase/source research", "before implementation handoff")),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:delivery_boundary] Start a delivery cycle with codebase/source research and a "
-                "ralplan-style decision record before implementation handoff.",
-            ),
-        ),
+        ("codebase/source research", "before implementation handoff"),
+        "[capability:delivery_boundary] Start a delivery cycle with codebase/source research and a "
+        "ralplan-style decision record before implementation handoff.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.plan_gate",
-        "safety_rules",
+        _SAFETY_RULES,
         "Do not skip planning when the request is broad, risky, or user-visible.",
         "unique",
         "missing_plan_gate",
-        (SectionRequirement("Safety rules", ("Do not skip planning",)),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:delivery_boundary] Do not skip planning when the delivery request is broad, "
-                "risky, or user-visible; a ralplan-style or reviewed plan names acceptance criteria, risks, "
-                "and verification commands.",
-            ),
-        ),
+        ("Do not skip planning",),
+        "[capability:delivery_boundary] Do not skip planning when the delivery request is broad, "
+        "risky, or user-visible; a ralplan-style or reviewed plan names acceptance criteria, risks, "
+        "and verification commands.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.review_gate",
-        "quality_bar",
+        _QUALITY_BAR,
         "Run code-review as a gate after implementation evidence exists; review preparation alone is not review evidence.",
         "unique",
         "missing_review_gate",
-        (SectionRequirement("Quality bar", ("`omh-code-review` as a gate",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:delivery_boundary] Run `code-review` as a gate after implementation evidence "
-                "exists; review preparation alone is not review evidence.",
-            ),
-        ),
+        ("`omh-code-review` as a gate",),
+        "[capability:delivery_boundary] Run `code-review` as a gate after implementation evidence "
+        "exists; review preparation alone is not review evidence.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.docs_sync",
-        "safety_rules",
+        _SAFETY_RULES,
         "Run docs sync only when behavior, setup, commands, or public claims changed.",
         "unique",
         "missing_docs_sync",
-        (SectionRequirement("Safety rules", ("docs sync only when",)),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:delivery_boundary] Run docs sync only when behavior, setup, commands, "
-                "examples, or public claims changed.",
-            ),
-        ),
+        ("docs sync only when",),
+        "[capability:delivery_boundary] Run docs sync only when behavior, setup, commands, "
+        "examples, or public claims changed.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.evidence_state_separation",
-        "quality_bar",
+        _QUALITY_BAR,
         "End with a PR-ready or PR-observed report that separates prepared, executed, reviewed, verified, CI, and PR evidence.",
         "shared_with",
         "evidence_state_collapse",
-        (
-            SectionRequirement(
-                "Quality bar",
-                ("separates prepared, executed, reviewed, verified, CI, and PR evidence",),
-            ),
-        ),
+        ("separates prepared, executed, reviewed, verified, CI, and PR evidence",),
+        "[capability:delivery_boundary] End a delivery cycle with a PR-ready or PR-observed report "
+        "that separates prepared, executed, reviewed, verified, CI, and PR evidence.",
         shared_with=("team",),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:delivery_boundary] End a delivery cycle with a PR-ready or PR-observed report "
-                "that separates prepared, executed, reviewed, verified, CI, and PR evidence.",
-            ),
-        ),
         notes=(
             "team's worker-evidence separation duty is satisfied by the target's pre-existing checklist "
             "line, so removal of this carrier fires exactly this code."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.owner_neutrality",
-        "handoff_policy",
+        _HANDOFF_POLICY,
         "...convert implementation into a selected executor/runtime handoff such as Codex, Claude Code, OMX/pi-family/OMC, another coding agent, or explicit Hermes coding runtime only when the user accepts that owner.",
         "unique",
         "owner_neutrality_lost",
-        (SectionRequirement("Handoff policy", ("only when the user accepts that owner",)),),
-        carried=(
-            CarriedEntry(
-                "handoff_policy",
-                "[capability:delivery_boundary] Convert implementation into an external executor/runtime "
-                "handoff such as Codex, Claude Code, OMX/pi-family/OMC, or another coding agent only when the user "
-                "accepts that owner; no external CLI is the default owner, and external handoff is a separate "
-                "opt-in path, never the default recommendation.",
-            ),
-        ),
+        ("only when the user accepts that owner",),
+        "[capability:delivery_boundary] Convert implementation into an external executor/runtime "
+        "handoff such as Codex, Claude Code, OMX/pi-family/OMC, or another coding agent only when the user "
+        "accepts that owner; no external CLI is the default owner, and external handoff is a separate "
+        "opt-in path, never the default recommendation.",
         notes=(
             "Tie-break checked first per plan §8.4: the pre-fold handoff policy speaks about selected "
             "runtime handoffs but never carries the user-accepted-owner clause, so this stays counted."
@@ -786,42 +748,28 @@ _ULTRAPROCESS_OBLIGATIONS = (
             "delivery_boundary -> durable_checkpoint reference, asserted in both rendered directions."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.core_network_boundary",
-        "safety_rules",
+        _SAFETY_RULES,
         "Keep web research source-backed and permission-aware; do not run hidden network or LLM calls from OMH core.",
         "unique",
         "missing_core_network_boundary",
-        (SectionRequirement("Safety rules", ("hidden network or LLM calls",)),),
-        carried=(
-            CarriedEntry(
-                "safety_rules",
-                "[capability:delivery_boundary] Keep web research source-backed and permission-aware; do "
-                "not run hidden network or LLM calls from OMH core.",
-            ),
-        ),
+        ("hidden network or LLM calls",),
+        "[capability:delivery_boundary] Keep web research source-backed and permission-aware; do "
+        "not run hidden network or LLM calls from OMH core.",
     ),
-    _obligation(
+    _section_obligation(
         "ultraprocess.loop_routing_boundary",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "The user wants an open-ended feedback loop or long-horizon campaign; use `loop` instead.",
         "unique",
         "missing_loop_routing_boundary",
-        (
-            # The rendered body names the sibling by the label `skill_view`
-            # loads (`loadable_skill_mentions` in `skills/render.py`); the
-            # carried catalog line below keeps the canonical `loop`.
-            SectionRequirement(
-                "Do Not Use When", ("open-ended feedback loop or long-horizon campaign", "use `ulw-loop`")
-            ),
-        ),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:delivery_boundary] The user wants an open-ended feedback loop or long-horizon "
-                "campaign; use `loop` instead.",
-            ),
-        ),
+        # The rendered body names the sibling by the label `skill_view`
+        # loads (`loadable_skill_mentions` in `skills/render.py`); the
+        # carried catalog line below keeps the canonical `loop`.
+        ("open-ended feedback loop or long-horizon campaign", "use `ulw-loop`"),
+        "[capability:delivery_boundary] The user wants an open-ended feedback loop or long-horizon "
+        "campaign; use `loop` instead.",
         notes=(
             "`loop` is retained, so the admission rule makes this boundary ineligible for "
             "dissolves_on_fold; it is the goal-mutability axis's load-bearing distinction."
@@ -850,117 +798,82 @@ _ULTRAPROCESS_OBLIGATIONS = (
 )
 
 _RALPH_OBLIGATIONS = (
-    _obligation(
+    _section_obligation(
         "ralph.concrete_entry_gate",
-        "quality_bar",
+        _QUALITY_BAR,
         "Do not enter a finish-until-done loop until scope, acceptance criteria, and verification commands are concrete.",
         "unique",
         "missing_concrete_entry_gate",
-        (
-            SectionRequirement(
-                "Quality bar",
-                ("finish-until-done loop until scope, acceptance criteria, and verification commands are concrete",),
-            ),
-        ),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:single_owner_persistence] Do not enter a finish-until-done loop until scope, "
-                "acceptance criteria, and verification commands are concrete.",
-            ),
-        ),
+        ("finish-until-done loop until scope, acceptance criteria, and verification commands are concrete",),
+        "[capability:single_owner_persistence] Do not enter a finish-until-done loop until scope, "
+        "acceptance criteria, and verification commands are concrete.",
         notes="Also carries ralph.required_inputs -- 'concrete scope', 'acceptance criteria', 'verification commands'.",
     ),
-    _obligation(
+    _section_obligation(
         "ralph.tracked_runtime_evidence",
-        "quality_bar",
+        _QUALITY_BAR,
         "For coding edits, prepare and track selected runtime evidence instead of implying unobserved work happened.",
         "unique",
         "missing_tracked_runtime_evidence",
-        (SectionRequirement("Quality bar", ("prepare and track the selected runtime path",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:single_owner_persistence] For single-owner coding edits, prepare and track the "
-                "selected runtime path instead of implying unobserved work happened or hiding execution "
-                "inside chat narration.",
-            ),
-        ),
+        ("prepare and track the selected runtime path",),
+        "[capability:single_owner_persistence] For single-owner coding edits, prepare and track the "
+        "selected runtime path instead of implying unobserved work happened or hiding execution "
+        "inside chat narration.",
         notes="Also carries ralph.handoff_policy -- '...instead of hiding execution inside chat narration.'",
     ),
-    _obligation(
+    _section_obligation(
         "ralph.observed_completion_gate",
-        "quality_bar",
+        _QUALITY_BAR,
         "Report completion only from observed execution and verification evidence.",
         "unique",
         "missing_observed_completion_gate",
-        (SectionRequirement("Quality bar", ("only from observed execution and verification evidence",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:single_owner_persistence] Report single-owner completion only from observed "
-                "execution and verification evidence, with remaining risks named.",
-            ),
-        ),
+        ("only from observed execution and verification evidence",),
+        "[capability:single_owner_persistence] Report single-owner completion only from observed "
+        "execution and verification evidence, with remaining risks named.",
         notes="Also carries ralph.expected_outputs -- 'completed work summary', 'verification evidence', 'remaining risks'.",
     ),
-    _obligation(
+    _section_obligation(
         "ralph.persistence_to_durable_boundary",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "Progress must survive sessions as a ledger with multiple checkpoints and a final gate; use `ultragoal`.",
         "unique",
         "missing_persistence_to_durable_boundary",
-        (SectionRequirement("Do Not Use When", ("survive sessions as a ledger", "`durable_checkpoint`")),),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:single_owner_persistence] Progress must survive sessions as a ledger with "
-                "multiple checkpoints and a final gate; use the `durable_checkpoint` capability.",
-            ),
-        ),
+        ("survive sessions as a ledger", "`durable_checkpoint`"),
+        "[capability:single_owner_persistence] Progress must survive sessions as a ledger with "
+        "multiple checkpoints and a final gate; use the `durable_checkpoint` capability.",
         notes=(
             "`ultragoal` is folding (admissible for dissolves) but the boundary still discriminates two "
             "surviving capabilities, so it is carried as the internal single_owner_persistence -> "
             "durable_checkpoint reference, mirroring the ultraprocess -> ultragoal precedent."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ralph.direct_handling_boundary",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "The request is a settings-only change, one bounded edit that is explicitly low-risk and has a direct owner and verification path, or a direct answer/diagnosis; handle it directly instead of opening a finish-until-done loop.",
         "shared_with",
         "missing_direct_handling_boundary",
-        (SectionRequirement("Do Not Use When", ("a finish-until-done loop, or a goal ledger",)),),
+        ("a finish-until-done loop, or a goal ledger",),
+        "[capability:single_owner_persistence] The request is a settings-only change, one bounded "
+        "edit that is explicitly low-risk and has a direct owner and verification path, or a direct "
+        "answer/diagnosis; use one direct owner instead of opening parallel delivery lanes, a "
+        "finish-until-done loop, or a goal ledger.",
         shared_with=("ultragoal",),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:single_owner_persistence] The request is a settings-only change, one bounded "
-                "edit that is explicitly low-risk and has a direct owner and verification path, or a direct "
-                "answer/diagnosis; use one direct owner instead of opening parallel delivery lanes, a "
-                "finish-until-done loop, or a goal ledger.",
-            ),
-        ),
         notes=(
             "One carrier covers ralph's finish-until-done denial and ultragoal's settings-only/single-turn "
             "goal-ledger denial; counted once, attributed to both. The target's pre-existing settings-only "
             "line denies only parallel delivery lanes, so this stays counted."
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ralph.persistence_run_record",
-        "artifact_expectations",
+        _ARTIFACT_EXPECTATIONS,
         "goal-execution run record",
         "unique",
         "missing_persistence_run_record",
-        (SectionRequirement("Artifact expectations", ("goal-execution run record",)),),
-        carried=(
-            CarriedEntry(
-                "artifact_expectations",
-                "[capability:single_owner_persistence] goal-execution run record with checkpoint or final "
-                "evidence when available",
-            ),
-        ),
+        ("goal-execution run record",),
+        "[capability:single_owner_persistence] goal-execution run record with checkpoint or final "
+        "evidence when available",
         notes="Also carries ralph.artifact_expectations -- 'checkpoint or final evidence when available'.",
     ),
     _obligation(
@@ -974,52 +887,37 @@ _RALPH_OBLIGATIONS = (
 )
 
 _ULTRAGOAL_OBLIGATIONS = (
-    _obligation(
+    _section_obligation(
         "ultragoal.durable_ledger",
-        "quality_bar",
+        _QUALITY_BAR,
         "Keep goal state durable, inspectable, and separate from chat narration.",
         "unique",
         "missing_durable_ledger",
-        (SectionRequirement("Quality bar", ("durable, inspectable, and separate from chat narration",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:durable_checkpoint] Keep goal state durable, inspectable, and separate from "
-                "chat narration in the metadata-only .omh/goals goal_ledger/v1.",
-            ),
-        ),
+        ("durable, inspectable, and separate from chat narration",),
+        "[capability:durable_checkpoint] Keep goal state durable, inspectable, and separate from "
+        "chat narration in the metadata-only .omh/goals goal_ledger/v1.",
         notes="Also carries ultragoal.handoff_policy and artifact_expectations ledger duties.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.checkpoint_discipline",
-        "quality_bar",
+        _QUALITY_BAR,
         "Checkpoint every success, blocker, and final quality gate with fresh evidence.",
         "unique",
         "missing_checkpoint_discipline",
-        (SectionRequirement("Quality bar", ("Checkpoint every success, blocker, and final quality gate",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:durable_checkpoint] Checkpoint every success, blocker, and final quality gate "
-                "with fresh evidence.",
-            ),
-        ),
+        ("Checkpoint every success, blocker, and final quality gate",),
+        "[capability:durable_checkpoint] Checkpoint every success, blocker, and final quality gate "
+        "with fresh evidence.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.completion_gate",
-        "quality_bar",
+        _QUALITY_BAR,
         "Reject completion with a summary-only goal_completion_gate/v1 result until required criteria, blockers, and explicitly linked runtime runs are satisfied.",
         "unique",
         "missing_completion_gate",
-        (SectionRequirement("Quality bar", ("summary-only goal_completion_gate/v1",)),),
-        carried=(
-            CarriedEntry(
-                "quality_bar",
-                "[capability:durable_checkpoint] Reject completion with a summary-only "
-                "goal_completion_gate/v1 result until required criteria, blockers, and explicitly linked "
-                "runtime runs are satisfied.",
-            ),
-        ),
+        ("summary-only goal_completion_gate/v1",),
+        "[capability:durable_checkpoint] Reject completion with a summary-only "
+        "goal_completion_gate/v1 result until required criteria, blockers, and explicitly linked "
+        "runtime runs are satisfied.",
     ),
     _obligation(
         "ultragoal.next_action_status",
@@ -1046,143 +944,94 @@ _ULTRAGOAL_OBLIGATIONS = (
             "blocked, or continue with the exact remaining checkpoint.'"
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.linked_milestone_evidence",
-        "final_checklist",
+        _FINAL_CHECKLIST,
         "All explicitly linked coding milestones have matching observed runtime evidence or are still named as gaps.",
         "unique",
         "missing_linked_milestone_evidence",
-        (SectionRequirement("Completion Checklist", ("explicitly linked coding milestones",)),),
-        carried=(
-            CarriedEntry(
-                "final_checklist",
-                "[capability:durable_checkpoint] All explicitly linked coding milestones have matching "
-                "observed runtime evidence or stay prepared_not_observed and named as gaps without closing "
-                "the goal.",
-            ),
-        ),
+        ("explicitly linked coding milestones",),
+        "[capability:durable_checkpoint] All explicitly linked coding milestones have matching "
+        "observed runtime evidence or stay prepared_not_observed and named as gaps without closing "
+        "the goal.",
         notes=(
             "Also carries ultragoal.recovery_notes -- 'If linked runtime evidence is missing, keep coding "
             "milestones prepared_not_observed and do not close the goal.'"
         ),
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.background_milestone_reporting",
-        "final_checklist",
+        _FINAL_CHECKLIST,
         "Long-running or background executor milestones report observed handles, current state, changed-file summaries, missing checks, and prepared-vs-observed boundaries while work is running.",
         "unique",
         "missing_background_milestone_reporting",
-        (
-            SectionRequirement(
-                "Completion Checklist", ("observed handles, current state, changed-file summaries",)
-            ),
-        ),
-        carried=(
-            CarriedEntry(
-                "final_checklist",
-                "[capability:durable_checkpoint] Long-running or background executor milestones report "
-                "observed handles, current state, changed-file summaries, missing checks, and "
-                "prepared-vs-observed boundaries while work is running.",
-            ),
-        ),
+        ("observed handles, current state, changed-file summaries",),
+        "[capability:durable_checkpoint] Long-running or background executor milestones report "
+        "observed handles, current state, changed-file summaries, missing checks, and "
+        "prepared-vs-observed boundaries while work is running.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.merge_claim_verification",
-        "final_checklist",
+        _FINAL_CHECKLIST,
         "Branch, PR, CI, review, and merge claims are verified against local HEAD, remote branch SHA, PR head SHA, and merge commit before saying a fix landed.",
         "unique",
         "missing_merge_claim_verification",
-        (
-            SectionRequirement(
-                "Completion Checklist",
-                ("local HEAD, remote branch SHA, PR head SHA, and merge commit",),
-            ),
-        ),
-        carried=(
-            CarriedEntry(
-                "final_checklist",
-                "[capability:durable_checkpoint] Branch, PR, CI, review, and merge claims are verified "
-                "against local HEAD, remote branch SHA, PR head SHA, and merge commit before saying a fix "
-                "landed.",
-            ),
-        ),
+        ("local HEAD, remote branch SHA, PR head SHA, and merge commit",),
+        "[capability:durable_checkpoint] Branch, PR, CI, review, and merge claims are verified "
+        "against local HEAD, remote branch SHA, PR head SHA, and merge commit before saying a fix "
+        "landed.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.checkpoint_resume",
-        "recovery_notes",
+        _RECOVERY_NOTES,
         "If the goal ledger is stale or missing, inspect .omh/goals and ask which checkpoint to resume before continuing.",
         "unique",
         "missing_checkpoint_resume",
-        (SectionRequirement("Recovery Notes", (".omh/goals", "which checkpoint to resume")),),
-        carried=(
-            CarriedEntry(
-                "recovery_notes",
-                "[capability:durable_checkpoint] If the goal ledger is stale or missing, inspect .omh/goals "
-                "and ask which checkpoint to resume before continuing.",
-            ),
-        ),
+        (".omh/goals", "which checkpoint to resume"),
+        "[capability:durable_checkpoint] If the goal ledger is stale or missing, inspect .omh/goals "
+        "and ask which checkpoint to resume before continuing.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.blocker_checkpoint",
-        "recovery_notes",
+        _RECOVERY_NOTES,
         "If a blocker checkpoint exists, keep the goal open and record the blocker plus the smallest unblock action.",
         "unique",
         "missing_blocker_checkpoint",
-        (SectionRequirement("Recovery Notes", ("keep the goal open", "smallest unblock action")),),
-        carried=(
-            CarriedEntry(
-                "recovery_notes",
-                "[capability:durable_checkpoint] If a blocker checkpoint exists, keep the goal open and "
-                "record the blocker plus the smallest unblock action.",
-            ),
-        ),
+        ("keep the goal open", "smallest unblock action"),
+        "[capability:durable_checkpoint] If a blocker checkpoint exists, keep the goal open and "
+        "record the blocker plus the smallest unblock action.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.goal_loop_boundary",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "The next work must be discovered or reframed repeatedly through research and feedback cycles; use `loop`.",
         "unique",
         "missing_goal_loop_boundary",
-        (SectionRequirement("Do Not Use When", ("discovered or reframed repeatedly",)),),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:durable_checkpoint] The next work must be discovered or reframed repeatedly "
-                "through research and feedback cycles; use `loop`.",
-            ),
-        ),
+        ("discovered or reframed repeatedly",),
+        "[capability:durable_checkpoint] The next work must be discovered or reframed repeatedly "
+        "through research and feedback cycles; use `loop`.",
         notes="`loop` is retained, so the admission rule keeps this boundary counted.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.durable_to_persistence_boundary",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "One concrete, already-scoped task only needs one owner to finish and verify; use `ralph`.",
         "unique",
         "missing_durable_to_persistence_boundary",
-        (SectionRequirement("Do Not Use When", ("one owner to finish and verify", "`single_owner_persistence`")),),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:durable_checkpoint] One concrete, already-scoped task only needs one owner to "
-                "finish and verify; use the `single_owner_persistence` capability.",
-            ),
-        ),
+        ("one owner to finish and verify", "`single_owner_persistence`"),
+        "[capability:durable_checkpoint] One concrete, already-scoped task only needs one owner to "
+        "finish and verify; use the `single_owner_persistence` capability.",
         notes="Reciprocal of ralph.persistence_to_durable_boundary; survives as an internal reference.",
     ),
-    _obligation(
+    _section_obligation(
         "ultragoal.inspectable_goal_entry",
-        "do_not_use_when",
+        _DO_NOT_USE_WHEN,
         "Acceptance criteria, current checkpoint, and final gate expectations are too vague to make a goal inspectable.",
         "unique",
         "missing_inspectable_goal_entry",
-        (SectionRequirement("Do Not Use When", ("too vague to make a goal inspectable",)),),
-        carried=(
-            CarriedEntry(
-                "do_not_use_when",
-                "[capability:durable_checkpoint] Acceptance criteria, current checkpoint, and final gate "
-                "expectations are too vague to make a goal inspectable.",
-            ),
-        ),
+        ("too vague to make a goal inspectable",),
+        "[capability:durable_checkpoint] Acceptance criteria, current checkpoint, and final gate "
+        "expectations are too vague to make a goal inspectable.",
     ),
     _obligation(
         "ultragoal.engine_entry_confirmation",

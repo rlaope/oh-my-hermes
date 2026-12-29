@@ -7,9 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding import _hermes_child_process  # noqa: E402
 from omh.coding import skill_load_observation as observation  # noqa: E402

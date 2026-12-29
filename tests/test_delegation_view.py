@@ -19,10 +19,9 @@ import random
 import re
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains
 from _delegation_graphs import (  # noqa: E402
     dag_export_button_repair_run,
     dag_export_repair_run,
@@ -858,8 +857,7 @@ class TreeTests(unittest.TestCase):
         self.assertEqual(docs.split()[-3:], ["writing", "handed", "out"], "no `?` where the model is not known yet")
         self.assertNotIn("?", text(dag_export_run(), width=120, layout="tree"))
         narrow = text(dag_export_run(), width=60, layout="tree")
-        self.assertIn("writing · handed out", narrow)
-        self.assertIn("unspecified-high · waits on 3 lanes", narrow)
+        assert_contains(self, narrow, "writing · handed out", "unspecified-high · waits on 3 lanes")
         bare = graph([root(model="", effort=""), {"id": "x", "kind": "lane", "state": "dispatched"}],
                      [("root", "x", "dispatch")])
         self.assertIn("? · dispatched", text(bare, width=60, layout="tree"), "one `?` where neither is known")
@@ -942,8 +940,7 @@ class TreeTests(unittest.TestCase):
         self.assertIn("+3 more nodes", drawn)
         self.assertNotIn("+1 more nodes", drawn)
         self.assertNotIn("+2 more nodes", drawn, "the drawn outside lanes are no part of the omitted count")
-        self.assertIn("outside DAG", drawn)
-        self.assertIn("Fix the typo", drawn)
+        assert_contains(self, drawn, "outside DAG", "Fix the typo")
 
     def test_a_cut_that_hides_only_nested_children_of_the_last_group_is_counted_under_it(self) -> None:
         nested_cut = graph(
@@ -1041,8 +1038,7 @@ class ReviewTests(unittest.TestCase):
         drawn |= set(render_delegation_view(unknown, width=80).text())
         lines_only = {char for char in drawn if not char.isascii() and not char.isalnum() and char not in "인증모듈문서정리"}
         self.assertEqual(lines_only - set(DELEGATION_VIEW_PROBE), set())
-        self.assertIn("↻", lines_only)
-        self.assertIn("↓", lines_only)
+        assert_contains(self, lines_only, "↻", "↓")
 
     def test_a_folded_box_keeps_its_status_word_in_both_charsets(self) -> None:
         focus = Focus(node="d:r1:cli", folded=frozenset({"d:r1:api", "d:r1:cli"}))
@@ -1424,8 +1420,7 @@ class FieldTests(unittest.TestCase):
         stuck = graph([root(), lane("s", "Fan out", "codex", "gpt-6.1-sol", "high", "stuck", elapsed=400,
                                      status="stuck: same error")], [("root", "s", "dispatch")])
         drawn = text(stuck, width=80)
-        self.assertIn("! Stuck 6m 40s: same error", drawn)
-        self.assertIn("Running · Done 0/1 · 1 stuck", drawn)
+        assert_contains(self, drawn, "! Stuck 6m 40s: same error", "Running · Done 0/1 · 1 stuck")
         self.assertNotIn("● ", drawn)
 
     def test_waves_of_one_root_are_one_frontier_and_the_tree_keeps_their_labels(self) -> None:

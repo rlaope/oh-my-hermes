@@ -139,7 +139,7 @@ from typing import Any, Final
 
 from ..maintenance.drift import drift_report
 from ..skills.validation import validate_catalog_contract
-from ..system.append_only_store import RAW_OR_HIDDEN_KEYS, is_unsafe_metadata_line
+from ..system.append_only_store import RAW_OR_HIDDEN_KEYS, is_unsafe_metadata_line, _append_record_shape_errors
 from .native_capability_blueprint import (
     IMPLEMENTATION_CLAIM_KEYS,
     NATIVE_CAPABILITY_SURFACES,
@@ -459,19 +459,11 @@ def validate_native_capability_quality_gate(gate: Any) -> list[str]:
             f"{_LABEL} must not carry implementation-claim keys: {claims_implementation}; a structural "
             "gate reports what exists in this tree and never reports that something ran"
         )
-    forbidden = sorted(key for key in gate if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    unexpected = sorted(
-        set(gate) - set(NATIVE_CAPABILITY_QUALITY_GATE_KEYS) - set(claims_implementation) - set(forbidden)
+    _append_record_shape_errors(
+        errors, gate, NATIVE_CAPABILITY_QUALITY_GATE_KEYS, NATIVE_CAPABILITY_QUALITY_GATE_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_implementation,
     )
-    if unexpected:
-        errors.append(f"{_LABEL} has unsupported keys: {unexpected}")
-    missing = sorted(set(NATIVE_CAPABILITY_QUALITY_GATE_KEYS) - set(gate))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if gate.get("schema_version") != NATIVE_CAPABILITY_QUALITY_GATE_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {NATIVE_CAPABILITY_QUALITY_GATE_SCHEMA_VERSION}")
     if gate.get("privacy") != QUALITY_GATE_PRIVACY:
         errors.append(f"{_LABEL} privacy must be {QUALITY_GATE_PRIVACY}")
     if gate.get("claim_boundary") != NATIVE_CAPABILITY_QUALITY_GATE_CLAIM_BOUNDARY:

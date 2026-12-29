@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import os
 import sqlite3
 import subprocess
@@ -172,23 +173,19 @@ class WatchesUnitTests(unittest.TestCase):
     def test_watch_detail_shows_execution_vs_delivery_signal_retry_and_bounded_runs_incidents(self) -> None:
         snap = _sample_snapshot(BoardView(tab="watches", watch_key=("default", "job-action")))
         text = "\n".join(lines_text(watch_detail_lines(snap, ("default", "job-action"), NOW, 120, DEFAULT_THEME)))
-        self.assertIn("Activity & proof", text)
-        self.assertIn("Execution: ok", text)
-        self.assertIn("Delivery: silent_green", text)
-        self.assertIn("silent-green (refused: not_in_channel)", text)
-        self.assertIn("ex-0", text)
-        self.assertIn("ex-4", text)
+        assert_contains(self, text,
+            "Activity & proof", "Execution: ok", "Delivery: silent_green", "silent-green (refused: not_in_channel)",
+            "ex-0", "ex-4",
+        )
         self.assertNotIn("ex-5", text)
-        self.assertIn("inc-0", text)
-        self.assertIn("inc-4", text)
+        assert_contains(self, text, "inc-0", "inc-4")
         self.assertNotIn("inc-5", text)
 
         never_text = "\n".join(lines_text(watch_detail_lines(snap, ("default", "job-never"), NOW, 120, DEFAULT_THEME)))
         self.assertIn(NEVER_RAN_SUBTEXT, never_text)
 
         retry_text = "\n".join(lines_text(watch_detail_lines(snap, ("default", "job-retry"), NOW, 120, DEFAULT_THEME)))
-        self.assertIn("attempt 2", retry_text)
-        self.assertIn("429 rate limit", retry_text)
+        assert_contains(self, retry_text, "attempt 2", "429 rate limit")
 
     def test_watch_detail_reads_local_intent_link(self) -> None:
         from tempfile import TemporaryDirectory
@@ -208,8 +205,7 @@ class WatchesUnitTests(unittest.TestCase):
             key = ("default", "job-action")
             snapshot = BoardSnapshot(BoardView(tab="watches", watch_key=key), (), watches_view=view)
             text = "\n".join(lines_text(watch_detail_lines(snapshot, key, NOW, 120, DEFAULT_THEME)))
-            self.assertIn("Recurring intent: daily-intent", text)
-            self.assertIn("Drift: paused_mismatch", text)
+            assert_contains(self, text, "Recurring intent: daily-intent", "Drift: paused_mismatch")
 
     def test_only_watch_detail_resolves_the_local_intent_store(self) -> None:
         from omh.tui.bot_board import read_board
@@ -371,8 +367,7 @@ class WatchesUnitTests(unittest.TestCase):
         self.assertFalse(board.search_active)
         self.assertEqual(board._search_query, "token")
         rendered = board.frame(100, 12, DEFAULT_THEME)
-        self.assertIn("/token", rendered)
-        self.assertIn("read-only", rendered)
+        assert_contains(self, rendered, "/token", "read-only")
 
         # First Esc clears committed search before second Esc backs out to Watches list
         self.assertTrue(board.handle_key(Key(ESCAPE), 12))
@@ -451,8 +446,7 @@ class WatchesUnitTests(unittest.TestCase):
         self.assertTrue(board.handle_key(Key(ENTER), 24))
         board.frame(100, 30, DEFAULT_THEME)
         form_screen = "\n".join(lines_text(board.lines))
-        self.assertIn("GitHub", form_screen)
-        self.assertIn("Target", form_screen)
+        assert_contains(self, form_screen, "GitHub", "Target")
 
 
 class WatchesAppTests(FixtureRoot):

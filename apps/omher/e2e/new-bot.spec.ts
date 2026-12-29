@@ -3,41 +3,24 @@
 // template the new bot's main chat gets exactly one message, the template's `/omh-bot-template` line. A bot that has no
 // oh-my-hermes skills yet waits for Apply template; no template, or no oh-my-hermes, still makes a bot.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 const APPLY = { name: "omh-bot-template", description: "Apply one OMH bot template in this bot's own chat." };
 
 async function openNewBot(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the gallery lists OMH's templates beside No template, and the name follows Hermes' rule", async ({ page }) => {
   await openNewBot(page);
@@ -189,8 +172,7 @@ test("without oh-my-hermes, or one that gives no templates, the gallery says so 
   await expect(page.getByTestId("addbot-gallery").getByRole("radio")).toHaveCount(1);
   await mock("mock.templates", { omh: "unavailable" });
   // New reads the templates each time it opens
-  await page.getByTestId("addbot-tab-here").click();
-  await page.getByTestId("addbot-new-open").click();
+  for (const id of ["addbot-tab-here", "addbot-new-open"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("addbot-omh-unavailable")).toContainText("oh-my-hermes gave no bot templates");
   await page.getByTestId("addbot-name").fill("plain");
   await page.getByTestId("addbot-create").click();
@@ -248,8 +230,7 @@ test("Add a bot has a visible label and remains reachable at the minimum sidebar
 });
 
 test("clearing a sidebar search restores the list and keeps keyboard focus", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const input = page.getByTestId("bot-search");
   await input.fill("unlikely-bot-name");
   await expect(page.getByTestId("bot-kami")).toHaveCount(0);

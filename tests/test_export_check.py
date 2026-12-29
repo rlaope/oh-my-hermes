@@ -15,9 +15,7 @@ import warnings
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import export_check, impact_check
 from omh.plugin_bundle.omh.tools import lsp_nav_tool

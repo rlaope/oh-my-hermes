@@ -5,9 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.runtime.critical_path_health import (  # noqa: E402
     CRITICAL_PATH_HEALTH_SCHEMA_VERSION,

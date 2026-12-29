@@ -19,10 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.capabilities.families import capability_family_projection  # noqa: E402
 from omh.routing.compound_intent import compound_request_segments  # noqa: E402
 from omh.workflows import workflow_composition as composition_module  # noqa: E402
@@ -186,8 +184,7 @@ class StepFieldTests(unittest.TestCase):
         for step in self.payload["steps"]:
             with self.subTest(step=step["step_id"]):
                 boundary = str(step["evidence_boundary"])
-                self.assertIn("proves only that", boundary)
-                self.assertIn("does not prove", boundary)
+                assert_contains(self, boundary, "proves only that", "does not prove")
                 self.assertIn(str(step["capability"]), boundary)
 
     def test_the_record_key_set_is_closed_in_both_directions(self) -> None:
@@ -234,8 +231,7 @@ class MissingCapabilityTests(unittest.TestCase):
         reduced = build_workflow_composition(COMPOUND_OUTCOME, available_capabilities=(kept,))
 
         self.assertEqual(validate_workflow_composition(reduced), [])
-        self.assertEqual(reduced["state"], "composed")
-        self.assertEqual(reduced["next_action"], "report_missing_capabilities")
+        assert_fields(self, reduced, state="composed", next_action="report_missing_capabilities")
         gaps = reduced["missing_capabilities"]
         self.assertTrue(gaps)
         for gap in gaps:
@@ -291,9 +287,7 @@ class MissingCapabilityTests(unittest.TestCase):
             if isinstance(node, ast.ImportFrom) and node.module
         }
 
-        self.assertNotIn("..install.installer", imported)
-        self.assertNotIn("..install.plugin_pack", imported)
-        self.assertNotIn("..skills.packaging", imported)
+        assert_excludes(self, imported, "..install.installer", "..install.plugin_pack", "..skills.packaging")
 
     def test_install_policy_says_installation_stays_a_user_action(self) -> None:
         payload = build_workflow_composition(COMPOUND_OUTCOME)
@@ -316,8 +310,7 @@ class OwnershipGuardTests(unittest.TestCase):
         for step in payload["steps"]:
             with self.subTest(step=step["step_id"]):
                 if step["capability_family"] == DELEGATED_CODING_FAMILY:
-                    self.assertEqual(step["owner_kind"], "delegated_coding")
-                    self.assertEqual(step["owner"], "claude-code")
+                    assert_fields(self, step, owner_kind="delegated_coding", owner="claude-code")
                     self.assertNotEqual(step["owner"], HERMES_RETAINED_OWNER)
                 else:
                     self.assertEqual(step["owner_kind"], "hermes_retained")
@@ -388,10 +381,9 @@ class NoComposablePathTests(unittest.TestCase):
         payload = build_workflow_composition("fix the login bug")
 
         self.assertEqual(validate_workflow_composition(payload), [])
-        self.assertEqual(payload["state"], "not_compound")
-        self.assertEqual(payload["steps"], [])
-        self.assertEqual(payload["step_count"], 0)
-        self.assertEqual(payload["next_action"], "use_single_capability_plan")
+        assert_fields(self, payload,
+            state="not_compound", steps=[], step_count=0, next_action="use_single_capability_plan",
+        )
         self.assertFalse(payload["compound_intent"]["recognized"])
         self.assertIn("one outcome", str(payload["compound_intent"]["reason"]))
 
@@ -400,8 +392,7 @@ class NoComposablePathTests(unittest.TestCase):
 
         self.assertEqual(validate_workflow_composition(payload), [])
         self.assertEqual(payload["state"], "no_composable_path")
-        self.assertEqual(payload["steps"], [])
-        self.assertEqual(payload["next_action"], "ask_which_outcomes_to_compose")
+        assert_fields(self, payload, steps=[], next_action="ask_which_outcomes_to_compose")
         self.assertTrue(payload["compound_intent"]["recognized"])
         reason = str(payload["compound_intent"]["reason"])
         self.assertIn(DELEGATED_CODING_FAMILY, reason)
@@ -460,8 +451,7 @@ class CompoundIntentSegmentationTests(unittest.TestCase):
     def test_a_single_clause_request_stays_whole(self) -> None:
         segments = compound_request_segments("fix the login bug")
 
-        self.assertEqual(segments.segments, ("fix the login bug",))
-        self.assertEqual(segments.connectors, ())
+        assert_attributes(self, segments, segments=("fix the login bug",), connectors=())
         self.assertFalse(segments.segmented)
 
     def test_a_request_with_no_routable_token_yields_no_segment(self) -> None:
@@ -536,23 +526,17 @@ class CompositionSurfaceTests(unittest.TestCase):
         self.assertEqual(validate_workflow_composition(composition), [])
 
     def test_cli_prints_plain_text_by_default(self) -> None:
-        status, stdout, stderr = run_cli(["hermes", "compose", COMPOUND_OUTCOME], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        self.assertIn("Ordered workflow:", stdout)
-        self.assertIn("Next action:", stdout)
+        stdout = assert_cli_ok(self, run_cli(["hermes", "compose", COMPOUND_OUTCOME], output_json=False))
+        assert_contains(self, stdout, "Ordered workflow:", "Next action:")
         self.assertNotIn('"schema_version"', stdout)
 
     def test_cli_json_prints_a_valid_record(self) -> None:
-        status, stdout, stderr = run_cli(["hermes", "compose", "--json", COMPOUND_OUTCOME], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli(["hermes", "compose", "--json", COMPOUND_OUTCOME], output_json=False))
         self.assertEqual(validate_workflow_composition(payload), [])
         self.assertEqual(payload["schema_version"], WORKFLOW_COMPOSITION_SCHEMA_VERSION)
 
     def test_cli_carries_constraints_and_the_selected_coding_owner(self) -> None:
-        status, stdout, stderr = run_cli(
+        payload = assert_cli_json(self, run_cli(
             [
                 "hermes",
                 "compose",
@@ -564,13 +548,9 @@ class CompositionSurfaceTests(unittest.TestCase):
                 COMPOUND_OUTCOME,
             ],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        ))
         self.assertEqual(payload["constraints"], ["no new dependencies"])
-        self.assertEqual(payload["coding_owner"], "codex")
-        self.assertEqual(payload["next_action"], "present_ordered_workflow")
+        assert_fields(self, payload, coding_owner="codex", next_action="present_ordered_workflow")
 
     def test_cli_refuses_hermes_as_the_coding_owner(self) -> None:
         with self.assertRaises(SystemExit) as caught:
@@ -582,8 +562,7 @@ class CompositionSurfaceTests(unittest.TestCase):
         payload = build_workflow_composition(COMPOUND_OUTCOME, available_capabilities=("plan",))
         text = render_workflow_composition_text(payload)
 
-        self.assertIn("Missing capabilities (reported, not installed):", text)
-        self.assertIn("[capability not available]", text)
+        assert_contains(self, text, "Missing capabilities (reported, not installed):", "[capability not available]")
         self.assertIn(WORKFLOW_COMPOSITION_CLAIM_BOUNDARY, text)
         self.assertIn(WORKFLOW_COMPOSITION_INSTALL_POLICY, text)
 

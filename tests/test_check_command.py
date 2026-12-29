@@ -223,9 +223,7 @@ class WhatOmhStartsTests(unittest.TestCase):
     """The real `verify` run, with stand-ins for the package tools that write down how they were started."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.repo, self.bin, self.log = root / "repo", root / "bin", root / "log"
         self.bin.mkdir()
         _init_repo(self.repo)

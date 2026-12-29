@@ -5,9 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.core.errors import OmhError
 from omh.install.installer import install_skill_pack
 from omh.paths import OmhPaths

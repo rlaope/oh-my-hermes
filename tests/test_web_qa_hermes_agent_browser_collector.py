@@ -12,9 +12,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Protocol
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.web_qa_observation import build_web_qa_observation
 from omh.workflows.web_qa_observation_plan import build_web_qa_observation_plan
 from test_web_qa_observation import object_list, object_value

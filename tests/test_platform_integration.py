@@ -31,12 +31,10 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
+from _cli_harness import assert_cli_error, assert_cli_json, cli_homes, run_cli
 
 from omh.paths import resolve_paths
 from omh.runtime_records import validate_wrapper_session_record
@@ -75,19 +73,21 @@ def _whatsapp_key(*, source: str = "generic", thread: bool = True) -> str:
     return parts
 
 
+def _platform_chat_args(source: str, context: str, message: str) -> list[str]:
+    return ["chat", "interact", "--source", source, "--platform-context-json", context, "--json", message]
+
+
+def _generic_payload(message: str, context, **options):
+    return build_chat_interaction_payload(message, source="generic", platform_context=context, **options)
+
+
 class DirectApiPlatformContextTests(unittest.TestCase):
     def test_generic_source_with_whatsapp_context_attaches_envelope(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
 
         envelope = payload["platform"]
-        self.assertEqual(envelope["schema_version"], "omh_platform_envelope/v1")
-        self.assertEqual(envelope["platform_id"], "whatsapp")
-        self.assertEqual(envelope["transport_source"], "generic")
-        self.assertEqual(envelope["session_scope"], "conversation")
+        assert_fields(self, envelope, schema_version="omh_platform_envelope/v1", platform_id="whatsapp")
+        assert_fields(self, envelope, transport_source="generic", session_scope="conversation")
         self.assertEqual(
             envelope["identity"],
             {
@@ -100,16 +100,9 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         self.assertEqual(payload["source"], "generic")
 
     def test_thread_key_has_no_event_id_or_message_hash(self) -> None:
-        first = build_chat_interaction_payload(
-            "first message",
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-            source_metadata={"source_event_id": "event-a"},
-        )
-        second = build_chat_interaction_payload(
-            "a different second message",
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
+        first = _generic_payload("first message", _WHATSAPP_CONTEXT, source_metadata={"source_event_id": "event-a"})
+        second = _generic_payload(
+            "a different second message", _WHATSAPP_CONTEXT,
             source_metadata={"source_event_id": "event-b"},
         )
 
@@ -120,27 +113,16 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_thread_key_omits_thread_ref_when_not_declared(self) -> None:
         context = {key: value for key, value in _WHATSAPP_CONTEXT.items() if key != "thread_ref"}
-        payload = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=context
-        )
+        payload = _generic_payload(_MESSAGE, context)
         self.assertEqual(payload["thread_key"], _whatsapp_key(thread=False))
 
     def test_thread_key_appends_target_scope_when_target_metadata_present(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-            source_metadata={"agent_ref": "agent-a"},
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT, source_metadata={"agent_ref": "agent-a"})
         self.assertTrue(payload["thread_key"].startswith(_whatsapp_key() + ":target-"))
 
     def test_same_refs_on_whatsapp_and_signal_produce_different_keys(self) -> None:
-        whatsapp = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
-        )
-        signal = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_SIGNAL_CONTEXT
-        )
+        whatsapp = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
+        signal = _generic_payload(_MESSAGE, _SIGNAL_CONTEXT)
         self.assertNotEqual(whatsapp["thread_key"], signal["thread_key"])
         self.assertNotEqual(
             platform_session_id_for_thread_key(whatsapp["thread_key"]),
@@ -149,12 +131,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_missing_conversation_ref_uses_legacy_event_fallback(self) -> None:
         context = {"platform": "whatsapp", "user_ref": "user-9012-ijkl"}
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=context,
-            source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-        )
+        payload = _generic_payload(_MESSAGE, context, source_metadata={"source_event_id": "m1", "channel_ref": "c1"})
 
         self.assertEqual(payload["thread_key"], "generic:c1:m1")
         self.assertEqual(payload["platform"]["session_scope"], "event_fallback")
@@ -166,9 +143,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         # empty message.
         context = {"platform": "whatsapp"}
         legacy = build_chat_interaction_payload(_MESSAGE, source="generic")
-        with_context = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=context
-        )
+        with_context = _generic_payload(_MESSAGE, context)
 
         expected = (
             "generic:channel:"
@@ -212,37 +187,21 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_raw_phone_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"})
 
     def test_raw_email_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "person@example.com"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "person@example.com"})
 
     def test_secret_shaped_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "ghp_0123456789abcdefXYZ"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "ghp_0123456789abcdefXYZ"})
 
     def test_colon_in_conversation_ref_cannot_collide_with_thread_ref_segment(self) -> None:
         # D1 structural collision: before segment encoding, conversation_ref
         # 'conv:th_9' with no thread and conversation_ref 'conv' + thread_ref
         # 'th_9' produced the identical scope 'whatsapp:conv:th_9'.
-        merged = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context={"platform": "whatsapp", "conversation_ref": "conv:th_9"},
-        )
+        merged = _generic_payload(_MESSAGE, {"platform": "whatsapp", "conversation_ref": "conv:th_9"})
         split = build_chat_interaction_payload(
             _MESSAGE,
             source="generic",
@@ -280,9 +239,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         self.assertNotEqual(scope_plain, scope_percent)
 
     def test_refs_without_reserved_chars_keep_visible_keys(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
         self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_raw_discord_snowflake_ref_rejected_but_prefixed_snowflake_accepted(self) -> None:
@@ -315,10 +272,13 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         )
 
 
+def _whatsapp_source(session_scope):
+    return {"platform_id": "whatsapp", "transport_source": "generic", "session_scope": session_scope}
+
+
 class WrapperSessionPlatformContextTests(unittest.TestCase):
     def test_two_event_ids_in_one_conversation_resume_one_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             first = create_or_resume_wrapper_session(
                 paths,
@@ -361,8 +321,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
         }
         human_key = "generic:pf-whatsapp:conv-x:th-y"
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             legacy = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", source_metadata=crafted_metadata
@@ -410,8 +369,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
         )
 
     def test_same_refs_on_two_platforms_open_different_sessions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             whatsapp = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -428,8 +386,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_session_record_carries_compact_platform_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -439,22 +396,15 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(session["schema_version"], "wrapper_session/v1")
             self.assertEqual(
                 session["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "conversation",
-                },
+                _whatsapp_source("conversation"),
             )
             # The compact platform block carries identity and scope only:
             # refs, capabilities, and limits never persist inside it. (The
             # session thread_key embeds conversation/thread refs by design --
             # that is the specified key format.)
             persisted_platform = json.dumps(session["platform"], sort_keys=True)
-            self.assertNotIn("conv-1234-abcd", persisted_platform)
-            self.assertNotIn("thread-5678-efgh", persisted_platform)
-            self.assertNotIn("user-9012-ijkl", persisted_platform)
-            self.assertNotIn("capabilities", session["platform"])
-            self.assertNotIn("limits", session["platform"])
+            assert_excludes(self, persisted_platform, "conv-1234-abcd", "thread-5678-efgh", "user-9012-ijkl")
+            assert_excludes_at(self, session, ("platform",), "capabilities", "limits")
             self.assertNotIn("user_ref", json.dumps(session, sort_keys=True))
             self.assertEqual(validate_wrapper_session_record(session), [])
 
@@ -466,8 +416,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_session_record_rejects_platform_transport_mismatch_with_session_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -489,8 +438,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_legacy_session_record_has_no_platform_and_still_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths,
@@ -508,8 +456,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(session), [])
 
     def test_missing_conversation_ref_falls_back_to_legacy_thread_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths,
@@ -522,18 +469,12 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(result["session"]["thread_key"], "generic:c1:m1")
             self.assertEqual(
                 result["session"]["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "event_fallback",
-                },
+                _whatsapp_source("event_fallback"),
             )
             self.assertEqual(validate_wrapper_session_record(result["session"]), [])
 
     def test_unsafe_ref_fails_before_session_directory_creation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with self.assertRaises(PlatformContextError):
                 create_or_resume_wrapper_session(
@@ -546,9 +487,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths.runtime_wrapper_sessions_dir.exists())
 
     def test_unknown_source_fails_before_session_directory_creation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with self.assertRaises(ValueError):
                 create_or_resume_wrapper_session(
@@ -566,10 +505,8 @@ def paths_sessions_created(root: Path) -> bool:
 
 class CliPlatformContextTests(unittest.TestCase):
     def test_cli_interact_accepts_platform_and_context_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, stdout, stderr = run_cli(
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "chat",
@@ -589,42 +526,22 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["platform"]["platform_id"], "whatsapp")
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_interact_context_json_may_carry_platform_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    json.dumps(_WHATSAPP_CONTEXT),
-                    "--json",
-                    _MESSAGE,
-                ],
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            payload = assert_cli_json(self, run_cli(
+                base + _platform_chat_args("generic", json.dumps(_WHATSAPP_CONTEXT), _MESSAGE),
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["platform"]["platform_id"], "whatsapp")
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_session_start_persists_compact_platform(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, stdout, stderr = run_cli(
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "chat",
@@ -637,40 +554,21 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["session"]["thread_key"], _whatsapp_key())
             self.assertEqual(
                 payload["session"]["platform"],
-                {
-                    "platform_id": "whatsapp",
-                    "transport_source": "generic",
-                    "session_scope": "conversation",
-                },
+                _whatsapp_source("conversation"),
             )
             self.assertEqual(validate_wrapper_session_record(payload["session"]), [])
 
     def test_cli_interact_rejects_whatsapp_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             # argparse --source choices stay the five CHAT_SOURCES, so an
             # unsupported source fails closed at parse time with exit code 2.
             with self.assertRaises(SystemExit) as raised:
                 run_cli(
-                    base
-                    + [
-                        "chat",
-                        "interact",
-                        "--source",
-                        "whatsapp",
-                        "--platform-context-json",
-                        json.dumps(_WHATSAPP_CONTEXT),
-                        "--json",
-                        _MESSAGE,
-                    ],
+                    base + _platform_chat_args("whatsapp", json.dumps(_WHATSAPP_CONTEXT), _MESSAGE),
                     output_json=False,
                 )
 
@@ -678,10 +576,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_conflicting_platform_flags(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, _, stderr = run_cli(
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            assert_cli_error(self, run_cli(
                 base
                 + [
                     "chat",
@@ -696,58 +592,28 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_non_object_context_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, _, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    '["whatsapp"]',
-                    "--json",
-                    _MESSAGE,
-                ],
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            assert_cli_error(self, run_cli(
+                base + _platform_chat_args("generic", '["whatsapp"]', _MESSAGE),
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
 
     def test_cli_interact_raw_phone_ref_fails_before_any_session_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, _, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}),
-                    "--json",
-                    _MESSAGE,
-                ],
+        with temporary_omh_workspace(cli_homes) as (root, base):
+            assert_cli_error(self, run_cli(
+                base + _platform_chat_args(
+                    "generic", json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}), _MESSAGE,
+                ),
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_without_platform_flags_is_byte_identical(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             argv = base + [
                 "chat",
                 "interact",

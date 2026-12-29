@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..core.record_values import list_or_empty as _items
 from .ops_service_quality_contracts import JsonObject, JsonValue
 
 
@@ -51,7 +52,3 @@ def _provider_kind(record: JsonObject) -> str:
 
 def _text(value: JsonValue) -> str:
     return value if isinstance(value, str) else ""
-
-
-def _items(value: JsonValue) -> list[JsonValue]:
-    return value if isinstance(value, list) else []

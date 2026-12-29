@@ -7,6 +7,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from _assertions import assert_contains
 from _test_temp_root import make_test_tempdir
 from test_tui_modes import make_app
 from test_tui_muscle_memory import answer_call, send, sent
@@ -93,8 +94,7 @@ class PlacesAppTests(unittest.TestCase):
             {"role": "assistant", "text": "Report ready"}]})
         self.app._render()
         screen = "\n".join(self.app.terminal.screen.lines())
-        self.assertIn("terminal: pytest -q", screen)
-        self.assertIn("Report ready", screen)
+        assert_contains(self, screen, "terminal: pytest -q", "Report ready")
 
     def test_mark_read_requires_fresh_confirmation_and_refuses_running_row(self):
         send(self.app, "/inbox")
@@ -406,8 +406,7 @@ class PlacesAppTests(unittest.TestCase):
         self.assertEqual(app._places_signals, 2)
         before = screen_text(app)
         self.assertIn("Cron incident (runtime): nightly-backup", before)
-        self.assertIn("Pending suggestion: Add weekly digest", before)
-        self.assertIn("daily-report", before)
+        assert_contains(self, before, "Pending suggestion: Add weekly digest", "daily-report")
 
         def resize_terminal() -> None:
             app.terminal.screen.resize(40, 120)
@@ -473,8 +472,7 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
         restarted_screen = screen_text(app2)
         self.assertNotIn("nightly-backup", restarted_screen)
-        self.assertIn("Muted: Pending suggestion: Add weekly", restarted_screen)
-        self.assertIn("daily-report", restarted_screen)
+        assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "daily-report")
         self.assertEqual(app2._places_signals, 0)
         # `u` on the muted row takes the mute back, here and on disk; muting it again keeps the rest of this test.
         press_on(app2, "G")
@@ -513,8 +511,7 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(work_app, lambda: work_app._places_cache.get("signals") is not None)
         self.assertEqual(work_app._places_signals, 2)
         work_screen = screen_text(work_app)
-        self.assertIn("nightly-backup", work_screen)
-        self.assertIn("Add weekly digest", work_screen)
+        assert_contains(self, work_screen, "nightly-backup", "Add weekly digest")
         press_on(work_app, "q")
 
         # Corrupt preference file degrades safely without crashing.

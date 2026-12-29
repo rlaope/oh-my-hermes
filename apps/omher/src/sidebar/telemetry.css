@@ -47,15 +47,19 @@
   font-weight: 600;
 }
 
-.tel-ref {
-  min-width: 32px;
+.tel-ref,
+.tel-peer-btn {
   min-height: 32px;
-  border-radius: 6px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--body);
-  font-size: 14px;
   cursor: pointer;
+}
+
+.tel-ref {
+  min-width: 32px;
+  border-radius: 6px;
+  font-size: 14px;
 }
 
 .tel-peers {
@@ -65,16 +69,11 @@
 }
 
 .tel-peer-btn {
-  min-height: 32px;
   max-width: 100%;
   overflow-wrap: anywhere;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--body);
   font-size: 12px;
-  cursor: pointer;
 }
 
 .tel-peer-btn.on {
@@ -261,11 +260,15 @@
   color: var(--ink);
 }
 
-.tq-meta {
+.tq-meta,
+.tq-sched-row {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.tq-meta {
   max-width: 100%;
 }
 
@@ -300,13 +303,6 @@
 .tq-btn.primary {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.tq-sched-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 .tq-sched-input {

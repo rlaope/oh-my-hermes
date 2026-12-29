@@ -23,6 +23,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
+from _assertions import IS_NONE, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
@@ -114,23 +115,18 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(all(e["status"] == "ok" for e in engines))
 
         qwen = by_engine["ollama"]
-        self.assertEqual(qwen["model"], "qwen4:35b-a3b")
-        self.assertEqual(qwen["params_b"], 35.1)
+        assert_fields(self, qwen, model="qwen4:35b-a3b", params_b=35.1)
         self.assertTrue(qwen["moe"])
-        self.assertEqual(qwen["num_ctx"], 65536)
-        self.assertEqual(qwen["family"], "qwen")
-        self.assertEqual(qwen["recommended_ctx"], 32768)
-        self.assertEqual(qwen["base_url"], "http://127.0.0.1:11434/v1")
+        assert_fields(self, qwen,
+            num_ctx=65536, family="qwen", recommended_ctx=32768, base_url="http://127.0.0.1:11434/v1",
+        )
         self.assertIn("ollama", qwen["launch_recipes"])
         self.assertIn("num_ctx", qwen["launch_recipe"])
         self.assertTrue(qwen["lean_tool_surface"])
 
-        self.assertEqual(by_engine["llamacpp"]["params_b"], 31.0)
-        self.assertEqual(by_engine["llamacpp"]["base_url"], "http://127.0.0.1:8080/v1")
-        self.assertEqual(by_engine["lmstudio"]["params_b"], 3.0)
-        self.assertIsNone(by_engine["lmstudio"]["num_ctx"])
-        self.assertEqual(by_engine["vllm_mlx"]["num_ctx"], 65536)
-        self.assertEqual(by_engine["vllm_mlx"]["family"], "gpt-oss")
+        assert_fields(self, by_engine, "llamacpp", params_b=31.0, base_url="http://127.0.0.1:8080/v1")
+        assert_field_checks(self, by_engine, "lmstudio", params_b=3.0, num_ctx=IS_NONE)
+        assert_fields(self, by_engine, "vllm_mlx", num_ctx=65536, family="gpt-oss")
         self.assertTrue(all(timeout == 0.8 for _, timeout, _ in fake.calls))
 
     def test_partial_failures_and_timeouts_never_raise(self) -> None:
@@ -178,9 +174,7 @@ def _record(model: str, params_b: float | None, *, engine: str = "ollama", num_c
 class PlanTests(unittest.TestCase):
     def test_tier1_moe_model_gets_local_only(self) -> None:
         plan = build_local_setup_plan([_record("qwen4:35b-a3b", 35.1)])
-        self.assertEqual(plan["status"], "ready")
-        self.assertEqual(plan["preset"], "local-only")
-        self.assertEqual(plan["warnings"], [])
+        assert_fields(self, plan, status="ready", preset="local-only", warnings=[])
         self.assertEqual(
             plan["hermes_config_delta"],
             {"model.provider": "custom", "model.default": "qwen4:35b-a3b", "model.base_url": "http://127.0.0.1:11434/v1"},
@@ -193,16 +187,14 @@ class PlanTests(unittest.TestCase):
 
     def test_small_model_gets_hybrid_saver(self) -> None:
         plan = build_local_setup_plan([_record("llama3.2:3b", 3.2)])
-        self.assertEqual(plan["preset"], "hybrid-saver")
-        self.assertEqual(plan["omh_plugin_settings"], {"local_middleware": "auto"})
+        assert_fields(self, plan, preset="hybrid-saver", omh_plugin_settings={"local_middleware": "auto"})
         quick = plan["model_chains"]["categories"]["quick"]
         self.assertEqual(quick[0]["model"], "llama3.2:3b")
 
     def test_largest_estimated_size_is_chosen_by_default(self) -> None:
         plan = build_local_setup_plan([_record("llama3.2:3b", 3.2), _record("gemma4:31b", 31.0)])
         self.assertEqual(plan["model"]["model"], "gemma4:31b")
-        self.assertEqual(plan["preset"], "local-only")
-        self.assertEqual(plan["discovered_count"], 2)
+        assert_fields(self, plan, preset="local-only", discovered_count=2)
 
     def test_size_threshold_is_a_preset_hint_even_for_explicit_models(self) -> None:
         for size, expected in ((19.9, "hybrid-saver"), (20, "local-only")):
@@ -211,8 +203,7 @@ class PlanTests(unittest.TestCase):
                 plan = build_local_setup_plan([model], selected_model="custom-quant")
                 self.assertEqual(plan["preset"], expected)
                 self.assertEqual(plan["selection"]["model_basis"], "explicit")
-                self.assertEqual(plan["selection"]["preset_basis"], "estimated_params")
-                self.assertEqual(plan["selection"]["threshold_params_b"], 20)
+                assert_fields(self, plan, "selection", preset_basis="estimated_params", threshold_params_b=20)
                 self.assertEqual(plan["verification"]["active_model"], "not_observed")
 
     def test_explicit_model_and_preset_override_auto(self) -> None:
@@ -224,21 +215,18 @@ class PlanTests(unittest.TestCase):
 
     def test_unknown_explicit_model_is_reported(self) -> None:
         plan = build_local_setup_plan([_record("llama3.2:3b", 3.2)], selected_model="nope:1b")
-        self.assertEqual(plan["status"], "model_not_found")
-        self.assertEqual(plan["available_models"], ["ollama:llama3.2:3b"])
+        assert_fields(self, plan, status="model_not_found", available_models=["ollama:llama3.2:3b"])
 
     def test_zero_models_gives_next_steps(self) -> None:
         plan = build_local_setup_plan([])
-        self.assertEqual(plan["status"], "no_local_models")
-        self.assertEqual(plan["discovered_count"], 0)
+        assert_fields(self, plan, status="no_local_models", discovered_count=0)
         self.assertTrue(plan["next_steps"])
         self.assertNotIn("model_chains", plan)
 
     def test_num_ctx_below_recommended_warns(self) -> None:
         plan = build_local_setup_plan([_record("qwen4:35b-a3b", 35.0, num_ctx=8192)])
         self.assertEqual(len(plan["warnings"]), 1)
-        self.assertIn("num_ctx=8192", plan["warnings"][0])
-        self.assertIn("32768", plan["warnings"][0])
+        assert_contains_at(self, plan, ("warnings", 0), "num_ctx=8192", "32768")
 
     def test_unset_ollama_num_ctx_warns(self) -> None:
         plan = build_local_setup_plan([_record("qwen4:35b-a3b", 35.0, num_ctx=None)])
@@ -265,9 +253,7 @@ class ApplyTests(unittest.TestCase):
             self.assertFalse(status.startswith("invalid"), status)
             text = config.read_text(encoding="utf-8")
             self.assertIn("default: claude-opus-5-5", text)  # Hermes model.* is never written
-            self.assertIn("limit: 5", text)
-            self.assertIn("local_middleware: 'on'", text)
-            self.assertIn("local_toolset: 'lean'", text)
+            assert_contains(self, text, "limit: 5", "local_middleware: 'on'", "local_toolset: 'lean'")
             self.assertEqual(result["hermes_config"]["status"], "written")
 
     def test_apply_skips_missing_hermes_config(self) -> None:
@@ -389,8 +375,7 @@ class CommandTests(unittest.TestCase):
                 code, out, _ = _run(argv, FakeHttp(self.ROUTES, self.SHOWS), omh_home, hermes_home)
                 self.assertEqual(code, 0)
                 payload = json.loads(out)
-                self.assertEqual(payload["mode"], "dry_run")
-                self.assertIsNone(payload["applied"])
+                assert_field_checks(self, payload, mode="dry_run", applied=IS_NONE)
                 self.assertEqual(payload["plan"]["preset"], "local-only")
                 self.assertEqual(payload["plan"]["selection"]["model_basis"], "largest_estimated_params")
                 self.assertEqual(payload["plan"]["selection"]["preset_basis"], "estimated_params")
@@ -411,15 +396,13 @@ class CommandTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertEqual(payload["mode"], "apply")
             self.assertEqual(payload["plan"]["preset"], "hybrid-saver")
-            self.assertEqual(payload["plan"]["selection"]["model_basis"], "explicit")
-            self.assertEqual(payload["plan"]["selection"]["preset_basis"], "explicit")
+            assert_fields(self, payload, "plan", "selection", model_basis="explicit", preset_basis="explicit")
             self.assertEqual(payload["plan"]["verification"]["active_model"], "not_observed")
             chains = json.loads((omh_home / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertFalse(parse_mixture_chain_overrides(chains)[1].startswith("invalid"))
             self.assertEqual(chains["categories"]["quick"][0]["model"], "llama3.2:3b")
             config = (hermes_home / "config.yaml").read_text(encoding="utf-8")
-            self.assertIn("skin: kami", config)
-            self.assertIn("local_middleware: 'auto'", config)
+            assert_contains(self, config, "skin: kami", "local_middleware: 'auto'")
             self.assertNotIn("model:", config)
 
     def test_human_dry_run_prints_apply_command(self) -> None:
@@ -427,14 +410,11 @@ class CommandTests(unittest.TestCase):
             omh_home, hermes_home = self._homes(tmp)
             code, out, _ = _run(["local-setup"], FakeHttp(self.ROUTES, self.SHOWS), omh_home, hermes_home)
             self.assertEqual(code, 0)
-            self.assertIn("omh local-setup --apply --preset local-only --model qwen4:35b-a3b", out)
-            self.assertIn("hermes config set model.base_url http://127.0.0.1:11434/v1", out)
-            self.assertIn("Dry run; nothing written.", out)
-            self.assertIn("largest estimated parameter count", out)
-            self.assertIn("20B", out)
-            self.assertIn("65536", out)
-            self.assertIn("effective context", out)
-            self.assertIn("unverified", out)
+            assert_contains(self, out,
+                "omh local-setup --apply --preset local-only --model qwen4:35b-a3b",
+                "hermes config set model.base_url http://127.0.0.1:11434/v1", "Dry run; nothing written.",
+                "largest estimated parameter count", "20B", "65536", "effective context", "unverified",
+            )
 
     def test_duplicate_models_show_all_engines_and_preserve_the_plan_on_apply(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -446,14 +426,11 @@ class CommandTests(unittest.TestCase):
             plan = json.loads(out)["plan"]
             self.assertEqual(plan["selection"]["matching_engines"], ["ollama", "llamacpp"])
             self.assertEqual(plan["model"]["engine"], "llamacpp")
-            self.assertIn("Ollama", plan["warnings"][0])
-            self.assertIn("llama.cpp", plan["warnings"][0])
+            assert_contains_at(self, plan, ("warnings", 0), "Ollama", "llama.cpp")
             code, out, err = _run(["local-setup", "--model", "same-20b", "--preset", "local-only"],
                                   fake, omh_home, hermes_home)
             self.assertEqual(code, 0, err)
-            self.assertIn("selected by --model", out)
-            self.assertIn("selected by --preset", out)
-            self.assertIn("Selected Ollama", out)
+            assert_contains(self, out, "selected by --model", "selected by --preset", "Selected Ollama")
             self.assertEqual(_tree(Path(tmp)), before)
             code, out, err = _run([*plan["apply_command"].split()[1:], "--json"], fake, omh_home, hermes_home)
             self.assertEqual(code, 0, err)
@@ -472,10 +449,9 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(plan["preset"], "hybrid-saver")
             code, out, err = _run(["local-setup", "--apply"], fake, omh_home, hermes_home)
             self.assertEqual(code, 0, err)
-            self.assertIn("size unknown", out)
-            self.assertIn("cloud", out)
-            self.assertIn("unverified", out)
-            self.assertIn("Hermes model settings stay unchanged", out)
+            assert_contains(self, out,
+                "size unknown", "cloud", "unverified", "Hermes model settings stay unchanged",
+            )
 
     def test_unknown_model_exits_2_and_apply_without_models_exits_1(self) -> None:
         with TemporaryDirectory() as tmp:

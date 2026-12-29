@@ -2,11 +2,12 @@
 // pictures are drawn here (a bright, a dark and a busy one). A stand-in for the shell's theme host keeps the folders, so
 // a test edits a theme as an agent does, from outside the page. What the person sees is read from the screen's pixels. Screenshots go to e2e/__shots__ (or OMHER_SHOTS=<dir>).
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalSettings as settings } from "./terminal-actions";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import { feed, mock, newTerminal, openApp, platformIsMac } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { termSample } from "../src/sessions/term/look-sample";
 
 const SHOTS = process.env.OMHER_SHOTS || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -31,9 +32,7 @@ type Win = {
 
 test.use({ colorScheme: "dark" });
 test.beforeAll(() => mkdirSync(SHOTS, { recursive: true }));
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** The themes that come with omher, as the shell has them (bundled_themes.rs). */
 const THEMES = join(dirname(fileURLToPath(import.meta.url)), "../src-tauri/themes");
@@ -177,11 +176,6 @@ const outside = (page: Page, id: string, text: string) =>
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.term") ?? "{}") as Record<string, unknown>);
 const seg = (page: Page, id: string, name: string) => page.getByTestId(id).getByRole("radio", { name, exact: true });
 
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
-}
 const back = (page: Page) => page.getByRole("button", { name: "Close settings" }).click();
 
 async function pick(page: Page, name: string | null) {
@@ -837,8 +831,7 @@ test("the themes that come with omher have a group with what is behind them; a c
   await expect(group.getByRole("radio")).toHaveCount(BUNDLED.length);
 
   // a colour of one that is a gradient, and it stays a gradient
-  await page.getByTestId("term-theme-file:ember").click();
-  await page.getByTestId("term-colors-open").click();
+  for (const id of ["term-theme-file:ember", "term-colors-open"]) await page.getByTestId(id).click();
   await page.getByTestId("term-color-cursor-hex").fill("#00ff00");
   await expect(page.getByTestId("term-theme-file:my-ember")).toHaveAttribute("aria-checked", "true");
   await expect.poll(async () => ((await theme(page, "my-ember")).colors as Record<string, string>).cursor).toBe("#00ff00");
@@ -858,8 +851,7 @@ test("the themes that come with omher have a group with what is behind them; a c
   await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
 
   // a removed picture does not stay in the copy
-  await page.getByTestId("term-theme-file:northern-lights").click();
-  await page.getByTestId("term-bg-remove").click();
+  for (const id of ["term-theme-file:northern-lights", "term-bg-remove"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-theme-file:my-northern-lights")).toHaveAttribute("aria-checked", "true");
   await expect.poll(async () => (await theme(page, "my-northern-lights")).background).toEqual({ type: "none" });
   expect(await pictures(page, "my-northern-lights")).toEqual([]);

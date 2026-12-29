@@ -35,9 +35,7 @@ ATTACHMENTS_SCHEMA = """
 
 class PlacesStoreTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / 'profile #=%41'
         self.home.mkdir()
         self.db = self.home / 'state.db'

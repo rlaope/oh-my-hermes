@@ -276,27 +276,106 @@ _LONG_ONBOARDING = _record(
 )
 
 
+# A matching-only fixture uses approved project facts of the same age.
+# Keep the expected order and each non-match explicit, independent of the
+# matching algorithm. Lifecycle, budget and lens cases use _case directly.
+_MATCHING_FACT = _record("", "", approved_at=_YOUNG)
+
+
+def _matching_case(
+    case_id: str,
+    intent: str,
+    *facts: tuple[str, str, tuple[str, ...]],
+    query: str,
+    included_order: tuple[str, ...],
+    no_query_overlap: tuple[str, ...] = (),
+) -> dict[str, object]:
+    # Each case owns its records and tags even when it reuses the same facts.
+    records = []
+    for record_id, summary, tags in facts:
+        record = _MATCHING_FACT.copy()
+        record["record_id"] = record_id
+        record["summary"] = summary
+        record["tags"] = list(tags)
+        records.append(record)
+    return _case(
+        case_id,
+        intent,
+        records=tuple(records),
+        query=query,
+        included_order=included_order,
+        excluded_reasons=tuple((record_id, "no_query_overlap") for record_id in no_query_overlap),
+    )
+
+
+# Share immutable inputs, never the record dictionaries or their tag lists.
+_DEPLOY_AND_PARSER_FACTS = (
+    ("mem_r01_exact", "Staging deploys run canary batches before promotion", ("deploy", "staging")),
+    ("mem_r02_partial", "Deploys are announced in the release channel", ("deploy",)),
+    ("mem_r03_unrelated", "The parser owner is the platform team", ("parser",)),
+)
+_ENGLISH_FILLER_FACTS = (
+    ("mem_e1", "Deploy through the release pipeline after CI is green", ("deploy",)),
+    ("mem_e2", "Deploy approvals need two reviewers", ("deploy",)),
+    ("mem_e3", "Deploy freezes start on december 20", ("deploy",)),
+    ("mem_e4", "We remind new hires to enable 2FA", ("security",)),
+    ("mem_e5", "Quick fixes go through the hotfix branch", ("hotfix",)),
+    ("mem_e6", "Open questions are tracked in the RFC doc", ("rfc",)),
+)
+_WHO_TRAVEL_FACTS = (
+    ("mem_w1", "WHO travel advisories are checked before booking offsites", ("travel",)),
+    ("mem_w2", "Offsite venues are booked by the ops lead", ("offsite",)),
+    ("mem_w3", "Budget reviews happen monthly", ("budget",)),
+)
+_WILL_AND_CAN_FACTS = (
+    ("mem_wl1", "Will owns the budget spreadsheet", ("budget",)),
+    ("mem_wl2", "Budget reviews happen monthly", ("budget",)),
+    ("mem_wl3", "The CAN bus logger runs on the test rig", ("hardware",)),
+    ("mem_wl4", "Bus timeouts are retried twice", ("hardware",)),
+)
+
+
+def _nightly_runner_records() -> tuple[dict[str, object], ...]:
+    return (
+        _record("mem_r40_fresh", "The nightly job runs on the ubuntu runner", approved_at=_YOUNG, tags=("nightly",), review_due_at=_FUTURE_DEADLINE),
+        _record(
+            "mem_r41_stale",
+            "The nightly job runs on the macos runner",
+            approved_at=_AGING,
+            tags=("nightly",),
+            review_due_at=_PAST_DEADLINE,
+            contamination_class="stale",
+        ),
+    )
+
+
+def _feature_flag_records() -> tuple[dict[str, object], ...]:
+    return (
+        _record("mem_r90_active", "Feature flags are removed after two releases", approved_at=_YOUNG, tags=("flags",)),
+        _record(
+            "mem_r91_archived",
+            "Feature flags are removed after five releases",
+            approved_at=_AGING,
+            tags=("flags",),
+            attention_tier="archive",
+            contamination_class="archived",
+        ),
+    )
+
+
 RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
-    _case(
+    _matching_case(
         "exact_and_partial_relevance",
         "An exact multi-token match leads a partial one, and a record with no overlap is named, not dropped.",
-        records=(
-            _record("mem_r01_exact", "Staging deploys run canary batches before promotion", approved_at=_YOUNG, tags=("deploy", "staging")),
-            _record("mem_r02_partial", "Deploys are announced in the release channel", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_r03_unrelated", "The parser owner is the platform team", approved_at=_YOUNG, tags=("parser",)),
-        ),
+        *_DEPLOY_AND_PARSER_FACTS,
         query="staging deploys canary",
         included_order=("mem_r01_exact", "mem_r02_partial"),
-        excluded_reasons=(("mem_r03_unrelated", "no_query_overlap"),),
+        no_query_overlap=("mem_r03_unrelated",),
     ),
-    _case(
+    _matching_case(
         "no_match_falls_back_to_the_active_tier",
         "A query nothing answers serves the active records as an unqueried pack would, instead of an empty pack.",
-        records=(
-            _record("mem_r01_exact", "Staging deploys run canary batches before promotion", approved_at=_YOUNG, tags=("deploy", "staging")),
-            _record("mem_r02_partial", "Deploys are announced in the release channel", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_r03_unrelated", "The parser owner is the platform team", approved_at=_YOUNG, tags=("parser",)),
-        ),
+        *_DEPLOY_AND_PARSER_FACTS,
         query="quantum ledger reconciliation",
         included_order=("mem_r01_exact", "mem_r02_partial", "mem_r03_unrelated"),
     ),
@@ -392,17 +471,7 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     _case(
         "stale_review_is_excluded_by_default",
         "A passed revalidation deadline holds the record out of the default pack under its own reason code.",
-        records=(
-            _record("mem_r40_fresh", "The nightly job runs on the ubuntu runner", approved_at=_YOUNG, tags=("nightly",), review_due_at=_FUTURE_DEADLINE),
-            _record(
-                "mem_r41_stale",
-                "The nightly job runs on the macos runner",
-                approved_at=_AGING,
-                tags=("nightly",),
-                review_due_at=_PAST_DEADLINE,
-                contamination_class="stale",
-            ),
-        ),
+        records=_nightly_runner_records(),
         query="nightly job runner",
         included_order=("mem_r40_fresh",),
         excluded_reasons=(("mem_r41_stale", "stale_review_required"),),
@@ -410,17 +479,7 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     _case(
         "include_stale_surfaces_the_record_carrying_ineligible_evidence",
         "The inspection affordance returns the stale record, and it arrives still marked ineligible.",
-        records=(
-            _record("mem_r40_fresh", "The nightly job runs on the ubuntu runner", approved_at=_YOUNG, tags=("nightly",), review_due_at=_FUTURE_DEADLINE),
-            _record(
-                "mem_r41_stale",
-                "The nightly job runs on the macos runner",
-                approved_at=_AGING,
-                tags=("nightly",),
-                review_due_at=_PAST_DEADLINE,
-                contamination_class="stale",
-            ),
-        ),
+        records=_nightly_runner_records(),
         query="nightly job runner",
         include_stale=True,
         included_order=("mem_r40_fresh", "mem_r41_stale"),
@@ -502,17 +561,7 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     _case(
         "archive_tier_leaves_the_default_pack_named",
         "An archived record is held back under its own reason code while it stays in the store.",
-        records=(
-            _record("mem_r90_active", "Feature flags are removed after two releases", approved_at=_YOUNG, tags=("flags",)),
-            _record(
-                "mem_r91_archived",
-                "Feature flags are removed after five releases",
-                approved_at=_AGING,
-                tags=("flags",),
-                attention_tier="archive",
-                contamination_class="archived",
-            ),
-        ),
+        records=_feature_flag_records(),
         query="feature flags releases",
         included_order=("mem_r90_active",),
         excluded_reasons=(("mem_r91_archived", "archived_tier"),),
@@ -520,28 +569,16 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     _case(
         "archive_tier_returns_on_an_explicit_archived_query",
         "The archived record comes back when the operator asks for it, behind its active peer.",
-        records=(
-            _record("mem_r90_active", "Feature flags are removed after two releases", approved_at=_YOUNG, tags=("flags",)),
-            _record(
-                "mem_r91_archived",
-                "Feature flags are removed after five releases",
-                approved_at=_AGING,
-                tags=("flags",),
-                attention_tier="archive",
-                contamination_class="archived",
-            ),
-        ),
+        records=_feature_flag_records(),
         query="feature flags releases",
         include_archived=True,
         included_order=("mem_r90_active", "mem_r91_archived"),
     ),
-    _case(
+    _matching_case(
         "age_tie_breaks_deterministically_by_record_id",
         "Two records of equal relevance, equal age, and equal usage order by record id, never by store order.",
-        records=(
-            _record("mem_ra1_first", "Backups run every night", approved_at=_YOUNG, tags=("backup",)),
-            _record("mem_ra2_second", "Backups run each night", approved_at=_YOUNG, tags=("backup",)),
-        ),
+        ("mem_ra1_first", "Backups run every night", ("backup",)),
+        ("mem_ra2_second", "Backups run each night", ("backup",)),
         query="backups night",
         included_order=("mem_ra1_first", "mem_ra2_second"),
     ),
@@ -597,61 +634,51 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
         included_order=("mem_re1_preference",),
         excluded_reasons=(("mem_re2_pr", "no_query_overlap"),),
     ),
-    _case(
+    _matching_case(
         "inflection_deployment_reaches_deploy_records",
         "A user asking how deployment is handled is answered by the deploy record, ahead of a record that only shares 'handled'.",
-        records=(
-            _record("mem_s01_deploys", "Deploys go out through the release pipeline", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_s02_handled", "Hotfixes are handled by the on-call engineer", approved_at=_YOUNG, tags=("hotfix", "on-call")),
-            _record("mem_s03_design", "The design review happens on thursdays", approved_at=_YOUNG, tags=("design",)),
-        ),
+        ("mem_s01_deploys", "Deploys go out through the release pipeline", ("deploy",)),
+        ("mem_s02_handled", "Hotfixes are handled by the on-call engineer", ("hotfix", "on-call")),
+        ("mem_s03_design", "The design review happens on thursdays", ("design",)),
         query="how is deployment handled?",
         included_order=("mem_s01_deploys", "mem_s02_handled"),
-        excluded_reasons=(("mem_s03_design", "no_query_overlap"),),
+        no_query_overlap=("mem_s03_design",),
     ),
-    _case(
+    _matching_case(
         "inflection_migration_reaches_a_plural_summary",
         "A singular query word finds the plural summary, and the specific term outranks a generic one two records share.",
-        records=(
-            _record("mem_s04_migrations", "Database migrations run from the deploy job, never by hand", approved_at=_YOUNG, tags=("database", "deploy")),
-            _record("mem_s05_lint", "Lint rules live in ruff.toml", approved_at=_YOUNG, tags=("lint",)),
-            _record("mem_s06_protection", "Branch protection rules require one approval", approved_at=_YOUNG, tags=("github",)),
-        ),
+        ("mem_s04_migrations", "Database migrations run from the deploy job, never by hand", ("database", "deploy")),
+        ("mem_s05_lint", "Lint rules live in ruff.toml", ("lint",)),
+        ("mem_s06_protection", "Branch protection rules require one approval", ("github",)),
         query="schema migration rules",
         included_order=("mem_s04_migrations", "mem_s05_lint", "mem_s06_protection"),
     ),
-    _case(
+    _matching_case(
         "stemmed_only_match_leads_the_fallback_pack",
         # Pre-registered as "'caching' alone answers the cache record"; that
         # changed with the stemmed-only rule (review of #2091, M1): no record
         # shares an unstemmed word, so the stemmed match may not suppress the
         # active-tier fallback, and it leads the fallback pack instead.
         "'caching' meets the cache record only through stemming, so the pack falls back to the active tier with the cache record first.",
-        records=(
-            _record("mem_s07_cache", "Cache keys include the schema version", approved_at=_YOUNG, tags=("cache",)),
-            _record("mem_s08_branches", "Feature branches are deleted after merge", approved_at=_YOUNG, tags=("vcs",)),
-            _record("mem_s09_oncall", "On-call rotates every monday", approved_at=_YOUNG, tags=("oncall",)),
-        ),
+        ("mem_s07_cache", "Cache keys include the schema version", ("cache",)),
+        ("mem_s08_branches", "Feature branches are deleted after merge", ("vcs",)),
+        ("mem_s09_oncall", "On-call rotates every monday", ("oncall",)),
         query="caching strategy",
         included_order=("mem_s07_cache", "mem_s08_branches", "mem_s09_oncall"),
     ),
-    _case(
+    _matching_case(
         "tag_match_ranks_above_an_incidental_summary_mention",
         "The record tagged with the query term leads a record whose summary only lists the word in passing.",
-        records=(
-            _record("mem_s10_compose", "Local services start with compose up from the repo root", approved_at=_YOUNG, tags=("docker", "local-dev")),
-            _record("mem_s11_doc", "The onboarding doc lists docker, homebrew and the VPN client", approved_at=_YOUNG, tags=("onboarding",)),
-        ),
+        ("mem_s10_compose", "Local services start with compose up from the repo root", ("docker", "local-dev")),
+        ("mem_s11_doc", "The onboarding doc lists docker, homebrew and the VPN client", ("onboarding",)),
         query="docker",
         included_order=("mem_s10_compose", "mem_s11_doc"),
     ),
-    _case(
+    _matching_case(
         "tag_and_inflection_find_the_flaky_test_policy",
         "The record tagged flaky and tests leads; a summary about snapshot tests matches 'test' and follows it.",
-        records=(
-            _record("mem_s24_retry", "Retry the integration suite once before reporting a failure", approved_at=_YOUNG, tags=("flaky", "tests")),
-            _record("mem_s25_snapshot", "Snapshot tests are updated with the update flag", approved_at=_YOUNG, tags=("snapshot",)),
-        ),
+        ("mem_s24_retry", "Retry the integration suite once before reporting a failure", ("flaky", "tests")),
+        ("mem_s25_snapshot", "Snapshot tests are updated with the update flag", ("snapshot",)),
         query="flaky test",
         included_order=("mem_s24_retry", "mem_s25_snapshot"),
     ),
@@ -681,46 +708,38 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
         included_order=("mem_s12_long", "mem_s16_vpn"),
         excluded_reasons=(("mem_s13_node", "no_query_overlap"), ("mem_s15_review", "no_query_overlap")),
     ),
-    _case(
+    _matching_case(
         "korean_query_with_particles_finds_the_deploy_branch_record",
         "A Korean question with particles finds the deploy-branch record; a record sharing only the bigram 브랜 follows it.",
-        records=(
-            _record("mem_k01_branch", "배포는 release 브랜치에서만 한다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_k02_brand", "브랜드 색상은 파란색이다", approved_at=_YOUNG, tags=("design",)),
-            _record("mem_k03_review", "코드 리뷰는 한 명의 승인이 필요하다", approved_at=_YOUNG, tags=("review",)),
-        ),
+        ("mem_k01_branch", "배포는 release 브랜치에서만 한다", ("deploy",)),
+        ("mem_k02_brand", "브랜드 색상은 파란색이다", ("design",)),
+        ("mem_k03_review", "코드 리뷰는 한 명의 승인이 필요하다", ("review",)),
         query="배포 브랜치가 뭐였지?",
         included_order=("mem_k01_branch", "mem_k02_brand"),
-        excluded_reasons=(("mem_k03_review", "no_query_overlap"),),
+        no_query_overlap=("mem_k03_review",),
     ),
-    _case(
+    _matching_case(
         "chinese_query_bigrams_find_the_deploy_process_record",
         "A Chinese query finds the record that states the deploy process ahead of one that shares only 流程.",
-        records=(
-            _record("mem_c01_deploy", "部署流程需要两个人批准", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_c02_test", "测试流程在CI中运行", approved_at=_YOUNG, tags=("ci",)),
-        ),
+        ("mem_c01_deploy", "部署流程需要两个人批准", ("deploy",)),
+        ("mem_c02_test", "测试流程在CI中运行", ("ci",)),
         query="部署流程",
         included_order=("mem_c01_deploy", "mem_c02_test"),
     ),
-    _case(
+    _matching_case(
         "japanese_query_finds_the_deploy_procedure_record",
         "A Japanese query finds the deploy procedure ahead of a test procedure that shares only 手順.",
-        records=(
-            _record("mem_j01_deploy", "デプロイ手順はREADMEにある", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_j02_test", "テスト手順はCIで動く", approved_at=_YOUNG, tags=("ci",)),
-        ),
+        ("mem_j01_deploy", "デプロイ手順はREADMEにある", ("deploy",)),
+        ("mem_j02_test", "テスト手順はCIで動く", ("ci",)),
         query="デプロイ手順",
         included_order=("mem_j01_deploy", "mem_j02_test"),
     ),
-    _case(
+    _matching_case(
         "mixed_language_query_ranks_full_coverage_first",
         "An English-and-Korean query leads with the record covering all three terms, then the same environment, then the shared noun.",
-        records=(
-            _record("mem_x01_address", "staging 서버 주소는 10.0.0.12 이다", approved_at=_YOUNG, tags=("staging", "infra")),
-            _record("mem_x02_production", "production 서버는 세 대이다", approved_at=_YOUNG, tags=("production", "infra")),
-            _record("mem_x03_deploy", "staging 배포는 자동이다", approved_at=_YOUNG, tags=("staging", "deploy")),
-        ),
+        ("mem_x01_address", "staging 서버 주소는 10.0.0.12 이다", ("staging", "infra")),
+        ("mem_x02_production", "production 서버는 세 대이다", ("production", "infra")),
+        ("mem_x03_deploy", "staging 배포는 자동이다", ("staging", "deploy")),
         query="staging 서버 주소",
         included_order=("mem_x01_address", "mem_x03_deploy", "mem_x02_production"),
     ),
@@ -757,29 +776,25 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
         ),
         truncated=True,
     ),
-    _case(
+    _matching_case(
         "stemming_reads_news_as_new_below_the_real_match",
         # The right answer serves mem_s17_hires alone; this pins the known
         # cost of the light stemmer, which reads 'news' as 'new'. The old
         # exact-word match kept the news record out.
         "Known cost, pinned: the light stemmer reads 'news' as 'new', so the release-news record is served after the onboarding record.",
-        records=(
-            _record("mem_s17_hires", "New hires get a laptop and a buddy on day one", approved_at=_YOUNG, tags=("onboarding",)),
-            _record("mem_s18_news", "Release news is posted in the announce channel", approved_at=_YOUNG, tags=("release",)),
-        ),
+        ("mem_s17_hires", "New hires get a laptop and a buddy on day one", ("onboarding",)),
+        ("mem_s18_news", "Release news is posted in the announce channel", ("release",)),
         query="new hire onboarding",
         included_order=("mem_s17_hires", "mem_s18_news"),
     ),
-    _case(
+    _matching_case(
         "stemming_keeps_apply_apart_from_app",
         "'apply' is not cut down to 'app': the mobile app record stays out while the staging patch record answers.",
-        records=(
-            _record("mem_s19_patches", "Patches land on staging before production", approved_at=_YOUNG, tags=("staging",)),
-            _record("mem_s20_app", "The mobile app ships through TestFlight", approved_at=_YOUNG, tags=("mobile",)),
-        ),
+        ("mem_s19_patches", "Patches land on staging before production", ("staging",)),
+        ("mem_s20_app", "The mobile app ships through TestFlight", ("mobile",)),
         query="apply patch staging",
         included_order=("mem_s19_patches",),
-        excluded_reasons=(("mem_s20_app", "no_query_overlap"),),
+        no_query_overlap=("mem_s20_app",),
     ),
     _case(
         "same_subject_serves_only_the_newest_value",
@@ -838,93 +853,77 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     ),
     # The review of #2091 probed the first BM25 revision with these stores and
     # queries; they are copied verbatim, with the dispositions the review asked for.
-    _case(
+    _matching_case(
         "english_question_word_outranks_topic",
         "Review of #2091 (H2): 'how' is a function word, so the record opening with 'How expenses' never outranks the deploy records.",
-        records=(
-            _record("mem_q1", "Deploy through the release pipeline after CI is green", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_q2", "Deploy approvals need two reviewers", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_q3", "Deploy freezes start on december 20", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_q4", "How expenses are filed is documented in the wiki", approved_at=_YOUNG, tags=("finance",)),
-        ),
+        ("mem_q1", "Deploy through the release pipeline after CI is green", ("deploy",)),
+        ("mem_q2", "Deploy approvals need two reviewers", ("deploy",)),
+        ("mem_q3", "Deploy freezes start on december 20", ("deploy",)),
+        ("mem_q4", "How expenses are filed is documented in the wiki", ("finance",)),
         query="how do we deploy?",
         included_order=("mem_q1", "mem_q2", "mem_q3"),
-        excluded_reasons=(("mem_q4", "no_query_overlap"),),
+        no_query_overlap=("mem_q4",),
     ),
-    _case(
+    _matching_case(
         "all_korean_store",
         "Review of #2091 (H2): 어떻게 is a function word, so '어떻게 해야 할지 모르면' never outranks the deploy records.",
-        records=(
-            _record("mem_h1", "배포는 release 브랜치에서만 한다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_h2", "배포 승인은 두 명이 필요하다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_h3", "코드 리뷰는 한 명의 승인이 필요하다", approved_at=_YOUNG, tags=("review",)),
-            _record("mem_h4", "어떻게 해야 할지 모르면 팀장에게 묻는다", approved_at=_YOUNG, tags=("process",)),
-        ),
+        ("mem_h1", "배포는 release 브랜치에서만 한다", ("deploy",)),
+        ("mem_h2", "배포 승인은 두 명이 필요하다", ("deploy",)),
+        ("mem_h3", "코드 리뷰는 한 명의 승인이 필요하다", ("review",)),
+        ("mem_h4", "어떻게 해야 할지 모르면 팀장에게 묻는다", ("process",)),
         query="배포는 어떻게 해?",
         included_order=("mem_h1", "mem_h2"),
-        excluded_reasons=(("mem_h3", "no_query_overlap"), ("mem_h4", "no_query_overlap"),),
+        no_query_overlap=("mem_h3", "mem_h4"),
     ),
-    _case(
+    _matching_case(
         "korean_question_word_who",
         "Review of #2091 (H2): 누가 is a function word, so the meeting-notes record never outranks the deploy records.",
-        records=(
-            _record("mem_r1", "배포 승인은 두 명의 리뷰어가 한다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_r2", "배포는 release 브랜치에서만 한다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_r3", "배포 동결은 12월 20일부터다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_r4", "누가 회의록을 쓰는지는 주간 회의에서 정한다", approved_at=_YOUNG, tags=("meeting",)),
-        ),
+        ("mem_r1", "배포 승인은 두 명의 리뷰어가 한다", ("deploy",)),
+        ("mem_r2", "배포는 release 브랜치에서만 한다", ("deploy",)),
+        ("mem_r3", "배포 동결은 12월 20일부터다", ("deploy",)),
+        ("mem_r4", "누가 회의록을 쓰는지는 주간 회의에서 정한다", ("meeting",)),
         query="배포 승인은 누가 해?",
         included_order=("mem_r1", "mem_r2", "mem_r3"),
-        excluded_reasons=(("mem_r4", "no_query_overlap"),),
+        no_query_overlap=("mem_r4",),
     ),
-    _case(
+    _matching_case(
         "stats_conflates_with_state",
         "Review of #2091 (M1): 'stats' meets 'State' only through stemming, so the pack falls back to the active tier.",
-        records=(
-            _record("mem_a1_state", "State is kept in a Redux store", approved_at=_YOUNG, tags=("frontend",)),
-            _record("mem_a2_grafana", "Grafana dashboards hold the latency metrics", approved_at=_YOUNG, tags=("observability",)),
-            _record("mem_a3_release", "Releases ship on fridays", approved_at=_YOUNG, tags=("release",)),
-        ),
+        ("mem_a1_state", "State is kept in a Redux store", ("frontend",)),
+        ("mem_a2_grafana", "Grafana dashboards hold the latency metrics", ("observability",)),
+        ("mem_a3_release", "Releases ship on fridays", ("release",)),
         query="stats location?",
         included_order=("mem_a1_state", "mem_a2_grafana", "mem_a3_release"),
     ),
-    _case(
+    _matching_case(
         "news_conflates_with_new",
         "Review of #2091 (M1): 'news' meets 'New hires' only through stemming, so the pack falls back to the active tier.",
-        records=(
-            _record("mem_b1_hires", "New hires get a laptop on day one", approved_at=_YOUNG, tags=("onboarding",)),
-            _record("mem_b2_announce", "Release notes are posted in announce", approved_at=_YOUNG, tags=("release",)),
-        ),
+        ("mem_b1_hires", "New hires get a laptop on day one", ("onboarding",)),
+        ("mem_b2_announce", "Release notes are posted in announce", ("release",)),
         query="any news?",
         included_order=("mem_b1_hires", "mem_b2_announce"),
     ),
-    _case(
+    _matching_case(
         "like_conflates_with_likely",
         "Review of #2091 (M1): 'like' meets 'likely' only through stemming, so the pack falls back to the active tier.",
-        records=(
-            _record("mem_c1_flaky", "Flaky tests are likely caused by shared fixtures", approved_at=_YOUNG, tags=("tests",)),
-            _record("mem_c2_style", "The user prefers short replies", approved_at=_YOUNG, tags=("style",)),
-        ),
+        ("mem_c1_flaky", "Flaky tests are likely caused by shared fixtures", ("tests",)),
+        ("mem_c2_style", "The user prefers short replies", ("style",)),
         query="I would like concise answers",
         included_order=("mem_c1_flaky", "mem_c2_style"),
     ),
-    _case(
+    _matching_case(
         "even_conflates_with_evening",
         "Review of #2091 (M1): 'even' meets 'evening' only through stemming, so the pack falls back to the active tier.",
-        records=(
-            _record("mem_d1_freeze", "Deploys freeze in the evening", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_d2_oncall", "On-call rotates every monday", approved_at=_YOUNG, tags=("oncall",)),
-        ),
+        ("mem_d1_freeze", "Deploys freeze in the evening", ("deploy",)),
+        ("mem_d2_oncall", "On-call rotates every monday", ("oncall",)),
         query="even weekends?",
         included_order=("mem_d1_freeze", "mem_d2_oncall"),
     ),
-    _case(
+    _matching_case(
         "statement_conflates_with_state",
         "Review of #2091 (M1): 'statement' meets 'state' only through stemming, so the pack falls back to the active tier.",
-        records=(
-            _record("mem_e1_state", "Global state lives in zustand", approved_at=_YOUNG, tags=("frontend",)),
-            _record("mem_e2_pay", "Invoices are paid by wire transfer", approved_at=_YOUNG, tags=("finance",)),
-        ),
+        ("mem_e1_state", "Global state lives in zustand", ("frontend",)),
+        ("mem_e2_pay", "Invoices are paid by wire transfer", ("finance",)),
         query="bank statement",
         included_order=("mem_e1_state", "mem_e2_pay"),
     ),
@@ -938,22 +937,20 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
         query="what did we decide recently about deploy windows",
         included_order=("mem_p2_new", "mem_p1_old"),
     ),
-    _case(
+    _matching_case(
         "record_type_plural_floods_pack",
         "Review of #2091 (M3): 'facts' names a record type; with no summary or tag hit it adds nothing, so only the deploy record is served.",
-        records=(
-            _record("mem_j00", "Python 3.12 is the minimum version", approved_at=_YOUNG, tags=("python",)),
-            _record("mem_j01", "Lint rules live in ruff.toml", approved_at=_YOUNG, tags=("lint",)),
-            _record("mem_j02", "The staging cluster is rebuilt nightly", approved_at=_YOUNG, tags=("staging",)),
-            _record("mem_j03", "Error budgets are reviewed monthly", approved_at=_YOUNG, tags=("sre",)),
-            _record("mem_j04", "Release notes are drafted by the author", approved_at=_YOUNG, tags=("release",)),
-            _record("mem_j05", "Squash merges are used for every pull request", approved_at=_YOUNG, tags=("vcs",)),
-            _record("mem_j06", "The VPN profile is stored in 1Password", approved_at=_YOUNG, tags=("vpn",)),
-            _record("mem_j99_deploy", "Deploys go out through the release pipeline", approved_at=_YOUNG, tags=("deploy",)),
-        ),
+        ("mem_j00", "Python 3.12 is the minimum version", ("python",)),
+        ("mem_j01", "Lint rules live in ruff.toml", ("lint",)),
+        ("mem_j02", "The staging cluster is rebuilt nightly", ("staging",)),
+        ("mem_j03", "Error budgets are reviewed monthly", ("sre",)),
+        ("mem_j04", "Release notes are drafted by the author", ("release",)),
+        ("mem_j05", "Squash merges are used for every pull request", ("vcs",)),
+        ("mem_j06", "The VPN profile is stored in 1Password", ("vpn",)),
+        ("mem_j99_deploy", "Deploys go out through the release pipeline", ("deploy",)),
         query="any facts about deploys?",
         included_order=("mem_j99_deploy",),
-        excluded_reasons=(("mem_j00", "no_query_overlap"), ("mem_j01", "no_query_overlap"), ("mem_j02", "no_query_overlap"), ("mem_j03", "no_query_overlap"), ("mem_j04", "no_query_overlap"), ("mem_j05", "no_query_overlap"), ("mem_j06", "no_query_overlap"),),
+        no_query_overlap=("mem_j00", "mem_j01", "mem_j02", "mem_j03", "mem_j04", "mem_j05", "mem_j06"),
     ),
     _case(
         "subject_newest_expired_resurrects_old",
@@ -980,124 +977,86 @@ RETRIEVAL_CASES: tuple[dict[str, object], ...] = (
     # The re-review of #2091 probed the second revision with these question-shaped
     # stores; copied verbatim. The merge bar: no unrelated record above the topic
     # record the old scorer ranked first, and a listed word in capitals still scores.
-    _case(
+    _matching_case(
         "ja_interrogative_how",
         "Review of #2091 (H2): どう is cut out of the query, and coverage keeps every deploy record above the record that only shares やる and るの.",
-        records=(
-            _record("mem_ja1", "デプロイ手順はREADMEにある", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_ja2", "デプロイ前にテストを走らせる", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_ja3", "デプロイは金曜日にしない", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_ja4", "どうやるのか分からない時はSlackで聞く", approved_at=_YOUNG, tags=("process",)),
-        ),
+        ("mem_ja1", "デプロイ手順はREADMEにある", ("deploy",)),
+        ("mem_ja2", "デプロイ前にテストを走らせる", ("deploy",)),
+        ("mem_ja3", "デプロイは金曜日にしない", ("deploy",)),
+        ("mem_ja4", "どうやるのか分からない時はSlackで聞く", ("process",)),
         query="デプロイはどうやるの？",
         included_order=("mem_ja3", "mem_ja1", "mem_ja2", "mem_ja4"),
     ),
-    _case(
+    _matching_case(
         "zh_interrogative_how",
         "Review of #2091 (H2): 怎么 is cut out of the query before bigrams, so only the deploy records match 部署.",
-        records=(
-            _record("mem_zh1", "部署流程需要两个人批准", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_zh2", "部署前要跑测试", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_zh3", "周五不部署", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_zh4", "不知道怎么办就问组长", approved_at=_YOUNG, tags=("process",)),
-        ),
+        ("mem_zh1", "部署流程需要两个人批准", ("deploy",)),
+        ("mem_zh2", "部署前要跑测试", ("deploy",)),
+        ("mem_zh3", "周五不部署", ("deploy",)),
+        ("mem_zh4", "不知道怎么办就问组长", ("process",)),
         query="怎么部署？",
         included_order=("mem_zh1", "mem_zh2", "mem_zh3"),
-        excluded_reasons=(("mem_zh4", "no_query_overlap"),),
+        no_query_overlap=("mem_zh4",),
     ),
-    _case(
+    _matching_case(
         "ko_variant_eonjejjeum",
         "Review of #2091 (H2): a run starting with 언제 is dropped whole, so 언제쯤이야 never matches the meeting record.",
-        records=(
-            _record("mem_k1", "배포는 release 브랜치에서만 한다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_k2", "배포 승인은 두 명이 필요하다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_k3", "배포 동결은 12월 20일부터다", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_k4", "언제 회의할지는 팀장이 정한다", approved_at=_YOUNG, tags=("meeting",)),
-            _record("mem_k5", "누가요 라는 질문에는 담당자 표를 보여준다", approved_at=_YOUNG, tags=("process",)),
-        ),
+        ("mem_k1", "배포는 release 브랜치에서만 한다", ("deploy",)),
+        ("mem_k2", "배포 승인은 두 명이 필요하다", ("deploy",)),
+        ("mem_k3", "배포 동결은 12월 20일부터다", ("deploy",)),
+        ("mem_k4", "언제 회의할지는 팀장이 정한다", ("meeting",)),
+        ("mem_k5", "누가요 라는 질문에는 담당자 표를 보여준다", ("process",)),
         query="배포 언제쯤이야?",
         included_order=("mem_k1", "mem_k2", "mem_k3"),
-        excluded_reasons=(("mem_k4", "no_query_overlap"), ("mem_k5", "no_query_overlap"),),
+        no_query_overlap=("mem_k4", "mem_k5"),
     ),
-    _case(
+    _matching_case(
         "en_remind",
         "Review of #2091 (H2): 'remind' is a chat filler, and coverage keeps a deploy record with its tag above any stray-word record.",
-        records=(
-            _record("mem_e1", "Deploy through the release pipeline after CI is green", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e2", "Deploy approvals need two reviewers", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e3", "Deploy freezes start on december 20", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e4", "We remind new hires to enable 2FA", approved_at=_YOUNG, tags=("security",)),
-            _record("mem_e5", "Quick fixes go through the hotfix branch", approved_at=_YOUNG, tags=("hotfix",)),
-            _record("mem_e6", "Open questions are tracked in the RFC doc", approved_at=_YOUNG, tags=("rfc",)),
-        ),
+        *_ENGLISH_FILLER_FACTS,
         query="can you remind me how we deploy?",
         included_order=("mem_e1", "mem_e2", "mem_e3"),
-        excluded_reasons=(("mem_e4", "no_query_overlap"), ("mem_e5", "no_query_overlap"), ("mem_e6", "no_query_overlap"),),
+        no_query_overlap=("mem_e4", "mem_e5", "mem_e6"),
     ),
-    _case(
+    _matching_case(
         "en_quick_question",
         "Review of #2091 (H2): 'quick question' is filler, so neither the hotfix nor the RFC record outranks the deploy records.",
-        records=(
-            _record("mem_e1", "Deploy through the release pipeline after CI is green", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e2", "Deploy approvals need two reviewers", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e3", "Deploy freezes start on december 20", approved_at=_YOUNG, tags=("deploy",)),
-            _record("mem_e4", "We remind new hires to enable 2FA", approved_at=_YOUNG, tags=("security",)),
-            _record("mem_e5", "Quick fixes go through the hotfix branch", approved_at=_YOUNG, tags=("hotfix",)),
-            _record("mem_e6", "Open questions are tracked in the RFC doc", approved_at=_YOUNG, tags=("rfc",)),
-        ),
+        *_ENGLISH_FILLER_FACTS,
         query="quick question: do we deploy on fridays?",
         included_order=("mem_e1", "mem_e2", "mem_e3"),
-        excluded_reasons=(("mem_e4", "no_query_overlap"), ("mem_e5", "no_query_overlap"), ("mem_e6", "no_query_overlap"),),
+        no_query_overlap=("mem_e4", "mem_e5", "mem_e6"),
     ),
-    _case(
+    _matching_case(
         "who_org_as_topic_alone",
         "Review of #2091 (H2 rule 3): 'WHO' in capitals names something, so it scores although 'who' is a function word.",
-        records=(
-            _record("mem_w1", "WHO travel advisories are checked before booking offsites", approved_at=_YOUNG, tags=("travel",)),
-            _record("mem_w2", "Offsite venues are booked by the ops lead", approved_at=_YOUNG, tags=("offsite",)),
-            _record("mem_w3", "Budget reviews happen monthly", approved_at=_YOUNG, tags=("budget",)),
-        ),
+        *_WHO_TRAVEL_FACTS,
         query="WHO?",
         included_order=("mem_w1",),
-        excluded_reasons=(("mem_w2", "no_query_overlap"), ("mem_w3", "no_query_overlap"),),
+        no_query_overlap=("mem_w2", "mem_w3"),
     ),
-    _case(
+    _matching_case(
         "who_org_with_words",
         "Review of #2091 (H2 rule 3): capital 'WHO' mid-question still scores, beside 'travel'.",
-        records=(
-            _record("mem_w1", "WHO travel advisories are checked before booking offsites", approved_at=_YOUNG, tags=("travel",)),
-            _record("mem_w2", "Offsite venues are booked by the ops lead", approved_at=_YOUNG, tags=("offsite",)),
-            _record("mem_w3", "Budget reviews happen monthly", approved_at=_YOUNG, tags=("budget",)),
-        ),
+        *_WHO_TRAVEL_FACTS,
         query="what does WHO say about travel",
         included_order=("mem_w1",),
-        excluded_reasons=(("mem_w2", "no_query_overlap"), ("mem_w3", "no_query_overlap"),),
+        no_query_overlap=("mem_w2", "mem_w3"),
     ),
-    _case(
+    _matching_case(
         "will_person_topic",
         "Review of #2091 (H2 rule 3): 'Will' capitalized mid-sentence names a person and scores.",
-        records=(
-            _record("mem_wl1", "Will owns the budget spreadsheet", approved_at=_YOUNG, tags=("budget",)),
-            _record("mem_wl2", "Budget reviews happen monthly", approved_at=_YOUNG, tags=("budget",)),
-            _record("mem_wl3", "The CAN bus logger runs on the test rig", approved_at=_YOUNG, tags=("hardware",)),
-            _record("mem_wl4", "Bus timeouts are retried twice", approved_at=_YOUNG, tags=("hardware",)),
-        ),
+        *_WILL_AND_CAN_FACTS,
         query="ask Will",
         included_order=("mem_wl1",),
-        excluded_reasons=(("mem_wl2", "no_query_overlap"), ("mem_wl3", "no_query_overlap"), ("mem_wl4", "no_query_overlap"),),
+        no_query_overlap=("mem_wl2", "mem_wl3", "mem_wl4"),
     ),
-    _case(
+    _matching_case(
         "can_bus_topic",
         "Review of #2091 (H2 rule 3): 'CAN' in capitals names the bus and scores with 'logger'.",
-        records=(
-            _record("mem_wl1", "Will owns the budget spreadsheet", approved_at=_YOUNG, tags=("budget",)),
-            _record("mem_wl2", "Budget reviews happen monthly", approved_at=_YOUNG, tags=("budget",)),
-            _record("mem_wl3", "The CAN bus logger runs on the test rig", approved_at=_YOUNG, tags=("hardware",)),
-            _record("mem_wl4", "Bus timeouts are retried twice", approved_at=_YOUNG, tags=("hardware",)),
-        ),
+        *_WILL_AND_CAN_FACTS,
         query="CAN logger",
         included_order=("mem_wl3",),
-        excluded_reasons=(("mem_wl1", "no_query_overlap"), ("mem_wl2", "no_query_overlap"), ("mem_wl4", "no_query_overlap"),),
+        no_query_overlap=("mem_wl1", "mem_wl2", "mem_wl4"),
     ),
     _case(
         "store_common_term_never_matches_alone",

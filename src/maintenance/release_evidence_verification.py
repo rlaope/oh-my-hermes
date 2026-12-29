@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, TypeGuard
 
 from ..system.local_store import utc_now
 from .release_notes_verification import verify_notes_binding
@@ -34,6 +35,11 @@ VERIFY_VERDICTS = (
     VERIFY_LEGACY_SCHEMA,
     VERIFY_MISSING,
 )
+
+
+def _is_mapping(value: object) -> TypeGuard[Mapping]:
+    # Report rows are normally plain JSON objects. Keep custom mappings valid.
+    return type(value) is dict or isinstance(value, Mapping)
 
 
 def verify_release_evidence_bundle(
@@ -67,7 +73,7 @@ def verify_release_evidence_bundle(
             checked_at=checked_at,
             reasons=["no release evidence bundle is recorded for the requested version"],
         )
-    if isinstance(bundle, Mapping):
+    if _is_mapping(bundle):
         version = str(bundle.get("version") or version)
     else:
         return _verification_payload(
@@ -86,22 +92,17 @@ def verify_release_evidence_bundle(
                 "regenerate it with `omh release evidence-bundle --write --repo-root <root>`"
             ],
         )
+
+    payload = partial(_verification_payload, version=version, checked_at=checked_at)
     identity = bundle.get("source_identity")
-    if not isinstance(identity, Mapping) or identity.get("identity_status") != "available":
-        return _verification_payload(
+    if not _is_mapping(identity) or identity.get("identity_status") != "available":
+        return payload(
             VERIFY_UNVERIFIABLE,
-            version=version,
-            checked_at=checked_at,
             reasons=["the recorded bundle carries no available source identity"],
         )
     recorded_manifest = identity.get("input_manifest")
-    if not isinstance(recorded_manifest, Mapping):
-        return _verification_payload(
-            VERIFY_UNVERIFIABLE,
-            version=version,
-            checked_at=checked_at,
-            reasons=["the recorded bundle carries no input manifest"],
-        )
+    if not _is_mapping(recorded_manifest):
+        return payload(VERIFY_UNVERIFIABLE, reasons=["the recorded bundle carries no input manifest"])
     current = probe_source_identity(
         repo_root,
         runner=runner,
@@ -109,20 +110,16 @@ def verify_release_evidence_bundle(
         artifact_digest=artifact_digest,
     )
     if current["identity_status"] != "available":
-        return _verification_payload(
+        return payload(
             VERIFY_UNVERIFIABLE,
-            version=version,
-            checked_at=checked_at,
             reasons=[
                 "the current source identity is unavailable; pass --repo-root, --archive-digest, or "
                 "--artifact-digest so the recorded binding can be checked"
             ],
         )
     if current["origin"] != identity.get("origin"):
-        return _verification_payload(
+        return payload(
             VERIFY_UNVERIFIABLE,
-            version=version,
-            checked_at=checked_at,
             reasons=[
                 f"the bundle was recorded from origin {identity.get('origin')} but the current source "
                 f"origin is {current['origin']}"
@@ -131,102 +128,81 @@ def verify_release_evidence_bundle(
     origin = str(current["origin"])
     if origin == "git_checkout":
         if current["dirty"]:
-            return _verification_payload(
+            return payload(
                 VERIFY_DIRTY,
-                version=version,
-                checked_at=checked_at,
                 reasons=[
                     f"the worktree has {current['dirty_file_count']} uncommitted change(s); "
                     "evidence must be bound to a clean checkout"
                 ],
             )
         if current["commit_sha"] != identity.get("commit_sha"):
-            return _verification_payload(
+            return payload(
                 VERIFY_MISMATCHED_REVISION,
-                version=version,
-                checked_at=checked_at,
                 reasons=["the recorded commit differs from the current HEAD commit"],
             )
         if current["tree_sha"] != identity.get("tree_sha"):
-            return _verification_payload(
+            return payload(
                 VERIFY_STALE,
-                version=version,
-                checked_at=checked_at,
                 reasons=["the tracked tree differs from the recorded tree at the same commit"],
             )
     elif origin == "source_archive":
         if not _DIGEST_RE.match(archive_digest or ""):
-            return _verification_payload(
+            return payload(
                 VERIFY_UNVERIFIABLE,
-                version=version,
-                checked_at=checked_at,
                 reasons=["a source-archive bundle can only be checked against an explicit --archive-digest"],
             )
         if archive_digest != identity.get("archive_digest"):
-            return _verification_payload(
+            return payload(
                 VERIFY_STALE,
-                version=version,
-                checked_at=checked_at,
                 reasons=["the supplied archive digest differs from the recorded archive digest"],
             )
     elif origin == "installed_package":
         if not _DIGEST_RE.match(artifact_digest or ""):
-            return _verification_payload(
+            return payload(
                 VERIFY_UNVERIFIABLE,
-                version=version,
-                checked_at=checked_at,
                 reasons=[
                     "an installed-package bundle can only be checked against an explicit --artifact-digest"
                 ],
             )
         if artifact_digest != identity.get("artifact_digest"):
-            return _verification_payload(
+            return payload(
                 VERIFY_STALE,
-                version=version,
-                checked_at=checked_at,
                 reasons=["the supplied artifact digest differs from the recorded artifact digest"],
             )
     current_manifest = build_input_manifest(source_identity=current, paths=paths, artifact=artifact)
     recorded_store = recorded_manifest.get("local_artifact_store")
-    recorded_store_digest = recorded_store.get("digest") if isinstance(recorded_store, Mapping) else None
+    recorded_store_digest = recorded_store.get("digest") if _is_mapping(recorded_store) else None
     current_store = current_manifest.get("local_artifact_store")
-    current_store_digest = current_store.get("digest") if isinstance(current_store, Mapping) else None
+    current_store_digest = current_store.get("digest") if _is_mapping(current_store) else None
     if recorded_store_digest != current_store_digest:
-        return _verification_payload(
+        return payload(
             VERIFY_STALE,
-            version=version,
-            checked_at=checked_at,
             reasons=["the local artifact store digest changed since the bundle was recorded"],
         )
     recorded_artifact = recorded_manifest.get("artifact")
-    recorded_artifact = recorded_artifact if isinstance(recorded_artifact, Mapping) else {}
+    recorded_artifact = recorded_artifact if _is_mapping(recorded_artifact) else {}
     if recorded_artifact.get("binding") == "recorded":
         current_artifact = current_manifest.get("artifact")
-        current_artifact = current_artifact if isinstance(current_artifact, Mapping) else {}
+        current_artifact = current_artifact if _is_mapping(current_artifact) else {}
         if artifact is not None:
             current_artifact_sha = current_artifact.get("sha256")
         elif _DIGEST_RE.match(artifact_digest or ""):
             current_artifact_sha = artifact_digest
         else:
-            return _verification_payload(
+            return payload(
                 VERIFY_UNVERIFIABLE,
-                version=version,
-                checked_at=checked_at,
                 reasons=[
                     "the bundle records an artifact digest; pass --artifact <file> or --artifact-digest "
                     "so it can be checked"
                 ],
             )
         if current_artifact_sha != recorded_artifact.get("sha256"):
-            return _verification_payload(
+            return payload(
                 VERIFY_STALE,
-                version=version,
-                checked_at=checked_at,
                 reasons=["the artifact digest differs from the recorded artifact digest"],
             )
     verdict, notes_binding = verify_notes_binding(bundle, recorded_manifest, notes_file)
-    result = _verification_payload(verdict, version=version, checked_at=checked_at,
-                                   reasons=[] if verdict == VERIFY_MATCHING else [notes_binding])
+    result = payload(verdict, reasons=[] if verdict == VERIFY_MATCHING else [notes_binding])
     result['notes_binding'] = notes_binding
     result['publication_ready'] = notes_binding == 'matching' and bundle.get('publication_ready') is True
     return result

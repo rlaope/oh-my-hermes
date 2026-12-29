@@ -15,9 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import evidence_store_guard
 from omh.plugin_bundle.omh.evidence_store_guard import EVIDENCE_STORES

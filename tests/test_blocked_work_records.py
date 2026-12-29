@@ -34,9 +34,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 from omh.coding.action_gate import (
     ACTION_GATE_KEYS,
     DENIAL_KEYS,
@@ -293,8 +293,7 @@ class RawContentCannotSerialize(unittest.TestCase):
     def test_the_stored_shape_names_no_file_from_the_request(self) -> None:
         record = _record(request=_request(target_paths=["src/auth/token.py", "src/billing/card.py"]))
         serialized = json.dumps(record)
-        self.assertNotIn("token.py", serialized)
-        self.assertNotIn("billing", serialized)
+        assert_excludes(self, serialized, "token.py", "billing")
         self.assertIn("field_class:path", record["request_class_shape"])
 
 
@@ -415,6 +414,19 @@ class OutcomesStayApart(unittest.TestCase):
         )
 
 
+def _record_preflight(paths, *, outcome: str, reason_code: str, request):
+    return record_blocked_work(
+        paths,
+        source="safety_preflight",
+        outcome=outcome,
+        reason_domain="safety_preflight_correction",
+        reason_code=reason_code,
+        owner="hermes",
+        safety_profile_revision="rev-1",
+        request=request,
+    )
+
+
 class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
     """#806 AC3, held as a table property rather than an absence of rows."""
 
@@ -441,23 +453,12 @@ class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
         self.assertEqual(record["recovery_action"], ALLOW_RECOVERY_ACTION)
 
     def test_the_history_renders_an_allow_as_not_attempted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="allowed",
-                reason_domain="safety_preflight_correction",
-                reason_code="allowed",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+        with temporary_project(_paths) as paths:
+            _record_preflight(paths, outcome="allowed", reason_code="allowed", request=_request())
             history = decision_history(paths)
             self.assertEqual(len(history["entries"]), 1)
             entry = history["entries"][0]
-            self.assertEqual(entry["outcome"], "allowed")
-            self.assertEqual(entry["work_claim"], "not_attempted")
+            assert_fields(self, entry, outcome="allowed", work_claim="not_attempted")
             self.assertEqual(history["summary"]["outcome_counts"]["allowed"], 1)
             self.assertEqual(history["summary"]["blocked_count"], 0)
 
@@ -540,56 +541,40 @@ class ReasonCodesJoinExistingVocabularies(unittest.TestCase):
         self.assertEqual(decision_reason_text("safety_preflight_correction", "no_such_code"), "")
 
 
+def _missing_owner_block():
+    return {
+        "source": "safety_preflight", "outcome": "blocked", "reason_domain": "safety_preflight_correction",
+        "reason_code": "owner_missing", "owner": "hermes", "safety_profile_revision": "rev-1", "request": _request(),
+    }
+
+
 class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
     """#806 AC1: the answer survives the turn that produced it."""
 
     def test_a_block_is_explainable_from_the_store_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+        with temporary_project(_paths) as paths:
+            _record_preflight(paths, outcome="blocked", reason_code="secret_shaped_value", request=_request())
             # A later turn: nothing but the store on disk. No request, no
             # payload, no gate verdict in memory.
             raw = paths.runtime_blocked_work_records_path.read_text(encoding="utf-8")
             reloaded = [json.loads(line) for line in raw.splitlines() if line.strip()]
             history = project_decision_history(reloaded)
             entry = history["entries"][0]
-            self.assertEqual(entry["outcome"], "blocked")
-            self.assertEqual(entry["reason_code"], "secret_shaped_value")
+            assert_fields(self, entry, outcome="blocked", reason_code="secret_shaped_value")
             self.assertTrue(entry["reason"])
             self.assertIn(entry["recovery_action"], RECOVERY_ACTIONS)
-            self.assertEqual(history["summary"]["explainable_blocked_count"], 1)
-            self.assertEqual(history["summary"]["unexplainable_blocked_count"], 0)
+            assert_fields(self, history, "summary", explainable_blocked_count=1, unexplainable_blocked_count=0)
 
     def test_a_record_with_no_run_is_still_in_the_history(self) -> None:
         # The case the family exists for: a preflight denial happens before a
         # run exists, so `run_id` is empty and per-run storage would lose it.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record = record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="owner_missing",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+        with temporary_project(_paths) as paths:
+            record = _record_preflight(paths, outcome="blocked", reason_code="owner_missing", request=_request())
             self.assertEqual(record["run_id"], "")
             self.assertEqual(len(decision_history(paths)["entries"]), 1)
 
     def test_only_the_current_record_for_a_decision_is_rendered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             common = {
                 "source": "safety_preflight",
                 "reason_domain": "safety_preflight_correction",
@@ -610,17 +595,8 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
         # class shape is deliberately shared by every request of that shape, so
         # the fold collapsed different requests on different turns and then
         # reported the wrong time for the one record it kept.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            kwargs = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+        with temporary_project(_paths) as paths:
+            kwargs = _missing_owner_block()
             first = mint_blocked_work_record(paths, now="2026-01-01T00:00:00Z", **kwargs)
             second = mint_blocked_work_record(paths, now="2026-06-01T00:00:00Z", **kwargs)
             self.assertEqual(first["outcome"], "recorded")
@@ -631,23 +607,12 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(len(stored), 2)
             history = decision_history(paths)
             # One decision, two records, and the head is the later occurrence.
-            self.assertEqual(history["summary"]["decision_count"], 1)
-            self.assertEqual(history["summary"]["record_count"], 2)
-            self.assertEqual(history["summary"]["superseded_count"], 1)
+            assert_fields(self, history, "summary", decision_count=1, record_count=2, superseded_count=1)
             self.assertEqual(history["entries"][0]["decided_at"], "2026-06-01T00:00:00Z")
 
     def test_the_repeat_chain_still_validates_as_one_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            kwargs = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+        with temporary_project(_paths) as paths:
+            kwargs = _missing_owner_block()
             for stamp in ("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z"):
                 mint_blocked_work_record(paths, now=stamp, **kwargs)
             report = validate_blocked_work_record_store(paths.runtime_blocked_work_records_path)
@@ -655,17 +620,8 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(report["record_count"], 3)
 
     def test_the_history_is_scopeable_to_one_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            common = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+        with temporary_project(_paths) as paths:
+            common = _missing_owner_block()
             record_blocked_work(paths, run_id="run-a", **common)
             record_blocked_work(paths, run_id="run-b", **common)
             self.assertEqual(len(decision_history(paths, run_id="run-a")["entries"]), 1)
@@ -676,16 +632,9 @@ class HistoryCarriesNoRequestContent(unittest.TestCase):
     """#806 AC2, checked on the rendered projection rather than the stored line."""
 
     def test_the_projection_carries_no_path_no_secret_and_no_prompt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
+        with temporary_project(_paths) as paths:
+            _record_preflight(
+                paths, outcome="blocked", reason_code="secret_shaped_value",
                 request=_request(target_paths=["src/auth/token.py"], approved_scope="billing"),
             )
             serialized = json.dumps(decision_history(paths))
@@ -713,18 +662,8 @@ class StoreWiring(unittest.TestCase):
     """The shared mechanics are reached, with this family's own key names."""
 
     def test_the_store_validates_clean_and_counts_its_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="owner_missing",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+        with temporary_project(_paths) as paths:
+            _record_preflight(paths, outcome="blocked", reason_code="owner_missing", request=_request())
             report = validate_blocked_work_record_store(paths.runtime_blocked_work_records_path)
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(report["record_count"], 1)
@@ -740,8 +679,7 @@ class StoreWiring(unittest.TestCase):
             report = validate_blocked_work_record_store(path)
             self.assertFalse(report["ok"])
             joined = " ".join(report["errors"])
-            self.assertIn("supersedes_record_ref", joined)
-            self.assertIn("earlier record", joined)
+            assert_contains(self, joined, "supersedes_record_ref", "earlier record")
             self.assertNotIn("receipt", joined)
 
     def test_an_unparseable_line_is_reported_by_the_shared_walk(self) -> None:
@@ -751,8 +689,7 @@ class StoreWiring(unittest.TestCase):
             self.assertFalse(validate_blocked_work_record_store(path)["ok"])
 
     def test_a_write_failure_returns_rather_than_raises_and_logs_a_sidecar(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             result = mint_blocked_work_record(
                 paths,
                 source="safety_preflight",
@@ -780,8 +717,7 @@ class StoreWiring(unittest.TestCase):
         self.assertTrue(entry.validator({"schema_version": "approval_receipt/v1"}))
 
     def test_the_store_lives_beside_its_siblings_and_not_inside_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(
                 paths.runtime_blocked_work_records_path.parent,
                 paths.runtime_approval_receipts_path.parent,
@@ -923,8 +859,7 @@ class TheRenderPathAppliesThePathGuard(unittest.TestCase):
     def test_the_history_projection_publishes_no_path_either(self) -> None:
         record = {**_record(), "owner": "src/views/home.py"}
         serialized = json.dumps(project_decision_history([record]))
-        self.assertNotIn("src/views/home.py", serialized)
-        self.assertNotIn("views", serialized)
+        assert_excludes(self, serialized, "src/views/home.py", "views")
 
     def test_every_path_shape_folds_at_render_not_only_the_absolute_ones(self) -> None:
         # The accurate scope of what leaked: a leading `/`, any `\`, and `../`
@@ -954,8 +889,7 @@ class TheClassShapeBudgetKeepsEveryDistinctLabel(unittest.TestCase):
             set(request_class_shape(small)) <= set(shape),
             sorted(set(request_class_shape(small)) - set(shape)),
         )
-        self.assertIn("raw_content:included", shape)
-        self.assertIn("message_context_mode:bounded", shape)
+        assert_contains(self, shape, "raw_content:included", "message_context_mode:bounded")
 
     def test_raw_content_never_merges_with_a_request_that_excluded_it(self) -> None:
         # The concrete failure of alphabetical truncation: `raw_content:*` sorts
@@ -1019,8 +953,7 @@ class CancelledSurvivesEveryProjection(unittest.TestCase):
         )
         self.assertTrue(projection["cancelled"])
         self.assertEqual(projection["observation_status"], "cancelled")
-        self.assertFalse(projection["blocked"])
-        self.assertFalse(projection["failed"])
+        assert_each_field(self.assertFalse, projection, "blocked", "failed")
 
     def test_the_four_statuses_project_to_four_different_answers(self) -> None:
         projected = {}
@@ -1134,8 +1067,7 @@ class ABlockIsRecoverableAndNotTerminal(unittest.TestCase):
                 _milestone("blocked", "blocked", "2026-02-01T00:00:00Z"),
             ]
         )
-        self.assertEqual(summary["next_action"], "surface_runtime_blocker:blocked")
-        self.assertEqual(summary["standing_block"], "blocked")
+        assert_fields(self, summary, next_action="surface_runtime_blocker:blocked", standing_block="blocked")
 
     def test_a_block_that_cleared_no_longer_pins_the_next_action(self) -> None:
         summary = summarize_runtime_observation_status(
@@ -1199,16 +1131,9 @@ class CoverageIsWhatTheDocsSay(unittest.TestCase):
     def test_the_export_carries_the_decision_history(self) -> None:
         # #806 asks for a block to be explainable after the turn. Until the
         # export carried this, the only way to answer it was to open the JSONL.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
+        with temporary_project(_paths) as paths:
+            _record_preflight(
+                paths, outcome="blocked", reason_code="secret_shaped_value",
                 request=_request(target_paths=["src/auth/token.py"]),
             )
             exported = export_runtime(paths)
@@ -1249,8 +1174,7 @@ class RecoveryActionCopy(unittest.TestCase):
         for action in RECOVERY_ACTIONS:
             for locale in SUPPORTED_COPY_LOCALES:
                 line = recovery_action_copy(action, locale=locale)
-                self.assertNotIn("{", line)
-                self.assertNotIn("}", line)
+                assert_excludes(self, line, "{", "}")
 
 
 class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
@@ -1265,11 +1189,10 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         verdict = _denied_verdict(["secret_shaped_value"])
         self.assertNotIn("reason_code", verdict["denial"])
         decision = decision_from_action_gate(verdict, owner="hermes", safety_profile_revision="", request=_request())
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "secret_shaped_value")
-        self.assertEqual(decision["reason_domain"], "safety_preflight_correction")
-        self.assertEqual(decision["source"], "safety_preflight")
-        self.assertEqual(decision["safety_profile_revision"], "rev-9")
+        assert_fields(self, decision,
+            outcome="blocked", reason_code="secret_shaped_value", reason_domain="safety_preflight_correction",
+            source="safety_preflight", safety_profile_revision="rev-9",
+        )
 
     def test_an_allowed_gate_maps_to_an_allowed_decision(self) -> None:
         decision = decision_from_action_gate(
@@ -1278,8 +1201,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
             safety_profile_revision="",
             request=_request(),
         )
-        self.assertEqual(decision["outcome"], "allowed")
-        self.assertEqual(decision["reason_code"], "allowed")
+        assert_fields(self, decision, outcome="allowed", reason_code="allowed")
         self.assertEqual(decision["recovery_action"], ALLOW_RECOVERY_ACTION)
 
     def test_a_denial_with_an_unknown_code_is_still_recorded_as_blocked(self) -> None:
@@ -1291,8 +1213,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
             safety_profile_revision="rev-1",
             request=_request(),
         )
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "safety_preflight_denied")
+        assert_fields(self, decision, outcome="blocked", reason_code="safety_preflight_denied")
 
     def test_a_revision_drift_denial_records_the_weaker_true_claim(self) -> None:
         # `_revision_drift_denial` carries `carried:`/`live:` codes that belong
@@ -1309,8 +1230,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         self.assertEqual(verdict["outcome"], "deny")
         self.assertEqual(verdict["denial"]["rule_id"], "safety_profile_revision_drift")
         decision = decision_from_action_gate(verdict, owner="hermes", safety_profile_revision="", request=_request())
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "safety_preflight_denied")
+        assert_fields(self, decision, outcome="blocked", reason_code="safety_preflight_denied")
         self.assertEqual(decision["reason_domain"], "action_gate_exclusion")
         self.assertTrue(decision_reason_text(decision["reason_domain"], decision["reason_code"]))
 
@@ -1323,8 +1243,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         )
         self.assertEqual(decision["reason_domain"], "action_gate_exclusion")
         self.assertEqual(decision["reason_code"], "withheld_pending_approval")
-        self.assertEqual(decision["source"], "action_gate")
-        self.assertEqual(decision["recovery_action"], "request_approval")
+        assert_fields(self, decision, source="action_gate", recovery_action="request_approval")
 
     def test_the_decision_block_carries_every_key_a_recording_surface_reads(self) -> None:
         # `wrapper.contract` reads `recovery_action` off this block. It did not
@@ -1373,8 +1292,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         response = build_chat_response_from_delegation(payload)
         state = response["state"]
         self.assertEqual(state["work_lifecycle_state"], "paused")
-        self.assertEqual(state["work_claim"], "not_attempted")
-        self.assertEqual(state["recovery_action"], "remove_prohibited_content")
+        assert_fields(self, state, work_claim="not_attempted", recovery_action="remove_prohibited_content")
         self.assertTrue(state["recovery_action_copy"])
         self.assertIn(state["recovery_action_copy"], response["body"])
         self.assertFalse(state["dispatchable"])

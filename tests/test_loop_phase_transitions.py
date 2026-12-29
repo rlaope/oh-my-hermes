@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.loop_phase_transitions import (
     LOOP_PHASES,
     LOOP_PHASE_TRANSITION_SCHEMA,
@@ -39,6 +37,19 @@ def _transition(**overrides: object) -> dict[str, object]:
     return value
 
 
+def _observe_queue_phase(cycle, phase, evidence):
+    return transition_loop_phase(
+        cycle,
+        to_phase=phase,
+        phase_gate="goal_contract_observed",
+        transition_kind="queue_observation",
+        cause="observed_progress",
+        source_ref="wrapper:queue-1",
+        evidence_refs=[evidence],
+        observed_at=OBSERVED_AT,
+    )
+
+
 class PhaseGraphTests(unittest.TestCase):
     def test_phase_target_returns_action_target_and_gate_when_phase_is_native(
         self,
@@ -63,16 +74,7 @@ class PhaseGraphTests(unittest.TestCase):
             "phase": "interview",
         }
 
-        result = transition_loop_phase(
-            cycle,
-            to_phase="plan",
-            phase_gate="goal_contract_observed",
-            transition_kind="queue_observation",
-            cause="observed_progress",
-            source_ref="wrapper:queue-1",
-            evidence_refs=["wrapper:goal-contract:observed"],
-            observed_at=OBSERVED_AT,
-        )
+        result = _observe_queue_phase(cycle, "plan", "wrapper:goal-contract:observed")
 
         self.assertIs(result, cycle)
         self.assertEqual(result["phase"], "plan")
@@ -87,16 +89,7 @@ class PhaseGraphTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "illegal loop phase transition"
         ):
-            transition_loop_phase(
-                cycle,
-                to_phase="research",
-                phase_gate="goal_contract_observed",
-                transition_kind="queue_observation",
-                cause="observed_progress",
-                source_ref="wrapper:queue-1",
-                evidence_refs=["wrapper:evidence"],
-                observed_at=OBSERVED_AT,
-            )
+            _observe_queue_phase(cycle, "research", "wrapper:evidence")
 
         self.assertEqual(
             cycle, {"loop_id": "loop-release", "phase": "interview"}

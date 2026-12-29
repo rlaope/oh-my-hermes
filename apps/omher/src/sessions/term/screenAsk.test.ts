@@ -379,6 +379,22 @@ describe("answering from the card", () => {
 // (a solid rule, the plan between dashed rules, "Would you like to proceed?" and its four options) and as 2.0.x worded
 // its options, and a Codex approval in wording newer than the recorded 0.171 ("for this conversation") under a question
 // line that is not one of the known approval phrases.
+function planExitScreen(...options: string[]) {
+  return [
+    "─".repeat(70),
+    " Ready to code?",
+    "",
+    " Here is Claude's plan:",
+    "  Add the migration, then update the model and its tests.",
+    "",
+    " Would you like to proceed?",
+    "",
+    ...options,
+    "",
+    " Esc to cancel",
+  ];
+}
+
 const PLAN_EXIT = [
   "─".repeat(70),
   " Ready to code?",
@@ -397,21 +413,11 @@ const PLAN_EXIT = [
   "",
   " Esc to cancel",
 ];
-const PLAN_EXIT_20 = [
-  "─".repeat(70),
-  " Ready to code?",
-  "",
-  " Here is Claude's plan:",
-  "  Add the migration, then update the model and its tests.",
-  "",
-  " Would you like to proceed?",
-  "",
+const PLAN_EXIT_20 = planExitScreen(
   " ❯ 1. Yes, and auto-accept edits",
   "   2. Yes, and manually approve edits",
   "   3. No, keep planning",
-  "",
-  " Esc to cancel",
-];
+);
 const CODEX_CONVERSATION = [
   "",
   "  Do you want to let Codex reach example.com?",
@@ -552,20 +558,7 @@ describe("what a menu is compared by when it is answered (confirm review N2, S2,
   });
 
   it("a two-option plan-mode exit (Yes / No, keep planning): none of its options is answered from the card", () => {
-    const plan = [
-      "─".repeat(70),
-      " Ready to code?",
-      "",
-      " Here is Claude's plan:",
-      "  Add the migration, then update the model and its tests.",
-      "",
-      " Would you like to proceed?",
-      "",
-      " ❯ 1. Yes",
-      "   2. No, keep planning",
-      "",
-      " Esc to cancel",
-    ];
+    const plan = planExitScreen(" ❯ 1. Yes", "   2. No, keep planning");
     const a = screenAsk(plan, "claude")!;
     expect(a.kind).toBe("approve");
     const m = screenMenu(plan, "claude")!;
@@ -578,20 +571,7 @@ describe("what a menu is compared by when it is answered (confirm review N2, S2,
 });
 
 describe("a plan-mode exit whose options carry no plan word (second pass A5)", () => {
-  const plan = [
-    "─".repeat(70),
-    " Ready to code?",
-    "",
-    " Here is Claude's plan:",
-    "  Add the migration, then update the model and its tests.",
-    "",
-    " Would you like to proceed?",
-    "",
-    " ❯ 1. Yes",
-    "   2. No",
-    "",
-    " Esc to cancel",
-  ];
+  const plan = planExitScreen(" ❯ 1. Yes", "   2. No");
 
   it("a question whose title or context mentions a plan has none of its options answered from the card", () => {
     const a = screenAsk(plan, "claude")!;

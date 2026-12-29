@@ -5,9 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.external_effect_receipts import read_external_effect_receipts
 from omh.paths import resolve_paths
 from omh.surfaces.work_artifact_copy import (
@@ -41,10 +40,42 @@ class CheckRollupCitationHonestyMixin:
     """
 
     def assertNoLinkOrFakeCitation(self, rendered: str) -> None:
-        self.assertNotIn("https://", rendered)
-        self.assertNotIn("http://", rendered)
+        assert_excludes(self, rendered, "https://", "http://")
         self.assertNotIn("receipt", rendered.casefold())
         self.assertNotRegex(rendered, r"\bref-[0-9a-f]{6,}")
+
+
+def _prepared_plan(run_id: str) -> dict:
+    return {
+        "schema_version": "delegated_coding_status/v1",
+        "run_id": run_id,
+        "prepared": {
+            "workflow": "plan",
+            "harness": "coding-handling",
+            "status": "prepared_not_observed",
+            "executor_target": "codex",
+        },
+    }
+
+
+def _optional_gates() -> dict:
+    return {
+        gate: {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []}
+        for gate in ("review", "ci", "merge")
+    }
+
+
+def _progress_observation(work_id, summary):
+    return build_work_observation_summary(
+        work_id=work_id,
+        title="PR #259",
+        report_kind="progress",
+        status="in_progress",
+        safe_summary=summary,
+        progress_events=[{"event_type": "status_update", "status": "observed", "summary": summary}],
+        evidence_refs=["https://github.example/checks/tests"],
+        next_action="record_review_evidence",
+    )
 
 
 class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
@@ -73,16 +104,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["user_report"]["default_format"], "plain_text")
-        self.assertFalse(summary["user_report"]["json_default"])
-        self.assertFalse(summary["user_report"]["code_block_default"])
+        assert_each_field(self.assertFalse, summary, "json_default", "code_block_default", path=("user_report",))
         status_report = render_status_report(summary)
 
         for rendered in (progress, completion, status_report):
-            self.assertNotIn("```", rendered)
-            self.assertNotIn("{", rendered)
-            self.assertNotIn("}", rendered)
-            self.assertNotIn("schema_version", rendered)
-            self.assertNotIn("token-secret-123", rendered)
+            assert_excludes(self, rendered, "```", "{", "}", "schema_version", "token-secret-123")
 
     def test_structured_summary_is_metadata_only_with_evidence_boundaries(self) -> None:
         secret_message = "ship the reporting feature with private-token-456"
@@ -107,16 +133,14 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["schema_version"], "work_observation_summary/v1")
         self.assertTrue(summary["privacy"]["metadata_only"])
-        self.assertFalse(summary["privacy"]["raw_prompt_stored"])
-        self.assertFalse(summary["privacy"]["raw_logs_stored"])
+        assert_each_field(self.assertFalse, summary, "raw_prompt_stored", "raw_logs_stored", path=("privacy",))
         self.assertEqual(summary["source"]["message_length"], len(secret_message))
         self.assertRegex(summary["source"]["message_sha256"], r"^[0-9a-f]{64}$")
         self.assertIn("prepared_not_observed", summary["evidence_boundary"]["not_evidence_until_observed"])
         self.assertIn("review", summary["evidence_boundary"]["not_evidence_until_observed"])
         self.assertIn("runtime/run.json", summary["observations"]["evidence_refs"])
         self.assertNotIn(secret_message, serialized)
-        self.assertNotIn("private-token-456", serialized)
-        self.assertNotIn("source_message", serialized)
+        assert_excludes(self, serialized, "private-token-456", "source_message")
 
         mutated = json.loads(json.dumps(summary))
         mutated["source"]["raw_message_stored"] = True
@@ -134,8 +158,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertNotIn("markdown", summary)
-        self.assertEqual(summary["exports"]["markdown"]["default"], False)
-        self.assertEqual(summary["exports"]["markdown"]["intended_surface"], "wiki_or_markdown")
+        assert_fields(self, summary, "exports", "markdown", default=False, intended_surface="wiki_or_markdown")
 
         export = build_markdown_export(summary)
         markdown = export["markdown"]
@@ -146,8 +169,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertIn("# Progress package", markdown)
         self.assertIn("## Evidence", markdown)
         self.assertIn("runtime/ci.json", markdown)
-        self.assertNotIn("```", markdown)
-        self.assertNotIn("schema_version", markdown)
+        assert_excludes(self, markdown, "```", "schema_version")
 
     def test_learning_hints_are_bounded_and_sanitized(self) -> None:
         long_note = "```raw``` " + "A" * 400
@@ -170,20 +192,12 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertNotIn("```", learning["notes"])
         self.assertEqual(len(learning["evidence_refs"]), 8)
         self.assertEqual(learning["omitted"]["evidence_ref_count"], 12)
-        self.assertFalse(learning["raw_logs_included"])
-        self.assertFalse(learning["raw_prompt_included"])
+        assert_each_field(self.assertFalse, learning, "raw_logs_included", "raw_prompt_included")
         self.assertEqual(validate_work_observation_summary(summary), [])
 
     def test_status_integration_keeps_prepared_boundaries_plain(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-prepared",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-prepared"),
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": []},
             "verification": {"observed": False, "expected": ["pytest"]},
             "review": {"required": True, "status": "not_observed", "evidence_refs": []},
@@ -206,25 +220,15 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertIn("not observed", rendered.lower())
         self.assertIn("dispatch_to_executor", summary["next_action"])
         self.assertIn("execution", summary["evidence_boundary"]["not_evidence_until_observed"])
-        self.assertNotIn("```", rendered)
-        self.assertNotIn("{", rendered)
+        assert_excludes(self, rendered, "```", "{")
 
     def test_status_projection_advances_after_dispatch_even_if_prepared_status_remains(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-dispatched",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-dispatched"),
             "wrapper": {"prompt_dispatched": True, "completion_status": "started"},
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": []},
             "verification": {"observed": False, "status": "not_observed", "satisfied": False, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "wait_for_executor_evidence",
             "lifecycle_status": "dispatched",
             "safe_summary": "A codex coding handoff was dispatched, but executor completion is not observed yet.",
@@ -241,20 +245,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_advances_after_executor_result_even_if_prepared_status_remains(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-awaiting-verification",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-awaiting-verification"),
             "wrapper": {"prompt_dispatched": True, "completion_status": "started"},
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {"observed": False, "status": "not_observed", "satisfied": False, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "record_verification_evidence",
             "lifecycle_status": "awaiting_verification",
             "safe_summary": "The codex executor is observed as completed, but verification evidence is not observed yet.",
@@ -266,20 +261,12 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["status"], "in_progress")
         self.assertEqual(summary["observations"]["evidence_refs"], ["executor-result.json"])
-        self.assertIn("in progress", rendered)
-        self.assertIn("executor-result.json", rendered)
+        assert_contains(self, rendered, "in progress", "executor-result.json")
         self.assertNotIn("prepared but not observed", rendered)
 
     def test_status_projection_does_not_complete_or_render_unobserved_refs(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-overclaim",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-overclaim"),
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": ["unobserved-exec.log"]},
             "verification": {"observed": False, "expected": ["pytest"]},
             "review": {"required": True, "observed": False, "status": "pending", "evidence_refs": ["pending-review.md"]},
@@ -297,26 +284,14 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(summary["status"], "prepared_not_observed")
         self.assertEqual(summary["observations"]["evidence_refs"], [])
         self.assertIn("Completion is not observed yet", rendered)
-        self.assertNotIn("Completed:", rendered)
-        self.assertNotIn("unobserved-exec.log", rendered)
-        self.assertNotIn("pending-review.md", rendered)
-        self.assertNotIn("pending-ci", rendered)
+        assert_excludes(self, rendered, "Completed:", "unobserved-exec.log", "pending-review.md", "pending-ci")
 
     def test_status_projection_completes_only_with_observed_stage_evidence(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-complete",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-complete"),
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {"observed": True, "status": "passed", "satisfied": True, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "report_completion_with_evidence",
             "lifecycle_status": "reportable",
         }
@@ -326,8 +301,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertEqual(summary["status"], "completed")
         self.assertEqual(summary["observations"]["evidence_refs"], ["executor-result.json"])
-        self.assertIn("Completed: Work status for run-complete.", rendered)
-        self.assertIn("executor-result.json", rendered)
+        assert_contains(self, rendered, "Completed: Work status for run-complete.", "executor-result.json")
 
     def test_completion_report_does_not_render_default_boundaries_as_active_gaps(self) -> None:
         summary = build_work_observation_summary(
@@ -346,10 +320,8 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertIn("execution", summary["evidence_boundary"]["not_evidence_until_observed"])
         self.assertEqual(summary["evidence_boundary"]["active_not_observed_gaps"], [])
-        self.assertIn("Completed: Completed runtime report.", rendered)
-        self.assertIn("Claim rule:", rendered)
-        self.assertNotIn("Still waiting on observed proof", rendered)
-        self.assertNotIn("prepared_not_observed", rendered)
+        assert_contains(self, rendered, "Completed: Completed runtime report.", "Claim rule:")
+        assert_excludes(self, rendered, "Still waiting on observed proof", "prepared_not_observed")
 
     def test_status_report_renders_only_actual_unobserved_gaps(self) -> None:
         summary = build_work_observation_summary(
@@ -370,19 +342,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(summary["evidence_boundary"]["active_not_observed_gaps"], ["ci"])
         self.assertIn("Still waiting on observed proof for: ci.", rendered)
         self.assertNotIn("Still waiting on observed proof for: prepared_not_observed", rendered)
-        self.assertNotIn("execution, verification, review", rendered)
-        self.assertNotIn("ci-placeholder", rendered)
+        assert_excludes(self, rendered, "execution, verification, review", "ci-placeholder")
 
     def test_status_projection_rejects_terminal_completion_when_verification_failed(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-failed-verification",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-failed-verification"),
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {
                 "observed": True,
@@ -391,9 +355,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
                 "expected": ["pytest"],
                 "evidence_refs": ["pytest-failed"],
             },
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "report_completion_with_evidence",
             "lifecycle_status": "reportable",
             "safe_summary": "Verification failed after executor completion.",
@@ -405,8 +367,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["status"], "failed")
         self.assertEqual(summary["observations"]["evidence_refs"], ["executor-result.json", "pytest-failed"])
-        self.assertIn("Completion is not observed yet", rendered)
-        self.assertIn("pytest-failed", rendered)
+        assert_contains(self, rendered, "Completion is not observed yet", "pytest-failed")
         self.assertNotIn("Completed:", rendered)
 
     def test_runtime_observed_start_counts_as_progress_not_prepared_only(self) -> None:
@@ -467,8 +428,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertIn("runtime_start", summary["observations"]["not_observed_events"])
         self.assertIn("worktree_creation", summary["observations"]["not_observed_events"])
-        self.assertIn("Still waiting on observed proof for", rendered)
-        self.assertIn("runtime_start", rendered)
+        assert_contains(self, rendered, "Still waiting on observed proof for", "runtime_start")
 
     def test_legacy_completed_status_ignores_absent_runtime_missing_ladder(self) -> None:
         status_payload = {
@@ -495,9 +455,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["status"], "completed")
         self.assertEqual(summary["observations"]["not_observed_events"], [])
-        self.assertNotIn("runtime_start", rendered)
-        self.assertNotIn("worker_result", rendered)
-        self.assertNotIn("Still waiting on observed proof for", rendered)
+        assert_excludes(self, rendered, "runtime_start", "worker_result", "Still waiting on observed proof for")
 
     def test_runtime_observation_terminal_events_override_in_progress_status(self) -> None:
         for field, event_status, expected_status in (
@@ -604,8 +562,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(events["worker_result"]["summary"], "worker reported completion metadata")
         self.assertEqual(events["worker_result"]["evidence_refs"], ["runtime/runtime_observations.jsonl#worker_result"])
         self.assertEqual(events["verification"]["evidence_refs"], ["pytest tests/test_work_reporting.py -v"])
-        self.assertEqual(events["ci"]["status"], "not_observed")
-        self.assertEqual(events["ci"]["evidence_refs"], [])
+        assert_fields(self, events, "ci", status="not_observed", evidence_refs=[])
         self.assertIn("ci", summary["observations"]["not_observed_events"])
         self.assertIn("runtime/runtime_observations.jsonl#worker_result", rendered)
         self.assertIn("pytest tests/test_work_reporting.py -v", rendered)
@@ -633,8 +590,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(summary["observations"]["evidence_refs"], ["runtime/result.json", "pytest-failed"])
         self.assertEqual(ci_event["evidence_refs"], [])
         self.assertIn("ci", summary["observations"]["not_observed_events"])
-        self.assertIn("runtime/result.json", rendered)
-        self.assertIn("pytest-failed", rendered)
+        assert_contains(self, rendered, "runtime/result.json", "pytest-failed")
         self.assertNotIn("ci-placeholder", summary["observations"]["evidence_refs"])
         self.assertNotIn("ci-placeholder", rendered)
 
@@ -648,8 +604,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         ci_event = next(event for event in summary["observations"]["events"] if event["event_type"] == "ci")
 
         self.assertEqual(validate_work_observation_summary(summary), [])
-        self.assertEqual(ci_event["status"], "not_observed")
-        self.assertEqual(ci_event["evidence_refs"], [])
+        assert_fields(self, ci_event, status="not_observed", evidence_refs=[])
         self.assertIn("ci", summary["observations"]["not_observed_events"])
         self.assertNotIn("ci-placeholder", summary["observations"]["evidence_refs"])
         self.assertNotIn("ci-placeholder", rendered)
@@ -669,9 +624,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["status"], "completed")
-        self.assertNotIn("review", summary["observations"]["not_observed_events"])
-        self.assertNotIn("ci", summary["observations"]["not_observed_events"])
-        self.assertNotIn("merge", summary["observations"]["not_observed_events"])
+        assert_excludes_at(self, summary, ("observations", "not_observed_events"), "review", "ci", "merge")
         self.assertNotIn("Still waiting on observed proof for", rendered)
 
     def test_runtime_observation_only_completion_overrides_legacy_stage_gaps(self) -> None:
@@ -743,15 +696,12 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("Checks: 1 pending, 2 pass.", rendered)
-        self.assertIn("- DCO: pass (4s).", rendered)
-        self.assertIn("- unit tests: pass (2m10s).", rendered)
-        self.assertIn("- Codex review: pending.", rendered)
+        assert_contains(self, rendered, "Checks: 1 pending, 2 pass.", "- DCO: pass (4s).")
+        assert_contains(self, rendered, "- unit tests: pass (2m10s).", "- Codex review: pending.")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("Refreshing checks status", rendered)
-        self.assertNotIn("Press Ctrl+C", rendered)
-        self.assertNotIn("Background process", rendered)
-        self.assertNotIn("Here's the final output", rendered)
+        assert_excludes(self, rendered,
+            "Refreshing checks status", "Press Ctrl+C", "Background process", "Here's the final output",
+        )
 
     def test_check_rollup_loose_parser_uses_status_tokens_not_name_substrings(self) -> None:
         rendered = build_background_completion_report(
@@ -767,11 +717,9 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("- compass: pending.", rendered)
-        self.assertIn("- failover tests: pass.", rendered)
+        assert_contains(self, rendered, "- compass: pending.", "- failover tests: pass.")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("- com: pass", rendered)
-        self.assertNotIn("- over tests: fail", rendered)
+        assert_excludes(self, rendered, "- com: pass", "- over tests: fail")
 
     def test_check_name_cleanup_preserves_names_starting_with_x(self) -> None:
         rendered = format_check_rollup(
@@ -785,11 +733,9 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertIn("- xcodebuild: pass (1m).", rendered)
-        self.assertIn("- x86 tests: pass (2m).", rendered)
-        self.assertIn("- legacy marker: fail (3m).", rendered)
+        assert_contains(self, rendered, "- x86 tests: pass (2m).", "- legacy marker: fail (3m).")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("- codebuild", rendered)
-        self.assertNotIn("- 86 tests", rendered)
+        assert_excludes(self, rendered, "- codebuild", "- 86 tests")
 
     def test_background_check_output_ignores_github_summary_prose(self) -> None:
         rendered = build_background_completion_report(
@@ -806,11 +752,9 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("Checks: 1 fail.", rendered)
-        self.assertIn("- unit tests: fail (2m10s).", rendered)
+        assert_contains(self, rendered, "Checks: 1 fail.", "- unit tests: fail (2m10s).")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("Some checks were not: pass", rendered)
-        self.assertNotIn("1: fail", rendered)
+        assert_excludes(self, rendered, "Some checks were not: pass", "1: fail")
 
     def test_background_completion_does_not_mislabel_plain_command_output_as_checks(self) -> None:
         rendered = build_background_completion_report(
@@ -821,10 +765,8 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("completed successfully", rendered)
-        self.assertIn("1 passed in 0.2s", rendered)
-        self.assertNotIn("Checks:", rendered)
-        self.assertNotIn("Checks: 1 pass", rendered)
+        assert_contains(self, rendered, "completed successfully", "1 passed in 0.2s")
+        assert_excludes(self, rendered, "Checks:", "Checks: 1 pass")
 
     def test_background_completion_can_summarize_tabular_check_output_without_command_hint(self) -> None:
         rendered = build_background_completion_report(
@@ -834,8 +776,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("Checks: 1 pass.", rendered)
-        self.assertIn("- DCO: pass (4s).", rendered)
+        assert_contains(self, rendered, "Checks: 1 pass.", "- DCO: pass (4s).")
         self.assertNoLinkOrFakeCitation(rendered)
 
     def test_structured_check_rollup_keeps_status_and_duration_without_a_citation(self) -> None:
@@ -858,8 +799,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertIn("Checks: 1 pending, 1 pass.", rendered)
-        self.assertIn("- DCO: pass (3s).", rendered)
-        self.assertIn("- integration tests: pending (1m).", rendered)
+        assert_contains(self, rendered, "- DCO: pass (3s).", "- integration tests: pending (1m).")
         self.assertNoLinkOrFakeCitation(rendered)
 
     def test_structured_check_completed_without_success_conclusion_is_unknown(self) -> None:
@@ -874,11 +814,9 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
             ]
         )
 
-        self.assertIn("Checks: 1 unknown.", rendered)
-        self.assertIn("- lint: unknown (5s).", rendered)
+        assert_contains(self, rendered, "Checks: 1 unknown.", "- lint: unknown (5s).")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("1 pass", rendered)
-        self.assertNotIn("lint: pass", rendered)
+        assert_excludes(self, rendered, "1 pass", "lint: pass")
 
     def test_a_check_rollup_cites_nothing_because_it_mints_nothing(self) -> None:
         """The defect this replaces: rows printed `ref-<digest>` under a key
@@ -893,8 +831,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
                 "unit tests\tfail\t2m\thttps://github.example/checks/tests"
             )
 
-            self.assertIn("- DCO: pass (4s).", rendered)
-            self.assertIn("- unit tests: fail (2m).", rendered)
+            assert_contains(self, rendered, "- DCO: pass (4s).", "- unit tests: fail (2m).")
             self.assertNoLinkOrFakeCitation(rendered)
             self.assertEqual(read_external_effect_receipts(paths), [])
 
@@ -908,28 +845,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
             ]
         )
 
-        self.assertIn("Checks: 1 fail, 1 pass.", rendered)
-        self.assertIn("- build: pass.", rendered)
-        self.assertIn("- build: fail.", rendered)
+        assert_contains(self, rendered, "Checks: 1 fail, 1 pass.", "- build: pass.", "- build: fail.")
         self.assertNoLinkOrFakeCitation(rendered)
 
     def test_friendly_korean_progress_report_uses_channel_voice(self) -> None:
-        summary = build_work_observation_summary(
-            work_id="run-ko-friendly",
-            title="PR #259",
-            report_kind="progress",
-            status="in_progress",
-            safe_summary="CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.",
-            progress_events=[
-                {
-                    "event_type": "status_update",
-                    "status": "observed",
-                    "summary": "CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.",
-                }
-            ],
-            evidence_refs=["https://github.example/checks/tests"],
-            next_action="record_review_evidence",
-        )
+        summary = _progress_observation("run-ko-friendly", "CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.")
 
         rendered = render_progress_report(summary, locale="ko", voice="friendly")
 
@@ -937,28 +857,10 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertIn("CI는 통과했고, 지금은 리뷰만 다시 확인 중이야.", rendered)
         self.assertIn("확인한 근거: https://github.example/checks/tests.", rendered)
         self.assertIn("다음은 record_review_evidence 쪽을 볼게.", rendered)
-        self.assertNotIn("Progress:", rendered)
-        self.assertNotIn("Next:", rendered)
-        self.assertNotIn("Evidence boundary", rendered)
-        self.assertNotIn("한다", rendered)
+        assert_excludes(self, rendered, "Progress:", "Next:", "Evidence boundary", "한다")
 
     def test_korean_progress_report_voice_is_explicit_and_deterministic(self) -> None:
-        summary = build_work_observation_summary(
-            work_id="run-ko-voice",
-            title="PR #259",
-            report_kind="progress",
-            status="in_progress",
-            safe_summary="CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.",
-            progress_events=[
-                {
-                    "event_type": "status_update",
-                    "status": "observed",
-                    "summary": "CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.",
-                }
-            ],
-            evidence_refs=["https://github.example/checks/tests"],
-            next_action="record_review_evidence",
-        )
+        summary = _progress_observation("run-ko-voice", "CI는 통과했고, 리뷰 결과를 다시 확인 중입니다.")
 
         friendly = render_progress_report(summary, locale="ko", voice="friendly")
         polite = render_progress_report(summary, locale="ko", voice="polite")
@@ -971,9 +873,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertIn("다음은 record_review_evidence 항목을 확인하겠습니다.", polite)
         self.assertEqual(formal, polite)
         self.assertEqual(default_ko, polite)
-        self.assertNotIn("진행 중이야", polite)
-        self.assertNotIn("볼게", polite)
-        self.assertNotIn("Progress:", polite)
+        assert_excludes(self, polite, "진행 중이야", "볼게", "Progress:")
 
     def test_background_completion_preserves_meaningful_output_when_scrubbing_omh_rails(self) -> None:
         rendered = build_background_completion_report(
@@ -989,11 +889,9 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("Checks: 1 fail.", rendered)
-        self.assertIn("- unit tests: fail (2m10s).", rendered)
+        assert_contains(self, rendered, "Checks: 1 fail.", "- unit tests: fail (2m10s).")
         self.assertNoLinkOrFakeCitation(rendered)
-        self.assertNotIn("OMH Awareness", rendered)
-        self.assertNotIn("internal route hint", rendered)
+        assert_excludes(self, rendered, "OMH Awareness", "internal route hint")
 
     def test_user_report_scrubs_awareness_and_native_bridge_context(self) -> None:
         internal_context = """
@@ -1022,8 +920,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIn("내부 OMH 상태는 확인했고", rendered)
         self.assertNotIn("[OMH Awareness]", rendered)
-        self.assertNotIn("Native bridge status context", rendered)
-        self.assertNotIn("Evidence boundary: prepared handoffs", rendered)
+        assert_excludes(self, rendered, "Native bridge status context", "Evidence boundary: prepared handoffs")
 
 
 class WorkArtifactCopyTests(unittest.TestCase):
@@ -1079,8 +976,7 @@ class WorkArtifactCopyTests(unittest.TestCase):
                 "issue_pr_followup",
             ],
         )
-        self.assertEqual(selection["availability"], "available")
-        self.assertEqual(selection["boundary"], "prepared_not_observed")
+        assert_fields(self, selection, availability="available", boundary="prepared_not_observed")
         self.assertEqual(selection["text"], self.PROMPT_TEMPLATE)
         self.assertEqual(
             selection["claim_boundary"],
@@ -1098,10 +994,8 @@ class WorkArtifactCopyTests(unittest.TestCase):
         gaps = select_work_artifact(manifest, "evidence_gaps")
 
         # Then missing sources report unavailable with empty text.
-        self.assertEqual(prompt["availability"], "unavailable")
-        self.assertEqual(prompt["text"], "")
-        self.assertEqual(gaps["availability"], "unavailable")
-        self.assertEqual(gaps["text"], "")
+        assert_fields(self, prompt, availability="unavailable", text="")
+        assert_fields(self, gaps, availability="unavailable", text="")
 
     def test_unknown_artifact_id_is_unavailable_not_an_error(self) -> None:
         # Given a manifest built from a prepared briefing.
@@ -1111,9 +1005,7 @@ class WorkArtifactCopyTests(unittest.TestCase):
         selection = select_work_artifact(manifest, "chat_transcript")
 
         # Then the surface reports it unavailable rather than inventing content.
-        self.assertEqual(selection["availability"], "unavailable")
-        self.assertEqual(selection["reason"], "unknown_artifact_id")
-        self.assertEqual(selection["text"], "")
+        assert_fields(self, selection, availability="unavailable", reason="unknown_artifact_id", text="")
 
     def test_copying_never_introduces_an_observed_claim(self) -> None:
         # Given a prepared-only briefing whose evidence gaps are unobserved.

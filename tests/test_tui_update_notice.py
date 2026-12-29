@@ -44,6 +44,7 @@ from _tui_gateway_replay import Scenario, spans
 from test_tui_app import NO_TERMIOS, AppTestCase, Step, startup_answers
 from test_tui_badge_row import native
 from test_tui_modes import make_app
+from omh.system.paths import OmhPaths
 
 NOW = 1_800_000_000.0
 VERSION = "9.9.9"  # the running version every test pins, so nothing here moves with a release
@@ -226,8 +227,6 @@ class OffTests(Home):
 
     def test_what_holds_it_off_is_named_in_the_order_it_is_read(self) -> None:
         from omh.maintenance.update_check import write_update_check_policy
-        from omh.system.paths import OmhPaths
-
         self.assertEqual(held_off_by({}, self.home), "")
         write_update_check_policy(OmhPaths(omh_home=self.home, hermes_home=self.home.parent / "hermes"), mode="off")
         self.assertEqual(held_off_by({}, self.home), HELD_BY_LAUNCH_CHECK)
@@ -238,8 +237,6 @@ class OffTests(Home):
     def test_the_launch_update_check_chosen_off_turns_it_off_and_never_chosen_leaves_it_on(self) -> None:
         # Owner, 2026-11-02: an explicit `omh update-check` off is respected; read from what is stored, not the default.
         from omh.maintenance.update_check import write_update_check_policy
-        from omh.system.paths import OmhPaths
-
         paths = OmhPaths(omh_home=self.home, hermes_home=self.home.parent / "hermes")
         self.assertFalse(paths.setup_profile_path.exists())
         self.assertEqual(self.asks(self.home), 1, "never chosen: the check is on")
@@ -269,8 +266,6 @@ class OffTests(Home):
 
     def test_the_tui_s_own_switch_off_wins_over_a_launch_check_that_is_on(self) -> None:
         from omh.maintenance.update_check import write_update_check_policy
-        from omh.system.paths import OmhPaths
-
         write_update_check_policy(OmhPaths(omh_home=self.home, hermes_home=self.home.parent / "hermes"), mode="notify")
         self.assertTrue(update_check_off({"OMH_TUI_UPDATE_CHECK": "0"}, self.home))
         write_update_check_choice(self.home, False)

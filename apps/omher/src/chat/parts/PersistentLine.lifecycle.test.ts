@@ -39,10 +39,8 @@ afterEach(() => {
 it("idle Bot Chat mounts, sends ordinary text synchronously and leaves without any control op", () => {
   const request = vi.fn(async () => ({ handled: false }));
   const { input, hide } = mount(request);
-  expect(input("first question")).toBeUndefined();
-  expect(input("Keep going until done")).toBeUndefined();
-  expect(input("persistent fix the build")).toBeUndefined();
-  expect(input("sent mid-answer")).toBeUndefined();
+  for (const prompt of ["first question", "Keep going until done", "persistent fix the build", "sent mid-answer"])
+    expect(input(prompt)).toBeUndefined();
   hide(true);
   hide(false);
   unmount();

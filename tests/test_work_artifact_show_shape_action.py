@@ -14,9 +14,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import _work_artifact_shape_listing_cases as _listing
 import _work_artifact_shape_show_cases as _show

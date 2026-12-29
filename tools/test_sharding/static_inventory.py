@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import deque
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -18,13 +19,6 @@ class ClassSource:
     bases: tuple[str, ...]
     methods: tuple[str, ...]
     is_test_module: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ModuleSource:
-    """Names imported by a source file without importing that source file."""
-
-    aliases: dict[str, str]
 
 
 def _module_name(root: Path, path: Path) -> str:
@@ -52,56 +46,74 @@ def _reference(node: ast.expr, aliases: dict[str, str], module: str) -> str:
             raise ShardingError(f"unsupported dynamic base class in {module}")
 
 
+def _assigns_test(node: ast.stmt, *, class_body: bool) -> bool:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return False
+    return any(
+        isinstance(target, ast.Attribute) and target.attr.startswith("test")
+        or class_body and isinstance(target, ast.Name) and target.id.startswith("test")
+        for target in targets
+    )
+
+
 def _reject_dynamic_shapes(tree: ast.Module, module: str, is_test_module: bool) -> None:
     if not is_test_module:
         return
-    for node in ast.walk(tree):
+    # Preserve ast.walk's breadth-first diagnostic order. Names, constants
+    # and operators contain no statements or calls, even inside decorators.
+    pending: deque[ast.AST] = deque([tree])
+    while pending:
+        node = pending.popleft()
+        kind = type(node)
+        if kind is ast.Name or kind is ast.Constant or not node._fields:
+            continue
+        # Keep executable children in AST field order. Even a call that
+        # cannot assign a test can contain one in its callable or arguments.
+        if kind is ast.Call:
+            pending.append(node.func)
+            pending.extend(node.args)
+            pending.extend(node.keywords)
+            if not isinstance(node.func, ast.Name) or node.func.id != "setattr":
+                continue
+        elif kind is ast.Attribute or kind is ast.Expr or kind is ast.keyword:
+            pending.append(node.value)
+            continue
+        elif kind is ast.List or kind is ast.Tuple or kind is ast.Set:
+            pending.extend(node.elts)
+            continue
+        elif kind is ast.Subscript:
+            pending.append(node.value)
+            pending.append(node.slice)
+            continue
+        elif kind is ast.Assign:
+            pending.extend(node.targets)
+            pending.append(node.value)
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+            if not isinstance(node, (ast.stmt, ast.Call)):
+                continue
         match node:
             case ast.FunctionDef(name="load_tests") | ast.AsyncFunctionDef(name="load_tests"):
                 raise ShardingError(f"unsupported load_tests discovery hook in {module}")
             case ast.ClassDef(body=body):
-                for member in body:
-                    match member:
-                        case ast.Assign(targets=targets):
-                            if any(
-                                isinstance(target, ast.Name | ast.Attribute)
-                                and (
-                                    (isinstance(target, ast.Name) and target.id.startswith("test"))
-                                    or (
-                                        isinstance(target, ast.Attribute)
-                                        and target.attr.startswith("test")
-                                    )
-                                )
-                                for target in targets
-                            ):
-                                raise ShardingError(
-                                    f"unsupported dynamically assigned test in {module}"
-                                )
-                        case ast.AnnAssign(target=ast.Name(id=name)) if name.startswith("test"):
-                            raise ShardingError(
-                                f"unsupported dynamically assigned test in {module}"
-                            )
-                        case ast.AnnAssign(target=ast.Attribute(attr=name)) if name.startswith("test"):
-                            raise ShardingError(
-                                f"unsupported dynamically assigned test in {module}"
-                            )
-            case ast.Assign(targets=targets):
-                if any(
-                    isinstance(target, ast.Attribute) and target.attr.startswith("test")
-                    for target in targets
-                ):
-                    raise ShardingError(f"unsupported dynamically assigned test in {module}")
-            case ast.AnnAssign(target=ast.Attribute(attr=name)) if name.startswith("test"):
-                raise ShardingError(f"unsupported dynamically assigned test in {module}")
+                dynamic = any(_assigns_test(member, class_body=True) for member in body)
+            case ast.Assign() | ast.AnnAssign():
+                dynamic = _assigns_test(node, class_body=False)
             case ast.Call(func=ast.Name(id="setattr"), args=arguments) if len(arguments) >= 2:
                 name = arguments[1]
-                if not isinstance(name, ast.Constant) or not isinstance(name.value, str) or name.value.startswith("test"):
-                    raise ShardingError(f"unsupported dynamically assigned test in {module}")
+                dynamic = not isinstance(name, ast.Constant) or not isinstance(name.value, str) or name.value.startswith("test")
+            case _:
+                continue
+        if dynamic:
+            raise ShardingError(f"unsupported dynamically assigned test in {module}")
 
 
-def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, ModuleSource]]:
+def _parse_sources(root: Path) -> dict[str, ClassSource]:
     classes: dict[str, ClassSource] = {}
-    modules: dict[str, ModuleSource] = {}
     for path in sorted(root.rglob("*.py")):
         module = _module_name(root, path)
         if not module:
@@ -126,7 +138,6 @@ def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, Module
                         aliases[imported_name.asname or imported_name.name] = (
                             f"{base}.{imported_name.name}".strip(".")
                         )
-        modules[module] = ModuleSource(aliases=aliases)
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -145,7 +156,8 @@ def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, Module
                 methods=methods,
                 is_test_module=is_test_module,
             )
-    return classes, modules
+        del tree  # Release the module root before parsing the next file.
+    return classes
 
 
 def _is_test_case(name: str, classes: dict[str, ClassSource], trail: frozenset[str] = frozenset()) -> bool:
@@ -177,7 +189,7 @@ def discover_inventory(start_dir: Path) -> tuple[str, ...]:
 
     if not start_dir.is_dir():
         raise ShardingError(f"discovery start directory is missing: {start_dir}")
-    classes, _ = _parse_sources(start_dir)
+    classes = _parse_sources(start_dir)
     inventory = tuple(
         sorted(
             f"{source.qualified_name}.{method}"

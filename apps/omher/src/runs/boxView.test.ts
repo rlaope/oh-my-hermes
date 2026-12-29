@@ -88,6 +88,21 @@ function pieces(lines: { net: string; d: string }[]): Seg[] {
   return out;
 }
 const upright = (s: Seg) => s.x1 === s.x2;
+
+/** Visit pairs in drawing order, including repeated pieces in neighbouring buckets. A gap in y
+ *  can only bridge one crossing in a net. Different nets must overlap vertically or be level
+ *  within one pixel to share a stretch. The exact geometry checks below decide the rest. */
+function nearbyPairs(pieces: Seg[], gap: number, visit: (a: Seg, b: Seg, i: number, j: number) => void) {
+  for (let i = 0; i < pieces.length; i++) {
+    const a = pieces[i];
+    for (let j = i + 1; j < pieces.length; j++) {
+      const b = pieces[j];
+      if (b.y1 - a.y2 > gap || a.y1 - b.y2 > gap) continue;
+      visit(a, b, i, j);
+    }
+  }
+}
+
 /** Two pieces of one net meet: an end of one lies on the other, or they are the two sides of a gap a line leaves
  *  where it passes over another net's level stretch. */
 function meet(a: Seg, b: Seg): boolean {
@@ -133,13 +148,19 @@ function faults(l: BoxLayout): string[] {
   const joined = (a: Seg, b: Seg) => endOf.has(a.net) && endOf.get(a.net) === endOf.get(b.net) && (upright(a) ? Math.max(a.y1, b.y1) : a.y1) >= channel(endOf.get(a.net)!);
   for (const h of l.heads) if (h.nets.length > 1 && h.nets.some((key) => endOf.get(key) !== h.to)) out.push(`the arrowhead on ${h.to} joins a net that does not end there`);
   // the edges of a net lie on each other where they share a stretch: each piece once
-  const all = [...new Map(pieces(l.lines).map((s) => [`${s.net} ${s.x1} ${s.y1} ${s.x2} ${s.y2}`, s])).values()];
+  const unique = new Map<string, Seg>();
+  for (const s of pieces(l.lines)) unique.set(`${s.net} ${s.x1} ${s.y1} ${s.x2} ${s.y2}`, s);
+  const all = [...unique.values()];
+  const byNet = new Map<string, Seg[]>();
+  for (const s of all) (byNet.get(s.net) ?? byNet.set(s.net, []).get(s.net)!).push(s);
   for (const net of l.nets) {
-    const mine = all.filter((s) => s.net === net.key);
+    const mine = byNet.get(net.key) ?? [];
     // one tree: every piece reaches every other
     const group = mine.map((_, i) => i);
     const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i])));
-    mine.forEach((a, i) => mine.forEach((b, j) => i < j && meet(a, b) && (group[find(i)] = find(j))));
+    nearbyPairs(mine, Math.max(1, 2 * G.hop + 0.1), (a, b, i, j) => {
+      if (meet(a, b)) group[find(i)] = find(j);
+    });
     if (new Set(mine.map((_, i) => find(i))).size !== 1) out.push(`${net.key}: its lines are not one connected tree`);
     for (const p of net.parents) {
       const b = l.at.get(p)!;
@@ -172,11 +193,9 @@ function faults(l: BoxLayout): string[] {
     const by = new Map<number, Seg[]>();
     for (const s of pieces) for (const k of [Math.floor(at(s)), Math.floor(at(s)) + 1]) (by.get(k) ?? by.set(k, []).get(k)!).push(s);
     for (const group of by.values())
-      group.forEach((a, i) =>
-        group.forEach((b, j) => {
-          if (i < j && a.net !== b.net && Math.abs(at(a) - at(b)) < 1 && Math.min(hi(a), hi(b)) - Math.max(lo(a), lo(b)) > 1 && !joined(a, b)) out.push(`${a.net} and ${b.net} share ${what}=${at(a)}`);
-        }),
-      );
+      nearbyPairs(group, 1, (a, b) => {
+        if (a.net !== b.net && Math.abs(at(a) - at(b)) < 1 && Math.min(hi(a), hi(b)) - Math.max(lo(a), lo(b)) > 1 && !joined(a, b)) out.push(`${a.net} and ${b.net} share ${what}=${at(a)}`);
+      });
   };
   shared(ups, (s) => s.x1, (s) => s.y1, (s) => s.y2, "an upright stretch at x");
   shared(levels, (s) => s.y1, (s) => s.x1, (s) => s.x2, "a level stretch at y");

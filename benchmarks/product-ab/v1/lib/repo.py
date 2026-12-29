@@ -7,6 +7,8 @@ the same bytes from git, so a run needs no GitHub access at all.
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 import hashlib
@@ -37,11 +39,7 @@ def git(repo: Path, *arguments: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:
 
     completed = subprocess.run(
         ["git", "-C", str(repo), *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=timeout,
     )
     if completed.returncode:
@@ -55,11 +53,7 @@ def git(repo: Path, *arguments: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:
 def git_ok(repo: Path, *arguments: str, timeout: int = GIT_TIMEOUT_SECONDS) -> bool:
     completed = subprocess.run(
         ["git", "-C", str(repo), *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=timeout,
     )
     return completed.returncode == 0
@@ -183,11 +177,7 @@ def grep_paths(repo: Path, commit: str, needles: Sequence[str], prefix: str) -> 
     arguments.extend([commit, "--", prefix])
     completed = subprocess.run(
         ["git", "-C", str(repo), *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=GIT_TIMEOUT_SECONDS,
     )
     # git grep exits 1 when nothing matched, which is not an error here.
@@ -219,11 +209,7 @@ def present_needles(repo: Path, commit: str, needles: Sequence[str]) -> set[str]
     arguments.extend([commit, "--", "."])
     completed = subprocess.run(
         ["git", "-C", str(repo), *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=GIT_TIMEOUT_SECONDS * 4,
     )
     # git grep exits 1 when nothing matched, which is not an error here.
@@ -291,21 +277,13 @@ def candidate_workspace(repo: Path, commit: str, root: Path, name: str) -> Itera
     finally:
         subprocess.run(
             ["git", "-C", str(repo), "worktree", "remove", "--force", str(workspace)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
+            **TEXT_CAPTURE,
             timeout=GIT_TIMEOUT_SECONDS,
         )
         if workspace.exists():
             shutil.rmtree(workspace, ignore_errors=True)
         subprocess.run(
             ["git", "-C", str(repo), "worktree", "prune"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
+            **TEXT_CAPTURE,
             timeout=GIT_TIMEOUT_SECONDS,
         )

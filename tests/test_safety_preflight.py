@@ -15,10 +15,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _fixture_files import write_json_fixture
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_project, temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.capabilities.toggles import (  # noqa: E402
     ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION,
@@ -279,14 +280,11 @@ class FieldClassTests(unittest.TestCase):
     def test_a_closed_vocabulary_denies_a_credential_by_membership(self) -> None:
         """Vocabulary fields are exempt from the secret rule and still fail closed."""
         mode = evaluate_safety_preflight(request(message_context_mode="ghp_abcdefghijklmnopqrstuvwxyz"))
-        self.assertEqual(mode["status"], "deny")
-        self.assertEqual(mode["reason_code"], "raw_context_mode_unknown")
+        assert_fields(self, mode, status="deny", reason_code="raw_context_mode_unknown")
         claim = evaluate_safety_preflight(request(evidence_claims=[AWS_ACCESS_KEY_ID]))
-        self.assertEqual(claim["status"], "deny")
-        self.assertEqual(claim["reason_code"], "evidence_claim_unknown")
+        assert_fields(self, claim, status="deny", reason_code="evidence_claim_unknown")
         kind = evaluate_safety_preflight(request(remote_targets=[{"kind": "api_key", "ref": "origin"}]))
-        self.assertEqual(kind["status"], "deny")
-        self.assertEqual(kind["reason_code"], "remote_target_kind_unknown")
+        assert_fields(self, kind, status="deny", reason_code="remote_target_kind_unknown")
 
     def test_the_body_shape_bound_stays_universal(self) -> None:
         for field, value, limit_label in (
@@ -298,8 +296,7 @@ class FieldClassTests(unittest.TestCase):
         ):
             with self.subTest(field=field, limit=limit_label):
                 verdict = evaluate_safety_preflight(request(**{field: value}))
-                self.assertEqual(verdict["status"], "deny")
-                self.assertEqual(verdict["reason_code"], "body_shaped_request_value")
+                assert_fields(self, verdict, status="deny", reason_code="body_shaped_request_value")
 
 
 class SafetyPreflightDeterminismTests(unittest.TestCase):
@@ -320,14 +317,17 @@ class SafetyPreflightDeterminismTests(unittest.TestCase):
         self.assertEqual((verdict["rule_id"], verdict["field"], verdict["correction"]), ("", "", ""))
         self.assertEqual(verdict["reason_code"], "allowed")
         self.assertEqual(verdict["safety_profile_revision"], safety_profile_revision())
-        self.assertEqual(verdict["levels_applied"], ["builtin_omh"])
-        self.assertEqual(verdict["org_reason_codes"], [])
+        assert_fields(self, verdict, levels_applied=["builtin_omh"], org_reason_codes=[])
 
     def test_the_verdict_states_that_passing_is_permission_and_not_execution_evidence(self) -> None:
         boundary = str(evaluate_safety_preflight(request())["claim_boundary"]).lower()
         self.assertIn("permission", boundary)
         for term in ("not compliance", "execution", "review", "ci", "merge"):
             self.assertIn(term, boundary)
+
+
+def _bounded_target_error(name, path, message):
+    return (name, request(target_paths=[path]), RULE_TARGET_PATHS_BOUNDED, "target_paths[0]", message)
 
 
 class SafetyPreflightDenialTests(unittest.TestCase):
@@ -416,27 +416,9 @@ class SafetyPreflightDenialTests(unittest.TestCase):
                 "target_paths",
                 "target_path_count_exceeded",
             ),
-            (
-                "absolute path",
-                request(target_paths=["/etc/passwd"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
-                "windows absolute path",
-                request(target_paths=["C:\\Windows\\system32"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_absolute",
-            ),
-            (
-                "escaping path",
-                request(target_paths=["../other-project/a.py"]),
-                RULE_TARGET_PATHS_BOUNDED,
-                "target_paths[0]",
-                "target_path_escapes_project",
-            ),
+            _bounded_target_error("absolute path", "/etc/passwd", "target_path_absolute"),
+            _bounded_target_error("windows absolute path", "C:\\Windows\\system32", "target_path_absolute"),
+            _bounded_target_error("escaping path", "../other-project/a.py", "target_path_escapes_project"),
             (
                 "remote target without a ref key",
                 request(remote_targets=[{"kind": "git_remote"}]),
@@ -756,17 +738,14 @@ class OrgRuleSourceReaderTests(unittest.TestCase):
                 Path(tmp), denied_remote_target_kinds=["public_internet"], max_target_paths=4
             )
             result = read_org_safety_rule_source(path)
-        self.assertEqual(result["status"], "available")
-        self.assertEqual(result["reason_code"], "org_source_available")
-        self.assertEqual(result["revision"], "org-2026-08-1")
-        self.assertEqual(
-            result["rules"], {"denied_remote_target_kinds": ["public_internet"], "max_target_paths": 4}
+        assert_fields(self, result,
+            status="available", reason_code="org_source_available", revision="org-2026-08-1",
+            rules={"denied_remote_target_kinds": ["public_internet"], "max_target_paths": 4},
         )
         self.assertEqual(len(str(result["content_sha256"])), 64)
 
     def test_each_failure_mode_is_unavailable_with_its_own_reason_code(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             healthy = write_org_source(root)
             oversized = root / "big.json"
             oversized.write_text("x" * (ORG_SAFETY_RULE_SOURCE_MAX_BYTES + 1), encoding="utf-8")
@@ -775,7 +754,7 @@ class OrgRuleSourceReaderTests(unittest.TestCase):
             not_an_object = root / "list.json"
             not_an_object.write_text("[]", encoding="utf-8")
             wrong_version = root / "version.json"
-            wrong_version.write_text(json.dumps({"schema_version": "other/v9", "revision": "r"}), encoding="utf-8")
+            write_json_fixture(wrong_version, {"schema_version": "other/v9", "revision": "r"})
             extra_field = root / "extra.json"
             extra_field.write_text(json.dumps(org_document(allow_everything=True)), encoding="utf-8")
             unsafe_value = root / "unsafe.json"
@@ -815,8 +794,7 @@ class OrgRuleSourceReaderTests(unittest.TestCase):
         self.assertLessEqual(set(observed.values()), set(ORG_SAFETY_RULE_SOURCE_REASON_CODES))
 
     def test_a_symlinked_source_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             target = write_org_source(root)
             link = root / "link.json"
             try:
@@ -827,9 +805,7 @@ class OrgRuleSourceReaderTests(unittest.TestCase):
 
     def test_the_reader_never_returns_content_for_an_unavailable_source(self) -> None:
         result = read_org_safety_rule_source("")
-        self.assertEqual(result["rules"], {})
-        self.assertEqual(result["revision"], "")
-        self.assertEqual(result["content_sha256"], "")
+        assert_fields(self, result, rules={}, revision="", content_sha256="")
         self.assertTrue(result["field"])
 
 
@@ -869,8 +845,7 @@ class OrgLevelTests(unittest.TestCase):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_ORG_RULE_SOURCE)
                 self.assertEqual(verdict["reason_code"], reason_code)
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
                 self.assertIn(reason_code, verdict["org_reason_codes"])
                 self.assertEqual(verdict["levels_applied"], ["builtin_omh", "org"])
 
@@ -878,8 +853,7 @@ class OrgLevelTests(unittest.TestCase):
         for candidate in ({}, {"status": "available"}, {"reason_code": "made_up"}, "available", []):
             with self.subTest(candidate=candidate):
                 verdict = evaluate_safety_preflight(request(), org_rule_source=candidate)
-                self.assertEqual(verdict["status"], "deny")
-                self.assertEqual(verdict["reason_code"], "org_source_malformed")
+                assert_fields(self, verdict, status="deny", reason_code="org_source_malformed")
 
     def test_an_org_rule_value_this_revision_cannot_honour_denies(self) -> None:
         for rules in ({"denied_remote_target_kinds": ["smtp"]}, {"max_target_paths": -1}, {"max_target_paths": "four"}):
@@ -887,8 +861,7 @@ class OrgLevelTests(unittest.TestCase):
                 verdict = evaluate_safety_preflight(request(), org_rule_source=self.available(**rules))
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_ORG_RULE_SOURCE)
-                self.assertEqual(verdict["reason_code"], "org_rule_unknown_value")
-                self.assertTrue(verdict["field"])
+                assert_field_checks(self, verdict, reason_code="org_rule_unknown_value", field=TRUTHY)
 
     def test_the_org_level_narrows_and_names_the_offending_field(self) -> None:
         verdict = evaluate_safety_preflight(
@@ -897,17 +870,14 @@ class OrgLevelTests(unittest.TestCase):
         )
         self.assertEqual(verdict["status"], "deny")
         self.assertEqual(verdict["rule_id"], RULE_ORG_RULE_SOURCE)
-        self.assertEqual(verdict["field"], "remote_targets[0].kind")
-        self.assertEqual(verdict["reason_code"], "org_rule_denied")
+        assert_fields(self, verdict, field="remote_targets[0].kind", reason_code="org_rule_denied")
         self.assertIn("org_rule_denied", verdict["org_reason_codes"])
 
         capped = evaluate_safety_preflight(
             request(target_paths=["src/a.py", "src/b.py"]),
             org_rule_source=self.available(max_target_paths=1),
         )
-        self.assertEqual(capped["status"], "deny")
-        self.assertEqual(capped["field"], "target_paths")
-        self.assertEqual(capped["reason_code"], "org_rule_denied")
+        assert_fields(self, capped, status="deny", field="target_paths", reason_code="org_rule_denied")
 
     def test_the_org_level_cannot_widen_a_builtin_denial(self) -> None:
         too_many = [f"src/p{index}.py" for index in range(MAX_TARGET_PATHS + 1)]
@@ -950,8 +920,7 @@ class RevisionRecheckTests(unittest.TestCase):
         for carried in (verdict, verdict["safety_profile_revision"]):
             with self.subTest(carried=type(carried).__name__):
                 recheck = recheck_safety_preflight_revision(carried)
-                self.assertEqual(recheck["status"], "current")
-                self.assertEqual(recheck["reason_code"], "revision_current")
+                assert_fields(self, recheck, status="current", reason_code="revision_current")
                 self.assertTrue(recheck["dispatchable"])
 
     def test_a_drifted_or_absent_revision_is_not_dispatchable(self) -> None:
@@ -1092,8 +1061,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
     def test_the_opt_in_defaults_to_off(self) -> None:
         policy = build_org_rule_source_policy()
         self.assertEqual(policy["schema_version"], ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION)
-        self.assertFalse(policy["enabled"])
-        self.assertEqual(policy["source_path"], "")
+        assert_field_checks(self, policy, enabled=FALSY, source_path="")
         self.assertFalse(org_rule_source_enabled(policy))
         self.assertEqual(org_rule_source_path(policy), "")
 
@@ -1102,8 +1070,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertIsInstance(value, (str, bool, int))
 
     def test_an_absent_key_reads_as_off_and_round_trips(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
             write_capability_policy(paths, ["retain_knowledge"])
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
@@ -1114,8 +1081,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertEqual(org_rule_source_path(reread), "/org/rules.json")
 
     def test_writing_the_opt_in_preserves_every_other_profile_field(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             write_capability_policy(paths, ["retain_knowledge"])
             before = read_capability_policy(paths)
             write_org_rule_source_policy(paths, enabled=True, source_path="/org/rules.json")
@@ -1123,20 +1089,14 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertNotEqual(before, build_capability_policy())
 
     def test_a_hand_edited_value_cannot_smuggle_extra_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
-            paths.setup_profile_path.write_text(
-                json.dumps(
-                    {
-                        "org_rule_source_policy": {
-                            "enabled": "yes",
-                            "source_path": " /org/rules.json ",
-                            "extra": {"nested": True},
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
+        with temporary_project(self.paths) as paths:
+            write_json_fixture(paths.setup_profile_path, {
+                "org_rule_source_policy": {
+                    "enabled": "yes",
+                    "source_path": " /org/rules.json ",
+                    "extra": {"nested": True},
+                }
+            })
             policy = read_org_rule_source_policy(paths)
             # `attestation_key_path` joined the closed key set in #805. The
             # bound did not move: a hand-edited `extra` is still dropped, and an
@@ -1147,27 +1107,20 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
                 {"schema_version", "enabled", "source_path", "attestation_key_path", "claim_boundary"},
             )
             self.assertTrue(policy["enabled"])
-            self.assertEqual(policy["source_path"], "/org/rules.json")
-            self.assertEqual(policy["attestation_key_path"], "")
+            assert_fields(self, policy, source_path="/org/rules.json", attestation_key_path="")
 
     def test_a_non_object_value_reads_as_off(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
-            paths.setup_profile_path.write_text(
-                json.dumps({"org_rule_source_policy": "enabled"}), encoding="utf-8"
-            )
+        with temporary_project(self.paths) as paths:
+            write_json_fixture(paths.setup_profile_path, {"org_rule_source_policy": "enabled"})
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
 
     def test_the_capability_policy_report_shows_the_opt_in_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             report = _policy_report(paths)
-            self.assertFalse(report["org_rule_source_enabled"])
-            self.assertEqual(report["org_rule_source_path"], "")
+            assert_field_checks(self, report, org_rule_source_enabled=FALSY, org_rule_source_path="")
             write_org_rule_source_policy(paths, enabled=True, source_path="/org/rules.json")
             report = _policy_report(paths)
-            self.assertTrue(report["org_rule_source_enabled"])
-            self.assertEqual(report["org_rule_source_path"], "/org/rules.json")
+            assert_field_checks(self, report, org_rule_source_enabled=TRUTHY, org_rule_source_path="/org/rules.json")
             self.assertEqual(
                 report["org_rule_source_policy"]["schema_version"], ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION
             )
@@ -1175,8 +1128,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
 
 class EndToEndOrgSourceTests(unittest.TestCase):
     def test_an_opted_in_source_on_disk_drives_the_verdict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = write_org_source(root, denied_remote_target_kinds=["public_internet"])
             source = read_org_safety_rule_source(path)
             denied = evaluate_safety_preflight(
@@ -1184,16 +1136,14 @@ class EndToEndOrgSourceTests(unittest.TestCase):
                 org_rule_source=source,
             )
             allowed = evaluate_safety_preflight(sharing_request(), org_rule_source=source)
-        self.assertEqual(denied["status"], "deny")
-        self.assertEqual(denied["reason_code"], "org_rule_denied")
+        assert_fields(self, denied, status="deny", reason_code="org_rule_denied")
         self.assertEqual(allowed["status"], "allow")
 
     def test_an_opted_in_but_absent_source_denies_instead_of_allowing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = read_org_safety_rule_source(Path(tmp) / "absent.json")
             verdict = evaluate_safety_preflight(request(), org_rule_source=source)
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "org_source_missing")
+        assert_fields(self, verdict, status="deny", reason_code="org_source_missing")
         self.assertTrue(verdict["correction"])
 
 

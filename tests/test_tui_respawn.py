@@ -19,7 +19,7 @@ from unittest.mock import patch
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal, Step
 from test_tui_choice_ui import drawn
-from test_tui_modes import SID, RecordingClient, make_app, notices, type_text
+from test_tui_modes import SID, RecordingClient, make_app, notices, submit_text, type_text
 from omh.tui import gateway_contract as contract
 from omh.tui.app import (
     CALL_ANSWER_SECONDS,
@@ -47,6 +47,7 @@ from omh.tui.gateway import (
 )
 from omh.tui.keys import CHAR, ENTER, Key
 from omh.tui.transcript import CommandBlock
+from omh.tui.launch import SESSION_FILE_ENV
 
 STORED = "20261016_101010_abcdef"
 ENVIRON = {
@@ -177,8 +178,7 @@ class RespawnTests(unittest.TestCase):
 
     def test_calls_still_waiting_are_forgotten_and_the_new_client_starts_past_their_ids(self) -> None:
         app, old, spawner, _now = crashing()
-        type_text(app, "/usage")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/usage")
         waiting = max(app.pending)
         crash(app, old)
         self.assertEqual(spawner.made[0].first_id, waiting + 1)
@@ -191,8 +191,7 @@ class RespawnTests(unittest.TestCase):
             raise GatewayUnavailable("the gateway stopped reading its input")
 
         old.request = refuse  # type: ignore[method-assign]
-        type_text(app, "hello")
-        app._on_input(Key(ENTER))
+        submit_text(app, "hello")
         self.assertTrue(app.respawn_reason)
         app._respawn_gateway()
         self.assertIs(app.client, spawner.made[0])
@@ -245,8 +244,7 @@ class LostCallTests(unittest.TestCase):
         app.client = old  # type: ignore[assignment]
         app.stored_id = STORED
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "skip the tests folder")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip the tests folder")
         self.assertEqual([method for method, _params in old.calls], ["subagent.steer"])
         crash(app, old)
         self.assertEqual(app.composer.text, "skip the tests folder")
@@ -334,8 +332,7 @@ class NoRespawnTests(unittest.TestCase):
 
     def test_the_persons_quit_is_never_respawned(self) -> None:
         app, old, spawner, _now = crashing()
-        type_text(app, "/quit")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/quit")
         crash(app, old)
         self.assertEqual((app.exit_code, spawner.made), (0, []))
 
@@ -366,8 +363,6 @@ class CapTests(unittest.TestCase):
         self.assertIn(f"hermes --tui --resume {STORED}", app.farewell)
 
     def test_under_omh_the_tui_leaves_past_the_cap_naming_omh_resume(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         app, client, _spawner, now = crashing(environ={**ENVIRON, SESSION_FILE_ENV: "/private/omh-tui-x/session"})
         for _ in range(RESPAWN_LIMIT + 1):
             crash(app, client)
@@ -378,8 +373,6 @@ class CapTests(unittest.TestCase):
         self.assertNotIn("hermes --tui", app.farewell)
 
     def test_under_omh_the_farewell_carries_the_whole_id_and_a_named_profile(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         long_id = "local-" + "b3c800dd" * 8  # Hermes' newer stored ids: 70 characters, never shortened
         for profile, expected in (("", f"omh --resume {long_id}"), ("default", f"omh --resume {long_id}"),
                                   ("work", f"omh -p work --resume {long_id}")):
@@ -390,8 +383,6 @@ class CapTests(unittest.TestCase):
                 self.assertTrue(app.farewell.endswith(f"Resume the session: {expected}"), app.farewell)
 
     def test_under_omh_a_profile_or_id_that_cannot_be_typed_back_names_hermes_instead(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         for stored, profile in ((STORED, "Bad Name"), ("sess alpha", "")):
             with self.subTest(stored=stored, profile=profile):
                 app, client, _spawner, _now = crashing(environ={**ENVIRON, SESSION_FILE_ENV: "/private/omh-tui-x/session"})

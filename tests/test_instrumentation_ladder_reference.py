@@ -8,6 +8,7 @@ should fail here rather than ship.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.skills.catalog import builtin_definitions
@@ -45,8 +46,7 @@ class InstrumentationLadderReferenceTests(unittest.TestCase):
         content = self._content()
         self.assertIn("log message counts, lengths, and hashes", content)
         self.assertIn("key-set booleans, never values", content)
-        self.assertIn("never a style remark", content)
-        self.assertIn("hardcoded pricing table is itself a finding", content)
+        assert_contains(self, content, "never a style remark", "hardcoded pricing table is itself a finding")
         self.assertIn("## Boundary", content)
 
     def test_the_extended_bodies_point_at_the_reference(self) -> None:
@@ -55,11 +55,9 @@ class InstrumentationLadderReferenceTests(unittest.TestCase):
         self.assertIn("omh-agent-ops-review/references/instrumentation-ladder.md", review)
         self.assertIn("PASS, FAIL, or PARTIAL", review)
         card = "\n".join(by_name["ops-observability-card"].quality_bar)
-        self.assertIn("five answers", card)
-        self.assertIn("Never recommend logging raw prompts", card)
+        assert_contains(self, card, "five answers", "Never recommend logging raw prompts")
         app = "\n".join(by_name["llm-app-dev"].quality_bar)
-        self.assertIn("budgets bind the whole tree", app)
-        self.assertIn("approval record outside the prompt", app)
+        assert_contains(self, app, "budgets bind the whole tree", "approval record outside the prompt")
 
 
 if __name__ == "__main__":

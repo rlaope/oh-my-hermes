@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -119,8 +120,7 @@ class NamedLaunchTests(unittest.TestCase):
             self.assertEqual(completed.stdout, "python3 ran: -c a b $HOME  --\n")
 
     def test_bash_env_is_not_sourced_into_the_launch(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             marker = root / "sourced"
             rc = root / "bash_env"
@@ -145,8 +145,7 @@ class FencedShimCommandTests(unittest.TestCase):
     """The command bwrap would run, executed without bwrap: it must reach the tool, not mise."""
 
     def test_owner_cli_and_check_are_launched_under_their_names(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             fence = _fence(root, shims)
             with mock.patch("omh.quality.cross_harness_adapter_sandbox._trusted_bwrap", return_value="/usr/bin/bwrap"):
@@ -160,8 +159,7 @@ class FencedShimCommandTests(unittest.TestCase):
                 self.assertEqual(completed.stdout.strip(), expected)
 
     def test_dispatcher_command_keeps_the_name_too(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             fence = _fence(root, shims)
             with mock.patch("omh.quality.cross_harness_adapter_sandbox._trusted_bwrap", return_value="/usr/bin/bwrap"):
@@ -172,8 +170,7 @@ class FencedShimCommandTests(unittest.TestCase):
 
     def test_the_fence_still_binds_the_real_file(self) -> None:
         # The resolved file stays what the fence reads and names; only argv[0] changes.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             fence = _fence(root, shims)
             with mock.patch("omh.quality.cross_harness_adapter_sandbox._trusted_bwrap", return_value="/usr/bin/bwrap"):
@@ -186,8 +183,7 @@ class FencedShimCommandTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "darwin" and _CC, "sandbox-exec confinement is exercised on macOS")
 class MacosFencedShimTests(unittest.TestCase):
     def test_a_shim_check_runs_inside_the_real_fence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             worktree = root / "worktree"
             worktree.mkdir()
@@ -214,8 +210,7 @@ class SessionProbeShimTests(unittest.TestCase):
             self.assertEqual(session_launch_path("codex", identity, env=env), str(shims / "codex"))
 
     def test_a_link_that_moved_to_another_file_is_not_run(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             shims = _shims(root)
             env = {"PATH": str(shims)}
             identity = observe_session_binary("codex", env=env)

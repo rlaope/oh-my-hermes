@@ -163,6 +163,52 @@ def _retired_sibling_preferred_usage(target_home: str) -> str:
     )
 
 
+def _workflow_exposure(name: str, preferred_usage: str) -> SurfaceExposure:
+    return SurfaceExposure(
+        name,
+        "workflow_skill",
+        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
+        True,
+        "primary_workflow_skill",
+        preferred_usage,
+    )
+
+
+def _canonical_engine(name: str) -> SurfaceExposure:
+    return SurfaceExposure(
+        name,
+        "direct_skill",
+        _DEFAULT_SURFACE_PROJECTIONS,
+        True,
+        "primary_workflow_skill",
+        _DEFAULT_SURFACE_PREFERRED_USAGE,
+        lifecycle_stage="canonical",
+    )
+
+
+def _retired_surface(name: str, target_home: str, migration_release: str, usage: str) -> SurfaceExposure:
+    return SurfaceExposure(
+        name,
+        "direct_skill",
+        _RETIRED_SURFACE_PROJECTIONS,
+        False,
+        "workflow_reference",
+        usage,
+        compatibility_alias=True,
+        lifecycle_stage="retired",
+        target_home=target_home,
+        migration_release=migration_release,
+    )
+
+
+def _retired_engine(name: str) -> SurfaceExposure:
+    return _retired_surface(name, "ultrawork", "1.0.7", _RETIRED_SURFACE_PREFERRED_USAGE)
+
+
+def _retired_sibling(name: str, target_home: str, migration_release: str) -> SurfaceExposure:
+    return _retired_surface(name, target_home, migration_release, _retired_sibling_preferred_usage(target_home))
+
+
 _SURFACE_EXPOSURES = (
     SurfaceExposure(
         "quality-evidence-loop",
@@ -172,324 +218,164 @@ _SURFACE_EXPOSURES = (
         "operator_reference",
         "Use as agent-facing catalog guidance for QA scenarios, independent review, and source-bound assessment; invoke the quality-evidence CLI only as a backend/operator control plane.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "source-finder",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks to find or classify source candidates before learning, research, materials, or coding work.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "paper-learning",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks to understand a supplied paper or paper PDF by level without dropping section coverage.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "long-document-reading",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks to read, summarize, or process a document that does not fit one read: a very large PDF, contract, manual, or annual report, kept honest by a page-anchored chunk ledger.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "automation-blueprint",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks for recurring automation or scheduled ops planning.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "github-event-ops",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask how to triage GitHub PR, issue, review, webhook, or CI events into label, review, or fix-handoff actions without claiming GitHub mutation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "app-work-intake",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a spec page, a tracker issue, a mail message, or a monitoring alert in another app should become a PR with the link written back, a work thread or Needs item, or a fix hand-off, read and written only through the bot's own Hermes tools.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "github-issue-intake",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a public chat report should become a new GitHub issue through classification, a bounded interview, duplicate search, direction confirmation, and an authorized connector handoff without core OMH calling GitHub.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "agent-board",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to coordinate multiple Hermes agents, subagents, roles, handoffs, blockers, heartbeats, or board-shaped collaboration without claiming other agents accepted or completed work.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "memory-new",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user wants to add new project, product, or durable context memory through capture, review, and approval.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "memory-sync",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks to review stale, duplicate, conflicting, or unresolved (open) memory and skill context.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "gateway-intent-card",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to route, notify, post, or package Discord, Slack, Telegram, webhook, thread, attachment, or silent/status-update gateway intent without claiming delivery.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "executor-runtime-readiness",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask whether Codex, Claude Code, Hermes coding, or another runtime has the tools, credentials, worktree posture, and handoff mode needed before dispatch.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "deliverable-package",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks for file deliverable packaging and attachment lifecycle status.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "frontend",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a web UI or frontend surface needs design-system, layout, responsive, accessibility, performance, and visual-QA handoff preparation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "accessibility-audit",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a UI surface needs WCAG, keyboard, focus, screen-reader, target-size, contrast, and reflow audit gates.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "visual-qa",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a rendered web, image, document, or TUI surface needs fresh visual evidence, diff review, and PASS/REVISE/BLOCK gating.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "browser-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to open URLs, click pages, log in, fill forms, capture blockers, or supervise browser interactions without claiming browser execution.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "workspace-file-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to list, search, organize, copy, move, rename, archive, or delete local files and folders without claiming filesystem mutation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "command-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to prepare or supervise terminal, shell, CLI, package-manager, or test commands without claiming command execution.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "connector-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to prepare or supervise external app, SaaS, email, ticket, calendar, CRM, or connector actions without claiming provider execution.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "live-info-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to prepare or supervise read-only weather, finance, sports, map, place, exchange-rate, or time-zone lookups without claiming live data retrieval.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "external-connector-readiness",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask whether an external plugin, connector, API, multimodal route, or live-data tool is ready enough to adopt, route, or trial without claiming provider execution.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "prompt-import-readiness",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask whether external CLI-agent prompt files can be safely reviewed, normalized, and exposed as Hermes slash-command candidates without claiming prompt mutation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "physical-device-readiness",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use when physical device workflows need a safety envelope, gates, approval, dry-run, and observed-only trial boundary.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "content-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask for publish-ready writing, rewriting, summarization, translation, release notes, newsletter, customer copy, or email-draft work with audience, tone, source, and review gates.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "media-input-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to prepare or supervise audio/video transcription, YouTube/video summaries, OCR, screenshot text extraction, receipt image parsing, meeting recordings, timestamps, or clip summaries without claiming media access, transcript, OCR, or parsed-field evidence.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "data-analysis",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask to analyze supplied CSV, JSON, logs, tables, or metric-like data with schema, method, and hallucination guards.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "build-failure-triage",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when failing build, lint, typecheck, test, CI, or DCO evidence needs minimal-fix triage.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "voice-operator",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when voice, mobile, dictated, or short commands need normalization, ambiguity checks, and safe confirmation before selecting a concrete workflow.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "toolbelt-readiness",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when users ask which plugins, MCP servers, CLIs, APIs, credentials, or external connectors a workflow needs before it can run.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "harness-session-inventory",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when operators need a cross-harness session, MCP config, connector, wrapper, and worktree inventory with drift boundaries.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "ops-observability-card",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when operators need an evidence-bounded command-board for telemetry, supplied metric-provider payloads, and service-quality gaps.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "achievements",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks about unlocked hermes-achievements badges, tiers, recent unlocks, or badge progress.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "agent-ops-review",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when a manager wants quality, blockers, next actions, and throughput guidance for AI-agent work.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "agent-debug",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when an agent run is stuck, looping, drifting, or failing repeatedly and needs evidence-bounded diagnosis plus contained recovery guidance.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "failure-signal-audit",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when operators need to find swallowed errors, dangerous fallbacks, propagation gaps, and false-green claims before routing remediation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "instinct-ledger",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when repeated lessons should become reviewed, confidence-scored project or global instinct candidates without automatic hook-based learning or mutation.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "skill-scout",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill before creating, forking, installing, or adapting a skill so operators can compare candidates and risks first.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "skill-health",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when operators need a portfolio health dashboard for skills, generated surfaces, failure-pattern signals, pending amendments, and safe improvement actions.",
     ),
-    SurfaceExposure(
+    _workflow_exposure(
         "workflow-learning",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user wants to learn from a workflow run, review an improvement candidate, create a regression case, or export a redacted review bundle.",
     ),
     # The ULW workflow engines, materialized as explicit rows so each
@@ -500,69 +386,13 @@ _SURFACE_EXPOSURES = (
     # a lifecycle move is a one-row edit here, never a behavior change smuggled
     # through a default. The four retired engines (#954 stage 5) use the
     # retired shape declared above.
-    SurfaceExposure(
-        "context",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "deep-interview",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "research",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "ralplan",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "ultrawork",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "dag-ulw",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "maestro",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
+    _canonical_engine("context"),
+    _canonical_engine("deep-interview"),
+    _canonical_engine("research"),
+    _canonical_engine("ralplan"),
+    _canonical_engine("ultrawork"),
+    _canonical_engine("dag-ulw"),
+    _canonical_engine("maestro"),
     # The four retired engines (#954 stage 5, shipped with a window=0
     # maintainer decision: canonical -> retired directly, no alias or warning
     # release in between). Each keeps its `SkillDefinition` and its
@@ -571,81 +401,13 @@ _SURFACE_EXPOSURES = (
     # hint resolves as a compatibility concern, and names its `ulw-work`
     # target home. Rollback is a one-row edit back to the canonical shape;
     # `tests/test_ulw_retirement.py` exercises it per contract.
-    SurfaceExposure(
-        "ralph",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _RETIRED_SURFACE_PREFERRED_USAGE,
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="ultrawork",
-        migration_release="1.0.7",
-    ),
-    SurfaceExposure(
-        "team",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _RETIRED_SURFACE_PREFERRED_USAGE,
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="ultrawork",
-        migration_release="1.0.7",
-    ),
-    SurfaceExposure(
-        "loop",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "ultragoal",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _RETIRED_SURFACE_PREFERRED_USAGE,
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="ultrawork",
-        migration_release="1.0.7",
-    ),
-    SurfaceExposure(
-        "ultraprocess",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _RETIRED_SURFACE_PREFERRED_USAGE,
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="ultrawork",
-        migration_release="1.0.7",
-    ),
-    SurfaceExposure(
-        "ultraqa",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
-    SurfaceExposure(
-        "ultraperf",
-        "direct_skill",
-        _DEFAULT_SURFACE_PROJECTIONS,
-        True,
-        "primary_workflow_skill",
-        _DEFAULT_SURFACE_PREFERRED_USAGE,
-        lifecycle_stage="canonical",
-    ),
+    _retired_engine("ralph"),
+    _retired_engine("team"),
+    _canonical_engine("loop"),
+    _retired_engine("ultragoal"),
+    _retired_engine("ultraprocess"),
+    _canonical_engine("ultraqa"),
+    _canonical_engine("ultraperf"),
     # Three non-engine skills folded into a stronger sibling (#1691). Each was
     # a strict subset of its target home -- the target produces the same
     # outputs plus more -- so the pair cost two always-loaded bodies for one
@@ -663,83 +425,17 @@ _SURFACE_EXPOSURES = (
     # contained cue, which is right for distinctive engine names and wrong for
     # bare words like `benchmark` and `latency`. Folded triggers stay inside
     # ordinary catalog scoring, where they compete instead of pre-empting.
-    SurfaceExposure(
-        "performance-goal",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("ultraperf"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="ultraperf",
-        migration_release="2.0.4",
-    ),
-    SurfaceExposure(
-        "best-practice-research",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("web-research"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="web-research",
-        migration_release="2.0.4",
-    ),
-    SurfaceExposure(
-        "autoresearch-goal",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("research"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="research",
-        migration_release="2.0.4",
-    ),
+    _retired_sibling("performance-goal", "ultraperf", "2.0.4"),
+    _retired_sibling("best-practice-research", "web-research", "2.0.4"),
+    _retired_sibling("autoresearch-goal", "research", "2.0.4"),
     # Three design skills folded the same way. A design option is a picture
     # `frontend` renders, and a quality or award bar is a verdict `visual-qa`
     # gives, so neither needed its own always-loaded body. The website-making
     # cues of `design-quality-gate` went to `frontend`, the rest to its
     # target home.
-    SurfaceExposure(
-        "design-orchestration",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("frontend"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="frontend",
-        migration_release="6.0.2",
-    ),
-    SurfaceExposure(
-        "design-quality-gate",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("visual-qa"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="visual-qa",
-        migration_release="6.0.2",
-    ),
-    SurfaceExposure(
-        "award-bar-score",
-        "direct_skill",
-        _RETIRED_SURFACE_PROJECTIONS,
-        False,
-        "workflow_reference",
-        _retired_sibling_preferred_usage("visual-qa"),
-        compatibility_alias=True,
-        lifecycle_stage="retired",
-        target_home="visual-qa",
-        migration_release="6.0.2",
-    ),
+    _retired_sibling("design-orchestration", "frontend", "6.0.2"),
+    _retired_sibling("design-quality-gate", "visual-qa", "6.0.2"),
+    _retired_sibling("award-bar-score", "visual-qa", "6.0.2"),
 )
 
 

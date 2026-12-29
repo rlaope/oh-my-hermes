@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
 from _delegation_state import PARENT, homes
 from _module_patch import patch_modules
 from test_dag_tool import call, handoff, node, slots_table
@@ -316,18 +317,13 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         """Store ``receipt`` in the envelope `kanban_lifecycle._persist_and_return_receipt` writes."""
         path = self._lifecycle_receipt_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": kanban_lifecycle.RECEIPT_LEDGER_SCHEMA_VERSION,
-                    "board": "dev",
-                    "task_id": "t_12345678",
-                    "recorded_at": "2026-12-24T00:00:00Z",
-                    "receipt": receipt,
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {
+            "schema_version": kanban_lifecycle.RECEIPT_LEDGER_SCHEMA_VERSION,
+            "board": "dev",
+            "task_id": "t_12345678",
+            "recorded_at": "2026-12-24T00:00:00Z",
+            "receipt": receipt,
+        })
 
     def _settle_reused(self) -> dict:
         return call(action="settle", run="reused", node="verify", outcome="accepted")

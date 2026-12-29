@@ -710,9 +710,7 @@ def is_unsafe_recap_text(value: str) -> bool:
 
 
 def _is_safe_relative_path(value: str) -> bool:
-    if ".." in value or value.startswith("/") or "\\" in value:
-        return False
-    if is_unsafe_recap_text(value):
+    if (".." in value or value.startswith("/") or "\\" in value) or is_unsafe_recap_text(value):
         return False
     try:
         require_opaque_metadata_ref(value, field="changed path")
@@ -1154,9 +1152,7 @@ def list_runtime_learning_recaps(
     summaries: list[dict[str, Any]] = []
     for path in sorted(directory.glob("*.json")):
         record = read_json_object(path)
-        if not record:
-            continue
-        if runtime_learning_recap_errors(record):
+        if not record or runtime_learning_recap_errors(record):
             continue
         if run_id and str(record.get("run_id", "")) != run_id:
             continue

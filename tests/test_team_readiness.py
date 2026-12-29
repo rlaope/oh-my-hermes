@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import os
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 
 from omh.paths import resolve_paths
-from omh.runtime_artifacts import write_runtime_observation
+from _runtime_test_records import record_session_event
 from omh.team_readiness import build_team_worker_readiness
 from omh.wrapper_sessions import (
     create_or_resume_wrapper_session,
@@ -22,62 +20,40 @@ from omh.wrapper_sessions import (
 
 class TeamReadinessTests(unittest.TestCase):
     def test_not_observed_runtime_record_does_not_count_as_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id = _runtime_session(paths, source_event_id="not-observed")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "not_observed",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "omx-runtime", "runtime_start", status="not_observed",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["record_count"], 1)
-            self.assertEqual(observed["observed_events"], [])
+            assert_fields(self, observed, status="not_observed", record_count=1, observed_events=[])
             self.assertEqual(observed["next_action"], "record_runtime_observation:runtime_start")
             self.assertEqual(observed["worker_event_count"], 0)
 
     def test_latest_worker_event_uses_updated_at_not_scan_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             new_session_id = _runtime_session(paths, source_event_id="new")
             old_session_id = _runtime_session(paths, source_event_id="old")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / new_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": new_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "new-worker",
-                    "summary": "newer worker dispatch",
-                    "updated_at": "2026-06-20T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / new_session_id, new_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="new-worker",
+                summary="newer worker dispatch",
+                updated_at="2026-06-20T10:00:00Z",
             )
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / old_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "old-worker",
-                    "summary": "older worker dispatch written later",
-                    "updated_at": "2026-06-19T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / old_session_id, old_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="old-worker",
+                summary="older worker dispatch written later",
+                updated_at="2026-06-19T10:00:00Z",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
@@ -88,61 +64,40 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["latest_worker_events"]["worker_dispatch"]["summary"], "newer worker dispatch")
 
     def test_newer_not_observed_event_overrides_older_observed_event(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             old_session_id = _runtime_session(paths, source_event_id="old-observed")
             new_session_id = _runtime_session(paths, source_event_id="new-not-observed")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / old_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "older observed runtime start",
-                    "updated_at": "2026-06-20T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / old_session_id, old_session_id,
+                "omx-runtime", "runtime_start", status="observed",
+                summary="older observed runtime start",
+                updated_at="2026-06-20T10:00:00Z",
             )
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / new_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": new_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "not_observed",
-                    "summary": "newer check found no runtime start yet",
-                    "updated_at": "2026-06-20T11:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / new_session_id, new_session_id,
+                "omx-runtime", "runtime_start", status="not_observed",
+                summary="newer check found no runtime start yet",
+                updated_at="2026-06-20T11:00:00Z",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["observed_events"], [])
+            assert_fields(self, observed, status="not_observed", observed_events=[])
             self.assertEqual(observed["next_action"], "record_runtime_observation:runtime_start")
 
     def test_default_scan_keeps_recent_observation_on_older_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             old_session_id = _runtime_session(paths, source_event_id="old-target")
             old_session_dir = paths.runtime_wrapper_sessions_dir / old_session_id
             old_session_json = old_session_dir / "session.json"
-            write_runtime_observation(
-                old_session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "recent-worker",
-                    "summary": "recent observation on an old target",
-                    "updated_at": "2026-06-20T12:00:00Z",
-                },
+            record_session_event(
+                old_session_dir, old_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="recent-worker",
+                summary="recent observation on an old target",
+                updated_at="2026-06-20T12:00:00Z",
             )
 
             old_metadata_time = 1_766_000_000_000_000_000
@@ -167,8 +122,7 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["worker_event_count"], 1)
 
     def test_malformed_target_metadata_is_reported_without_crashing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             malformed_dir = paths.runtime_wrapper_sessions_dir / "malformed"
             malformed_dir.mkdir(parents=True)
             malformed_json = malformed_dir / "session.json"
@@ -177,8 +131,7 @@ class TeamReadinessTests(unittest.TestCase):
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["record_count"], 0)
+            assert_fields(self, observed, status="not_observed", record_count=0)
             self.assertTrue(any("malformed" in error for error in observed["errors"]))
 
 

@@ -4,7 +4,7 @@
 // TERMINALS session and in the bottom panel, dark and light: the viewport is see-through, so the strip is the theme's
 // background.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
 
@@ -14,9 +14,7 @@ const viewportBg = (page: Page, sel: string) =>
     return v ? getComputedStyle(v).backgroundColor : null;
   }, sel);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test(`a terminal's foot has no black bar (${theme}): the viewport under the rows is see-through`, async ({ page }) => {

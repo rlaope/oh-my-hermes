@@ -4,12 +4,11 @@ import json
 import tomllib
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_workspace, temporary_project, temporary_root
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.cli import build_parser
 from omh.mcp.bridge import (
     DAG_PLAN_CLAIM_BOUNDARY,
@@ -85,10 +84,13 @@ def _write_dag_record(
     return target
 
 
+def _mcp_install_args(host: str, *options: str) -> list[str]:
+    return ["mcp", "install", "--host", host, *options]
+
+
 class McpOrchestratorToolsTests(unittest.TestCase):
     def test_tools_list_exposes_all_allowlisted_tools(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             response = handle_mcp_request(
                 paths,
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
@@ -102,8 +104,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                 self.assertIs(tool["inputSchema"]["additionalProperties"], False)
 
     def test_omh_dag_plan_returns_structured_acyclic_multi_lane_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             goal = "Research and build a new backend billing API and frontend dashboard with code review and tests"
 
             for max_lanes in range(1, 9):
@@ -140,8 +141,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                         self.assertNotIn(lane["id"], seen_ids)
                         self.assertIn(lane["category"], HERMES_MIXTURE_CATEGORY_CHAINS)
                         self.assertTrue(lane["recommended_skills"])
-                        self.assertTrue(lane["write_scope_hint"])
-                        self.assertTrue(lane["verification_gate"])
+                        assert_each_field(self.assertTrue, lane, "write_scope_hint", "verification_gate")
                         for dep in lane["depends_on"]:
                             self.assertIn(dep, seen_ids, f"dependency {dep} must reference an earlier lane")
                         seen_ids.add(lane["id"])
@@ -151,17 +151,16 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertNotIn("billing API", state_text)
 
     def test_omh_dag_plan_filters_disabled_fallback_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             goal = "Plan and build a backend API with code review, QA, and verification checks"
 
             # Disabling delegate_coding_and_ship must strip verification-gate, code-review, and ulw-qa
             # even when they are lane fallback defaults.
             coding_off_paths = _make_paths(root / "coding_off")
             coding_off_paths.omh_home.mkdir(parents=True, exist_ok=True)
-            (coding_off_paths.omh_home / SETUP_PROFILE_NAME).write_text(
-                json.dumps({"capability_policy": {"disabled_families": ["delegate_coding_and_ship"]}}),
-                encoding="utf-8",
+            write_json_fixture(
+                coding_off_paths.omh_home / SETUP_PROFILE_NAME,
+                {"capability_policy": {"disabled_families": ["delegate_coding_and_ship"]}},
             )
             forbidden_coding = {
                 "verification-gate",
@@ -191,9 +190,9 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             # Disabling plan_and_decide must strip ulw-plan / ralplan / plan fallback skills.
             plan_off_paths = _make_paths(root / "plan_off")
             plan_off_paths.omh_home.mkdir(parents=True, exist_ok=True)
-            (plan_off_paths.omh_home / SETUP_PROFILE_NAME).write_text(
-                json.dumps({"capability_policy": {"disabled_families": ["plan_and_decide"]}}),
-                encoding="utf-8",
+            write_json_fixture(
+                plan_off_paths.omh_home / SETUP_PROFILE_NAME,
+                {"capability_policy": {"disabled_families": ["plan_and_decide"]}},
             )
             forbidden_plan = {"ralplan", "ulw-plan", "plan", "deep-interview", "ulw-interview"}
             for max_lanes in (1, 3, 4):
@@ -214,8 +213,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                         )
 
     def test_omh_dag_status_skips_symlinked_dag_root(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _make_paths(root / "home")
             external = _make_paths(root / "external")
             _write_dag_record(
@@ -242,15 +240,10 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             resp = _rpc_call(paths, 1, "omh_dag_status", {})
             self.assertFalse(resp["result"]["isError"])
             payload = resp["result"]["structuredContent"]["payload"]
-            self.assertEqual(payload["state"], "idle")
-            self.assertEqual(payload["active_count"], 0)
-            self.assertEqual(payload["total_runs"], 0)
-            self.assertEqual(payload["runs"], [])
-            self.assertEqual(payload["errors"], [])
+            assert_fields(self, payload, state="idle", active_count=0, total_runs=0, runs=[], errors=[])
 
     def test_omh_dag_plan_rejects_invalid_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             bad_cases = [
                 {},
                 {"goal": "   "},
@@ -267,20 +260,14 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                     self.assertEqual(response["result"]["structuredContent"]["status"], "tool_error")
 
     def test_omh_dag_status_idle_and_active_runs_via_stdio(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = _make_paths(root)
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+        with temporary_project(_make_paths) as paths:
+            base = cli_homes(paths.omh_home, paths.hermes_home)
 
             # Empty / idle state first
             idle_response = _rpc_call(paths, 1, "omh_dag_status", {})
             self.assertFalse(idle_response["result"]["isError"])
             idle_payload = idle_response["result"]["structuredContent"]["payload"]
-            self.assertEqual(idle_payload["state"], "idle")
-            self.assertEqual(idle_payload["active_count"], 0)
-            self.assertEqual(idle_payload["total_runs"], 0)
-            self.assertEqual(idle_payload["runs"], [])
-            self.assertEqual(idle_payload["limit"], 5)
+            assert_fields(self, idle_payload, state="idle", active_count=0, total_runs=0, runs=[], limit=5)
             self.assertEqual(idle_payload["claim_boundary"], DAG_STATUS_CLAIM_BOUNDARY)
 
             # Write one completed DAG run and one active DAG run + one corrupt file
@@ -347,40 +334,29 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {"name": "omh_dag_status", "arguments": {"limit": 2}},
             }
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + ["mcp", "serve"],
                 output_json=False,
                 stdin_text=json.dumps(request) + "\n",
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             payload = json.loads(stdout)["result"]["structuredContent"]["payload"]
-            self.assertEqual(payload["state"], "active")
-            self.assertEqual(payload["active_count"], 1)
-            self.assertEqual(payload["total_runs"], 2)
+            assert_fields(self, payload, state="active", active_count=1, total_runs=2)
             self.assertEqual(len(payload["runs"]), 2)
             # Active run sorts ahead of newer completed run
-            self.assertEqual(payload["runs"][0]["run_id"], "run-live")
-            self.assertTrue(payload["runs"][0]["active"])
-            self.assertEqual(payload["runs"][0]["state"], "running")
+            assert_field_checks(self, payload, "runs", 0, run_id="run-live", active=TRUTHY, state="running")
             lane_states = {lane["id"]: lane["state"] for lane in payload["runs"][0]["lanes"]}
             self.assertEqual(lane_states, {"plan": "accepted", "impl": "ready", "verify": "waiting"})
-            self.assertEqual(payload["runs"][1]["run_id"], "run-done")
-            self.assertEqual(payload["runs"][1]["state"], "done")
+            assert_fields(self, payload, "runs", 1, run_id="run-done", state="done")
             self.assertTrue(any("broken.json" in err for err in payload["errors"]))
-            self.assertNotIn("SECRET_PROMPT_SHOULD_NOT_APPEAR", stdout)
-            self.assertNotIn("PRIVATE_IMPL_PROMPT", stdout)
+            assert_excludes(self, stdout, "SECRET_PROMPT_SHOULD_NOT_APPEAR", "PRIVATE_IMPL_PROMPT")
 
     def test_omh_worktree_list_reads_ledger_and_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
 
             empty = _rpc_call(paths, 1, "omh_worktree_list", {})
             self.assertFalse(empty["result"]["isError"])
             empty_payload = empty["result"]["structuredContent"]["payload"]
-            self.assertEqual(empty_payload["count"], 0)
-            self.assertEqual(empty_payload["worktrees"], [])
-            self.assertEqual(empty_payload["errors"], [])
+            assert_fields(self, empty_payload, count=0, worktrees=[], errors=[])
             self.assertIn("workspace-isolation evidence only", empty_payload["claim_boundary"])
 
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -394,8 +370,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             listed = _rpc_call(paths, 2, "omh_worktree_list", {"limit": 1})
             self.assertFalse(listed["result"]["isError"])
             payload = listed["result"]["structuredContent"]["payload"]
-            self.assertEqual(payload["limit"], 1)
-            self.assertEqual(payload["count"], 1)
+            assert_fields(self, payload, limit=1, count=1)
             self.assertEqual(payload["worktrees"][0]["branch"], "feat/two")
             self.assertEqual(len(payload["errors"]), 1)
 
@@ -403,8 +378,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertTrue(bad["result"]["isError"])
 
     def test_omh_evidence_summary_reports_verified_and_unverified_stages(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
 
             empty = _rpc_call(paths, 1, "omh_evidence_summary", {})
             self.assertFalse(empty["result"]["isError"])
@@ -417,59 +391,42 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             # Create two local run directories: one with verification + review observed, one unverified
             run_a = paths.runtime_runs_dir / "run-001"
             (run_a / "evidence").mkdir(parents=True, exist_ok=True)
-            (run_a / "run.json").write_text(
-                json.dumps(
-                    {
-                        "run_id": "run-001",
-                        "skill": "ulw-work",
-                        "observation_status": "prepared_not_observed",
-                        "updated_at": "2026-12-05T10:00:00Z",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (run_a / "wrapper.json").write_text(
-                json.dumps({"prompt_dispatched": True, "verification_observed": True}),
-                encoding="utf-8",
-            )
-            (run_a / "review.json").write_text(json.dumps({"observed": True}), encoding="utf-8")
+            write_json_fixture(run_a / "run.json", {
+                "run_id": "run-001",
+                "skill": "ulw-work",
+                "observation_status": "prepared_not_observed",
+                "updated_at": "2026-12-05T10:00:00Z",
+            })
+            write_json_fixture(run_a / "wrapper.json", {"prompt_dispatched": True, "verification_observed": True})
+            write_json_fixture(run_a / "review.json", {"observed": True})
             (run_a / "evidence" / "pytest.txt").write_text("10 passed\n", encoding="utf-8")
 
             run_b = paths.runtime_runs_dir / "run-002"
             run_b.mkdir(parents=True, exist_ok=True)
-            (run_b / "run.json").write_text(
-                json.dumps(
-                    {
-                        "run_id": "run-002",
-                        "skill": "plan",
-                        "observation_status": "prepared_not_observed",
-                        "updated_at": "2026-12-05T11:00:00Z",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(run_b / "run.json", {
+                "run_id": "run-002",
+                "skill": "plan",
+                "observation_status": "prepared_not_observed",
+                "updated_at": "2026-12-05T11:00:00Z",
+            })
 
             summary_resp = _rpc_call(paths, 2, "omh_evidence_summary", {"limit": 5})
             self.assertFalse(summary_resp["result"]["isError"])
             payload = summary_resp["result"]["structuredContent"]["payload"]
             self.assertEqual(payload["counts"]["runs_inspected"], 2)
-            self.assertEqual(payload["counts"]["runs_with_verification"], 1)
-            self.assertEqual(payload["counts"]["runs_without_verification"], 1)
-            self.assertEqual(payload["counts"]["verified_stage_counts"]["verification"], 1)
-            self.assertEqual(payload["counts"]["verified_stage_counts"]["review"], 1)
+            assert_fields(self, payload, "counts", runs_with_verification=1, runs_without_verification=1)
+            assert_fields(self, payload, "counts", "verified_stage_counts", verification=1, review=1)
             self.assertEqual(payload["counts"]["unverified_stage_counts"]["ci"], 2)
 
             by_id = {row["run_id"]: row for row in payload["runs"]}
-            self.assertIn("verification", by_id["run-001"]["verified_stages"])
-            self.assertIn("review", by_id["run-001"]["verified_stages"])
+            assert_contains_at(self, by_id, ("run-001", "verified_stages"), "verification", "review")
             self.assertIn("ci", by_id["run-001"]["unverified_stages"])
             self.assertEqual(by_id["run-001"]["evidence_files"], ["pytest.txt"])
             self.assertEqual(by_id["run-002"]["verified_stages"], [])
             self.assertIn("verification", by_id["run-002"]["unverified_stages"])
 
     def test_strict_schema_validation_rejects_unknown_fields_and_invalid_bounds(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             invalid_calls = [
                 ("omh_status", {"unknown": 1}),
                 ("omh_status", {"limit": 99}),
@@ -505,6 +462,10 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                     self.assertEqual(resp["result"]["structuredContent"]["status"], "tool_error")
 
 
+def _ensure_status_server(before):
+    return _ensure_codex_toml_server(before, command="omh", args=["mcp", "serve"], tools=["omh_status"])
+
+
 class McpInstallCliTests(unittest.TestCase):
     def test_mcp_help_lists_install_subcommand(self) -> None:
         parser = build_parser()
@@ -518,96 +479,54 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertIn(subcommand, help_text)
 
     def test_mcp_install_cursor_dry_run_and_write_idempotent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             config_file = root / "cursor" / "mcp.json"
 
             # Dry run previews without writing
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "cursor",
-                    "--config-path",
-                    str(config_file),
-                    "--dry-run",
-                ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            dry = json.loads(stdout)
+            dry = assert_cli_clean_json(self, run_cli(
+                base + _mcp_install_args("cursor", "--config-path", str(config_file), "--dry-run"),
+            ))
             self.assertEqual(dry["schema_version"], "omh_mcp_host_config_install/v1")
-            self.assertEqual(dry["host"], "cursor")
-            self.assertEqual(dry["status"], "dry_run_would_write")
-            self.assertTrue(dry["dry_run"])
-            self.assertFalse(dry["written"])
+            assert_fields(self, dry, host="cursor", status="dry_run_would_write")
+            assert_field_checks(self, dry, dry_run=TRUTHY, written=FALSY)
             self.assertEqual(dry["tools"], ALL_ALLOWLISTED_TOOLS)
             self.assertFalse(config_file.exists())
 
             # Actual write
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+            written = assert_cli_clean_json(self, run_cli(
+                base + _mcp_install_args(
                     "cursor",
-                    "--command",
-                    "/usr/local/bin/omh",
-                    "--config-path",
-                    str(config_file),
-                    "--scope",
-                    "project",
-                ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            written = json.loads(stdout)
-            self.assertEqual(written["status"], "updated")
-            self.assertTrue(written["written"])
-            self.assertEqual(written["scope"], "project")
+                    "--command", "/usr/local/bin/omh",
+                    "--config-path", str(config_file),
+                    "--scope", "project",
+                ),
+            ))
+            assert_field_checks(self, written, status="updated", written=TRUTHY, scope="project")
             self.assertTrue(config_file.exists())
 
             saved = json.loads(config_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["mcpServers"]["omh"]["command"], "/usr/local/bin/omh")
-            self.assertEqual(saved["mcpServers"]["omh"]["type"], "stdio")
-            self.assertEqual(saved["mcpServers"]["omh"]["args"], ["mcp", "serve"])
+            assert_fields(self, saved, "mcpServers", "omh", type="stdio", args=["mcp", "serve"])
             self.assertTrue(written["portable"])
 
             # Second run with matching scope is idempotent
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+            again = assert_cli_clean_json(self, run_cli(
+                base + _mcp_install_args(
                     "cursor",
-                    "--command",
-                    "/usr/local/bin/omh",
-                    "--config-path",
-                    str(config_file),
-                    "--scope",
-                    "project",
-                ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            again = json.loads(stdout)
-            self.assertEqual(again["status"], "unchanged")
-            self.assertFalse(again["written"])
+                    "--command", "/usr/local/bin/omh",
+                    "--config-path", str(config_file),
+                    "--scope", "project",
+                ),
+            ))
+            assert_field_checks(self, again, status="unchanged", written=FALSY)
 
     def test_mcp_install_supports_claude_code_codex_and_opencode(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             # claude-code
             claude_path = root / ".mcp.json"
             status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "claude-code", "--config-path", str(claude_path)]
+                base + _mcp_install_args("claude-code", "--config-path", str(claude_path)),
             )
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
@@ -615,9 +534,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             # codex (TOML with all allowlisted enabled_tools)
             codex_path = root / "config.toml"
-            status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "codex", "--config-path", str(codex_path)]
-            )
+            status, stdout, stderr = run_cli(base + _mcp_install_args("codex", "--config-path", str(codex_path)))
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
             parsed_toml = tomllib.loads(codex_path.read_text(encoding="utf-8"))
@@ -625,35 +542,22 @@ class McpInstallCliTests(unittest.TestCase):
 
             # opencode
             opencode_path = root / "opencode.json"
-            status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "opencode", "--config-path", str(opencode_path)]
-            )
+            status, stdout, stderr = run_cli(base + _mcp_install_args("opencode", "--config-path", str(opencode_path)))
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
             opencode_cfg = json.loads(opencode_path.read_text(encoding="utf-8"))
             self.assertEqual(opencode_cfg["mcp"]["omh"]["type"], "local")
 
     def test_mcp_install_rejects_empty_or_whitespace_command(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _make_paths(root)
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             config_file = root / "cursor" / "mcp.json"
 
             for bad_cmd in ("", "   ", "\t\n"):
                 with self.subTest(command=bad_cmd):
                     status, stdout, stderr = run_cli(
-                        base
-                        + [
-                            "mcp",
-                            "install",
-                            "--host",
-                            "cursor",
-                            "--command",
-                            bad_cmd,
-                            "--config-path",
-                            str(config_file),
-                        ]
+                        base + _mcp_install_args("cursor", "--command", bad_cmd, "--config-path", str(config_file)),
                     )
                     self.assertEqual(status, 2)
                     self.assertEqual(stdout, "")
@@ -664,30 +568,18 @@ class McpInstallCliTests(unittest.TestCase):
                 install_mcp_host_config(paths, host="cursor", command="   ", config_path=config_file)
 
     def test_mcp_install_project_scope_defaults_portable_and_supports_flag(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _make_paths(root)
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
 
             # Project scope defaults to portable=True (no absolute home paths embedded)
             claude_project = root / "repo" / ".mcp.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "claude-code",
-                    "--scope",
-                    "project",
-                    "--config-path",
-                    str(claude_project),
-                ]
+                base + _mcp_install_args("claude-code", "--scope", "project", "--config-path", str(claude_project)),
             )
             self.assertEqual((status, stderr), (0, ""))
             claude_payload = json.loads(stdout)
-            self.assertTrue(claude_payload["portable"])
-            self.assertEqual(claude_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, claude_payload, portable=TRUTHY, server_args=["mcp", "serve"])
             claude_text = claude_project.read_text(encoding="utf-8")
             self.assertNotIn(str(paths.omh_home), claude_text)
             self.assertNotIn(str(paths.hermes_home), claude_text)
@@ -695,22 +587,11 @@ class McpInstallCliTests(unittest.TestCase):
 
             codex_project = root / "repo" / ".codex" / "config.toml"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "codex",
-                    "--scope",
-                    "project",
-                    "--config-path",
-                    str(codex_project),
-                ]
+                base + _mcp_install_args("codex", "--scope", "project", "--config-path", str(codex_project)),
             )
             self.assertEqual((status, stderr), (0, ""))
             codex_payload = json.loads(stdout)
-            self.assertTrue(codex_payload["portable"])
-            self.assertEqual(codex_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, codex_payload, portable=TRUTHY, server_args=["mcp", "serve"])
             codex_text = codex_project.read_text(encoding="utf-8")
             self.assertNotIn(str(paths.omh_home), codex_text)
             self.assertNotIn("--omh-home", codex_text)
@@ -719,39 +600,26 @@ class McpInstallCliTests(unittest.TestCase):
             # User scope with explicit --portable omits absolute homes
             user_portable = root / "user-portable.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "claude-code",
-                    "--scope",
-                    "user",
+                    "--scope", "user",
                     "--portable",
-                    "--config-path",
-                    str(user_portable),
-                ]
+                    "--config-path", str(user_portable),
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             user_portable_payload = json.loads(stdout)
-            self.assertTrue(user_portable_payload["portable"])
-            self.assertEqual(user_portable_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, user_portable_payload, portable=TRUTHY, server_args=["mcp", "serve"])
 
             # Project scope with explicit --no-portable opts back into absolute homes
             project_non_portable = root / "project-non-portable.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "claude-code",
-                    "--scope",
-                    "project",
+                    "--scope", "project",
                     "--no-portable",
-                    "--config-path",
-                    str(project_non_portable),
-                ]
+                    "--config-path", str(project_non_portable),
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             non_portable_payload = json.loads(stdout)
@@ -805,16 +673,10 @@ class McpInstallCliTests(unittest.TestCase):
 
         for label, before in cases:
             with self.subTest(case=label):
-                after = _ensure_codex_toml_server(
-                    before,
-                    command="omh",
-                    args=["mcp", "serve"],
-                    tools=["omh_status"],
-                )
+                after = _ensure_status_server(before)
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
-                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
+                assert_fields(self, parsed, "mcp_servers", "omh", command="omh", args=["mcp", "serve"])
                 self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
                 self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
 
@@ -827,12 +689,7 @@ class McpInstallCliTests(unittest.TestCase):
             'command = "old-omh"\n'
             'args = ["mcp", "serve"]\n'
         )
-        after = _ensure_codex_toml_server(
-            before,
-            command="omh",
-            args=["mcp", "serve"],
-            tools=["omh_status"],
-        )
+        after = _ensure_status_server(before)
         parsed = tomllib.loads(after)
         self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "omh.extra"})
         self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")
@@ -864,20 +721,14 @@ class McpInstallCliTests(unittest.TestCase):
             '[mcp_servers.other]\n'
             'command = "other"\n'
         )
-        after = _ensure_codex_toml_server(
-            before,
-            command="omh",
-            args=["mcp", "serve"],
-            tools=["omh_status"],
-        )
+        after = _ensure_status_server(before)
         parsed = tomllib.loads(after)
         self.assertEqual(parsed["single_line"], 'keep """ literal')
         self.assertEqual(parsed["developer_instructions"], instructions)
         self.assertEqual(parsed["literal_note"], literal_note)
         self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
         self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-        self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
-        self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+        assert_fields(self, parsed, "mcp_servers", "omh", args=["mcp", "serve"], enabled_tools=["omh_status"])
         self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
 
     def test_ensure_codex_toml_server_replaces_inline_table_and_dotted_key_entries(self) -> None:
@@ -937,18 +788,12 @@ class McpInstallCliTests(unittest.TestCase):
 
         for label, before, expected_keys in cases:
             with self.subTest(case=label):
-                after = _ensure_codex_toml_server(
-                    before,
-                    command="omh",
-                    args=["mcp", "serve"],
-                    tools=["omh_status"],
-                )
+                after = _ensure_status_server(before)
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), expected_keys)
-                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
-                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled"], True)
-                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+                assert_fields(self, parsed, "mcp_servers", "omh",
+                    command="omh", args=["mcp", "serve"], enabled=True, enabled_tools=["omh_status"],
+                )
                 self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
                 if "omh.extra" in expected_keys:
                     self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")

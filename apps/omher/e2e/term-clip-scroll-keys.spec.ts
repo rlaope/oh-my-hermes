@@ -2,7 +2,7 @@
 // or Shift+Insert is the page's paste, never a ^V or an Insert escape to the program) and the scrollback keys (Cmd+Home
 // / Cmd+End on macOS, Ctrl+Home / Ctrl+End elsewhere). Run once with OMHER_E2E_PLATFORM=Win32 for the Ctrl paths.
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, platformIsMac, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, platformIsMac, settle, typed, mockResetHook } from "./term-find-helpers";
 
 const viewport = (page: Page) =>
   page.evaluate(() => {
@@ -18,9 +18,7 @@ const selectAll = (page: Page) =>
     [...w.__omherTerms].find((x) => x.element === host)!.selectAll();
   });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("copy and paste keys: off macOS they are the page's and the program gets none of them; macOS leaves them to xterm (Cmd+C is the menu's)", async ({ page }) => {
   await openApp(page);
@@ -40,8 +38,7 @@ test("copy and paste keys: off macOS they are the page's and the program gets no
   await expect.poll(() => clipWrites(page)).toEqual([expect.stringContaining("copy-me-7731")]);
   await page.keyboard.press("Control+Insert");
   await expect.poll(async () => (await clipWrites(page)).length).toBe(2);
-  await page.keyboard.press("Control+Shift+V");
-  await page.keyboard.press("Shift+Insert");
+  for (const key of ["Control+Shift+V", "Shift+Insert"]) await page.keyboard.press(key);
   await settle(page);
   // no ^C, ^V or Insert escape reached the program
   expect((await typed(page)).slice(before.length)).not.toMatch(/\x03|\x16|\x1b\[2;2~/);

@@ -167,9 +167,7 @@ def read_terminal_key(stream: TextIO | None = None) -> str:
     # A bare Escape and the start of an arrow sequence look identical until the
     # next byte does or does not arrive; a short peek separates them.
     ready, _, _ = select.select([descriptor], [], [], _ESCAPE_PEEK_SECONDS)
-    if not ready:
-        return KEY_QUIT
-    if _read_byte(descriptor) != "[":
+    if not ready or _read_byte(descriptor) != "[":
         return KEY_QUIT
     return _CSI_KEYS.get(_read_byte(descriptor), KEY_NONE)
 

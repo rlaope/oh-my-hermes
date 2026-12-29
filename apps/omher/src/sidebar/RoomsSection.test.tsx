@@ -113,9 +113,8 @@ describe("quiet room cue and bulk selection entry", () => {
       room("r-quiet", "Stale", "omher", nowSec - 12 * 86_400),
     ]);
     expect(html).not.toContain('data-testid="side-room-quiet-r-fresh"');
-    expect(html).toContain('data-testid="side-room-quiet-r-quiet"');
-    expect(html).toContain("12d quiet");
-    expect(html).toContain('data-testid="side-rooms-select"');
+    for (const fragment of ['data-testid="side-room-quiet-r-quiet"', "12d quiet", 'data-testid="side-rooms-select"'])
+      expect(html).toContain(fragment);
   });
 
   it("hides the bulk selection button when there is only one active room", () => {

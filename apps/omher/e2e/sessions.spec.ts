@@ -3,6 +3,8 @@
 // Grok is the agent that opens as a terminal (the others open as chats: e2e/sessions-chat.spec.ts), so
 // these tests install it in the mock host.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openKami, draftSession } from "./chat-actions";
+import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,18 +15,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
 async function open(page: Page, folder = "/home/you/code/oh-my-hermes", installed = ["claude", "codex", "omh", "grok"]) {
   await page.addInitScript(
@@ -35,8 +26,7 @@ async function open(page: Page, folder = "/home/you/code/oh-my-hermes", installe
     },
     [folder, installed] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** Row backgrounds fade (0.12s) and the pointer must not hover a row before a screenshot. */
@@ -50,18 +40,13 @@ const calls = (page: Page) =>
 
 /** A New session chat on `agent` in the dialog's folder, started with Start (a terminal agent gets no prompt). */
 async function startSession(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await page.getByTestId("session-go").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("bots and sessions each take the room their rows need and share what is left", async ({ page }) => {
   await open(page);
@@ -93,13 +78,7 @@ test("thirteen bots beside an empty SESSIONS use the room: the list does not sto
   await page.setViewportSize({ width: 1440, height: 900 });
   // the mock's four bots plus nine more
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {
@@ -410,8 +389,7 @@ test("a second session, recent folders, and exit ends a session", async ({ page 
   await startSession(page, "grok");
   const rows = page.locator("[data-testid=session-list] .ss-row");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("api");
-  await expect(rows.first()).toContainText("Grok");
+  for (const text of ["api", "Grok"]) await expect(rows.first()).toContainText(text);
   await expect(page.getByTestId("session-title")).toHaveText("api");
 
   // a New session chat opens on the agent picked (the last one, on top) in the last folder; its chip offers the recents

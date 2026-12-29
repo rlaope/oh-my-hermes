@@ -10,9 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_path
+import _load_local_omh  # noqa: F401
 from omh.system.local_store import atomic_write_json
 from omh.workflows import memory_sync_reservations as reservations
 
@@ -42,8 +41,7 @@ def concurrent_host(path: str, barrier: object, attempt: str, inputs: tuple[str,
 
 class MemorySyncReservationsTests(unittest.TestCase):
     def test_attempt_input_and_coalesced_identities(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             first = reservations.claim_sync(path, scope(), "attempt-1", (digest(1), digest(2)))
             self.assertEqual(first.decision, "claimed")
             self.assertFalse(first.authorizes_provider_write)
@@ -73,8 +71,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
                 self.assertEqual(reservations.claim_sync(path, scope(), "attempt-2", (digest(1),)).decision, "held")
 
     def test_conflicting_outcome_and_scope_reports_fail_closed(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             _ = reservations.claim_sync(path, scope(), "attempt-1", (digest(1),))
             _ = reservations.report_sync_outcome(path, scope(), "attempt-1", (digest(1),), "written")
             before = path.read_bytes()
@@ -91,8 +88,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
             self.assertEqual(before, path.read_bytes())
 
     def test_scopes_are_independent_and_do_not_expose_foreign_identities(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             for active in (scope(), *(scope(**{key: value}) for key, value in (
                 ("provider_id", "other"), ("provider_mode", "hosted"),
                 ("profile_ref", "other"), ("session_ref", "other"),
@@ -103,8 +99,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
                 self.assertNotIn("attempt-1", repr(result))
 
     def test_queue_and_timeout_skips_are_persisted_and_not_retried(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             for index, reason in enumerate(("skipped_queue", "skipped_timeout")):
                 inputs = (digest(index),)
                 result = reservations.claim_sync(path, scope(), f"skip-{index}", inputs, skip_reason=reason)
@@ -133,8 +128,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
                 self.assertEqual(decisions.count("held"), 3)
 
     def test_invalid_metadata_never_persists_or_echoes_content(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             sentinel = "raw prompt\nQA_PRIVATE_CONTENT"
             for key in ("provider_id", "provider_mode", "profile_ref", "session_ref", "policy_digest"):
                 with self.assertRaises(ValueError) as error:
@@ -151,8 +145,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
                 self.assertFalse(path.exists())
 
     def test_corruption_capacity_and_unavailable_lock_hold(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             for text in ("{", "{}", '{"schema_version":"foreign","entries":[]}',
                          '{"schema_version":"memory_sync_reservations/v1","entries":[{}]}'):
                 _ = path.write_text(text, encoding="utf-8")
@@ -174,8 +167,7 @@ class MemorySyncReservationsTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
 
     def test_atomic_write_interruptions_fail_closed(self) -> None:
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "reservations.json"
+        with temporary_path("reservations.json") as path:
             def write_then_interrupt(path: Path, data: dict[str, object], *, private: bool) -> None:
                 atomic_write_json(path, data, private=private)
                 raise OSError("fixture interruption after atomic replacement")
