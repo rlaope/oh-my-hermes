@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
+  "source_commit": "5762153e4897a9a00646a7b4ff2dbf2f84b84f1a",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes 简体中文资料",
-    "definition": "Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。",
+    "definition": "Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。OMH Desktop 可以查看本机对话和并行任务。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。",
     "notice": "OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。",
     "pages_heading": "简体中文页面",
     "english_heading": "英文参考资料",
@@ -34,7 +34,7 @@
     "ulw.interview.title": "深度访谈",
     "ulw.research.title": "调研",
     "ulw.research.body": "参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。",
-    "footer.definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+    "footer.definition": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
     "dag.graph.done": "七个工作分支全部被接受",
     "nav.star.label": "在 GitHub 上为 oh-my-hermes 加星标",
     "nav.star.stars": "{n} 个星标",
@@ -54,17 +54,17 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
+        "site/index.html": "7870e7d3c5d9eb09fab225081ad44d89938cccb89c78d7eb41bc0f2d6675d032",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511"
       },
       "metadata": {
-        "title": "Oh-My-Hermes：Hermes Agent 的 omher、OMH Desktop 与 OMH",
+        "title": "Oh-My-Hermes：Hermes Agent 的 OMH Desktop、omher 与 OMH",
         "description": "下载适用于 macOS、Windows 和 Linux 的 OMH Desktop，继续本机的 Hermes 对话并跟踪并行任务。用 omher 管理机器人，或用 Oh-My-Hermes（OMH）插件为 Hermes Agent 添加模型链和技能。",
         "breadcrumb_name": "首页",
         "image_alt": "Oh-My-Hermes：Hermes Agent 的应用与技能",
         "jsonld_strings": {
-          "/0/@graph/0/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
-          "/0/@graph/1/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。",
+          "/0/@graph/0/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
+          "/0/@graph/1/description": "Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。",
           "/0/@graph/1/slogan": "一个目标，多个智能体携手完成。",
           "/0/@graph/2/description": "omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。"
         }
@@ -84,8 +84,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/index.html": "33d2eaee25aa6fc9a8a9fba15a6fed2fc9fc4bab3075266bff2e588467799e53",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {

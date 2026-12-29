@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
+  "source_commit": "5762153e4897a9a00646a7b4ff2dbf2f84b84f1a",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes 한국어 자료",
-    "definition": "Oh My Hermes(OMH)는 Nous Research의 Hermes Agent를 위한 독립 오픈소스 플러그인입니다. 원하는 결과를 평소 말투로 설명하면 OMH가 Hermes의 스킬 선택, 작업 분담과 결과 검증을 돕습니다. omher는 macOS, Windows, Linux에서 Hermes 봇과 대화할 수 있는 데스크톱 앱입니다.",
+    "definition": "Oh My Hermes(OMH)는 Nous Research의 Hermes Agent를 위한 독립 오픈소스 플러그인입니다. 원하는 결과를 평소 말투로 설명하면 OMH가 Hermes의 스킬 선택, 작업 분담과 결과 검증을 돕습니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인할 수 있습니다. omher는 macOS, Windows, Linux에서 Hermes 봇과 대화할 수 있는 데스크톱 앱입니다.",
     "notice": "Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국어로 번역한 핵심 페이지를 다루며, 보조 기술 문서는 영문 참고 자료로 안내합니다.",
     "pages_heading": "한국어 페이지",
     "english_heading": "영문 참고 자료",
@@ -24,7 +24,7 @@
     "chain.note": "그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.",
     "chain.review-deep": "다른 model이 diff를 깨뜨려 보는 검토",
     "chain.unspecified-high": "기본 작업 model",
-    "footer.definition": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.",
+    "footer.definition": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인하고, omher에서는 여러 봇을 관리할 수 있습니다.",
     "guide.fresh.body": "새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.",
     "guide.fresh.c1.d": "먼저 router가 그 model을 알아보는지, provider가 어떤 effort 단계를 받아 주는지 확인합니다. 그다음에야 category 목록에 들어갑니다.",
     "guide.fresh.c1.t": "새 model",
@@ -54,17 +54,17 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
+        "site/index.html": "7870e7d3c5d9eb09fab225081ad44d89938cccb89c78d7eb41bc0f2d6675d032",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511"
       },
       "metadata": {
-        "title": "Oh-My-Hermes: Hermes Agent용 omher, OMH Desktop, OMH",
+        "title": "Oh-My-Hermes: Hermes Agent용 OMH Desktop, omher, OMH",
         "description": "macOS, Windows, Linux용 OMH Desktop을 다운로드해 내 컴퓨터의 Hermes 대화를 이어가고 병렬 작업을 확인하세요. omher로 봇을 관리하거나 Oh-My-Hermes(OMH) 플러그인으로 Hermes Agent에 모델 체인과 스킬을 추가할 수 있습니다.",
         "breadcrumb_name": "홈",
         "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {
-          "/0/@graph/0/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.",
-          "/0/@graph/1/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.",
+          "/0/@graph/0/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인하고, omher에서는 여러 봇을 관리할 수 있습니다.",
+          "/0/@graph/1/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인하고, omher에서는 여러 봇을 관리할 수 있습니다.",
           "/0/@graph/1/slogan": "하나의 목표를 위해 여러 에이전트가 함께 일합니다.",
           "/0/@graph/2/description": "omher는 Oh My Hermes 프로젝트의 Hermes Agent 봇용 오픈소스 데스크톱 앱입니다. Hermes 봇과 코딩 에이전트를 한 창에 보여 줍니다."
         }
@@ -76,8 +76,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/index.html": "33d2eaee25aa6fc9a8a9fba15a6fed2fc9fc4bab3075266bff2e588467799e53",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {

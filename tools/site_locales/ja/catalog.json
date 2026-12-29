@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
+  "source_commit": "5762153e4897a9a00646a7b4ff2dbf2f84b84f1a",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes（OMH）と omher — 日本語資料",
-    "definition": "Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。",
+    "definition": "Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。OMH Desktop ではローカルの会話や並列タスクを確認できます。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。",
     "notice": "Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。",
     "pages_heading": "日本語のページ",
     "english_heading": "英語の参考資料",
@@ -41,7 +41,7 @@
     "ulw.maestro.body": "Claude Code または Codex を実際に起動し、実行中も方向修正できるセッションで作業を進めます。",
     "ulw.qa.body": "厳しいシナリオ、エンドツーエンド実行、リリース QA、修正ループを、明示的な証拠に基づいて行います。",
     "ulw.perf.body": "実際に遅い箇所、リーク、高コストな箇所を特定し、計測済みのホットパスを一つずつ修正します。",
-    "footer.definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+    "footer.definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。OMH Desktop ではローカルの会話や並列タスクを確認でき、omher では複数のボットを管理できます。",
     "footer.legal": "MIT ライセンスです。Oh My Hermes は独立したオープンソースプロジェクトであり、Anthropic や OpenAI とは提携していません。製品名と商標はそれぞれの所有者に帰属します。",
     "guide.what.c4.t": "長期プロジェクトメモリ",
     "guide.install.s1.d": "macOS と Linux 向けです。Python 3.11+ を自動で検出します。",
@@ -61,17 +61,17 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
+        "site/index.html": "7870e7d3c5d9eb09fab225081ad44d89938cccb89c78d7eb41bc0f2d6675d032",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511"
       },
       "metadata": {
-        "title": "Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH",
+        "title": "Oh-My-Hermes｜Hermes Agent のための OMH Desktop・omher・OMH",
         "description": "macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh-My-Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。",
         "breadcrumb_name": "ホーム",
         "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {
-          "/0/@graph/0/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
-          "/0/@graph/1/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+          "/0/@graph/0/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。OMH Desktop ではローカルの会話や並列タスクを確認でき、omher では複数のボットを管理できます。",
+          "/0/@graph/1/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。OMH Desktop ではローカルの会話や並列タスクを確認でき、omher では複数のボットを管理できます。",
           "/0/@graph/1/slogan": "一つの目標に向かって、エージェントがチームで協力します。",
           "/0/@graph/2/description": "omher は、Oh My Hermes プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。Hermes のボットとコーディングエージェントを一つのウィンドウで使えます。"
         }
@@ -83,8 +83,8 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/index.html": "33d2eaee25aa6fc9a8a9fba15a6fed2fc9fc4bab3075266bff2e588467799e53",
+        "site/i18n.js": "10f7eda7dc68695affe7fede68fa52cac35fb110b384e9e95330ee29d194e511",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
