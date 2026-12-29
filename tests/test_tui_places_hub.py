@@ -351,3 +351,18 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
+
+    def test_wheel_scrolls_the_split_pane_under_the_pointer(self) -> None:
+        from omh.tui.keys import WHEEL_DOWN, Mouse
+
+        long = replace(RUN, preview="\n".join(f"line {number:02d}" for number in range(60)))
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(long, InboxEntry("second", "other", "job", "Evening report", 1, "Run preview", True, False))))
+        draw(hub, 120, 24)
+        hub.handle_mouse(Mouse(WHEEL_DOWN, 100, 8, True, False), 24, 1.0)
+        screen = draw(hub, 120, 24)
+        self.assertNotIn("line 00", screen)
+        self.assertEqual(hub._pane.index, 0)
+        hub.handle_key(Key(ENTER), 24)
+        hub.handle_mouse(Mouse(WHEEL_DOWN, 5, 8, True, False), 24, 2.0)
+        self.assertEqual((hub._pane.index, hub._pane.detail), (1, False))
