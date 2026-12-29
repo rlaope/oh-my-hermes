@@ -161,6 +161,10 @@ class PhoneArguments(PhoneCase):
                     await self.refused(s, op, bot="kami", text=text)
             await self.refused(s, "chat.command", bot="kami", text="/usage reset")
             await self.refused(s, "rooms.send", bot="kami", room_id="r1", text="/yolo")
+            await self.refused(s, "chat.send", bot="kami", text="yes",
+                               message_reply={"id": "3", "stamp": "a" * 64, "request": "00000000-0000-4000-8000-000000000001"})
+            await self.refused(s, "chat.steer", bot="kami", text="yes",
+                               message_reply={"id": "3", "stamp": "a" * 64, "request": "00000000-0000-4000-8000-000000000001"})
             self.assertEqual(len(c.find("prompt.submit")), n)
             self.assertEqual(c.find("slash.exec"), [])
             for text in ("/tidy the desk", "/help", "/context", "what does /yolo do?", "/Users/me/notes.txt is it long?"):

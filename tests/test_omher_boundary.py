@@ -1874,8 +1874,11 @@ class DocPins(unittest.TestCase):
         # 128: picker speed reads the session offer and sets one listed tier only for that chat.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 130) if n != 125 or 125 in numbers])
+        # 129: local desktop bot chat renders top-level GenUI task_card records read-only via genui.component.
+        # 130: one version-checked answer in this main chat, never an external destination.
+        self.assertEqual(numbers, [n for n in range(1, 131) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
+        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -2545,6 +2548,19 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def setUp(self) -> None:
         self.source, self.tree, _ = _bridge_ast()
 
+    def test_bot_chat_reply_is_main_history_context_only(self) -> None:
+        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
+        fns = _bridge_ast()[2]
+        fn = fns["_message_reply"]
+        body = ast.unparse(fn)
+        self.assertIn("self._bot_chat_history(conn)", body)
+        self.assertIn("_reply_stamp(conn", body)
+        self.assertIn("self._submit_input(conn, main, text, request, True", body)
+        for op in ("session.steer", "approval.respond", "clarify.answer", "kanban.", "send_message"):
+            self.assertNotIn(op, body)
+        phone_body = ast.unparse(fns["_phone_frame"])
+        self.assertIn("message_reply", phone_body)
+
     def test_exactly_one_prompt_submit_call_site(self) -> None:
         self.assertEqual(self.source.count("prompt.submit"), 1, "prompt.submit named more than once")
         sites = [
@@ -2633,7 +2649,8 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("existing_only=True", attach)
         self.assertNotIn("session.create", attach)
         self.assertNotIn("_main(", attach.replace("_ensure_main(", ""))
-        tag = fns["_watch_tag"]
+        self.assertIn("self._bot_chat_history(conn)", fns["_watch_tag"])
+        tag = fns["_watch_tag"] + fns["_bot_chat_history"]
         methods = set(re.findall(r"self\._call\(conn, '([a-z_.]+)'", tag))
         self.assertEqual(methods, {"session.history"})
 
