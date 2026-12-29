@@ -126,8 +126,13 @@ describe("no hard-coded UI English", () => {
     ]);
   });
 
-  it("leaves none in src/**/*.tsx", () => {
-    const hits = files(SRC).flatMap((f) => hardCoded(relative(SRC, f), readFileSync(f, "utf8")));
-    expect(hits).toEqual([]);
+  // Parsing every component in one test can exhaust Vitest's deadline on a busy runner.
+  // Keep the normal deadline and show the offending file in the test name.
+  const components = files(SRC).map((file) => relative(SRC, file)).sort();
+  it("discovers UI components", () => {
+    expect(components.length).toBeGreaterThan(0);
+  });
+  it.each(components)("leaves no hard-coded UI English in %s", (name) => {
+    expect(hardCoded(name, readFileSync(join(SRC, name), "utf8"))).toEqual([]);
   });
 });
