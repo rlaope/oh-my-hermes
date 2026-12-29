@@ -109,7 +109,7 @@ from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
 from ..persistent_worker import _inside_execute_code_sandbox
-from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
+from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output, silence_token
 from ..syntax_check import annotate_edit_syntax_error
 from ..truncated_read_recovery import annotate_truncated_read_recovery
 from .diff_presentation import transform_tool_result as _pad_diff_result
@@ -408,6 +408,10 @@ def _transform_reply(**kwargs: Any) -> str | None:
 def _delegation_snapshot(kwargs: dict[str, Any], reply: str) -> str:
     """The delegation post for ``reply``, or "": a failure in it must not take the honest stop above down with it."""
     try:
+        # An unjudged notification can also be silent. A suffix defeats Hermes' whole-reply
+        # filter; even building the snapshot would mark an unseen update as posted.
+        if silence_token(reply):
+            return ""
         return messenger_snapshot(
             session_id=kwargs.get("session_id"), platform=kwargs.get("platform"), model=kwargs.get("model"),
             reply=reply,

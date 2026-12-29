@@ -113,7 +113,7 @@ Wähle ein Modell für das Gespräch und öffne den DAG, um die Aufgaben der ein
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="Vom neuen Chat in OMH Desktop zum geprüften DAG mit acht Knoten und vier Modellen" width="100%"></a>
 
-[Für macOS, Windows oder Linux herunterladen →](https://omher.app/#desktop) · [Desktop-Anleitung](apps/omh-desktop/DESKTOP.md) · [Demo ansehen (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Für macOS, Windows oder Linux herunterladen →](https://omher.app/#desktop) · [Desktop-Anleitung](apps/omh-desktop/DESKTOP.md) · [Demo ansehen (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

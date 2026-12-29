@@ -239,6 +239,44 @@ nav {
   gap: 2px;
   padding: 0 10px 9px;
 }
+#conversationSidebar {
+  position: relative;
+  container: sidebar / inline-size;
+}
+@container sidebar (max-width: 218px) {
+  .navmain kbd { display: none; }
+  nav .navmain { white-space: nowrap; padding-inline: 7px; gap: 7px; }
+}
+#conversationSidebar > .sidebarGrip {
+  position: absolute;
+  inset: 0 -6px 0 auto;
+  width: 11px;
+  z-index: 4;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.sidebarGrip::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+}
+.sidebarGrip:hover::after {
+  background: var(--subtle-ink);
+}
+.sidebarGrip:focus-visible {
+  outline: none;
+}
+.sidebarGrip:focus-visible::after,
+.resizingSidebar .sidebarGrip::after {
+  right: 4px;
+  background: var(--pink);
+}
+#app.resizingSidebar,
+#app.resizingSidebar * {
+  cursor: col-resize;
+  user-select: none;
+}
 .navtop {
   height: 53px;
   flex-shrink: 0;

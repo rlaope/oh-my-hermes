@@ -1,3 +1,4 @@
+import { providerUsagePage } from "./providerUsage.js"
 import { nameSetting } from "./displayName.js"
 import { agentsPage } from "./agentWork.js"
 import { appearancePage } from "./appearance-view.js"
@@ -135,8 +136,9 @@ export function settingsPage(s) {
     tab("appearance", "palette", "Appearance") +
     (!s.offline ? tab("agentWork", "agents", "Agents") : "") +
     (!s.offline ? tab("routing", "route", "Model routing") : "") +
+    (!s.offline ? tab("providerUsage", "usage", "Usage") : "") +
     tab("versions", "refresh", "Updates") + "</div>" +
-    (s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
+    (s.page === "providerUsage" ? providerUsagePage(s) : s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
       nameSetting(s) +

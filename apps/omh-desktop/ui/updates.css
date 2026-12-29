@@ -46,18 +46,17 @@
   .versionsPane .versionRow .space { min-width: 115px; }
   .versionsPane .versionRow .soft { margin-left: auto; }
 }
-.sidebarUpdate {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 0;
+.sidebarUpdate { position: relative; }
+.sidebarUpdate .updateDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  color: var(--pink);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, currentColor 42%, transparent);
+  background: var(--pink);
+  pointer-events: none;
 }
-.sidebarUpdate:hover { color: var(--pink); background: color-mix(in srgb, currentColor 10%, transparent); }
-.sidebarUpdate .i { width: 16px; height: 16px; }
 .updateRelease { gap: 7px; padding: 10px 0; color: var(--dim); border-bottom: 1px solid var(--line); }
 .updateRelease .i { width: 13px; height: 13px; }
 .updateRelease strong { color: var(--pink); font-weight: 600; }

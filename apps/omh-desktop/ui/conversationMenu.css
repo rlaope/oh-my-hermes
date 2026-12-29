@@ -1,5 +1,8 @@
 nav .conversationRow { position: relative; }
-nav .threadMenu {
+nav .conversationRow:has(.threadArchive) { --thread-actions: 64px; }
+nav .conversationRow .threadArchive { right: 32px; }
+nav .threadArchive svg.i { width: 15px; height: 15px; }
+nav :is(.threadArchive, .threadMenu) {
   position: absolute;
   right: 4px;
   top: 50%;
@@ -11,18 +14,18 @@ nav .threadMenu {
   opacity: 0;
   pointer-events: none;
 }
-nav .conversationRow:is(:hover, :focus-within, :has([aria-expanded=true])) .threadMenu {
+nav .conversationRow:is(:hover, :focus-within, :has([aria-expanded=true])) :is(.threadArchive, .threadMenu) {
   opacity: 1;
   pointer-events: auto;
 }
 nav .conversationRow:is(:hover, :focus-within, :has([aria-expanded=true])) .thread {
-  padding-right: 36px;
+  padding-right: var(--thread-actions, 36px);
 }
-nav .threadMenu:is(:hover, [aria-expanded=true]) { background: var(--hover-fill); color: var(--ink); }
-nav .threadMenu:focus-visible { outline-offset: 0; }
+nav :is(.threadArchive, .threadMenu):is(:hover, [aria-expanded=true]) { background: var(--hover-fill); color: var(--ink); }
+nav :is(.threadArchive, .threadMenu):focus-visible { outline-offset: 0; }
 @media (hover: none) {
-  nav .threadMenu { opacity: 1; pointer-events: auto; }
-  nav .conversationRow .thread { padding-right: 36px; }
+  nav :is(.threadArchive, .threadMenu) { opacity: 1; pointer-events: auto; }
+  nav .conversationRow .thread { padding-right: var(--thread-actions, 36px); }
 }
 
 .conversationMenu {

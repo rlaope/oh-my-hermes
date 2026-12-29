@@ -110,7 +110,7 @@ function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
+    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", providerUsage: "Settings", shop: "Plugin shop" }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : c.id ? title(c) : "")
   return (
     '<div class="top ' +
@@ -397,7 +397,7 @@ export function body(s, includeSidebar = true) {
       : s.page
         ? s.page === "routing" ? routingPage(s) :
             s.page === "shop" ? shopPage(s) :
-            ["memory", "general", "appearance", "agentWork", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
+            ["memory", "general", "appearance", "agentWork", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +

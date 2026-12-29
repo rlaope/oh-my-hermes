@@ -82,12 +82,21 @@ const item = (key, glyph, text, more = false) =>
 const line = '<hr role="separator">'
 const back = name => item("back", "left", name) + line
 
-function availability(s, row, live) {
+export function archiveBlocked(live) {
+  return !!(live?.pending || live?.creating || live?.pasting)
+}
+
+function availability(s, row, live, status = sessionGroup(row, live, s.inbox)) {
   const local = stable(row.id) && !s.offline
-  const busy = ["Working", "Needs you"].includes(sessionGroup(row, live, s.inbox)) ||
-    live?.pending || live?.creating || live?.pasting
-  const fork = local && !busy && row.resumable !== false && !live?.readOnly && !live?.gap && !s.c.pending
+  const busy = ["Working", "Needs you"].includes(status) || archiveBlocked(live)
+  const fork = local && !busy && row.resumable !== false && !live?.readOnly && !live?.gap && !s.c?.pending
   return { local, busy, fork }
+}
+
+export function archiveAction(s, row, live, status) {
+  const { local, busy } = availability(s, row, live, status)
+  if (!local || busy) return ""
+  return conversationShelf(s).get(row.id).archived ? "restore" : "archive"
 }
 
 export function menuOptions(s, row, live) {
@@ -142,6 +151,31 @@ export function requestFork(s, session, { title, ref, confirmAction, activate, c
 
 export function conversationMenu(s, { title, ref, render, notify, action, share, fork, blocked }) {
   let dialog, dismiss, sync
+
+  function changeArchive(row, key) {
+    const archived = key === "archive"
+    const saved = conversationShelf(s).set(row.id, { archived })
+    render()
+    notify(!saved ? "This sidebar change will last until you close the app." :
+      archived ? "Conversation moved to Archived" : "Conversation restored to sidebar")
+  }
+
+  function quickArchive({ index, conversation, operation }, keyboard) {
+    if (dialog || s.modal || blocked()) return
+    // The list may have refreshed between painting this button and the click.
+    const row = s.sessions[index]
+    if (!row?.id || row.id !== conversation || !operation ||
+        operation !== archiveAction(s, row, ref(s, row))) return
+    s.menu = ""
+    changeArchive(row, operation)
+    if (keyboard) {
+      const next = document.querySelector('[data-action="session:' + index + '"]') ||
+        document.querySelector('[data-action="fold:%40archive"]') ||
+        document.querySelector('[data-action="grouping"]')
+      next?.focus()
+    }
+  }
+
   function open(event, index, pointer = false) {
     const row = s.sessions[index]
     if (!row?.id || blocked() || s.modal || dialog) return
@@ -240,7 +274,7 @@ export function conversationMenu(s, { title, ref, render, notify, action, share,
         else s.inbox.markUnread(id)
         render()
       } else if (key === "pin" || key === "unpin") update({ pinned:key === "pin" })
-      else if (key === "restore" || key === "archive") update({ archived:key === "archive" })
+      else if (key === "restore" || key === "archive") changeArchive(selected, key)
       else if (key === "alias" || key === "reset") {
         const original = live?.title || title(selected)
         update({ alias:value === clean(original, 160) ? "" : value })
@@ -293,5 +327,5 @@ export function conversationMenu(s, { title, ref, render, notify, action, share,
     open(e, target.dataset.index, e.type === "contextmenu")
     return true
   }
-  return { open, context, dismiss: () => dismiss?.(), sync: () => sync?.(), active: () => !!dialog }
+  return { open, context, quickArchive, dismiss: () => dismiss?.(), sync: () => sync?.(), active: () => !!dialog }
 }

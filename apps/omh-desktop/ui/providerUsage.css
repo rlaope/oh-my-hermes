@@ -1,0 +1,113 @@
+/* Keep profile controls lined up even when a saved width is narrow. */
+#conversationSidebar .profile { container: footer / inline-size; }
+@container footer (max-width: 231px) {
+  .profile:has(.sidebarUpdate) .runtimeVersion { display:none; }
+}
+@container footer (max-width: 247px) {
+  .profile .profileSwitch .mini { display:none; }
+}
+@container footer (max-width: 201px) {
+  .profile .runtimeVersion { display:none; }
+}
+.settingsTabs { overflow-x: auto; scrollbar-width: thin; }
+.settingsTabs .settingsTab { flex: none; white-space: nowrap; }
+.usageShade {
+  align-items:flex-end;
+  justify-content:flex-start;
+  padding: 10px 12px 55px;
+  background: transparent;
+}
+.dialog.usagePopup {
+  padding: 0;
+  width:min(334px,100%);
+  max-height: min(470px, 100%);
+  border-radius:14px;
+  box-shadow:0 12px 32px var(--shadow);
+}
+.usageSource { padding:10px 9px 9px 15px; gap:3px; color:var(--dim); font-size:13px; }
+.usageSource select {
+  color:var(--ink);
+  background:transparent;
+  border:0;
+  cursor:pointer;
+  font:inherit;
+  min-width:0;
+  max-width:100%;
+  text-overflow:ellipsis;
+}
+.usageSource option { color:var(--ink); background:var(--pop); }
+.usageSource .icon, .usagePage .icon { width:26px; height:26px; flex:none; }
+.usageSource .icon .i, .usagePage .icon .i { width:15px; height:15px; }
+.usageSource > .modelmark, .usageBrand > .modelmark { flex:none; width:17px; height:17px; }
+.usagePopup .usageReadout {
+  border-top:1px solid var(--line);
+  padding:14px 4px 16px;
+  margin-inline:12px;
+}
+.usagePair, .usageTotals, .usageModel, .spendTable summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.usagePair span { overflow-wrap:anywhere; }
+.usagePair b { white-space:nowrap; font-weight:520; color:var(--ink); }
+.usageWindow progress {
+  display:block;
+  margin:6px 0;
+  width:100%;
+  height:4px;
+  appearance:none;
+  background:var(--edge);
+  border:none;
+  border-radius:5px;
+  overflow:hidden;
+}
+.usageWindow progress::-webkit-progress-bar {background:transparent;}
+.usageWindow progress::-webkit-progress-value {background:var(--violet); border-radius:5px;}
+.usageWindow.low progress::-webkit-progress-value {background:var(--amber);}
+.usageWindow.low b {color:var(--amber);}
+.usageLocal { padding-top:10px; border-top:1px solid var(--line); }
+.usageReadout, .usageAccount, .usageLocal {display:grid; gap:10px;}
+.usagePage {width:100%; container: usage / inline-size;}
+.usagePage h2 {font-size:19px; letter-spacing:-.02em;}
+.usageViews {display:flex;align-items:center;gap:4px;margin:14px 0 16px;}
+.usageViews button {color:var(--dim);font-size:13px;padding:6px 10px;border-radius:7px;}
+.usageViews button[aria-pressed="true"] {background:var(--edge);color:var(--ink);font-weight:550;}
+.usageHint, .usagePage small { color:var(--dim); font-size:12px; }
+.usageProvider {
+  display:grid;
+  grid-template-columns:minmax(142px,32%) 1fr;
+  border-top:1px solid var(--line);
+  padding:15px 0;
+  gap:18px;
+}
+.usageBrand { display:flex;gap:9px;align-items:center;align-self:start;flex-wrap:wrap; }
+.usageBrand strong {font-size:14px;font-weight:560;overflow-wrap:anywhere;}
+.usageAccounts, .usageAccount {min-width:0;}
+.usageAccount+.usageAccount {border-top:1px solid var(--line);margin-top:16px;padding-top:16px;}
+.usageAccount .row {font-size:13px; color:var(--dim);}
+.usageAccount b.clip {font-weight:520;color:var(--ink);}
+.usageActive {margin-left:auto;}
+.usageActive::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:5px;}
+.usageTotals {justify-content:flex-start;flex-wrap:wrap;gap:12px 42px;margin:8px 0 14px;}
+.usageTotals span {font-size:12px; color:var(--dim);}
+.usageTotals strong {display:block;font-size:23px;font-weight:500;color:var(--ink);letter-spacing:-.025em;}
+.spendTable {margin-top:15px;}
+.spendTable details {border-top:1px solid var(--line);}
+.spendTable summary {list-style:none;cursor:pointer;padding:13px 0;gap:8px;}
+.spendTable summary::-webkit-details-marker {display:none;}
+.spendTable summary:hover {color:var(--ink);}
+.spendTable summary > .i:first-child {width:14px;color:var(--dim);}
+.spendTable details[open] summary > .i:first-child {transform:rotate(90deg);}
+.usageModel {padding:6px 0 6px 48px; font-size:12px;color:var(--dim);}
+.usageModel:last-child {padding-bottom:16px;}
+.price {min-width:96px;text-align:right;display:grid;gap:2px;font-variant-numeric:tabular-nums;}
+.price b {font-weight:520;}
+@container usage (max-width: 485px) {
+  .usageProvider {grid-template-columns:1fr;gap:10px;}
+  .spendTable small {display:none;}
+  .usageModel {padding-left:20px;}
+}

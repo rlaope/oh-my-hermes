@@ -76,7 +76,27 @@ unverified limits stay under Hermes control.
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
 eight recent folder paths per profile and never automatically selects one for a fresh draft.
 
+## Usage and limits
+
+Select the gauge beside your name for a quick view. Choose an account at the
+top to see its remaining limits, reset times and credit balances when Hermes
+reports them. This only changes the view. It keeps the chat and model unchanged.
+Use the refresh icon for a new reading. Expired readings disappear.
+
+Select **Usage details** at the top of the popover or open **Settings → Usage**
+to compare all connected accounts. **API costs** lists local records for the
+current Hermes profile. Expand a provider for the model breakdown. Historical
+records do not identify individual accounts, so costs cover the whole provider.
+Recorded and estimated amounts are separate. Unpriced entries and usage included
+in a subscription do not contribute to estimates. Consult the provider's invoice
+for the final charge.
+
 ## Organize conversations
+
+Drag the sidebar's right edge to fit longer titles. Desktop keeps the width
+when you restart. To resize with the keyboard, focus the divider and use
+the Left and Right arrow keys. Press Home or double-click the divider to
+restore the default width.
 
 Open **Conversations** in the sidebar to group by **Status** or **Project**. The app remembers
 this choice per profile. The same menu lets you refresh the list.
@@ -87,6 +107,11 @@ the app's separate directories. **Unknown folder** is for older or incomplete re
 without a reliable path. The sidebar never resumes a chat to discover its directory.
 Choose a group heading to collapse it. The plus button starts a draft in that project
 or selects it for your current unsent draft. Sending is still a separate action.
+
+Hover over an idle conversation or focus it with Tab. Select **Archive** beside
+**…** to move it to **Archived** without opening it. Expand **Archived** and
+select **Restore to sidebar** to bring it back. Running conversations and
+those waiting for your input stay visible.
 
 Right-click a conversation, use its **…** menu or press Shift+F10 on the row.
 Pin it, give it a sidebar name, mark it unread, organize it in a section or
@@ -206,8 +231,8 @@ activity for the conversation in view. It never switches conversations or approv
 ## Updates and recovery
 
 Open **Settings → Updates** to see installed versions of Hermes Agent, OMH
-and Desktop. When a newer release is available, **Update available** appears
-above the sidebar profile. Open it to review the versions and choose what to
+and Desktop. A download icon appears beside Settings in the sidebar only
+when a newer release is available. Select the icon to review the versions and choose what to
 install. **Update Desktop** is separate from **Update both** and requires the
 app in `~/Applications`. Checks run off the chat thread. They use public release
 metadata from GitHub and the npm registry, without prompts or credentials.
@@ -228,7 +253,8 @@ visible even when the new OMH version is active. During long updates the
 page shows elapsed time and available Hermes stages. A macOS permission
 dialog may be waiting behind another window.
 
-After a successful update, select **Restart Desktop** or **Later**. The shared
+After a successful update, select **Restart Desktop** or **Later**. After **Later**,
+restart from **Settings → Updates** when ready. The shared
 gateway stays running unless you explicitly select it. The gateway has its own
 restart action in **Settings → Updates**. Desktop requests the selected
 profile's guarded Hermes restart. It never overrides a live-work refusal.

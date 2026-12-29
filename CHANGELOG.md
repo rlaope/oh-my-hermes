@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Silent background notifications stay out of chat.** OMH no longer attaches
+  an Agents update to a Hermes silence marker. The next visible reply can
+  still show the pending update, including the end of a delegated run.
+
 - **Archive a thread from either Space view in omher.** Choose Remove in the
   sidebar or on the Space page. You can restore the thread in Hermes. If Hermes
   is busy and refuses to archive it, you can still answer a pending approval.
