@@ -31,6 +31,14 @@ Es patcht oder ersetzt Hermes nie und meldet geplante Arbeit nie als erledigt.
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — Hermes-Agent-Plugin zur Koordination mehrerer Agenten und Prüfung ihrer Ergebnisse"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Mit Hermes chatten, Modelle wählen und Aufgaben live verfolgen"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — Hermes-Bots, Threads und gemeinsame Räume in einer App"></a>
+</p>
+
+<br>
+
 ## Installation
 
 ```sh
@@ -98,20 +106,38 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 <br>
 
-## Graph Engineering
+## Oh-My-Hermes Desktop
 
-**Teile die Arbeit in Schritte auf und prüfe das Ergebnis.**
+In OMH Desktop kannst du mit Hermes chatten und die Arbeit der Agenten live verfolgen.<br>
+Wähle ein Modell für das Gespräch und öffne den DAG, um die Aufgaben der einzelnen Agenten zu sehen.
+
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="Vom neuen Chat in OMH Desktop zum geprüften DAG mit acht Knoten und vier Modellen" width="100%"></a>
+
+[Für macOS, Windows oder Linux herunterladen →](https://omher.app/#desktop) · [Desktop-Anleitung](apps/omh-desktop/DESKTOP.md) · [Demo ansehen (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+
+<br>
+
+## omher desktop
+
+Verwalte deine Hermes-Bots und ihre Nachrichten-Threads in einem Fenster.<br>
+Öffne einen Bot, um zu antworten oder laufende Aufgaben zu prüfen. Du kannst auch mehrere Bots in einen gemeinsamen Raum einladen.
+
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="omher mit einem Bot-Chat und dem aktuellen Arbeitsplan daneben" width="100%"></a>
+
+[Live-Vorschau ausprobieren →](https://omher.app/#omher) · [omher herunterladen](https://omher.app/desktop/download/) · [Alle Versionen](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH ist ein Plugin für Hermes Agent, das mehrere Agenten koordiniert und ihre Arbeit prüft.<br>
+Öffne `omh` und beschreibe mit `/dag` das gemeinsame Ziel.
 
 ```text
 /dag Erstelle die API, verbinde die Oberfläche und teste beides
 ```
 
-**Agents** · `/agents <Aufgabe>`<br>
-**DAG** · `/dag <Aufgabe>`<br>
-**Persistent** · `/persistent start <Ziel>`
-
-Dein Ziel wird zu einem Graphen kleiner Knoten, die parallel laufen, jeder auf seinem eigenen Modell.<br>
-Ein eigener Knoten prüft das Ziel, bevor du den Bericht bekommst.
+Unabhängige Schritte laufen parallel. Bevor Hermes dir das Ergebnis meldet, wird es in einem eigenen Schritt geprüft.
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="Die OMH-TUI führt /dag-ulw aus: Der Prompt wird getippt, der Box-Graph mit sieben Lanes wird definiert, die Lanes laufen Schicht für Schicht auf Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 und Kimi K3.1 Pro, und jede Lane endet als akzeptiert" width="1000">

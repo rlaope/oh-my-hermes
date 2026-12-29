@@ -30,6 +30,7 @@ to disable completely.
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import threading
@@ -40,8 +41,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from . import cache_breaks, local_session_status
-from . import delegated_fast
-from .local_file_tools import compact_file_tools, file_step_hint
+from .local_file_tools import compact_file_tools, file_step_hint, focused_edit_tools
 from .local_long_horizon import (
     CHARS_PER_TOKEN,
     CONTEXT_PRESSURE_RATIO,
@@ -470,9 +470,15 @@ def local_llm_request_middleware(
                 changes.append("refresh_changed_paths")
         if (not guidance and compact is not None and profile.get("family") == "qwen"
                 and not profile.get("supports_reasoning_effort")):
-            guidance = file_step_hint(request, compact, messages)
+            focused = os.getenv("OMH_LOCAL_FILE_EDITS") == "focused"
+            guidance = file_step_hint(request, compact, messages, focused=focused)
             if guidance:
                 changes.append("local_file_step")
+                if focused:
+                    selected = focused_edit_tools(compact, messages)
+                    if selected is not None:
+                        updated["tools"] = selected
+                        changes.append("focused_file_edits")
         if guidance:
             updated["messages"] = _append_guidance(messages, guidance)
 
@@ -983,7 +989,7 @@ def local_llm_execution_middleware(
     current = local_session_status.current_request(hermes_home=hermes_home, **_kwargs)
     failed = True
     try:
-        response = delegated_fast.execute(request, next_call, model, provider, base_url, **_kwargs)
+        response = next_call()
         failed = False
     finally:
         if failed:

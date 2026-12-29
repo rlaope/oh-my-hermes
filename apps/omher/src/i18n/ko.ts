@@ -2,6 +2,11 @@ import type { Key } from "./index";
 
 export const ko: Record<Key, string> = {
   // graph (the dag box view and its header)
+  "mr.reply": "답장",
+  "mr.clear": "답장 해제",
+  "mr.missing": "원문을 찾을 수 없어요",
+  "mr.invalid": "답장할 메시지를 다시 선택하거나 태그를 해제하세요.",
+  "mr.restore": "초안 복구",
   "graph.deps": "의존 관계",
   "graph.waitsFor": "기다림",
   "graph.through": "+{n}개 더 위쪽",

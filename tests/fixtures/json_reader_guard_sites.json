@@ -163,12 +163,6 @@
    ],
    "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): capability_families.json shipped in the bundle"
   },
-  "src/plugin_bundle/omh/work_resume.py::_delegated": {
-   "missing": [
-    "RecursionError"
-   ],
-   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
-  },
   "src/routing/trigger_language_packs.py::shipped_trigger_language_packs": {
    "missing": [
     "RecursionError"

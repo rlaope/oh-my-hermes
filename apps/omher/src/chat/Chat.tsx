@@ -16,7 +16,7 @@ import { slots } from "../features";
 import { Pill } from "../ui";
 import { reasoningPill } from "./model/levels";
 import { ThreadChat } from "../threads/ThreadChat";
-import { useServerMode } from "../app/remote";
+import { phonePage, useServerMode } from "../app/remote";
 import { useNarrow } from "../app/narrow";
 import { getDraft, setDraft } from "../app/drafts";
 import { TurnFilesSummary } from "../elsewhere/TurnFilesSummary";
@@ -130,6 +130,7 @@ export function Chat() {
         <Timeline
           bot={bot}
           speak={bot}
+          genuiBot={!remote && !bot.host && !phonePage() ? bot.name : undefined}
           // the bot's latest answer said it needed this computer's screen: one quiet line under it (rule 52)
           afterAnswer={afterAnswer}
         />
@@ -187,6 +188,7 @@ export function Chat() {
           onStop={() => void s.interrupt()}
           reply={s.replyTo[bot.name] ?? null}
           onClearReply={() => s.setReplyTo(null, bot.name)}
+          messageReply={!phonePage()}
           onNewThread={bot.status === "offline" ? undefined : (first) => s.newThreadWith(bot.name, first)}
         />
       </div>

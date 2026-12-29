@@ -35,7 +35,7 @@ ORIGIN = SK.ORIGIN
 USE_CASES = {
     "coding": {
         "name": "Coding",
-        "title": "Hermes Agent for coding with OMH skills | Oh My Hermes",
+        "title": f"Hermes Agent for coding with OMH skills | {SK.SITE_NAME}",
         "definition": (
             "Using Hermes Agent for coding with Oh My Hermes (OMH) means Hermes plans the change, prepares a "
             "reviewable handoff for the coding owner you choose (Codex, Claude Code, another executor, or "
@@ -53,7 +53,7 @@ USE_CASES = {
     },
     "company-ops": {
         "name": "Company ops",
-        "title": "Hermes Agent for company operations with OMH | Oh My Hermes",
+        "title": f"Hermes Agent for company operations with OMH | {SK.SITE_NAME}",
         "definition": (
             "Using Hermes Agent for company operations with Oh My Hermes (OMH) means Hermes turns team work "
             "such as status reviews, meeting agendas, decisions, support replies, hiring processes, and "
@@ -70,7 +70,7 @@ USE_CASES = {
     },
     "research": {
         "name": "Research",
-        "title": "Hermes Agent for research with OMH skills | Oh My Hermes",
+        "title": f"Hermes Agent for research with OMH skills | {SK.SITE_NAME}",
         "definition": (
             "Using Hermes Agent for research with Oh My Hermes (OMH) means Hermes gathers and reads sources "
             "such as web pages, papers, datasets, and long documents, and returns a brief that keeps each "
@@ -86,7 +86,7 @@ USE_CASES = {
     },
     "design": {
         "name": "Design",
-        "title": "Hermes Agent for design work with OMH skills | Oh My Hermes",
+        "title": f"Hermes Agent for design work with OMH skills | {SK.SITE_NAME}",
         "definition": (
             "Using Hermes Agent for design with Oh My Hermes (OMH) means Hermes prepares a design direction "
             "and the specialist lanes it needs (frontend, accessibility, visual QA, materials), hands the "
@@ -180,7 +180,7 @@ def render_case(recs: list[dict], slug: str) -> str:
         if s != slug
     )
     description = f"{case['definition'].split(' means ', 1)[0]}: the {len(chosen)} OMH skills, example requests, and docs for this work."
-    description = description.replace("Using Hermes Agent", "Hermes Agent", 1)
+    description = description.replace("Using Hermes Agent", "Hermes Agent", 1).replace("Oh My Hermes", SK.SITE_NAME)
     trail = [("Home", f"{ORIGIN}/"), ("Use cases", f"{ORIGIN}/use-cases/"), (case["name"], url)]
     toc = "\n".join(
         f'        <a href="{h}">{t}</a>'

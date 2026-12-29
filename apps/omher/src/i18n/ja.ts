@@ -2,6 +2,11 @@ import type { Key } from "./index";
 
 export const ja: Record<Key, string> = {
   // graph (the dag box view and its header)
+  "mr.reply": "返信",
+  "mr.clear": "返信を解除",
+  "mr.missing": "元のメッセージがありません",
+  "mr.invalid": "返信先を選び直すか解除してください。",
+  "mr.restore": "下書きを復元",
   "graph.deps": "依存関係",
   "graph.waitsFor": "待ち",
   "graph.through": "+{n} 件 さらに上流",

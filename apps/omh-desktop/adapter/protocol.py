@@ -91,6 +91,90 @@ def pick(data, keys):
     return {key: data[key] for key in keys.split() if key in data}
 
 
+def with_compressions(payload):
+    """Gateway ticks use usage.compressions; older cumulative frames use compression_count."""
+    usage = payload.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    if "compressions" not in usage and "compression_count" not in payload:
+        return payload
+
+    def valid(count):
+        return type(count) is int and 0 <= count < 2**53
+
+    result = dict(payload)
+    if not valid(result.get("compression_count")):
+        result.pop("compression_count", None)
+    if not valid(usage.get("compressions")):
+        if "compression_count" in result:
+            result["usage"] = {**usage, "compressions": result["compression_count"]}
+        elif "compressions" in usage:
+            result["usage"] = {k: v for k, v in usage.items() if k != "compressions"}
+    return result
+
+
+_ERROR_NESTED = ("error_surface", "error", "cause", "message", "detail", "response", "data")
+_MAX_DATE_MS = 8_640_000_000_000_000  # JavaScript Date's representable range.
+
+
+def _error_details(value, budget, depth=0):
+    """Keep short provider diagnostics, never arbitrary response bodies or billing data."""
+    if isinstance(value, str):
+        return value[:2048]
+    if not isinstance(value, dict) or depth >= 4 or next(budget, None) is None:
+        return None
+    result = {}
+    for key in ("code", "error_code", "type", "name", "status", "statusCode", "status_code",
+                "http_status", "layer", "reason", "failure_reason"):
+        field = value.get(key)
+        if (isinstance(field, str) and len(field) <= 100) or (type(field) is int and 0 <= field <= 999):
+            result[key] = field
+    for key in ("retryable", "tools_may_have_run"):
+        if isinstance(value.get(key), bool):
+            result[key] = value[key]
+    reset = value.get("resets_at")
+    if type(reset) in (int, float) and 0 < reset <= _MAX_DATE_MS // 1000:
+        result["resets_at"] = reset
+    limit = value.get("usage_limit")
+    reset_ms = limit.get("resets_at_ms") if isinstance(limit, dict) else None
+    if type(reset_ms) is int and 0 < reset_ms <= _MAX_DATE_MS:
+        result["usage_limit"] = {"resets_at_ms": reset_ms}
+    for key in _ERROR_NESTED:
+        child = value.get(key)
+        if isinstance(child, dict) or key in ("message", "error", "detail"):
+            if shown := _error_details(child, budget, depth + 1):
+                result[key] = shown
+    return result or None
+
+
+def failure_fields(payload):
+    """A failed completion can retain a partial answer, separate from its diagnostics."""
+    result = dict(payload)
+    budget = iter(range(16))
+    for key in _ERROR_NESTED:
+        if key not in result:
+            continue
+        field = result[key]
+        if not isinstance(field, dict) and key not in ("error", "message", "detail"):
+            result.pop(key)
+        else:
+            result[key] = _error_details(field, budget)
+    if payload.get("error") and not result["error"]:
+        result["error"] = "The turn failed."
+    return result
+
+
+def failed_inflight(data):
+    """Only a retained failure is a recovery signal. Do not copy a raw in-flight prompt."""
+    turn = data.get("inflight")
+    if (data.get("running") or not isinstance(turn, dict) or turn.get("status") != "error"
+            or not turn.get("error")):
+        return {}
+    shown = failure_fields(pick(turn, "status error error_surface"))
+    if isinstance(turn.get("recoverable"), bool):
+        shown["recoverable"] = turn["recoverable"]
+    return {"inflight": scrub(shown)}
+
+
 def _reactions(row):
     metadata = row.get("display_metadata")
     values = row.get("reactions", metadata.get("reactions") if isinstance(metadata, dict) else None)
@@ -139,8 +223,19 @@ def history(data, media=None, sid=None):
     for row in display:
         if row.get("role") not in ("assistant", "user", "tool", "function"):
             continue
+        # Follow Hermes' display projection. Older peers may still include model-only
+        # rows; never identify them by a phrase the person could have typed.
+        kind = row.get("display_kind")
+        metadata = row.get("display_metadata")
+        if (kind == "hidden" or row.get("_compressed_summary") in (True, 1)
+                or isinstance(metadata, dict) and (
+                    metadata.get("model_only") or metadata.get("compaction_inflight_task_restatement"))):
+            continue
         shown = pick(row, "role name tool_name tool_call_id tool_id timestamp model provider status "
                      "tool_calls duration_s")
+        if row["role"] in ("user", "assistant") and kind in ("auto_continue", "failed_turn", "steer",
+                                                             "skill_invocation", "content_refused"):
+            shown["display_kind"] = kind
         if (row_id := _address(row)) is not None:
             shown["row_id"] = row_id
         if row["role"] in ("assistant", "user") and (reactions := _reactions(row)) is not None:

@@ -36,7 +36,77 @@ or `plugins.entries.omh.settings.local_profile`):
      the diff. Follow-up hints require a complete batch of successful reads
      or patches. Failed, partial and mixed batches get no such hint. Explicit
      tool restrictions, structured output and existing recovery guidance
-     take precedence. The hint runs no tools and declares no task complete.
+     take precedence. Requests to work only from supplied text or avoid
+     tools or file access suppress both initial and follow-up file hints.
+     The hint runs no tools and declares no task complete.
+   - **Optional focused edits.** Set `OMH_LOCAL_FILE_EDITS=focused` in the
+     environment of a dedicated local Hermes gateway to offer just
+     `read_file` and `patch` on eligible direct edits of a single named
+     Python or JSON file. A symptom description may precede an explicit
+     repair, provided the edit instruction itself names the target.
+     A verb in the sole target filename does not request another tool.
+     An example after the edit instruction may describe expected behavior.
+     Additional operations in the rest of the message still take precedence.
+     When a named repair might require another tool, OMH retains the entire
+     inventory. A short hint asks the model to honor the requested order
+     and send tool calls directly. It never lowers the output limit or
+     interrupts an in-progress call.
+     The default keeps the complete inventory. The option
+     requires the stock file-only Qwen turn above. Recognized search and
+     file creation requests, unrecognized tool declarations, failed or
+     incomplete batches and recovery turns retain the normal inventory.
+     The middleware records `focused_file_edits` when it shortens a request.
+     Hermes still checks permissions, executes calls and retains results.
+     Unset this variable and restart the gateway for normal discovery.
+     This option reduces the tools presented to the model. It does not
+     restrict the backend or provide a security boundary.
+   - **Edit scope.**
+     A standalone instruction such as “Do not change other files.” can
+     coexist with a direct edit of a named Python or JSON file. The model
+     still receives the full instruction. A separate restriction on
+     editing, reading, approval or tool use takes precedence.
+     For a direct edit naming a Python function, its arguments and its
+     file, “Do not modify the input list.” constrains the function's
+     behavior. The patch reminder preserves that constraint and warns
+     against copying the line numbers displayed by the reader.
+     For a fix with this constraint, a complete read of one small Python
+     function (up to 24 lines and 1,024 bytes) can prompt the model to
+     check all requirements before replacing faulty logic. The file,
+     function and parameter names must match. The reminder supplies no
+     code and grants no new editing authority.
+   - After complete reads of up to four named, single-function Python
+     modules, a repair request can get a short reminder about the observed
+     code. Examples include truth tests, ordering, repeated delimiters,
+     count comparisons, nesting, slice direction, loop progress, dimensions and arithmetic. OMH parses the
+     numbered source in memory. It does not run that code, supply
+     replacement code or infer a test outcome.
+   - In focused mode, a direct English repair request listing two to four
+     Python files can receive these reminders while retaining all file
+     tools. A list may pair each named function with its file, as in
+     “Repair parse(s) in parser.py and emit(rows) in writer.py.”
+     The hints ask the model to trace cases such as ties, missing
+     keys, unequal lengths or a zero remainder when the corresponding
+     operations appear in a complete read. The focused repair reminder
+     includes at most two distinct checks. It distinguishes reductions
+     over an iterable from scalar clamps and can combine a requirement
+     such as uniqueness with an observed operation such as slicing.
+     Checks cover truth-based dictionary fallbacks under an explicit
+     missing-value rule and the order of scaling and integer division.
+     Each file gets a chance to contribute one distinct check before a
+     second check from any one file. A request with several explicit
+     targets can also get a reminder to avoid identical replacements.
+     After a complete read batch followed by a successful patch batch,
+     OMH can check a single matching diff hunk per file against the
+     numbered source. If every named repair target was read and the
+     first successful batch shows changes to a strict subset, a reminder
+     asks the model to check the remaining requirements. It makes no
+     claim about files outside those diffs. For up to four matched files
+     it flags a new import
+     when the user explicitly prohibited imports. For one small, simple
+     function it also flags possible mutations of inputs the user asked
+     to preserve and duplicate initializations at a patch boundary. Aliases,
+     indirect effects and changes outside the supplied diff can escape
+     it. Warnings request another look and never apply a fix themselves.
    - For some English Python requests, the same hint can connect an import
      to its use, a property to a typed caller, or a named regex capture to
      its lookup. It uses at most four complete, numbered reads of named
@@ -57,6 +127,10 @@ or `plugins.entries.omh.settings.local_profile`):
    - With local middleware enabled in lean mode and a known file-only tool
      list, the first turn omits instructions for an unavailable choice
      picker. Timeout recovery and unknown tool inventories stay unchanged.
+     In a matching, non-delegated CLI session the debugging reminder
+     focuses on tracing the cause, considering boundary inputs, inspecting
+     the diff and disclosing unverified behavior. An explicit prohibition
+     on shell use suppresses a conflicting terminal recommendation.
    - A new local lean CLI session with a session ID, middleware enabled
      and only file tools including read and patch gets a shorter OMH
      system section. Hermes freezes it when creating the session. It keeps
@@ -281,6 +355,60 @@ behavior, test coverage or changes the host missed. The hook recognizes
 narrow, affirmative requests. It does not infer arbitrary file restrictions
 from mentioned paths or retain the request text. Where descriptor-relative
 no-follow reads are unavailable, the file check reports its limitation.
+
+## Dedicated local file editing
+
+For a non-thinking Qwen model on a dedicated local CLI profile, start the
+Hermes gateway with `OMH_LOCAL_PROFILE=on`, `OMH_LOCAL_TOOLSET=lean`,
+`OMH_LOCAL_MIDDLEWARE=auto` and `OMH_LOCAL_FILE_EDITS=focused`. Select
+`--toolsets file` for the query. A dedicated profile can also set
+`platform_toolsets.cli` to `[file]` so the gateway prepares file tools
+at startup. This changes the CLI defaults for the entire profile. Keep
+the default toolsets on shared profiles. These settings require a local provider.
+Do not force the local profile for a remote model.
+
+For a fresh, dedicated file-only profile, Hermes Agent 1.0.8 recognizes
+an empty `.no-bundled-skills` marker in its profile home. When present
+before the first gateway start, it seeds only essential bundled skills.
+This skips optional copies even when file tools are the only tools in
+use. It does not remove existing files. Leave the marker absent on
+profiles that need the usual bundled catalog. The managed OMH TUI home
+already uses this marker and links the root profile's skills. The
+file-edit middleware does not change profile files.
+
+An operator can also shorten the host instructions on this **dedicated**
+file-only profile. The following optional Hermes settings replace three
+generic prompt sections with the more limited OMH file guidance.
+
+```yaml
+agent:
+  execution_guidance: false
+  tool_use_enforcement: false
+  parallel_tool_call_guidance: false
+```
+
+These settings affect every session in that profile, including requests
+where no OMH hint applies. They trade general guidance on persistence,
+verification and tool use for a shorter initial prompt. Leave them at
+Hermes defaults on shared or general-purpose profiles. The standard
+completion guidance, approval gates, tool permissions and anti-stall
+checks remain enabled. OMH never writes these three settings. Remove the
+overrides and restart the gateway to restore the host defaults.
+
+A dedicated file-only profile that cannot run commands can additionally
+set `agent.environment_probe` to `false` to skip the Python toolchain
+probe at startup. This omits environment warnings about Python and pip.
+Keep that probe enabled for sessions that depend on shell tools. No OMH
+command writes this setting.
+
+On a dedicated file-only profile, Hermes can also skip loading individual
+unused browser, web, image and video providers at startup. Add their exact
+installed keys (for example, `browser/browserbase` or `web/ddgs`) to
+`plugins.disabled` in that profile and restart the gateway. Hermes still
+scans their manifests. This affects every session in the profile, even
+when other toolsets are later requested. Keep the model provider, approval
+checks and OMH enabled. Remove the exclusions and restart to restore those
+backends. OMH does not change this list.
 
 ## Quick Setup (Operator / Local Presets)
 

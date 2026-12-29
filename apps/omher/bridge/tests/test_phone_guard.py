@@ -78,7 +78,7 @@ class PhoneBridgeGuardTests(unittest.TestCase):
         for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "bots.delete",
                       "computer.grant", "device.declare", "runs.node_session_sub", "automations.add", "automations.resume", "rooms.create", "folder.open",
                       "apps.list", "apps.login", "apps.remove", "mcp.reload", "accounts.set_active", "machines.set", "cloud.connect",
-                      "peers.attach", "peers.detach", "fallback.set", "secure.hold", "connections.status", "chat.speed",
+                      "peers.attach", "peers.detach", "fallback.set", "secure.hold", "connections.status", "chat.speed", "genui.component",
                       "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used", "keys.models", "keys.model_set", "keys.model_remove", "apps.keys", "apps.add", "apps.key_set", "managers.set", "managers.unlock", "managers.lock"):
             self.assertIn(named, others)
         for op in [*others, "an.op_added_tomorrow", ""]:
@@ -161,6 +161,10 @@ class PhoneArguments(PhoneCase):
                     await self.refused(s, op, bot="kami", text=text)
             await self.refused(s, "chat.command", bot="kami", text="/usage reset")
             await self.refused(s, "rooms.send", bot="kami", room_id="r1", text="/yolo")
+            await self.refused(s, "chat.send", bot="kami", text="yes",
+                               message_reply={"id": "3", "stamp": "a" * 64, "request": "00000000-0000-4000-8000-000000000001"})
+            await self.refused(s, "chat.steer", bot="kami", text="yes",
+                               message_reply={"id": "3", "stamp": "a" * 64, "request": "00000000-0000-4000-8000-000000000001"})
             self.assertEqual(len(c.find("prompt.submit")), n)
             self.assertEqual(c.find("slash.exec"), [])
             for text in ("/tidy the desk", "/help", "/context", "what does /yolo do?", "/Users/me/notes.txt is it long?"):

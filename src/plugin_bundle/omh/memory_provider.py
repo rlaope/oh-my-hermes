@@ -185,6 +185,7 @@ from .memory_records import (
     record_served,
 )
 from .memory_open_reminders import (
+    has_open_resolution,
     mark_open_reminder_asked,
     open_reminders_path,
     read_open_reminders,
@@ -1440,7 +1441,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # explicit user-global/project/thread allowlist, the Hermes perspective
         # lens, and the selector's own lifecycle, ranking and budget ladder.
         if console and not self._shared_surface and not self._guest:
-            snapshot = read_record_store_snapshot(self._record_homes(), _window=self._read_window)
+            snapshot = read_record_store_snapshot(
+                self._record_homes(), _window=self._read_window, _provider_render=True,
+            )
         else:
             self._read_window.clear()
             snapshot = read_record_store_snapshot(self._record_homes())
@@ -1455,6 +1458,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # considers no record at all: nobody wrote it, and on a messenger it
         # posted the recall line anyway.
         unqueried = not _memory_query_split(self._query)[0]
+        owner_rows = snapshot._owner_rows
+        origin_rows = owner_rows.origins if owner_rows is not None else snapshot.records
         prepared = prepare_prefetch_records(
             replace(snapshot, records=()) if self._query_sanitized.host_only else snapshot,
             self._query,
@@ -1468,7 +1473,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             session_served=dict(self._recalled),
             index_fallback=True,
             _live_receipt=True,
-            full_text_ids=origin_record_ids(snapshot.records, self._conversation_session_ids()) | snapshot.pins,
+            full_text_ids=origin_record_ids(origin_rows, self._conversation_session_ids()) | snapshot.pins,
             index_unqueried=unqueried,
         )
         # The reminder asks about the oldest open record whose review deadline
@@ -1484,15 +1489,22 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._pack_held = False
         self._prepared_listed = {}
         self._prepared_brief_at = ""
+        # On a settled store there is no question to ask. Avoid reading the
+        # ledger and rebuilding the whole eligibility set for an empty list.
+        questions = ()
+        if self._attended:
+            questions = owner_rows.open_rows if owner_rows is not None else tuple(
+                row for row in snapshot.records if has_open_resolution(row)
+            )
         reminder = (
             select_open_reminder(
-                snapshot.records,
+                questions,
                 read_open_reminders(self._record_homes()),
                 now=moment,
                 allowed_scopes=prepared.selection.scope_allowlist,
                 eligible_record_ids=_askable_record_ids(prepared.selection.pack),
             )
-            if self._attended
+            if questions
             else None
         )
         # The brief is a request, not a memory: it is served so the model can

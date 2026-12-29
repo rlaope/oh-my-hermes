@@ -9,6 +9,7 @@ import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
 import { SkillText } from "./Skills";
+import { ReplyAction, ReplyTag } from "./MessageReply";
 import { CopyButton } from "./Copy";
 import { PeerChips } from "../../peers/PeerChip";
 import { peerDraftsAllowed, stripPeerDrafts } from "../../peers/draft";
@@ -143,6 +144,8 @@ export const Bubble = memo(function Bubble({
   paused,
   quote,
   onQuote,
+  onReplyTarget,
+  onRestore,
   heldWhy,
   onRetry,
   onQueueSend,
@@ -150,9 +153,10 @@ export const Bubble = memo(function Bubble({
   onQueueDrop,
   speak,
   speakFallback,
+  genuiBot,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting">
-    | { kind: "progress"; text: string };
+  item: (Pick<MessageItem, "kind" | "text" | "error" | "target" | "replyStamp" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting"> & { id?: string })
+    | { kind: "progress"; text: string; id?: string; replyStamp?: string };
   streaming?: boolean;
   /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
   passive?: boolean;
@@ -191,11 +195,15 @@ export const Bubble = memo(function Bubble({
   /** A bot answer: the message of the person's it replies to, when that is not plain from where it sits; a click
    *  scrolls to that message. */
   quote?: Quote | null;
+  onReplyTarget?: (id: string, stamp: string) => void;
+  onRestore?: () => void;
   onQuote?: (id: string) => void;
   /** A bot answer in that bot's main chat or one of its threads: read aloud through this bot's own Hermes (rule 54). */
   speak?: Bot;
   /** Allow browser speechSynthesis fallback when server TTS is unavailable. */
   speakFallback?: boolean;
+  /** Local desktop bot name for read-only GenUI task cards (BOUNDARY rule 129); unset for peers, servers, phones and SESSIONS. */
+  genuiBot?: string;
 }) {
   const narrow = useNarrow();
   if (item.kind === "user") {
@@ -305,6 +313,7 @@ export const Bubble = memo(function Bubble({
             </div>
           ))}
         {item.files?.length ? <SentFiles files={item.files} chatKey={chatKey} /> : null}
+        {item.target && chatKey && <ReplyTag bot={chatKey} target={item.target} />}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}
@@ -342,6 +351,7 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {item.error && <div className="msg-err">{item.unsure ? t("bub.unsure") : t("bub.notSent", { error: item.error })}</div>}
+        {onRestore && <button type="button" className="msg-retry" data-testid="restore-reply" onClick={onRestore}>{t("mr.restore")}</button>}
         {onRetry && <button className="msg-retry" type="button" data-testid="bubble-retry" onClick={onRetry}>{t("bub.retry")}</button>}
         {onEdit && (
           <button type="button" className="msg-edit" onClick={onEdit} title={t("rw.tip")} data-testid="bubble-edit">
@@ -386,7 +396,17 @@ export const Bubble = memo(function Bubble({
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} />
+          <AnswerText
+            replyId={!passive && !streaming ? item.id : undefined}
+            replyStamp={!passive && !streaming ? item.replyStamp : undefined}
+            onReplyTarget={!passive && !streaming ? onReplyTarget : undefined}
+            text={shown}
+            streaming={!!streaming}
+            allowImages={!passive}
+            speak={streaming || passive ? undefined : speak}
+            speakFallback={streaming || passive ? false : speakFallback}
+            genuiBot={!passive && !streaming ? genuiBot : undefined}
+          />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}
@@ -423,15 +443,38 @@ export const Bubble = memo(function Bubble({
 
 /** An answer's text in its bubble, with its quiet copy control and, in a bot's main chat or thread (`speak`), its read
  *  aloud control (BOUNDARY rule 54), whose notice and state go under the bubble. */
-function AnswerText({ text, streaming, allowImages, speak, speakFallback }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean }) {
+function AnswerText({
+  text,
+  streaming,
+  allowImages,
+  speak,
+  speakFallback,
+  genuiBot,
+  replyId,
+  replyStamp,
+  onReplyTarget,
+}: {
+  text: string;
+  streaming: boolean;
+  allowImages: boolean;
+  speak?: Bot;
+  speakFallback?: boolean;
+  genuiBot?: string;
+  replyId?: string;
+  replyStamp?: string;
+  onReplyTarget?: (id: string, stamp: string) => void;
+}) {
   const voice = useReadAloud(speak && text.trim() ? speak : undefined, text, { allowBrowserFallback: Boolean(speakFallback) && Boolean(text.trim()) });
   return (
     <>
       <div className="b md" lang={koText(text)}>
-        <Markdown text={text} allowImages={allowImages} />
+        <Markdown text={text} allowImages={allowImages} genuiBot={genuiBot} />
         {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
         {!streaming && text.trim() && <CopyButton className="msg-copy" text={() => text} testId="copy-answer" />}
         {voice.button}
+        {!streaming && replyId && replyStamp && onReplyTarget && (
+          <ReplyAction id={replyId} stamp={replyStamp} onReply={onReplyTarget} />
+        )}
       </div>
       {voice.note}
     </>

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -18,6 +20,7 @@ _TODO_STATES = {
     "cancelled": "cancelled", "canceled": "cancelled", "blocked": "blocked",
     "active": "in_progress", "done": "completed",
 }
+_SUMMARY_LIMIT = 80  # delegation_graph's first clause can end in the middle of a word.
 
 
 def text(value: Any) -> str:
@@ -33,6 +36,42 @@ def payload(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _todo_time(value: Any) -> float | None:
+    """Accept Unix seconds and OMH's ISO stamps. Reject future, non-finite and millisecond values."""
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            value = (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    return float(value) if type(value) in (int, float) and 0 < value <= time.time() else None
+
+
+def _todo_timing(row: dict, item: dict, prior: dict, observed: float | None) -> None:
+    """A transition bounds the current attempt. A refresh can only preserve known endpoints."""
+    status = row["status"]
+    if status not in ("in_progress", "completed"):
+        return
+    if prior and prior["content"] != row["content"]:
+        # A renamed task and a reused ID are indistinguishable.
+        prior, observed = {}, None
+    before = prior.get("status")
+    start = _todo_time(item.get("started_at"))
+    if status == "in_progress":
+        start = start or (prior.get("started_at") if before == status else observed)
+    else:
+        start = start or prior.get("started_at")
+        end = _todo_time(item.get("completed_at"))
+        end = end or (prior.get("completed_at") if before == status else observed)
+        if end:
+            row["completed_at"] = end
+            if start and start > end:
+                row.pop("started_at", None)
+                return
+    if start:
+        row["started_at"] = start
+
+
 class Checklist:
     """Never merge tool.start arguments. A revisioned clear also outranks older disk records."""
 
@@ -41,7 +80,7 @@ class Checklist:
         self.revision = -1
         self.native = False
 
-    def update(self, result: Any) -> bool:
+    def update(self, result: Any, *, observed_at: Any = None) -> bool:
         data = payload(result)
         todos = data.get("todos")
         if not isinstance(todos, list) or data.get("error") or data.get("success") is False:
@@ -53,6 +92,12 @@ class Checklist:
             return False
         if self.revision >= 0 and (revision is None or revision <= self.revision):
             return False
+        previous = {r["id"]: r for r in self.rows} if self.native else {}
+        observed = _todo_time(observed_at)
+        # A later snapshot after a gap cannot tell us when any of its rows changed.
+        if revision is not None and revision != max(0, self.revision) + 1:
+            observed = None
+            previous = {}
         rows, ids = [], set()
         for item in todos:
             if not isinstance(item, dict):
@@ -68,6 +113,7 @@ class Checklist:
                 row["parent"] = parent
             if reason := text(item.get("blocked_reason")):
                 row["reason"] = reason
+            _todo_timing(row, item, previous.get(key, {}), observed)
             rows.append(row)
         self.native = True
         self.rows = rows
@@ -76,17 +122,31 @@ class Checklist:
         return True
 
     def restore(self, history: list, snapshot: Any) -> None:
-        if self.update(snapshot):
-            return
+        # A resume snapshot wins. Only a matching transcript can supply missing timestamps.
+        replay = Checklist() if self.update(snapshot) else self
         for row in history:
             if (isinstance(row, dict) and row.get("role") == "tool" and not row.get("is_error")
-                    and row.get("name") in ("todo", "todo_list")):
-                self.update(row.get("result", row.get("content")))
+                    and (row.get("name") or row.get("tool_name")) in ("todo", "todo_list")):
+                replay.tool_result(row, row.get("timestamp"))
+        if replay is not self and replay.revision == self.revision:
+            prior = {(r["id"], r["content"], r["status"]): r for r in replay.rows}
+            for row in self.rows:
+                match = prior.get((row["id"], row["content"], row["status"]))
+                if match:
+                    _todo_timing(row, row, match, None)
+
+    def tool_result(self, event: dict, observed_at: Any) -> None:
+        args = event.get("args")
+        if isinstance(args, dict) and not isinstance(args.get("todos"), list):
+            observed_at = None  # A read also emits a full snapshot.
+        result = event if "todos" in event else event.get("result", event.get("content"))
+        self.update(result, observed_at=observed_at)
 
     def project(self, omh: Path, home: Path, stored: str) -> None:
         if not stored or self.native:
             return
         record = todo_store.read_todo_record(omh, stored, hermes_home=home)
+        previous = {(r["id"], r["content"]): r for r in self.rows}
         self.rows = []
         if (not record or record.get("schema_version") != todo_store.TODO_SCHEMA_VERSION
                 or record.get("session_ref") not in todo_store.todo_session_lineage(stored, hermes_home=home)):
@@ -106,6 +166,16 @@ class Checklist:
             elif reason and state != "completed":
                 state = "blocked"
             row = {"id": key, "content": item["text"], "status": state}
+            # Pending items also have evidence windows. Only a window observed active
+            # identifies a start, even if the record already has a completion stamp.
+            start = _todo_time(item.get("window_start"))
+            if start and (state == "in_progress" or (
+                    state == "completed" and previous.get((key, item["text"]), {}).get("started_at") == start)):
+                row["started_at"] = start
+            if state == "completed" and (end := _todo_time(item.get("done_at"))):
+                row["completed_at"] = end
+                if start and start > end:
+                    row.pop("started_at", None)
             if reason:
                 row["reason"] = reason
             depth = item.get("depth", 0)
@@ -114,6 +184,26 @@ class Checklist:
             ancestors[depth] = key
             rows.append(row)
         self.rows = rows
+
+
+def _lane_summary(lane: dict) -> str:
+    """Use only OMH's short task clause. Never fall back to a prompt or a handoff."""
+    summary = text(lane.get("summary"))
+    if not summary or not summary.isprintable() or "```" in summary:
+        return ""
+    # A lone opaque identifier is not a description. Keep unspaced natural-language text.
+    if re.fullmatch(r"[a-zA-Z0-9_./:-]+", summary):
+        return ""
+    if re.search(r"@|/Users/|/home/|/private/|~/|[A-Za-z]:[\\/]|api-key|--(?:pass|key|auth)\b", summary, re.I):
+        return ""
+    summary = " ".join(redact_metadata_text(summary, limit=_SUMMARY_LIMIT).split()).rstrip(".")
+    title = " ".join(text(lane.get("title")).split()).rstrip(".")
+    if summary == "[redacted]" or summary.casefold() == title.casefold():
+        return ""
+    if len(summary) == _SUMMARY_LIMIT:
+        head = summary.rpartition(" ")[0]
+        return (head if len(head) >= _SUMMARY_LIMIT // 2 else summary[:-1]).rstrip() + "…"
+    return summary
 
 
 def dag_view(graph: dict, entry: dict) -> dict | None:
@@ -143,6 +233,8 @@ def dag_view(graph: dict, entry: dict) -> dict | None:
         node = {"id": lane["dag_node"], "title": lane["title"], "status": status,
                 "depends_on": deps[lane["id"]], "role": lane.get("role", ""),
                 "reason": lane.get("wait_reason") or lane.get("status", "")}
+        if summary := _lane_summary(lane):
+            node["summary"] = summary
         if lane["id"] in repairs:
             node["repair_from"] = repairs[lane["id"]]
         if lane.get("session_tail"):

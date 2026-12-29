@@ -8166,6 +8166,9 @@ def _dag_ulw_by_size_hint() -> dict[str, object]:
     }
 
 
+_INVOCATION_VERB = r"use\s+(?:omh\s+)?|run\s+"
+
+
 def _direct_workflow_prefix(routing_normalized: str) -> str:
     normalized = routing_normalized.strip()
     # The router's own reading of the two-word name (`routing/policy.py` reads the same function), so
@@ -8174,15 +8177,24 @@ def _direct_workflow_prefix(routing_normalized: str) -> str:
         return "dag-ulw"
     if asks_about_dag_ulw(normalized):
         return ""  # "ulw dag ordering looks wrong" is about dag-ulw, not `ulw` invoked
+    # A name can start no later than the end of the optional verb. Check
+    # that short prefix before compiling a pattern for the name. Include
+    # earlier starts too: "use omh" can backtrack to just "use".
+    verb = re.match(_INVOCATION_VERB, normalized)
+    last_start = verb.end() if verb else 0
+
+    def possible(alias: str) -> bool:
+        return normalized.find(alias, 0, last_start + len(alias)) >= 0
+
     for workflow in sorted(_DIRECT_WORKFLOW_NEXT_ACTIONS, key=len, reverse=True):
         if workflow == "dag-ulw":
             continue  # read above, by the router's own function: a question about it is not an invocation
         aliases = (workflow,) if workflow in _ADMISSION_HELD_WORKFLOWS else (workflow, workflow.replace("-", " "))
-        if any(_starts_with_direct_workflow_alias(normalized, alias) for alias in aliases):
+        if any(possible(alias) and _starts_with_direct_workflow_alias(normalized, alias) for alias in aliases):
             return workflow
     for alias in sorted(_WORKFLOW_INVOCATION_ALIASES, key=len, reverse=True):
         workflow = _WORKFLOW_INVOCATION_ALIASES[alias]
-        if workflow in _DIRECT_WORKFLOW_NEXT_ACTIONS and _starts_with_invocation_alias(normalized, alias):
+        if workflow in _DIRECT_WORKFLOW_NEXT_ACTIONS and possible(alias) and _starts_with_invocation_alias(normalized, alias):
             return workflow
     return ""
 
@@ -8219,9 +8231,8 @@ def _invoked_name_stops_or_asks(normalized: str) -> bool:
 def _report_on_a_name_pattern(name: str) -> re.Pattern[str]:
     """One name's opening pattern, compiled once per process.
 
-    A turn reads every name in `_workflow_names_a_message_may_open_with()` through a pattern built from that name.
-    Building them per call wrote more than the `re` module's own cache holds, so each turn evicted the previous
-    turn's patterns and compiled them all again.
+    Only literal prefixes reach this check. Keep their compiled patterns
+    across turns, even after other work has evicted them from the regex cache.
     """
     return re.compile(rf"^{re.escape(name)}(?=\s)")
 
@@ -8229,13 +8240,13 @@ def _report_on_a_name_pattern(name: str) -> re.Pattern[str]:
 @lru_cache(maxsize=None)
 def _direct_workflow_alias_pattern(alias: str) -> re.Pattern[str]:
     """One alias's opening pattern, compiled once per process (see `_report_on_a_name_pattern`)."""
-    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)(?!-)")
+    return re.compile(rf"^(?P<verb>{_INVOCATION_VERB})?{re.escape(alias)}(?:\b|$)(?!-)")
 
 
 @lru_cache(maxsize=None)
 def _invocation_alias_pattern(alias: str) -> re.Pattern[str]:
     """One alias's whole-opening-token pattern, compiled once per process (see `_report_on_a_name_pattern`)."""
-    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}\b(?!-)")
+    return re.compile(rf"^(?P<verb>{_INVOCATION_VERB})?{re.escape(alias)}\b(?!-)")
 
 
 _SIGIL_INVOCATION_PATTERN = re.compile(r"^(?:\$|\./|/|@)([a-z0-9][a-z0-9_-]*)(?=\s)")
@@ -8248,6 +8259,8 @@ def _opens_with_a_report_on_a_name(normalized: str) -> bool:
         return True  # dag-ulw's own reading, as the router's
     text = normalized.strip()
     for name in _workflow_names_a_message_may_open_with():
+        if not text.startswith(name):
+            continue
         match = _report_on_a_name_pattern(name).match(text)
         if match:
             return name.replace(" ", "-") != "dag-ulw" and about_the_skill(name, text[match.end() :])

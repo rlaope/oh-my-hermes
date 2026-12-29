@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "es",
-  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
+  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
   "common": {
     "home_label": "Inicio",
     "docs_label": "Documentación",
@@ -36,13 +36,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "Preguntas frecuentes sobre Oh My Hermes y omher",
-        "description": "Descubre cómo empezar con Oh My Hermes, instalar el complemento y retomar tareas en omher. Consulta los costes de los modelos y aprende a proteger tus datos al pedir ayuda.",
+        "title": "Preguntas frecuentes sobre Oh-My-Hermes y omher",
+        "description": "Descubre cómo empezar con Oh-My-Hermes, instalar el complemento y retomar tareas en omher. Consulta los costes de los modelos y aprende a proteger tus datos al pedir ayuda.",
         "breadcrumb_name": "Preguntas frecuentes",
-        "image_alt": "Oh My Hermes y omher, la aplicación de escritorio para tus bots de Hermes",
+        "image_alt": "Oh-My-Hermes: aplicaciones y habilidades para Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

@@ -15,12 +15,11 @@ Figures were measured against ast-grep 0.45.1 on the oh-my-hermes repository's
 - The target is a syntactic shape — a call form, a signature, an assertion
   arity — rather than a string. A structural call pattern answers "where is it
   called"; grep answers "where is it mentioned".
-- The repository is not Python. `omh codegraph` is stdlib-`ast` and
-  Python-only by construction; ast-grep 0.45.1 lists 28 languages
-  (`ast-grep run -h | grep -A2 'Supported languages'`) — roughly 23
-  programming languages plus 5 markup/data formats (Css, Html, Json, Markdown,
-  Yaml). For TypeScript, Go, or Rust work this is structural search existing
-  at all, not an optimization.
+- The query needs syntax beyond Python's AST and the static relative
+  TypeScript/TSX module links that `omh codegraph` follows. For example,
+  search a TypeScript call pattern or Go or Rust syntax directly. ast-grep
+  0.45.1 lists 28 languages
+  (`ast-grep run -h | grep -A2 'Supported languages'`).
 
 ## Never Body-Capture In A Search
 

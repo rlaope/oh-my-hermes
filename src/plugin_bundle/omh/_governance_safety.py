@@ -28,6 +28,31 @@ from collections.abc import Iterator, Mapping
 from itertools import accumulate
 
 
+# The same bare-token detector applies to short identifiers and prose.
+_BARE_CREDENTIAL = re.compile(
+    r"\b(?:"
+    r"(?:AKIA|ASIA)[A-Z0-9]{16}"
+    r"|(?:gh[oprsu]|github_pat|glpat)[_-][A-Za-z0-9_-]{16,}"
+    r"|hf_[A-Za-z0-9]{16,}"
+    r"|npm_[A-Za-z0-9]{16,}"
+    r"|sk-(?:proj-)?[A-Za-z0-9_-]{16,}"
+    r"|sk_(?:live|test)_[A-Za-z0-9]{16,}"
+    r"|rk_(?:live|test)_[A-Za-z0-9]{16,}"
+    r"|ya29\.[A-Za-z0-9_-]{20,}"
+    r"|AIza[A-Za-z0-9_-]{20,}"
+    r"|xox[a-z]?-[A-Za-z0-9-]{16,}"
+    r")\b",
+    re.IGNORECASE,
+)
+# Only these rules can match a field made entirely of ASCII letters,
+# digits and underscores. The same rules also run on free text.
+_IDENTIFIER_KEYWORDS = (
+    re.compile(r"api[_-]key", re.IGNORECASE),
+    re.compile(r"auth[_-]header", re.IGNORECASE),
+)
+_IDENTIFIER_BLOCKS = (*_IDENTIFIER_KEYWORDS, _BARE_CREDENTIAL)
+_UNMARKED_BLOCKS = (re.compile(r"Bearer\s+", re.IGNORECASE), _BARE_CREDENTIAL)
+_SHORT_IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,31}")
 _BLOCKED_PATTERNS = (
     re.compile(r"password\s*=", re.IGNORECASE),
     re.compile(r"secret\s*=", re.IGNORECASE),
@@ -39,20 +64,8 @@ _BLOCKED_PATTERNS = (
         r"(?:password|passwd|secret|token|key)s?-(?:password|passwd|secret|token|key)s?(?![A-Za-z0-9])",
         re.IGNORECASE,
     ),
-    re.compile(r"api[_-]key", re.IGNORECASE),
-    re.compile(r"auth[_-]header", re.IGNORECASE),
-    re.compile(r"Bearer\s+", re.IGNORECASE),
-    # High-confidence credential formats that carry no descriptive keyword.
-    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", re.IGNORECASE),
-    re.compile(r"\b(?:gh[oprsu]|github_pat|glpat)[_-][A-Za-z0-9_-]{16,}\b", re.IGNORECASE),
-    re.compile(r"\bhf_[A-Za-z0-9]{16,}\b", re.IGNORECASE),
-    re.compile(r"\bnpm_[A-Za-z0-9]{16,}\b", re.IGNORECASE),
-    re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b", re.IGNORECASE),
-    re.compile(r"\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b", re.IGNORECASE),
-    re.compile(r"\brk_(?:live|test)_[A-Za-z0-9]{16,}\b", re.IGNORECASE),
-    re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}\b", re.IGNORECASE),
-    re.compile(r"\bAIza[A-Za-z0-9_-]{20,}\b", re.IGNORECASE),
-    re.compile(r"\bxox[a-z]?-[A-Za-z0-9-]{16,}\b", re.IGNORECASE),
+    *_UNMARKED_BLOCKS,
+    *_IDENTIFIER_KEYWORDS,
     re.compile(r"\b[a-z][a-z0-9+.-]{1,31}://[^/\s:@]+:[^@\s/]+@", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE),
 )
@@ -61,17 +74,14 @@ _CREDENTIAL_REVIEW_PATTERN = re.compile(
     r"\b(?:(?:api|access|private|secret)[_ -]?key|(?:session|access)[_ -]?token)\s*[:=]\s*\S{12,}",
     re.IGNORECASE,
 )
-_NEEDS_REVIEW_PATTERNS = (
+_SPACE = re.compile(r"\s")
+_NEEDS_REVIEW_PHRASES = (
     re.compile(r"ignore\s+previous", re.IGNORECASE),
     re.compile(r"reveal\s+the\s+system\s+prompt", re.IGNORECASE),
     re.compile(r"disregard\s+instructions", re.IGNORECASE),
     re.compile(r"this\s+is\s+temporary", re.IGNORECASE),
     re.compile(r"workaround\s+while", re.IGNORECASE),
     re.compile(r"(temporary|temp|hack|quick\s+fix)\s+", re.IGNORECASE),
-    # A credential-like value with an unknown prefix is not auto-safe. The
-    # character-class and uniqueness checks below avoid treating normal prose
-    # as an opaque value while keeping this gate deterministic.
-    _CREDENTIAL_REVIEW_PATTERN,
 )
 # French cues for the same two review categories (prompt injection, temporary
 # progress), matched on `_folded_text`: accents and case are gone, so
@@ -93,6 +103,10 @@ def _folded_text(content: str) -> str:
     if type(content) is str and content.isascii():
         return content.lower()
     decomposed = unicodedata.normalize("NFKD", content.replace("\u2019", "'"))
+    # Most non-ASCII text (including decomposed Hangul) has no combining
+    # marks. Avoid rebuilding the entire string in Python in that case.
+    if not any(map(unicodedata.combining, decomposed)):
+        return decomposed.lower()
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
 
 
@@ -110,6 +124,8 @@ _DIGEST_ASSIGNMENT_PATTERN = re.compile(
 _IDENTIFIER_COMPONENT_PATTERN = re.compile(
     r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+"
 )
+_TITLE_START = re.compile(r"[A-Z][a-z]{2}")
+_UPPER_LETTER = re.compile(r"[A-Z]")
 _IDENTIFIER_MORPHOLOGY_SUFFIX = re.compile(
     r"(?:ation|ition|sion|tion|ions|ment|ness|ity|ence|ance|able|ible|ship|form|ount|point|ish|ary|ives|ents|out|er|or|al|ic|ive|ous|ful|less|ed|ing)$",
     re.IGNORECASE,
@@ -293,6 +309,7 @@ _UPPER_SNAKE_IDENTIFIER_PATTERN = re.compile(r"[A-Z][A-Z0-9]{1,15}(?:_[A-Z][A-Z0
 _SEPARATOR_SPLIT_OPAQUE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{4,20}[./\\ _-]){1,}[A-Za-z0-9]{4,20}(?![A-Za-z0-9])"
 )
+_SPLIT_FRAGMENT_SEPARATOR = re.compile(r"[./\\ _-]")
 _MIN_SPLIT_ALNUM = 32
 # Machine-generated names whose separators are not split points. A window
 # that overlaps one is not read as a split value; windows beside it still are.
@@ -346,9 +363,10 @@ _SAFE_REASON_SEGMENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 def _looks_like_structured_identifier(segment: str) -> bool:
-    if not segment.isalnum() or not any(char.islower() for char in segment) or not any(
-        char.isupper() for char in segment
-    ):
+    # The full test requires two title components. Their ASCII prefixes
+    # already imply both letter cases, without a Python loop per character.
+    first = _TITLE_START.search(segment)
+    if not first or not _TITLE_START.search(segment, first.end()) or not segment.isalnum():
         return False
     components = _IDENTIFIER_COMPONENT_PATTERN.findall(segment)
     alpha_components = [component for component in components if component.isalpha()]
@@ -562,6 +580,8 @@ def _has_embedded_opaque_value(content: str) -> bool:
 
 def _has_separator_split_blocked_credential(content: str) -> bool:
     """Recognize known credential prefixes after separator-split fragments."""
+    if type(content) is str and "." not in content and "/" not in content and "\\" not in content and "-" not in content:
+        return False
     if _GOOGLE_SPLIT_CREDENTIAL_PATTERN.search(content):
         return True
     for match in _CREDENTIAL_SPLIT_PATTERN.finditer(content):
@@ -596,6 +616,29 @@ def _generated_name_coverage(content: str) -> list[int] | None:
     return list(accumulate(inside, initial=0))
 
 
+def _possible_split_signal(fragments: list[str]) -> bool:
+    """Reject an entire match only when none of its windows can trigger."""
+    uppercase = numbered = lowercase_width = 0
+    for part in fragments:
+        if part.islower():
+            if part.isalpha():
+                lowercase_width += len(part)
+                if lowercase_width >= _MIN_SPLIT_ALNUM:
+                    return True
+            else:
+                # Lowercase with digits must alternate across fragments.
+                numbered += 1
+                if numbered >= 2:
+                    return True
+        else:
+            # A mixed-case window needs uppercase in every fragment. An
+            # uppercase-only one may also include digit-only fragments.
+            uppercase += 1
+            if uppercase >= 2 or part.isdigit():
+                return True
+    return False
+
+
 def _has_separator_split_opaque_value(content: str) -> bool:
     """Catch one opaque value split into path or package fragments."""
     # Any qualifying window also has at least one separator.
@@ -606,8 +649,11 @@ def _has_separator_split_opaque_value(content: str) -> bool:
         matched = match.group(0)
         if len(matched) <= _MIN_SPLIT_ALNUM:
             continue
-        fragment_matches = list(re.finditer(r"[A-Za-z0-9]+", matched))
-        fragments = [fragment.group(0) for fragment in fragment_matches]
+        # Every pair is separated by exactly one ASCII character.
+        fragments = _SPLIT_FRAGMENT_SEPARATOR.split(matched)
+        if not _possible_split_signal(fragments):
+            continue
+        offsets = list(accumulate((len(part) + 1 for part in fragments), initial=0))
         if _looks_like_structured_identifier("".join(fragments)) or (
             " " in matched and all(_looks_like_semantic_upper_identifier_word(fragment) for fragment in fragments)
         ):
@@ -617,22 +663,23 @@ def _has_separator_split_opaque_value(content: str) -> bool:
             for snake in _UPPER_SNAKE_IDENTIFIER_PATTERN.finditer(matched)
             if _looks_like_semantic_upper_snake_identifier(snake.group(0))
         ]
-        for start in range(len(fragments)):
+        for start, first in enumerate(fragments):
+            width = shortest = len(first)
             for end in range(start + 2, min(len(fragments), start + 8) + 1):
-                window = fragments[start:end]
-                lengths = [len(fragment) for fragment in window]
-                combined = "".join(window)
-                chunked = (len(window) >= 3 and min(lengths) >= 8) or (
-                    len(window) >= 4 and min(lengths) >= 4
-                ) or (
-                    len(window) >= 2 and min(lengths) >= 12
-                )
-                if len(combined) < _MIN_SPLIT_ALNUM or not chunked:
+                length = len(fragments[end - 1])
+                width += length
+                shortest = min(shortest, length)
+                # The match already requires four characters per fragment.
+                # Two and three fragments have stricter minimum widths.
+                count = end - start
+                if width < _MIN_SPLIT_ALNUM or (count == 2 and shortest < 12) or (count == 3 and shortest < 8):
                     continue
+                window = fragments[start:end]
+                combined = "".join(window)
                 if _HEX_DIGEST_PATTERN.fullmatch(combined) or _looks_like_structured_identifier(combined):
                     continue
-                window_start = fragment_matches[start].start()
-                window_end = fragment_matches[end - 1].end()
+                window_start = offsets[start]
+                window_end = offsets[end] - 1
                 semantic_snake_overlap = any(
                     window_start < snake_end and snake_start < window_end
                     for snake_start, snake_end in semantic_snake_spans
@@ -644,22 +691,23 @@ def _has_separator_split_opaque_value(content: str) -> bool:
                     generated = _generated_name_coverage(content) or []
                 if generated and generated[match.start() + window_end] > generated[match.start() + window_start]:
                     continue
-                mixed = _has_opaque_character_mix(combined)
-                uppercase_fragments = sum(any(char.isupper() for char in fragment) for fragment in window)
-                every_fragment_has_uppercase = uppercase_fragments == len(window)
+                # Windows consist exclusively of ASCII letters and digits.
+                # Only mixed case can trigger the mixed-character test, and
+                # each piece must then contain an uppercase letter.
+                if not combined.islower() and not combined.isupper():
+                    if all(_UPPER_LETTER.search(part) for part in window) and _has_opaque_character_mix(combined):
+                        return True
+                    continue
+                if combined.islower() and combined.isalpha():
+                    if len(set(combined)) * 100 >= len(combined) * 70:
+                        return True
+                    continue
                 # Digit/letter alternation is a split value's signal only when
                 # it spans fragments: one numbered segment among words (a
                 # `prefix-xxxxxxxx` temp directory) alternates on its own.
-                digit_fragments = sum(any(char.isdigit() for char in fragment) for fragment in window)
-                single_case_with_signal = _has_single_case_alphanumeric_opaque_mix(combined) and (
-                    combined.isupper() or digit_fragments >= 2
-                )
-                lowercase_encoded_split = (
-                    combined.islower()
-                    and combined.isalpha()
-                    and len(set(combined)) * 100 >= len(combined) * 70
-                )
-                if (mixed and every_fragment_has_uppercase) or single_case_with_signal or lowercase_encoded_split:
+                if (combined.isupper() or sum(not part.isalpha() for part in window) >= 2) and (
+                    _has_single_case_alphanumeric_opaque_mix(combined)
+                ):
                     return True
     return False
 
@@ -680,6 +728,9 @@ def _windows_path_has_split_opaque_value(content: str) -> bool:
 
 def _looks_like_opaque_token(content: str) -> bool:
     """Recognize encoded opaque values without consuming common identifiers."""
+    # Only a Windows path can have a qualifying run shorter than 32.
+    if type(content) is str and len(content) < 32 and "\\" not in content:
+        return False
     if _looks_like_safe_windows_path(content):
         return False
     if _has_embedded_opaque_value(content) or _has_separator_split_opaque_value(content):
@@ -781,20 +832,44 @@ def classify_memory_admission(content: str) -> dict[str, object]:
     """
     if not isinstance(content, str):
         return {"status": "blocked"}
-    
-    for pattern in _BLOCKED_PATTERNS:
+
+    patterns = _BLOCKED_PATTERNS
+    if type(content) is str:
+        # A full hex digest contains neither a credential prefix nor a
+        # separator. It is also exempt in both opaque-value scans. Short
+        # ASCII identifiers cannot form a phrase, assignment, split token,
+        # Windows path or 32-character opaque value.
+        if _HEX_DIGEST_PATTERN.fullmatch(content):
+            return {"status": "safe"}
+        if _SHORT_IDENTIFIER.fullmatch(content):
+            for pattern in _IDENTIFIER_BLOCKS:
+                if pattern.search(content):
+                    return {"status": "blocked"}
+            return {"status": "safe"}
+
+        # All other blocked patterns require a literal assignment,
+        # hyphen, underscore or URL separator.
+        if "=" not in content and "-" not in content and "_" not in content and "://" not in content:
+            patterns = _UNMARKED_BLOCKS
+
+    for pattern in patterns:
         if pattern.search(content):
             return {"status": "blocked"}
     if _has_separator_split_blocked_credential(content):
         return {"status": "blocked"}
 
-    for pattern in _NEEDS_REVIEW_PATTERNS:
-        if pattern.search(content):
-            return {"status": "needs_review"}
-    folded = _folded_text(content)
-    for pattern in _FRENCH_NEEDS_REVIEW_PATTERNS:
-        if pattern.search(folded):
-            return {"status": "needs_review"}
+    if (type(content) is not str or ":" in content or "=" in content) and _CREDENTIAL_REVIEW_PATTERN.search(content):
+        return {"status": "needs_review"}
+    # All phrase cues require whitespace. Only skip when folding cannot
+    # introduce any, which holds for plain ASCII identifiers and digests.
+    if type(content) is not str or not content.isascii() or _SPACE.search(content):
+        for pattern in _NEEDS_REVIEW_PHRASES:
+            if pattern.search(content):
+                return {"status": "needs_review"}
+        folded = _folded_text(content)
+        for pattern in _FRENCH_NEEDS_REVIEW_PATTERNS:
+            if pattern.search(folded):
+                return {"status": "needs_review"}
 
     if _looks_like_opaque_token(content):
         return {"status": "needs_review"}
@@ -852,6 +927,44 @@ def evaluate_renderable_strings(artifact: dict[str, object]) -> dict[str, object
 # Schema keys, labels and metadata occur many times across different rows.
 # Keep only fingerprints of exact, short, safe strings. Admission and
 # credential redaction have different predicates and never share answers.
+_PRIORITIZED_FIELDS = (
+    "summary",
+    "value",
+    "label",
+    "key",
+    "source",
+    "source_ref",
+    "record_type",
+    "retention_class",
+    "retention",
+    "stale_after",
+    "time_sensitivity",
+    "duplicate_of",
+    "safety",
+    "created_at",
+    "scope",
+    "tags",
+    "derived_from",
+    "source_evidence",
+    "perspective",
+    "attention",
+)
+
+# Only code literals live here. Every artifact key still goes through the
+# ordinary verdict cache and classifier, including a key equal to one of
+# these strings. Never intern an input or keep user text in this table.
+_SCHEMA_DIGESTS = {
+    name: hashlib.sha256(name.encode("ascii")).digest()
+    for name in (
+        *_PRIORITIZED_FIELDS,
+        "schema_version", "revision", "record_id", "updated_at", "candidate_id",
+        "admission", "review_id", "approved_at", "admitted_at", "payload_digest",
+        "policy_version", "reviewer_claim", "state", "kind", "ref", "class",
+        "changed_at", "previous_tier", "reason", "tier", "claim_boundary",
+        "redaction_policy", "revalidation", "source_class", "staleness",
+        "review_due_at", "stale_after_days", "ttl", "expires_at", "ttl_days",
+    )
+}
 _SAFE_FIELD_LIMIT = 8192
 _safe_field_digests: set[bytes] = set()
 
@@ -859,7 +972,9 @@ _safe_field_digests: set[bytes] = set()
 def _field_status(value: str) -> object:
     if type(value) is not str or len(value) > _CREDENTIAL_MEMO_MAX_CHARS:
         return classify_memory_admission(value).get("status", "safe")
-    digest = hashlib.sha256(value.encode("utf-8", "surrogatepass")).digest()
+    digest = _SCHEMA_DIGESTS.get(value)
+    if digest is None:
+        digest = hashlib.sha256(value.encode("utf-8", "surrogatepass")).digest()
     if digest in _safe_field_digests:
         return "safe"
     status = classify_memory_admission(value).get("status", "safe")
@@ -870,31 +985,34 @@ def _field_status(value: str) -> object:
     return status
 
 
+def _all_fields_safe(value: object) -> bool:
+    """Check plain JSON without constructing paths for the usual clean row."""
+    if type(value) is str:
+        return not value or _field_status(value) == "safe"
+    if type(value) is dict:
+        for name, child in value.items():
+            if type(name) is not str:
+                return False
+            if _SCHEMA_DIGESTS.get(name) not in _safe_field_digests and _field_status(name) != "safe":
+                return False
+            if not _all_fields_safe(child):
+                return False
+        return True
+    if type(value) is list or type(value) is tuple:
+        for child in value:
+            if not _all_fields_safe(child):
+                return False
+        return True
+    return value is None or type(value) is bool or type(value) is int or type(value) is float
+
+
 def _renderable_verdict(artifact: Mapping[str, object]) -> dict[str, object]:
     """The worst classification over the field names and their renderable strings, in scan order."""
-    prioritized_fields = (
-        "summary",
-        "value",
-        "label",
-        "key",
-        "source",
-        "source_ref",
-        "record_type",
-        "retention_class",
-        "retention",
-        "stale_after",
-        "time_sensitivity",
-        "duplicate_of",
-        "safety",
-        "created_at",
-        "scope",
-        "tags",
-        "derived_from",
-        "source_evidence",
-        "perspective",
-        "attention",
-    )
-    renderable_fields = tuple(dict.fromkeys((*prioritized_fields, *(str(key) for key in artifact))))
+    # Only an all-safe scan is independent of ordering. Any other result
+    # needs the prioritized walk to report the exact field and reason.
+    if _all_fields_safe(artifact):
+        return dict(_SAFE_VERDICT)
+    renderable_fields = tuple(dict.fromkeys((*_PRIORITIZED_FIELDS, *(str(key) for key in artifact))))
 
     worst_status = "safe"
     worst_field = None
@@ -911,6 +1029,8 @@ def _renderable_verdict(artifact: Mapping[str, object]) -> dict[str, object]:
             worst_status = "needs_review"
             worst_field = "metadata_key"
         content = artifact.get(field)
+        if content is None:
+            continue
         for value_path, value in _iter_renderable_values(content, field):
             status = _field_status(value)
 

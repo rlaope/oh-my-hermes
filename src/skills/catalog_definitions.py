@@ -6761,7 +6761,7 @@ _DEFINITIONS = [
             ),
             "If no task focus is supplied, prepare build/summary guidance and ask for focus only when a handoff pack would otherwise be misleading.",
             "If the index is stale or missing, report the stale/missing state and next safe command rather than treating prior summaries as current.",
-            "The codegraph indexes Python files only; when `omh codegraph summary` shows no Python files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.",
+            "The codegraph indexes Python and TypeScript/TSX. TypeScript links cover static relative imports and re-exports. If `omh codegraph summary` finds no supported files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.",
         ),
         situations=(
             "the codemap is out of date",
@@ -6881,7 +6881,7 @@ _DEFINITIONS = [
             "Follow-up exploration used narrower generated views, not recollection of the first picture.",
         ),
         recovery_notes=(
-            "The generator reads Python files only. Before generating, check `omh codegraph summary` finds Python files; for a TypeScript, Go, Java, or Rust repository (or an empty model) say the generator cannot read it, stop, and attach nothing. Do the same when Python is a small share of the source (compare the summary's Python file count with `git ls-files | grep -c -E '\\.(ts|tsx|js|go|java|rs)$'`): the picture would show only that part, and saying so is the answer. A picture drawn from a description is a different request, not this workflow.",
+            "The generator reads Python and TypeScript/TSX. Check `omh codegraph summary` against the tracked source first. TypeScript links cover static relative imports and re-exports only. If the model is empty or covers little of the requested source, explain the gap, stop, and attach nothing. A picture drawn from a description is a separate request.",
             "If the render plan is blocked, send the PlantUML source path plus the install hint; do not attach a stale or hand-drawn image.",
             "If the picture is still unreadable, lower `--max-nodes`, narrow `--focus`, or raise `--depth` by one, and say which knob changed.",
             "If Graphviz `dot` is missing, rerun with `--layout smetana`; the layout differs but the content is identical.",

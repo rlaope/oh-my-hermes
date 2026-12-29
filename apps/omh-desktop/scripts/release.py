@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -107,11 +108,17 @@ def check_linux(root):
     check_adapter(adapters[0].parent)
 
 
-def collect(bundle, platform, output, commit):
+def collect(bundle, platform, output, commit, windows_install=None):
     """Only used on fresh CI runners. Inspect what was actually packaged."""
     version = app_version()
     if not COMMIT.fullmatch(commit):
         raise ValueError("An explicit source commit is required")
+    if windows_install is not None:
+        if platform != "windows" or not windows_install.is_absolute():
+            raise ValueError("Expected an absolute directory for a Windows smoke test")
+        # The following CI step launches this exact, inspected installation.
+        # Never accept a pre-existing app that could make a broken install pass.
+        windows_install.mkdir(parents=True, exist_ok=False)
     formats = {
         "windows": {"windows-x86_64": "nsis/*.exe"},
         "linux": {"linux-x86_64": "appimage/*.AppImage", "linux-x86_64-deb": "deb/*.deb"},
@@ -125,7 +132,7 @@ def collect(bundle, platform, output, commit):
         destination = output / ASSETS[key]
         if destination.exists() or f"_{version}_" not in source.name:
             raise ValueError(f"Unexpected build or existing destination for {key}")
-        with tempfile.TemporaryDirectory() as tmp:
+        with (nullcontext(str(windows_install)) if windows_install else tempfile.TemporaryDirectory()) as tmp:
             root = Path(tmp)
             if platform == "windows":
                 # Exercise the real NSIS install on the disposable Windows runner.
@@ -194,6 +201,7 @@ def main():
     native = actions.add_parser("collect")
     native.add_argument("--bundle", type=Path, required=True)
     native.add_argument("--platform", choices=("windows", "linux"), required=True)
+    native.add_argument("--windows-install", type=Path, help="Keep the verified NSIS install for a native launch test")
     for command in (package, native):
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--commit", required=True)
@@ -207,7 +215,7 @@ def main():
     if args.action == "prepare":
         prepare(args.app, args.arch, args.output, args.commit)
     elif args.action == "collect":
-        collect(args.bundle, args.platform, args.output, args.commit)
+        collect(args.bundle, args.platform, args.output, args.commit, args.windows_install)
     elif args.action == "manifest":
         print(json.dumps(manifest(args.output, args.commit)))
     else:

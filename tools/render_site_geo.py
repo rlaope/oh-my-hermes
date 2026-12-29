@@ -286,7 +286,7 @@ def url_path(url: str) -> str:
 
 def short_title(page: _Page) -> str:
     title = page.meta.get("og:title") or page.title
-    return re.sub(r"\s*[|·]\s*Oh My Hermes\s*$", "", " ".join(title.split())).strip()
+    return re.sub(r"\s*[|·]\s*Oh-My-Hermes\s*$", "", " ".join(title.split())).strip()
 
 
 # ---------------------------------------------------------------- llms.txt

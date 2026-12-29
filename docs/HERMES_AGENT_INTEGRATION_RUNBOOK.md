@@ -66,6 +66,53 @@ This section is executor-neutral: the same guidance applies whether the
 coding executor behind a handoff is Codex, Claude Code, Hermes's own runtime,
 or another selected executor.
 
+### Profile suggestions and returning to work
+
+A profile owner can set a single comma-separated scalar in the active
+Hermes profile's `config.yaml`. The first three entries can be catalog
+names or installed labels. For example, an operator who often serves local
+models and manages spend can use this block under the existing plugin entry.
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        skill_suggestions: "inference-serving,spend-gate,mobile-pair"
+```
+
+OMH puts relevant preferences first among up to three search results.
+A confirmed route keeps its own place ahead of them. A preference can also
+admit the highest English match when three distinct catalog terms and the
+high score threshold agree. A profile pin carries its reason on the line.
+It requires a known installation, respects disabled capabilities and
+explicit-only restrictions, and never grants authority to run a tool.
+Set the scalar to `"off"` to suppress search suggestions while retaining
+route decisions. Removing the setting restores normal ranking. An explicit
+request to skip skills suppresses the candidate line for that turn. The
+setting uses block-form YAML, with a 1 MiB file read limit.
+
+In a fresh attended local chat, say “continue where we left off” or
+“여기서 이어서”. With awareness enabled, the hook can present up to three
+choices from the same Hermes profile, including an unanswered plan
+acceptance, a deferred item, or a saved persistent objective. When the host
+records a repository, branch and working directory, matching all three
+wins, followed by repository and branch, repository alone, then other work.
+The reader compares absolute paths, never a repository's display name.
+Missing workspace metadata leaves recency as the tie breaker.
+
+This is a read-only choice. Keep the original controller responsible for an
+active, waiting, stopped or paused goal. Verify the selected worktree and
+rerun checks against the current revision and environment before acting.
+Checkpoint passes are historical declarations. No transcript, objective
+body, plan text or prior notification is injected. Plans need a matching
+profile stamp for live suggestions. Older unstamped plans remain available
+to the local diagnostic reader. The plan window is 24 hours, the checkpoint
+and goal window is 30 days, and at most 500 other eligible sessions are
+considered. A delegated turn, an existing plan reminder or an active workflow
+does not receive a cross-session prompt. The hook does not resume messaging
+channel work or transmit an approval.
+
 ### Selected-executor loop driver (agent/operator reference)
 
 Hermes narrates cycle start, problem definition, solution approach, progress,

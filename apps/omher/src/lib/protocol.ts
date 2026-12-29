@@ -204,7 +204,11 @@ export interface WorkLog {
 }
 
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
+export interface MessageReply { id: string; stamp: string; request: string }
+
 export interface Msg {
+  reply_stamp?: string;
+  message_reply?: MessageReply;
   id: string;
   /** An owned user row's opaque admission match, also returned on chat.send. */
   admission_key?: string;
@@ -1077,6 +1081,16 @@ export interface ComputerDriverRun {
   unconfirmed?: boolean;
 }
 
+/** Read-only projection of a GenUI task_card record. No plugin code or actions. */
+export interface GenuiTaskCard {
+  rev: number;
+  title: string;
+  status: string;
+  status_text: string;
+  explanation: string;
+  steps: Array<{ label: string; state: string; detail: string }>;
+}
+
 /** Where a bot's speech goes, as its `config.yaml` names it (`voice.info`, BOUNDARY rule 54). `auto`: Hermes picks its
  *  local model when installed, else a cloud provider whose key is set; `edge`: Hermes' default TTS, Microsoft's online
  *  service; `off`: STT is turned off; `other`: a name omher does not know. */
@@ -1324,6 +1338,7 @@ export interface OpMap {
       text: string;
       session?: string;
       reply_to?: string;
+      message_reply?: MessageReply;
       queued?: boolean;
       attachment_ids?: string[];
       voice_turn?: boolean;
@@ -1863,6 +1878,7 @@ export interface OpMap {
   };
   /** Voice (BOUNDARY rule 54): whether this Hermes takes voice, and what the bot's `config.yaml` names for speech. */
   "voice.info": { params: { bot?: string }; result: VoiceInfo };
+  "genui.component": { params: { bot: string; key: string }; result: { card: GenuiTaskCard | null } };
   /** A recording to the bot's own Hermes (`POST /api/audio/transcribe` on its gateway's loopback listener). Only the
    *  bot (or default local bot), the bytes, their type, and optional prompt_hint / tidy go out; the bridge picks the
    *  address, the path and the ticket. */
@@ -2482,7 +2498,7 @@ export type BridgeEvent =
   | (EventBase & { event: "delta"; text: string; segment_id?: string })
   /** Public Hermes commentary; seals the live segment without ending the turn. */
   | (EventBase & { event: "progress"; id: string; text: string; already_streamed: boolean })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
+  | (EventBase & { event: "message"; reply_stamp?: string; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
   /** A command's answer that came while a turn runs (`chat.command`): a note in the chat, not the turn's answer. */
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** Answer to a non-blocking `/btw` side-question (`chat.btw` -> Hermes `btw.complete`, rule 86). */

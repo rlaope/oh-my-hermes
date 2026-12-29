@@ -1,9 +1,14 @@
 import { paintQueue } from "./paintQueue.js"
 import { createAppearance } from "./appearance.js"
+import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
+import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
-import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } from "./recovery.js"
+import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
+import { commandHistory, commandResults, historyEntries } from "./commandHistory.js"
+import { admitPrompt, beginPrompt, canRecall, failSubmission, recallArrow, rememberPrompt } from "./turnJournal.js"
+import { trackCompression } from "./conversationFold.js"
 import { createModelCache } from "./modelCache.js"
 import { draftVariant, modelFamilies, preferredVariant, routeOf, sameRoute } from "./modelContext.js"
 import { windowPicker } from "./windowPicker.js"
@@ -22,7 +27,7 @@ import { $, btn, ic, esc, icon, spin } from "./art.js"
 import { animateBrand } from "./flight.js"
 import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
-import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
+import { details, markdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { refreshClocks } from "./activityClock.js"
 import { reactToReply } from "./replyActions.js"
@@ -44,8 +49,10 @@ import { addressBar, linkMenu, visitLink } from "./links.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
+let announceRelease = releaseNotice(localStorage)
 const s = {
   env: null,
+  desktopVersion: desktopRelease,
   profile: "",
   recents: [],
   inbox: null,
@@ -88,7 +95,8 @@ let painted,
   timer,
   refreshTimer,
   loading = false,
-  composing = false
+  composing = false,
+  paintAfterComposition = false
 
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
@@ -119,20 +127,27 @@ function notify(text, delay = 4200) {
   timer = setTimeout(() => el.remove(), delay)
 }
 
+function focusDialog() {
+  const field = $(".dialog input") || $(".dialog button")
+  field?.focus()
+}
 function modal(title, content, options = {}) {
   s.modal = { title, content, ...options }
   s.menu = ""
   render()
-  const field = $(".dialog input") || $(".dialog button")
-  field?.focus()
+  if (!composing) focusDialog()
   return s.modal
 }
 function close() {
+  const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
+  const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
   const focus = { grouping: "grouping", models: "models", projects: "project" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
+  if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
+  else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
+  else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
 }
 function confirmAction(title, text, accept, fn) {
@@ -161,7 +176,9 @@ function dialog() {
     ic("close", "x", "Close", "end") +
     "</div>" +
     (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.attention ? attentionPanel(s) :
-      m.timeline ? persistentDetails(s.c.tasks.persistent) : m.content) +
+      m.timeline ? persistentDetails(s.c.tasks.persistent) :
+      m.historyItems ? commandHistory(m.historyItems, m.historyQuery) :
+      m.tools ? m.content + toolInspector(s.c, m.tools) : m.content) +
     "</section></div>"
   )
 }
@@ -174,7 +191,11 @@ function render() {
   rememberTabs(s, localStorage)
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
-  if (composing) return
+  if (composing) {
+    paintAfterComposition = true
+    return
+  }
+  paintAfterComposition = false
   rememberMedia()
   const controls = () =>
     Array.from(
@@ -191,6 +212,10 @@ function render() {
   const el = document.activeElement,
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const notesFocus = s.modal?.releaseNotes && el?.closest?.(".dialog")
+  const closedDefault = painted === s.c && s.modal && [...document.querySelectorAll(
+    '.dialog details[data-default-open][data-row]:not([open])',
+  )].map(node => node.dataset.row)
   const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
@@ -219,6 +244,7 @@ function render() {
     ".dagInspector .graphScroll",
     ".dagInspector .dagInfo",
     ".dialog",
+    ".historyList",
     "aside",
     ".newpanel",
     ".memoryPane",
@@ -262,6 +288,10 @@ function render() {
       if (field instanceof HTMLInputElement) field.checked = saved.checked
       field.value = saved.value
     }
+  for (const key of closedDefault || []) {
+    const detail = $('.dialog details[data-default-open][data-row="' + key + '"]')
+    if (detail) detail.open = false
+  }
   for (const { key, visibleTool } of opened) {
     const detail = $('details[data-row="' + key + '"]')
     if (!detail) continue
@@ -297,6 +327,8 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
+  if (notesFocus) $(el.matches("summary") ? ".releaseNotes summary" :
+    el.closest(".releaseNotes") ? ".releaseNotes button" : ".dialog button")?.focus({ preventScroll: true })
   if (pickerFocus && s.menu === "models")
     $('.modelPicker [data-action="' + pickerFocus + '"]')?.focus({ preventScroll: true })
   if (dagFocus && s.modal?.inspectDag) {
@@ -537,7 +569,8 @@ async function connect(offline = false) {
     loading = false
     s.busy = ""
     render()
-    $("#draft")?.focus()
+    if (announceRelease && showRelease(s, localStorage, modal, true)) announceRelease = false
+    else if (!s.modal) $("#draft")?.focus()
   }
 }
 async function leave() {
@@ -636,6 +669,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
         stored_id: result.stored_id || session.id,
         title: title(session),
       })
+      recoverHistory(next)
       s.open.push(next)
       if (!readOnly) context(next)
     } else if (next.id && !next.readOnly) {
@@ -723,7 +757,8 @@ function suspend() {
   s.models = null
   s.pick = null
   s.listing = null
-  for (const c of s.open) {
+  for (const c of allChats(s)) {
+    c.pending = false
     if (c.decisions.length) c.restoreDecisions = true
     c.decisions = []
   }
@@ -849,7 +884,7 @@ const queuePaint = paintQueue(render, c => {
   const scroll = $(".content")
   if (!block || !row?.streaming || !scroll) return false
   const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
-  block.innerHTML = markdown(row.text)
+  block.innerHTML = markdown(row.text, "", [], c)
   if (follow) scroll.scrollTop = scroll.scrollHeight
   return true
 })
@@ -882,7 +917,7 @@ function event(name, p) {
         c.activityTimer = null
         if (valid(c)) activity(c)
       }, 650)
-    if (name !== "subagent.start" && name !== "subagent.complete") return
+    if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
   if (!observe(c, name, p)) return
   if (name === "message.complete") offerPrompt(s, c, p)
@@ -892,9 +927,13 @@ function event(name, p) {
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
     s.inbox.complete(c.stored, visibleChat() === c.stored)
   if (name === "message.complete" || name === "error") {
+    rememberTabs(s, localStorage)
     laterRefresh()
+    const epoch = s.epoch
     call(c, "session.info")
       .then((info) => {
+        if (epoch !== s.epoch) return
+        trackCompression(c, info.usage)
         c.info = { ...c.info, ...info }
         if (valid(c)) render()
       })
@@ -1083,6 +1122,7 @@ async function submit(override, confirmed = false) {
   const task = /^\/(dag(?:-ulw)?|todos|persistent|agents)(?:\s|$)/i.test(text)
   const slash = text.startsWith("/")
   const btw = /^\/btw(?:\s|$)/i.test(text)
+  const compress = /^\/compress(?:\s|$)/i.test(text)
   if (c.files.length && !override && (slash || c.running))
     throw Error("Attachments require a regular message on an idle session.")
   if (c.running && !slash && c.files.length) return
@@ -1119,6 +1159,7 @@ async function submit(override, confirmed = false) {
   }
   const visible =
     !override && !btw && (!slash || resolved.skill || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
+  let ticket
   render()
   try {
     if (!c.id && (c.nextModel || (c.info.model && c.info.provider))) {
@@ -1143,13 +1184,25 @@ async function submit(override, confirmed = false) {
       if (!valid(c) || !autoAccept(c)) throw Error("Check auto-accept before sending.")
     }
     if (epoch !== s.epoch || !valid(c)) return
+    // Manual compression may only invalidate the prompt cache on the event
+    // stream. Compare Hermes' own counters, even on a freshly resumed chat.
+    if (compress && c.compressions == null && c.info.usage?.compressions == null) {
+      const sample = await Promise.race([call(c, "session.usage").catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), 1000))])
+      if (epoch !== s.epoch || !valid(c)) return
+      trackCompression(c, sample?.usage || sample)
+    }
     if (visible) c.messages.push(entry)
+    if (!c.running && visible && text !== "/dag status")
+      ticket = beginPrompt(c, raw, !!attachments.length)
     render()
     const result = await call(c, method, params)
     if (epoch !== s.epoch) return
     if (result.error || result.success === false)
-      throw Error(result.error?.message || result.error || result.message || "Hermes declined this action.")
+      throw Object.assign(Error(result.error?.message || result.message || textOf(result.error || "Hermes declined this action.")),
+        { error: result.error, error_surface: result.error_surface, code: result.code })
     if (result.confirmation) {
+      if (ticket && c.checkpoint === ticket) delete c.checkpoint
       if (visible) c.messages = c.messages.filter((m) => m !== entry)
       return confirmAction("Start background work?", result.confirmation, "Start", () =>
         submit(raw, true).then((ok) => {
@@ -1161,6 +1214,15 @@ async function submit(override, confirmed = false) {
         }),
       )
     }
+    admitPrompt(c, ticket, result, method)
+    if (compress) {
+      const handle = c.id
+      call(c, "session.usage").then(sample => {
+        if (epoch === s.epoch && c.id === handle && trackCompression(c, sample.usage || sample) && valid(c))
+          render()
+      }).catch(() => {})
+    }
+    if (!override || confirmed) rememberPrompt(c, raw, !!attachments.length)
     if (!override && attachments.length) {
       entry.images = imageList(result.images)
       const names = attachments.filter(imagePath).map(base)
@@ -1197,12 +1259,16 @@ async function submit(override, confirmed = false) {
     syncSessions(s.sessions)
     return true
   } catch (error) {
-    if (visible) c.messages = c.messages.filter((m) => m !== entry)
+    if (epoch !== s.epoch) return
+    if (visible && (!ticket || c.checkpoint === ticket)) c.messages = c.messages.filter((m) => m !== entry)
+    failSubmission(c, ticket, error)
     throw error
   } finally {
-    c.pending = false
-    render()
-    if (!s.modal) $("#draft")?.focus()
+    if (epoch === s.epoch) {
+      c.pending = false
+      render()
+      if (!s.modal) $("#draft")?.focus()
+    }
   }
 }
 function updateDraft(c) {
@@ -1256,6 +1322,7 @@ function finder(label, groups, options = {}) {
 }
 function palette(onlyCommands = false) {
   const rows = commands.filter(([key]) => {
+    if (key === "commandHistory" && s.page) return false
     if (key === "reopenTab") return s.closedTabs.length
     return !["usage", "fork"].includes(key) || (s.c.id && !s.c.readOnly)
   })
@@ -1285,7 +1352,7 @@ async function openLink(raw, target) {
     const opened = await visitLink(raw, target, {
       notify, invoke: (name, args) => window.__TAURI__.core.invoke(name, args),
       choose: url => {
-        if (current()) modal(url.host, linkMenu(url, s.setupAvailable), { url: url.href })
+        if (current()) modal(url.host, linkMenu(url, s.setupAvailable), { url: raw.trim() })
       },
     })
     if (opened && origin && current()) close()
@@ -1293,35 +1360,13 @@ async function openLink(raw, target) {
     opening = false
   }
 }
-function inspectTools(type) {
-  const pattern = {
-    review: /patch|write|edit|replace|create_file/,
-    terminal: /terminal|shell|exec|process/,
-    browser: /browser|web_|navigate|browse/,
-  }[type]
-  const rows = s.c.messages.filter((t) => t.role === "tool" && pattern.test(t.name))
-  const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser activity" }[
-    type
-  ]
-  modal(
-    type === "browser" ? "Browser" : label,
-    (type === "browser" ? addressBar(s.linkTarget) + "<h3>Browser activity</h3>" : "") +
-    (rows.length
-      ? rows
-          .map(
-            (r) =>
-              '<details class="toolDetail"><summary>' +
-              esc(r.name) +
-              "</summary><pre>" +
-              esc(r.args || "") +
-              "</pre><pre>" +
-              esc(r.text) +
-              "</pre></details>",
-          )
-          .join("")
-      : "<p>No matching tool calls in this conversation.</p>"),
-    { wide: true, browser: type === "browser" },
-  )
+function inspectTools(type, element) {
+  const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser" }[type]
+  const browser = type === "browser"
+  const reviewOrigin = type === "review" && (element?.closest?.("aside") ? "aside " : ".reviewrow ") +
+    '[data-action="review"]'
+  modal(label, browser ? addressBar(s.linkTarget) + "<h3>Browser &amp; computer activity</h3>" : "",
+    { wide: true, browser, tools: type, reviewOrigin })
 }
 let fileTimeout
 function searchWorkspace(value) {
@@ -1395,6 +1440,22 @@ function edit(value, caret = value.length) {
   $("#draft")?.focus()
   $("#draft")?.setSelectionRange(caret, caret)
 }
+function stageRecall(c, text, attachments = false) {
+  if (!valid(c) || !text || s.page || s.restoring || s.updating) return
+  if (dictating() || !canRecall(c))
+    return notify("Finish the active request and clear any staged files or approvals before restoring text.")
+  const draft = c.draft
+  if (draft === text) return close()
+  const apply = () => {
+    if (!valid(c) || !canRecall(c) || dictating() || c.draft !== draft || s.page) return
+    delete c.recall
+    edit(text)
+    if (attachments) notify("Restored the text only. Add the files again before sending.")
+  }
+  if (draft.trim() && draft !== text)
+    return confirmAction("Replace your draft?", "This replaces the current text without sending it.", "Replace", apply)
+  apply()
+}
 function threadItems(key, c) {
   return key === "agents" ? c.agents : [...(c.tasks.background || []), ...c.jobs]
 }
@@ -1422,6 +1483,8 @@ async function act(element) {
   const [key, idx] = raw.split(":")
   const c = s.c
   if (s.restoring && key === "retryConnection") return recover()
+  if (key === "review" && (s.restoring || s.updating || s.restarting || s.busy || loading))
+    return notify("File review will be available when Desktop finishes the current operation.")
   if (s.restoring || s.updating || s.restarting) return
   const m = s.modal
   if (
@@ -1439,6 +1502,17 @@ async function act(element) {
     return m.confirm()
   }
   if (s.busy || loading) return
+  if (key === "computerStage" && !m) return computerStageAction(c, idx, render)
+  if (key === "recallPrompt" || key === "copyHistory") {
+    const entry = m?.historyItems?.[Number(idx)]
+    if (m?.chat !== c || !entry?.text) return
+    if (key === "copyHistory") {
+      await navigator.clipboard.writeText(entry.text)
+      return notify(entry.kind === "command" ? "Command copied." : "Prompt copied.")
+    }
+    if (entry.kind === "prompt") return stageRecall(c, entry.text, entry.attachments)
+    return
+  }
   if (key === "applyContext" && m?.windowEdit) return windows.save(m.windowEdit)
   if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
     return dagAction(s, key, idx, { call, modal, render, notify })
@@ -1460,6 +1534,29 @@ async function act(element) {
   if (key.startsWith("memory") && key !== "memory" && s.page === "memory")
     return memoryAction(s, key, idx, { rpc, render, notify })
   switch (key) {
+    case "toggleEarlier": {
+      const top = element.getBoundingClientRect().top
+      c.showEarlier = !c.showEarlier
+      render()
+      const button = $('[data-action="toggleEarlier"]')
+      const scroller = $(".content")
+      if (button && scroller) {
+        scroller.scrollTop += button.getBoundingClientRect().top - top
+        button.focus({ preventScroll: true })
+      }
+      return
+    }
+    case "commandHistory":
+      if (s.page) return
+      return modal("Command history", "", { wide: true, chat: c, historyItems: historyEntries(c) })
+    case "restorePrompt":
+      return stageRecall(c, c.interruption?.text, c.interruption?.attachments)
+    case "prepareCompress":
+      if (c.interruption?.reason === "context") return stageRecall(c, "/compress")
+      return
+    case "dismissRecovery":
+      delete c.interruption
+      return render()
     case "setup": {
       const step = setupStep(s)
       if (!step) return
@@ -1545,6 +1642,9 @@ async function act(element) {
     case "toggleDrafts":
       toggleDrafts(s, localStorage)
       return render()
+    case "toggleRecovery":
+      toggleRecovery(s, localStorage)
+      return render()
     case "desktopDownloads":
       return openLink("https://omher.app/#desktop", "system")
     case "installGuide":
@@ -1556,6 +1656,9 @@ async function act(element) {
       if (s.page !== "versions" || epoch !== s.epoch || s.modal) return
       return requestUpdate(s, idx, { confirmAction, render, notify, invoke: window.__TAURI__.core.invoke, recover, restartPrompt })
     }
+    case "whatsNew":
+      announceRelease = false
+      return showRelease(s, localStorage, modal)
     case "checkUpdates":
       return checkForUpdates(true)
     case "restart":
@@ -1668,7 +1771,7 @@ async function act(element) {
         live.decisions = [card, ...live.decisions.filter(d => d !== card)]
       }
       await moveTo(live, true)
-      if (valid(live)) $(".decision button:not([disabled]),.decision input")?.focus()
+      if (valid(live)) $(entry.recovery ? ".turnRecovery button" : ".decision button:not([disabled]),.decision input")?.focus()
       return
     }
     case "session":
@@ -1792,6 +1895,7 @@ async function act(element) {
     case "usage": {
       await ensure(c)
       const usage = await call(c, "session.usage")
+      if (valid(c)) trackCompression(c, usage.usage || usage)
       if (valid(c))
         return modal("Session usage", details(usage) + btn("usage", icon("refresh") + "Refresh", "soft"))
       break
@@ -1808,7 +1912,7 @@ async function act(element) {
     case "review":
     case "terminal":
     case "browser":
-      return inspectTools(key)
+      return inspectTools(key, element)
     case "files":
       return findFiles()
     case "file": {
@@ -1947,11 +2051,12 @@ app.addEventListener("input", (e) => {
     const field = e.target, key = field.dataset.adjust
     looks.adjust(key, field.value)
     const readout = field.parentElement.querySelector("output,.mono")
-    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%"}[key] || "")
+    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%"}[key] || "")
     return
   }
   if (e.target.id === "draft") {
     clearPrompt(s.c)
+    delete s.c.recall
     s.c.draft = e.target.value
     if (s.saveDrafts) rememberTabs(s, localStorage)
     snowSpark(e.target)
@@ -1959,6 +2064,9 @@ app.addEventListener("input", (e) => {
     if (s.menu === "projects") { s.menu = ""; return render() }
     fit()
     if (!s.restoring) pickCommand(e.target)
+  } else if (e.target.id === "commandQuery" && s.modal?.historyItems) {
+    s.modal.historyQuery = e.target.value
+    $("#commandResults").innerHTML = commandResults(s.modal.historyItems, e.target.value)
   } else if (e.target.id === "shopQuery") {
     filterShop(s)
   } else if (e.target.id === "memoryFind") {
@@ -2005,8 +2113,13 @@ app.addEventListener("compositionstart", (e) => {
 app.addEventListener("compositionend", () => {
   composing = false
   fit()
-  // A cancellation or a new question can arrive while the IME owns the field.
-  if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
+  // A dialog request can arrive before the IME releases the composer. Flush
+  // the deferred paint once, without losing the final input or dialog focus.
+  if (paintAfterComposition || $(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) {
+    const opened = s.modal && !$(".dialog")
+    render()
+    if (opened) focusDialog()
+  }
 })
 function dispatchShortcut(name) {
   if (gatewayOpen()) return gatewayShortcut(name)
@@ -2078,14 +2191,14 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (s.modal && (key === "arrowdown" || key === "arrowup") && !command && !e.altKey &&
-      e.target instanceof HTMLElement && e.target.matches("#query,.listitem")) {
+      e.target instanceof HTMLElement && e.target.matches("#query,#commandQuery,.listitem")) {
     const items = Array.from(document.querySelectorAll(".dialog .listitem:not([hidden]):not(:disabled)"))
     const index = items.indexOf(e.target)
     const next = key === "arrowdown" ? (index + 1) % items.length :
       index === -1 ? items.length - 1 : index - 1
     if (items.length) {
       e.preventDefault()
-      const target = items[next] || $("#query")
+      const target = items[next] || $("#commandQuery") || $("#query")
       target?.focus()
     }
     return
@@ -2107,12 +2220,21 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (e.target.id === "draft" && navigateSuggestions(e, key)) return
+  if (e.target.id === "draft" && !s.menu && !s.modal && !s.page && !dictating() &&
+      (key === "arrowup" || key === "arrowdown")) {
+    const text = recallArrow(s.c, e, historyEntries)
+    if (text !== undefined) {
+      e.preventDefault()
+      edit(text)
+      return
+    }
+  }
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
     e.preventDefault()
     if (!e.repeat) action(() => submit())
     return
   }
-  if (key === "enter" && e.target.matches("#query,#modelQuery")) {
+  if (key === "enter" && e.target.matches("#query,#modelQuery,#commandQuery")) {
     e.preventDefault()
     const first = e.target
       .closest(".dialog,.pop")
@@ -2120,7 +2242,7 @@ document.addEventListener("keydown", (e) => {
     if (first instanceof HTMLButtonElement) first.click()
   }
   if (key === "tab" && s.modal) {
-    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button")).filter(
+    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button,.dialog summary")).filter(
       (el) => el instanceof HTMLElement,
     )
     const shown = els.filter((el) => el.offsetParent)
@@ -2161,11 +2283,11 @@ window.setInterval?.(() => {
   lastTick = now
 }, 15000)
 window.setInterval?.(() => {
-  if (!document.hidden && !s.page && document.querySelector(".waitClock")) refreshClocks(document)
+  if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
   if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
 }, 1000)
 window.setInterval?.(() => {
-  if (!document.hidden && !s.page && !document.querySelector(".waitClock")) refreshClocks(document)
+  if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
 }, 30000)
 document.addEventListener("visibilitychange", focusChanged)
 followPointer()

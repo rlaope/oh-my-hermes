@@ -58,16 +58,16 @@ function tokens(text, catalog) {
   return result
 }
 
-export function highlight(text, catalog = builtins) {
+export function highlight(text, catalog = builtins, format = esc) {
   const spans = tokens(text, catalog)
   if (!spans.length) return ""
   let i = 0, html = ""
   for (const token of spans) {
-    html += esc(text.slice(i, token.start)) + '<span class="' +
+    html += format(text.slice(i, token.start)) + '<span class="' +
       (token.skill ? "skillToken" : "commandToken") + '">' + esc(text.slice(token.start, token.end)) + "</span>"
     i = token.end
   }
-  return html + esc(text.slice(i))
+  return html + format(text.slice(i))
 }
 
 // Hermes expands skills via slash.exec. Keep the spelling the person typed

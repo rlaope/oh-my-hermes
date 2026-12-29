@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .. import runtime_paths
+from .. import behavior_evidence, runtime_paths
+from ..todo_store import TodoStoreError
 
 import ast
 import contextlib
@@ -28,7 +29,7 @@ OMH_EVIDENCE_SCHEMA = {
         # call shape: a model looking for a test runner can call the tool from
         # the listing instead of searching and describing it first.
         'Run tests or allowlisted checks: commands=["python3 -m unittest tests.test_x"]. '
-        "Each probe is explicit verification evidence only, not executor dispatch or coding execution."
+        "Explicit probe for verification evidence only."
     ),
     "parameters": {
         "type": "object",
@@ -36,25 +37,26 @@ OMH_EVIDENCE_SCHEMA = {
             "commands": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Commands to run. Each command must match an allowlisted prefix.",
+                "description": "Allowlisted commands.",
             },
             "project_root": {
                 "type": "string",
-                "description": "Root that bounds workdir: the host working directory (default) or inside it.",
+                "description": "Host cwd (default) or subdirectory.",
             },
             "workdir": {
                 "type": "string",
-                "description": "Working directory for commands. Must stay inside project_root.",
+                "description": "Inside project_root.",
             },
             "timeout": {
                 "type": "integer",
-                "description": "Per-command timeout in seconds. Default 60, capped at 180.",
+                "description": "Seconds per command, 60 default, 180 max.",
             },
             "truncate": {
                 "type": "integer",
-                "description": "Maximum output characters per command. Keeps the tail. Default 4000, capped at 20000.",
+                "description": "Tail characters per command, 4000 default, 20000 max.",
             },
             "observation": OBSERVATION_SCHEMA,
+            "behavior": behavior_evidence.PARAMETER,
         },
         "required": ["commands"],
     },
@@ -215,26 +217,56 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
     dispatch = _kanban_dag_guard.worker_binding()
     session_id = host_session_id(kwargs)
+    batch = None
+    behavior = None
+    pending = []
     try:
+        if "behavior" in args:
+            if rejected or not session_id:
+                return _json(_with_observation({"error": "Behavior checks need a host session and allowlisted pairs.",
+                                                "all_pass": False, "results": results}, observation))
+            omh_home, hermes_home = runtime_paths.resolve_homes()
+            durable = _kanban_dag_evidence.reading_session_id(hermes_home, session_id)
+            batch = behavior_evidence.Batch(
+                args["behavior"], [cmd for cmd, _ in parsed], home=omh_home, hermes=hermes_home,
+                owner=_kanban_dag_evidence.root_session(durable, hermes_home), workdir=workdir,
+                environment=_minimal_child_environment(""), tree=_kanban_dag_evidence.workspace_tree_digest(workdir))
+            if batch.phase == "status":
+                parsed = []
         for command_text, tokens in parsed:
             targets = []
             if session_id:
                 omh_home, hermes_home = runtime_paths.resolve_homes()
                 targets = _kanban_dag_evidence.probe_targets(
                     omh_home, hermes_home, session_id, dispatch, tokens, workdir, allowlist)
-            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets else ""
+            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets and not batch else ""
             res = _run_command(command_text, _limit_compileall_symlinks(tokens), workdir=workdir,
                                timeout=timeout)
-            if targets and before:
+            if batch:
+                pending.append(targets)
+            elif targets and before:
                 _kanban_dag_evidence.record_from_evidence_probe(
                     omh_home, targets, res, before, _kanban_dag_evidence.workspace_tree_digest(workdir))
-            # A display limit must never remove evidence before receipt classification.
+            results.append(res)
+        if batch:
+            tree = batch.tree if batch.phase == "status" else _kanban_dag_evidence.workspace_tree_digest(workdir)
+            behavior = batch.finish(results, tree)
+            for targets, res in zip(pending, results):
+                _kanban_dag_evidence.record_from_evidence_probe(
+                    omh_home, targets, res, batch.tree, tree, behavior=behavior)
+        # A display limit must never remove evidence before receipt classification.
+        for res in results:
             output = str(res["output_tail"])
             if res["evidence_type"] == "observed_local_command" and len(output) > truncate:
                 res.update(output_tail=output[-truncate:], truncated=True)
-            results.append(res)
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
+    except (OSError, TodoStoreError, ValueError, RecursionError, SyntaxError) as exc:
+        if "behavior" not in args:
+            raise
+        reason = str(exc) if type(exc) is ValueError and str(exc).startswith("invalid behavior pair") else (
+            "Behavior evidence unavailable. Check the host session, probe pairs, stable workspace and ledger.")
+        return _json(_with_observation({"error": reason, "all_pass": False}, observation))
 
     passed_count = sum(1 for result in results if result.get("passed"))
     payload = {
@@ -252,6 +284,15 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
             "implementation, review, CI, merge, or Hermes runtime-load evidence."
         ),
     }
+    if behavior:
+        items = behavior["items"]
+        # The TUI shows the first three output lines and expands the rest on
+        # demand. Batch orders open conditions first. Never copy raw test output.
+        labels = {"reproduced_to_fixed": "reproduced → fixed · control passed",
+                  "stale": "workspace changed · rerun checks", "missing_before": "missing baseline"}
+        lines = [f"{row['id']} · " + labels.get(row["status"], row["status"].replace("_", " ")) for row in items]
+        payload.update(behavior=behavior, all_pass=behavior["verified"], output="\n".join(lines),
+                       summary=" | ".join(lines))
     return _json(_with_observation(payload, observation))
 
 

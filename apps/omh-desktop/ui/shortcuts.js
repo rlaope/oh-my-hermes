@@ -9,6 +9,7 @@ export const keys = {
   new: mod + "N", newTab: mod + "T", closeTab: mod + "W", reopenTab: mod + shift + "T",
   gateway: mod + shift + "G", attention: mod + shift + "I", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
   project: mod + "O", files: mod + "P", commands: mod + shift + "P", search: mod + "K",
+  commandHistory: mod + shift + "H",
   collapse: mod + "B", overview: mod + alt + "O", settings: mod + ",", shortcuts: mod + "/",
 }
 
@@ -16,7 +17,7 @@ const codes = {
   KeyN: "new", KeyT: "newTab", KeyW: "closeTab", KeyO: "project", KeyP: "files",
   KeyK: "search", KeyB: "collapse", KeyF: "findMemory", Comma: "settings", Slash: "shortcuts",
 }
-const shifted = { KeyG: "gateway", KeyI: "attention", KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
+const shifted = { KeyG: "gateway", KeyH: "commandHistory", KeyI: "attention", KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
 
 // Resolve non-Latin layouts by physical key. Keep macOS Control text bindings,
 // AltGr, composition, and unrelated combinations in the native editor.
@@ -38,7 +39,7 @@ export function shortcutAllowed(s, action) {
   if (action === "closeTab") return true
   if (!s.connected || s.busy || s.modal) return false
   if (s.offline && !["search", "settings", "collapse", "shortcuts", "gateway"].includes(action)) return false
-  return !s.page || !["files", "overview"].includes(action)
+  return !s.page || !["files", "overview", "commandHistory"].includes(action)
 }
 
 export function shortcutSheet(offline = false) {
@@ -53,6 +54,7 @@ export function shortcutSheet(offline = false) {
     ["Workspace", [
       ["Inbox", keys.attention], ["Choose project", keys.project], ["Find files", keys.files],
       ["Command palette", keys.commands], ["Toggle overview", keys.overview],
+      ["Command history", keys.commandHistory],
       ["Find in memory entries", mod + "F"],
     ]],
     ["Navigation", [
@@ -67,6 +69,7 @@ export function shortcutSheet(offline = false) {
     ["Composer", [
       ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Submit interview", mod + "Enter"],
       ["Insert suggested prompt", "Tab"], ["Dismiss suggested prompt", "Esc"],
+      ["Recall prompts from an empty draft", "↑ / ↓"],
     ]],
   ]
   return '<div class="shortcutSheet">' + groups.filter(([name]) => !offline || name === "Navigation")

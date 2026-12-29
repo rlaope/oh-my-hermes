@@ -3,6 +3,7 @@ import { mark } from "./render.js"
 import { modelLabel, distinctModelLabels } from "./modelLabel.js"
 import { platformIcon } from "./gateway-icons.js"
 import { botMark } from "./gateway-mark.js"
+import { machineStrip } from "./gateway-machines.js"
 
 const integer = new Intl.NumberFormat("en-US")
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
@@ -111,11 +112,11 @@ export function gatewayGraph(g) {
   const recent = threads.slice(0, 5).map(t => `<button data-gw="thread" data-key="${esc(t.id)}">
     ${platformIcon(t.platform)}<span class="clip">${esc(t.title || t.channel || t.platform)}</span>
     <small class="clip">${esc(t.profile)}</small>${icon("right")}</button>`)
-  return `<section class="gwi">${heading(g, "This machine", summary)}
+  return `<section class="gwi">${machineStrip(g)}${heading(g, esc(g.alias || "This machine"), (g.alias ? "SSH · Read only · " : "") + summary)}
     ${lanes.length ? `<div class="gwi-map">
       <div class="gwi-head"><span>${icon("gateway")}Gateway</span><span>${icon("agents")}Bot &amp; model</span><span>${icon("chat")}Platforms &amp; files</span></div>
       ${lanes.map(([host, members]) => gatewayLane(host, members, g.cluster === (host?.name || "@unverified"))).join("")}</div>` :
-    '<p class="dim">No local bots found.</p>'}
+    `<p class="dim">${g.alias ? "No bots found on this machine." : "No local bots found."}</p>`}
     ${recent.length ? `<div class="gwi-recent"><h3>${icon("clock")} Recent conversations</h3>${recent.join("")}</div>` : ""}
     </section>`
 }
@@ -156,7 +157,7 @@ function usageRow({ key, rows, sum }, peak, expanded, label) {
 }
 
 export function gatewayUsage(g) {
-  const title = heading(g, "Model usage", "All time · Local history, including background calls")
+  const title = heading(g, "Model usage", "All time · Machine history, including background calls")
   if (!g.usage) return `<section class="gwi">${title}<p class="row dim" role="status">${spin} Reading usage…</p></section>`
   const rows = g.usage.rows.filter(row => !g.scope || row.profile === g.scope)
   const groups = new Map()

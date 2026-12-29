@@ -26,6 +26,14 @@
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — 协调多个智能体并验证工作成果的 Hermes Agent 插件"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — 与 Hermes 对话、选择模型并实时跟踪任务的桌面应用"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — 集中管理 Hermes 机器人、对话线程和共享房间的应用"></a>
+</p>
+
+<br>
+
 ## 安装
 
 ```sh
@@ -76,30 +84,38 @@ omh setup
 
 <br>
 
-<div align="center">
+## Oh-My-Hermes Desktop
 
-### omher desktop
+在 OMH Desktop 里，你可以一边与 Hermes 对话，一边实时跟踪智能体的任务。<br>
+为当前对话选择模型，然后打开 DAG 查看每个智能体的分工和进度。
 
-<a href="https://omher.app/zh/#omher"><img src="assets/omher-hero.webp" alt="深色模式下的 omher 桌面应用：左侧边栏包含 Tasks、机器人 Kami（含实时线程）与 Friren、Juno、Pip 以及 web-app 中的 Claude Code 与 Codex 终端，中间为 Kami 主对话，右侧为 6 节点 Docs dark mode DAG 计划图" width="1000"></a>
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="在 OMH Desktop 新对话中输入 /dag，用四个模型运行八个节点并验证结果" width="100%"></a>
 
-把你的 Hermes 机器人和编码智能体放进同一个窗口 — 支持按机器人开关线程模式、主聊天内联回复预览与官方 `/new` · `/undo` 会话控制。
-
-[在线交互预览 →](https://omher.app/zh/#omher) · [macOS (Apple silicon)](https://omher.app/zh/#omher) · [macOS (Intel)](https://omher.app/zh/#omher) · [Linux](https://omher.app/zh/#omher) · [Windows](https://omher.app/zh/#omher) · [全部发布 →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
-
-</div>
+[下载 macOS、Windows 或 Linux 版 →](https://omher.app/zh/#desktop) · [桌面版指南](apps/omh-desktop/DESKTOP.md) · [观看演示 (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 
-## Graph Engineering
+## omher desktop
 
-**拆分任务，按依赖顺序执行并验证结果。**
+在同一个窗口中管理 Hermes 机器人和它们的对话线程。<br>
+选择机器人即可回复消息或查看正在执行的任务，也可以邀请多个机器人加入同一个聊天室。
+
+<a href="https://omher.app/zh/#omher"><img src="assets/omher-hero.webp" alt="omher 并排显示机器人对话和正在执行的计划" width="100%"></a>
+
+[体验在线预览 →](https://omher.app/zh/#omher) · [下载 omher](https://omher.app/desktop/download/) · [所有版本](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH 是 Hermes Agent 的插件，负责协调多个智能体并验证工作成果。<br>
+打开 `omh`，用 `/dag` 给它们设定一个共同的目标。
 
 ```text
 /dag 实现登录接口，接入页面并测试两者
 ```
 
-你的目标会变成由小节点组成的图，每个节点用自己的模型并行运行。<br>
-由一个单独的节点验证目标之后，你才会收到报告。
+相互独立的步骤会并行执行。Hermes 会在单独的步骤中验证结果，然后再向你报告。
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="运行 /dag-ulw 的 OMH TUI：输入提示词后定义出七条通道的方框图，通道按层在 Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3 和 Kimi K3.1 Pro 上运行，最后全部 accepted" width="1000">

@@ -6,7 +6,7 @@ Hier findest du die häufigsten Fragen zu Oh My Hermes auf Deutsch. Weiterführe
 
 ---
 
-# Oh My Hermes FAQ | Installation, Updates und Hilfe
+# Oh-My-Hermes FAQ | Installation, Updates und Hilfe
 
 URL: https://omher.app/de/faq/
 

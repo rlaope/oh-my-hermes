@@ -6,7 +6,7 @@ Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국�
 
 ---
 
-# omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인
+# Oh-My-Hermes: Hermes Agent용 omher, OMH Desktop, OMH
 
 URL: https://omher.app/ko/
 
@@ -410,7 +410,7 @@ OpenGateway
 
 ---
 
-# Oh My Hermes 시작 가이드 · 설치, model과 DAG
+# Oh-My-Hermes 시작 가이드 · 설치, model과 DAG
 
 URL: https://omher.app/ko/guide/
 
@@ -677,7 +677,7 @@ GitHub소스와 릴리스
 
 ---
 
-# omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes
+# omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh-My-Hermes
 
 URL: https://omher.app/ko/desktop/
 
@@ -773,7 +773,7 @@ omher는 Oh My Hermes(OMH) 프로젝트의 Hermes Agent 봇용 오픈소스 데�
 
 ---
 
-# OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes
+# OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh-My-Hermes
 
 URL: https://omher.app/ko/features/
 
@@ -833,7 +833,7 @@ model 선택 (영문 문서) category별 chain과 reasoning effort 메타데이�
 
 ---
 
-# Oh My Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구
+# Oh-My-Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구
 
 URL: https://omher.app/ko/faq/
 
@@ -968,7 +968,7 @@ omh doctor 결과에서 문제와 관련된 부분만 남기세요. API 키, 토
 
 ---
 
-# Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh My Hermes
+# Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh-My-Hermes
 
 URL: https://omher.app/ko/docs/memory/
 
@@ -1051,7 +1051,7 @@ OMH는 Hermes 소유의 MEMORY.md나 USER.md를 직접 다시 쓰지 않습니�
 
 ---
 
-# OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh My Hermes
+# OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh-My-Hermes
 
 URL: https://omher.app/ko/docs/skill-router/
 
@@ -1128,7 +1128,7 @@ skill 목록 (영문 문서)은 어떤 워크플로가 있는지 알려 줍니�
 
 ---
 
-# Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes
+# Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh-My-Hermes
 
 URL: https://omher.app/ko/docs/plugin/
 
@@ -1218,7 +1218,7 @@ setup은 기본 Hermes 화면 동작을 유지합니다. hermes만 입력하면 
 
 ---
 
-# OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes
+# OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh-My-Hermes
 
 URL: https://omher.app/ko/docs/tui/
 
@@ -1305,7 +1305,7 @@ Esc가 중지 키로 작동할 때는 부모 turn에만 중단을 요청합니�
 
 ---
 
-# DAG 그래프 엔지니어링 | Oh My Hermes
+# DAG 그래프 엔지니어링 | Oh-My-Hermes
 
 URL: https://omher.app/ko/docs/dag-ulw/
 
@@ -1411,7 +1411,7 @@ skill 가이드
 
 ---
 
-# 기술 블로그 | Oh My Hermes
+# 기술 블로그 | Oh-My-Hermes
 
 URL: https://omher.app/ko/blog/
 
@@ -1439,7 +1439,7 @@ Oh My Hermes를 만들며 마주친 문제와 그 원인을 좁혀 간 과정, �
 
 ---
 
-# 한 줄 저장에 파일 1만 개를 열던 이유 | Oh My Hermes
+# 한 줄 저장에 파일 1만 개를 열던 이유 | Oh-My-Hermes
 
 URL: https://omher.app/ko/blog/first-memory-save/
 

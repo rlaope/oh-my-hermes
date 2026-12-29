@@ -55,12 +55,15 @@ function localHint(c) {
     const row = c.messages[i]
     if (row.role === "user" || row.history) break
     if (row.role !== "tool") continue
-    const { name, phase, action } = toolSummary(row, c.info.cwd)
+    const { name, phase, action, result } = toolSummary(row, c.info.cwd)
     if (action.glyph === "term" && /(?:^|\s)(?:pytest|unittest|(?:npm|pnpm|cargo|go) test)(?:\s|$)/.test(action.subject)) {
       if (!tested && phase === "failed") return ko ? "실패한 테스트의 원인을 찾아 수정하고 다시 실행해 주세요" : "Find the cause of the test failure, fix it and rerun the tests"
       if (phase === "done") tested = true
     }
-    if (phase === "done" && ["write_file", "edit_file", "patch"].includes(name)) { changed = true; break }
+    if (phase === "done" && !result.no_change && ["write_file", "edit_file", "patch"].includes(name)) {
+      changed = true
+      break
+    }
   }
   if (!changed) return ""
   if (tested) return ko ? "변경 사항에서 놓친 예외 케이스를 검토해 주세요" : "Review the changes for missed edge cases"
@@ -68,7 +71,7 @@ function localHint(c) {
 }
 
 function blocked(c) {
-  return c.running || c.readOnly || c.gap || c.decisions.length || c.pasting || c.activeAgents.size ||
+  return c.running || c.interruption || c.readOnly || c.gap || c.decisions.length || c.pasting || c.activeAgents.size ||
     ["active", "armed", "running", "waiting"].includes(c.tasks.persistent?.status)
 }
 

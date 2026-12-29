@@ -441,7 +441,7 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(receipt["kanban"], {"boards_read": [], "boards_unreadable": []})
         self.assertIn("- Kanban workers: no kanban board present", receipt["text"])
 
-    def test_missing_or_invalid_amounts_stay_unpriced_for_actual_and_estimated(self) -> None:
+    def test_missing_or_invalid_amounts_stay_unpriced(self) -> None:
         invalid_pairs = (
             (None, None),
             (-0.01, -0.02),
@@ -450,7 +450,7 @@ class CostReceiptTest(unittest.TestCase):
             (True, False),
             ("0.5", "0.25"),
         )
-        for cost_status in ("actual", "estimated"):
+        for cost_status in ("actual", "estimated", "included"):
             for cost_source in ("", "provider"):
                 for actual_cost, estimated_cost in invalid_pairs:
                     with self.subTest(
@@ -483,11 +483,10 @@ class CostReceiptTest(unittest.TestCase):
             (0, 0, 0.0),
             (0.25, None, 0.25),
             (None, 0.40, 0.40),
-            (0.0, 0.40, 0.40),
             (0.25, 0.40, 0.25),
         )
-        for cost_status in ("actual", "estimated"):
-            for actual_cost, estimated_cost, expected in cases:
+        for cost_status, zero_with_estimate in (("actual", 0.0), ("estimated", 0.40), ("included", 0.0)):
+            for actual_cost, estimated_cost, expected in (*cases, (0.0, 0.40, zero_with_estimate)):
                 with self.subTest(cost_status=cost_status, actual_cost=actual_cost, estimated_cost=estimated_cost):
                     record = hermes_usage_record(
                         model="sample",

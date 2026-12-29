@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import { setImmediate as settle, setTimeout as delay } from "node:timers/promises"
 import { runInNewContext } from "node:vm"
-import { appearanceValues, createAppearance, icons, themes } from "../ui/appearance.js"
+import { appearanceValues, createAppearance, icons, maxTransparency, themes } from "../ui/appearance.js"
 import { settingsPage } from "../ui/controls.js"
 
 const source = name => readFileSync(new URL("../ui/" + name, import.meta.url), "utf8")
@@ -109,10 +109,78 @@ test("the offline settings tab offers complete palettes and native choices only 
   assert.equal((page.match(/data-action="look-background:/g) || []).length, 6)
   for (const name of Object.keys(icons)) assert.match(source("assets/appearance/"+name+".svg"), /^<svg /)
   for (const [,icon] of Object.values(themes)) assert.ok(Object.hasOwn(icons, icon))
-  const other = setup({mac:false,initial:{background:"photo", icon:"glass"}})
-  assert.doesNotMatch(other.page(), /look-icon:|look-photo:|look-background:photo/)
+  const other = setup({mac:false,initial:{background:"photo", icon:"glass", transparency:10}})
+  assert.doesNotMatch(other.page(), /look-icon:|look-photo:|look-background:photo|look-transparency/)
+  other.adjust("transparency", 10)
+  assert.equal(other.state.transparency, 0)
   assert.equal(other.root.dataset.wall, "plain")
   assert.deepEqual(other.calls, [])
+})
+
+test("window transparency is opt-in, bounded, independent of wallpaper and restored on launch", async () => {
+  for (const transparency of [undefined, null, -1, "15", 1.5, maxTransparency + 1, 100]) {
+    const app = setup({initial:{transparency}})
+    assert.equal(app.state.transparency, 0)
+    assert.deepEqual(app.calls, [])
+  }
+  const app = setup()
+  assert.match(app.page(), /data-adjust="transparency".*min="0" max="15".*value="0"/)
+  app.adjust("transparency", "100")
+  app.persist()
+  await settle()
+  assert.deepEqual(app.calls, [["desktop_transparency", {transparency:15}]])
+  assert.equal(app.css.get("--window-blend"), "1")
+  assert.equal(app.root.dataset.translucent, "true")
+  await app.change("background", "dots")
+  app.adjust("strength", "80")
+  app.persist()
+  const restored = setup({initial:app.stored()})
+  await settle()
+  assert.deepEqual(restored.calls, app.calls)
+  assert.equal(restored.css.get("--wall-strength"), "0.8")
+  assert.match(restored.page(), /<output for="look-transparency">15%/)
+  await restored.change("reset")
+  assert.deepEqual(restored.calls.at(-1), ["desktop_transparency", {transparency:0}])
+  assert.equal(restored.root.dataset.translucent, "false")
+  assert.deepEqual(restored.stored(), appearanceValues({}))
+})
+
+test("native transparency coalesces a drag, rolls back failures and honors a reset mid-drag", async () => {
+  let finish
+  const app = setup({respond: () => new Promise(resolve => { finish = resolve })})
+  for (const value of [3, 5, 9, 10]) app.adjust("transparency", value)
+  assert.equal(app.redraws(), 0)
+  assert.equal(app.calls.length, 1)
+  finish({ok:true})
+  await settle()
+  assert.deepEqual(app.calls.map(([, p]) => p.transparency), [3, 10])
+  finish({ok:false})
+  await settle()
+  assert.equal(app.stored().transparency, 3)
+  assert.equal(app.css.get("--window-blend"), "0.2")
+  assert.equal(app.warnings.length, 1)
+  app.adjust("transparency", 14)
+  await app.change("reset")
+  finish({ok:true})
+  await settle()
+  assert.deepEqual(app.calls.at(-1), ["desktop_transparency", {transparency:0}])
+  finish({ok:true})
+  await settle()
+  assert.equal(app.stored().transparency, 0)
+})
+
+test("the two preview modes follow chat wallpaper scope without changing the saved preferences", () => {
+  const app = setup({initial:{background:"glow"}})
+  assert.match(app.page(), /class="wall-layer wall-home"/)
+  app.change("preview", "thread")
+  assert.match(app.page(), /class="wall-layer wall-thread"/)
+  assert.match(app.page(), /data-action="look-preview:thread"[^>]*aria-pressed="true"/)
+  assert.deepEqual(app.stored(), {background:"glow"})
+  app.change("homeOnly")
+  assert.equal(app.root.dataset.wallScope, "new")
+  assert.equal(Object.hasOwn(app.stored(), "preview"), false)
+  app.change("preview", "new")
+  assert.match(app.page(), /class="wall-layer wall-home"/)
 })
 
 test("dragging updates the preview without rendering, native calls or a write per input", async () => {
@@ -193,9 +261,10 @@ test("missing and damaged photos recover once, leaving a damaged copy removable"
   }
 })
 
-function luminance(hex, opacity = 0, extreme = 0) {
-  const linear = hex.slice(1).match(/../g).map(channel => {
-    const c = ((1-opacity) * parseInt(channel,16) + opacity * extreme) / 255
+function luminance(hex, opacity = 0, extreme = 0, ink = hex, boost = 0) {
+  const linear = hex.slice(1).match(/../g).map((channel,i) => {
+    const text = (1-boost) * parseInt(channel,16) + boost * parseInt(ink.slice(1+2*i,3+2*i),16)
+    const c = ((1-opacity) * text + opacity * extreme) / 255
     return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4
   })
   return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
@@ -203,6 +272,10 @@ function luminance(hex, opacity = 0, extreme = 0) {
 
 test("all palettes keep readable text and controls on the main and secondary surfaces", () => {
   const css = source("themes.css")
+  const look = source("appearance.css")
+  const boost = Object.fromEntries([...look.matchAll(/--(body|dim|faint): color-mix\(.*?\* (\d+)%/g)]
+    .map(([,name,percent]) => [name, Number(percent) / 100]))
+  const attenuation = Number(look.match(/--thread-cap\) \* \(1 - var\(--window-blend, 0\) \* ([.\d]+)/)[1])
   for (const theme of Object.keys(themes)) {
     const block = css.split(`[data-palette="${theme}"] {`)[1].split("}")[0]
     const colors = Object.fromEntries([...block.matchAll(/--(\w+): (#[\da-f]{6});/g)].map(([,k,v]) => [k,v]))
@@ -218,5 +291,20 @@ test("all palettes keep readable text and controls on the main and secondary sur
       check(colors[fg], colors.bg, cap)
     }
     for (const stop of block.match(/--brand: ([^;]+)/)[1].match(/#[\da-f]{6}/g)) check("#ffffff",stop)
+    // Test opposite desktop extremes behind each glyph and its background,
+    // combined with a full-strength white or black photo under conversations.
+    const extreme = theme === "light" ? 0 : 255
+    for (let level = 1; level <= maxTransparency; ++level) {
+      const blend = level / maxTransparency, alpha = level / 100
+      for (const fg of ["ink","body","dim","faint"]) {
+        const text = luminance(colors[fg], alpha, 255-extreme, colors.ink, (boost[fg] || 0) * blend)
+        for (const surface of ["bg","tile","side","pop"]) {
+          const photo = surface === "bg" ? cap * (1 - attenuation * blend) : 0
+          const bg = luminance(colors[surface], alpha + (1-alpha) * photo, extreme)
+          const ratio = (Math.max(text,bg)+.05) / (Math.min(text,bg)+.05)
+          assert.ok(ratio >= 4.5, `${theme} ${fg} on ${surface} at ${level}% transparency`)
+        }
+      }
+    }
   }
 })

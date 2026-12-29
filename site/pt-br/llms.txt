@@ -11,7 +11,7 @@ Para instalar o OMH, execute `curl -fsSL https://omher.app/install | sh` no macO
 
 ## Perguntas frequentes em português do Brasil
 
-- [Perguntas frequentes sobre o Oh My Hermes e o omher](https://omher.app/pt-br/faq/): Veja como começar a usar o Oh My Hermes, instalar o plugin, retomar tarefas no omher e resolver problemas. Tire suas dúvidas sobre custos dos modelos, privacidade e suporte.
+- [Perguntas frequentes sobre o Oh-My-Hermes e o omher](https://omher.app/pt-br/faq/): Veja como começar a usar o Oh-My-Hermes, instalar o plugin, retomar tarefas no omher e resolver problemas. Tire suas dúvidas sobre custos dos modelos, privacidade e suporte.
 
 ## Referências em inglês
 
