@@ -50,6 +50,10 @@ class KanbanError(ValueError):
     pass
 
 
+class UnanchoredBoard(KanbanError):
+    """The board has no project and no default_workdir, so it can hold no worktree ticket."""
+
+
 class RefreshRequired(KanbanError):
     """The snapshot is stale or the outcome cannot safely be retried."""
 
@@ -156,6 +160,20 @@ class KanbanClient:
             if for_create and slug:
                 raise KanbanError("The configured Kanban board is unavailable. No task queued.")
         return "default"
+
+    def ticket_board(self) -> str | None:
+        """The current board a new ticket may go to, or None when there is no usable one."""
+        try:
+            board = self.board(for_create=True)
+            if self.board_info(board).is_archived:
+                return None
+            try:
+                self.validate_worktree_board_and_project(board)
+            except UnanchoredBoard:
+                pass  # a plain triage ticket needs no repository
+            return board
+        except (KanbanError, sqlite3.Error, *IO_ERRORS):
+            return None
 
     def _path(self, board: str) -> Path:
         if not SLUG.fullmatch(board):
@@ -651,7 +669,7 @@ class KanbanClient:
                 "source": "board_default_workdir",
             }
 
-        raise KanbanError(
+        raise UnanchoredBoard(
             f"Board {board!r} has no linked project or default_workdir, and no --project was specified. "
             "Refusing to create an unanchored worktree ticket."
         )
@@ -665,6 +683,7 @@ class KanbanClient:
         idempotency_key: str,
         project: str | None = None,
         assignee: str | None = None,
+        require_worktree: bool = True,
     ) -> dict[str, Any]:
         if self.fenced:
             raise KanbanError("Kanban is unavailable in a fenced worker environment.")
@@ -689,7 +708,13 @@ class KanbanClient:
                 raise KanbanError("Enter the name of an installed local Hermes profile for --assignee.")
 
         try:
-            validated = self.validate_worktree_board_and_project(board, project=project)
+            try:
+                validated = self.validate_worktree_board_and_project(board, project=project)
+            except UnanchoredBoard:
+                if require_worktree:
+                    raise
+                validated = {"project_id": None, "repo_path": None}
+            worktree = validated["repo_path"] is not None
             existing_id = self.find_task_by_idempotency_key(board, clean_key)
         except sqlite3.Error as exc:
             # A corrupt or locked projects.db / kanban.db: refuse with a message, never a traceback.
@@ -708,8 +733,7 @@ class KanbanClient:
             clean_title,
             "--body-file",
             "-",
-            "--workspace",
-            "worktree",
+            *(("--workspace", "worktree") if worktree else ()),
             "--triage",
             "--idempotency-key",
             clean_key,
@@ -749,7 +773,7 @@ class KanbanClient:
             raise KanbanError("Hermes did not return valid JSON for the created Kanban ticket.") from None
         if not isinstance(payload, dict) or not TASK_ID.fullmatch(str(payload.get("id") or "")):
             raise KanbanError("Hermes did not return a valid Kanban ticket ID.")
-        if str(payload.get("workspace_kind") or "") != "worktree":
+        if worktree and str(payload.get("workspace_kind") or "") != "worktree":
             raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
 
         task_id = str(payload["id"])
@@ -757,7 +781,7 @@ class KanbanClient:
             "task_id": task_id,
             "board": board,
             "status": str(payload.get("status") or "triage"),
-            "workspace_kind": str(payload.get("workspace_kind") or "worktree"),
+            "workspace_kind": str(payload.get("workspace_kind") or ("worktree" if worktree else "")),
             "workspace_path": payload.get("workspace_path"),
             "branch_name": payload.get("branch_name"),
             "project_id": payload.get("project_id") or validated["project_id"],

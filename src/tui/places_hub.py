@@ -27,7 +27,7 @@ _REFUSED = {
     "d": "Only an active signal can be dismissed.",
     "m": "Only an unread, finished run on a live gateway can be marked read.",
     "n": "A new chat opens from an Inbox run, once Chat is idle.",
-    "p": "Only an active, verified signal can become a ticket, one at a time.",
+    "p": "A ticket needs an active, verified signal and a usable current board, one at a time.",
     "s": "This row has nothing to stage.",
     "u": "Only a signal can be muted or unmuted.",
 }
@@ -167,6 +167,7 @@ class PlacesHub(Pager):
         self._panes: dict[PlaceName, _Pane] = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
         self._bot_panes: dict[BoardView, _Pane] = {self.bot_view: _Pane()}
         self._scope_ok = True
+        self.ticket_board_ok = True  # the owner reads the board off the UI thread; the footer only shows its answer
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
         self._said = ""  # what the last key or answer came to, until the next key
@@ -522,7 +523,8 @@ class PlacesHub(Pager):
             if target.muted:
                 return ("u unmute", "s stage")
             act = ("d/u dismiss/mute",) if target.status == "active" else ()
-            return (*act, "s stage", *(("p ticket",) if act and target.structured_diagnosis else ()))
+            ticket = act and target.structured_diagnosis and self.ticket_board_ok
+            return (*act, "s stage", *(("p ticket",) if ticket else ()))
         if isinstance(target, InboxEntry):
             return (*(("m read",) if self._can_mark_read(target) else ()), "n new chat", "s stage")
         return ("s stage",) if isinstance(target, ArtifactEntry) else ()

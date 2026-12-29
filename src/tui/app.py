@@ -2755,6 +2755,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._places_prefs: dict[tuple[Path | None, str], InitiativePreferenceStore] = {}
         self._places_seen_inbox: set[str] | None = None
         self._places_promotion = False
+        self._places_ticket_board = ""  # the board the open `p` question names
         self._places_promotion_receipt: SimpleQueue[str] = SimpleQueue()
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
@@ -13110,6 +13111,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     bots_started = True
                 else:
                     self._places_bots.refresh()
+            elif snap.view == "signals":
+                from .kanban_actions import KanbanClient
+
+                def offer_ticket(board: str | None) -> None:
+                    if self.pager is hub:
+                        hub.ticket_board_ok = board is not None
+                        self.dirty = True
+
+                def read_ticket_board() -> None:
+                    board = KanbanClient(self.environ).ticket_board()
+                    soon(lambda: offer_ticket(board))
+
+                Thread(target=read_ticket_board, name="omh-places-ticket-board", daemon=True).start()
             elif snap.view == "board":
                 if board_busy:
                     board_again = True
@@ -13197,6 +13211,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm)
+        hub.ticket_board_ok = False
         hub.resize(*self.size)
         self._show_pager(hub)
         self._places_reader, self._places_callbacks = reader, callbacks
@@ -13356,8 +13371,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if key == "p" and target.structured_diagnosis and not self._places_promotion:
                 from .kanban_actions import KanbanClient
 
-                if not KanbanClient(self.environ).fenced:
-                    return "Create a triage ticket on the ztd board from this verified signal?"
+                if board := KanbanClient(self.environ).ticket_board():
+                    self._places_ticket_board = board
+                    # The board comes first so a narrow screen that cuts the question still shows it.
+                    return f"Board {board}: create a triage ticket from this verified signal?"
         return None
 
     @staticmethod
@@ -13476,6 +13493,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         body = self._places_draft_text(target, snap)
         key = "places-" + sha256(durable_card_key(target).encode()).hexdigest()
         client = KanbanClient(self.environ)
+        board = self._places_ticket_board
         self._places_promotion = True
 
         def promote() -> None:
@@ -13486,10 +13504,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     snap.inspection.resolved_root, profile=snap.fence.profile, principal=snap.fence.principal,
                     connection_epoch=snap.fence.connection_epoch, expected_inode=snap.inspection.root_inode,
                 )
-                if not verdict.ok or client.board_info("ztd").is_archived:
-                    raise KanbanError("Canonical scope or ztd board is unavailable.")
-                result = client.create_triage_worktree_ticket(board="ztd", title=title, body=body, idempotency_key=key)
-                notice = f"Kanban triage ticket: ztd:{sanitize_inline(result.get('task_id'))}."
+                if not verdict.ok or client.ticket_board() != board:
+                    raise KanbanError(f"Canonical scope or {board} board is unavailable or no longer current.")
+                result = client.create_triage_worktree_ticket(
+                    board=board, title=title, body=body, idempotency_key=key, require_worktree=False)
+                notice = f"Kanban triage ticket: {board}:{sanitize_inline(result.get('task_id'))}."
             except (KanbanError, *IO_ERRORS) as error:
                 notice = f"Could not promote the signal: {sanitize_inline(error)}"
             self._places_promotion_receipt.put(notice)
