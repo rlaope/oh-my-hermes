@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Building and evaluating RAG apps with Hermes Agent | Oh-My-Hermes</title>
+    <meta name="description" content="Plan a retrieval-augmented generation (RAG) feature with OMH skills for source grounding, structured outputs, prompt evaluation, MCP tools and skill compatibility.">
+    <link rel="canonical" href="https://omher.app/use-cases/llm-apps/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh-My-Hermes">
+    <meta property="og:title" content="Building and evaluating RAG apps with Hermes Agent">
+    <meta property="og:description" content="Plan a retrieval-augmented generation (RAG) feature with OMH skills for source grounding, structured outputs, prompt evaluation, MCP tools and skill compatibility.">
+    <meta property="og:url" content="https://omher.app/use-cases/llm-apps/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=3">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Building and evaluating RAG apps with Hermes Agent">
+    <meta name="twitter:description" content="Plan a retrieval-augmented generation (RAG) feature with OMH skills for source grounding, structured outputs, prompt evaluation, MCP tools and skill compatibility.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=3">
+    <meta name="twitter:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#ec8fba">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://omher.app/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Use cases",
+            "item": "https://omher.app/use-cases/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Building and evaluating RAG apps with Hermes Agent",
+            "item": "https://omher.app/use-cases/llm-apps/"
+          }
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": "Building and evaluating RAG apps with Hermes Agent",
+        "numberOfItems": 7,
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "How do I diagnose a wrong answer in a RAG pipeline?",
+            "url": "https://omher.app/use-cases/llm-apps/#retrieval"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "How can I keep LLM responses usable by application code?",
+            "url": "https://omher.app/use-cases/llm-apps/#structured-outputs"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Will a new prompt or model improve my LLM app?",
+            "url": "https://omher.app/use-cases/llm-apps/#prompt-evals"
+          },
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Do I need an MCP server, an Agent Skill or both?",
+            "url": "https://omher.app/use-cases/llm-apps/#mcp-and-skills"
+          },
+          {
+            "@type": "ListItem",
+            "position": 5,
+            "name": "Will the same SKILL.md load in Hermes, Claude Code and Codex?",
+            "url": "https://omher.app/use-cases/llm-apps/#skill-compatibility"
+          },
+          {
+            "@type": "ListItem",
+            "position": 6,
+            "name": "How should a multimodal support assistant handle an unreadable receipt?",
+            "url": "https://omher.app/use-cases/llm-apps/#multimodal-inputs"
+          },
+          {
+            "@type": "ListItem",
+            "position": 7,
+            "name": "How do I test an AI answer with long citations on mobile?",
+            "url": "https://omher.app/use-cases/llm-apps/#accessible-citations"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body class="docs-page use-case-page">
+    <!-- generated: uv run python tools/render_site_use_cases.py --write -->
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/">OMH</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/docs/skills/">Skills</a>
+        <a href="/docs/hermes-agent-architecture/">Architecture</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+        <a class="nav__dl" href="/desktop/download/">Download</a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Page sections">
+        <a href="#retrieval">Retrieval and citations</a>
+        <a href="#structured-outputs">Structured outputs</a>
+        <a href="#prompt-evals">Prompt and model evals</a>
+        <a href="#mcp-and-skills">MCP and Agent Skills</a>
+        <a href="#skill-compatibility">Skill compatibility</a>
+        <a href="#multimodal-inputs">Receipts and screenshots</a>
+        <a href="#accessible-citations">Accessible citations</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow"><a href="/use-cases/#ai-workflows">AI workflows</a></p>
+          <h1>Building and evaluating RAG apps with Hermes Agent</h1>
+          <p>Ask Hermes to prepare a build handoff for a support assistant that answers from a returns policy. Oh My Hermes (OMH) helps define what the app must retrieve, what it may say and how to test a change. The selected coding owner implements the feature. Keep the examples below as acceptance cases.</p>
+        </header>
+        <nav class="docs-toc docs-toc--mobile" aria-label="Page sections">
+        <a href="#retrieval">Retrieval and citations</a>
+        <a href="#structured-outputs">Structured outputs</a>
+        <a href="#prompt-evals">Prompt and model evals</a>
+        <a href="#mcp-and-skills">MCP and Agent Skills</a>
+        <a href="#skill-compatibility">Skill compatibility</a>
+        <a href="#multimodal-inputs">Receipts and screenshots</a>
+        <a href="#accessible-citations">Accessible citations</a>
+        </nav>
+
+        <section class="docs-section ai-question" id="retrieval">
+          <h2>How do I diagnose a wrong answer in a RAG pipeline?</h2>
+          <p>For retrieval-augmented generation (RAG), test whether the right passage reached the model before grading the answer. If a returns assistant quotes an expired policy, record the document version and passage ID. A missing current passage points to retrieval. A current passage paired with an old deadline points to generation or citation handling.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Prepare a RAG test set with a current policy, an expired copy and a question neither answers. Require the exact passage for supported answers and an explicit unknown for the last case.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-llm-app-dev"><code>omh-llm-app-dev</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-long-document-reading"><code>omh-long-document-reading</code></a></p>
+          <a class="text-link" href="/use-cases/research/">Checking claims against source material</a>
+        </section>
+
+        <section class="docs-section ai-question" id="structured-outputs">
+          <h2>How can I keep LLM responses usable by application code?</h2>
+          <p>Define the response schema before writing the prompt. For a returns workflow, require a decision, a list of passage IDs and a reason. Validate each response and check that cited IDs came from the retrieved set. Treat a response cut off at its token limit separately from a complete response with an invalid field.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Draft a JSON schema for eligible, ineligible and unknown returns. Give me a validator test for an invented citation and a separate test for truncated output.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-llm-app-dev"><code>omh-llm-app-dev</code></a> · <a href="/docs/skills/coding-handoff/#omh-backend"><code>omh-backend</code></a></p>
+          <a class="text-link" href="/docs/executor-handoff/">Passing a schema and acceptance tests to the coding owner</a>
+        </section>
+
+        <section class="docs-section ai-question" id="prompt-evals">
+          <h2>Will a new prompt or model improve my LLM app?</h2>
+          <p>Version the prompt and pin the exact model ID. Run the baseline and candidate on the same held-out questions with the same retrieved passages. Change one variable at a time. Compare schema validity, correct decisions, citations and appropriate abstentions separately. A faster answer with a fabricated deadline still fails the policy check.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Prepare an evaluation for a prompt change. Include an exception to the returns policy. Show regressions case by case and leave latency and cost blank until measured.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-llm-app-dev"><code>omh-llm-app-dev</code></a> · <a href="/docs/skills/coding-handoff/#omh-verification-gate"><code>omh-verification-gate</code></a></p>
+          <a class="text-link" href="/use-cases/ai-agents/#agent-evals">How evaluating a coding agent differs</a>
+        </section>
+
+        <section class="docs-section ai-question" id="mcp-and-skills">
+          <h2>Do I need an MCP server, an Agent Skill or both?</h2>
+          <p>An Agent Skill gives the agent instructions for a repeatable task. A Model Context Protocol (MCP) server can expose tools and data to the host. A skill can describe how to check a return against an uploaded policy. Looking up a live order also needs an authorized data source. Check the minimum read access needed and keep issuing a refund as a separate decision.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Inventory the tools for a read-only order lookup. Explain which steps can use the supplied policy, which need a connector and where a human must approve an action.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-toolbelt-readiness"><code>omh-toolbelt-readiness</code></a> · <a href="/docs/skills/automation-and-status/#omh-external-connector-readiness"><code>omh-external-connector-readiness</code></a> · <a href="/docs/skills/automation-and-status/#omh-spend-gate"><code>omh-spend-gate</code></a></p>
+          <a class="text-link" href="/docs/skill-router/">How Hermes selects a skill</a>
+        </section>
+
+        <section class="docs-section ai-question" id="skill-compatibility">
+          <h2>Will the same SKILL.md load in Hermes, Claude Code and Codex?</h2>
+          <p>It depends on the install path and each host’s discovery rules. Skill authors can run <code>omh skill-eval ./my-skills/returns</code> for an offline check. Include the intended installation root if the folder is outside the host’s normal location. Fix skipped skills before degraded ones, then try the policy question on each host to check actual behavior.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Check my returns skill for Hermes, Claude Code and Codex. Report which hosts may skip it, where its description may be cut off and what still needs a live test.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-skill-eval"><code>omh-skill-eval</code></a> · <a href="/docs/skills/automation-and-status/#omh-skill-health"><code>omh-skill-health</code></a></p>
+          <a class="text-link" href="/docs/skills/">Browse skill instructions and example requests</a>
+        </section>
+
+        <section class="docs-section ai-question" id="multimodal-inputs">
+          <h2>How should a multimodal support assistant handle an unreadable receipt?</h2>
+          <p>Keep the original image and the extracted fields distinct. If the purchase date is blurry, mark it unknown and ask for the missing detail before applying the return window. Check what information may leave the team before sharing a screenshot with a model provider. Verify any redaction on the actual file that would be sent.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Review this sample receipt for a return. List readable fields, flag uncertain digits and draft a follow-up question. Keep the image local and do not send a reply.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/materials-and-visuals/#omh-media-input"><code>omh-media-input</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-data-share-review"><code>omh-data-share-review</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-support-operations"><code>omh-support-operations</code></a></p>
+          <a class="text-link" href="/faq/#safe-report">Choosing what to share in a report</a>
+        </section>
+
+        <section class="docs-section ai-question" id="accessible-citations">
+          <h2>How do I test an AI answer with long citations on mobile?</h2>
+          <p>Render the reply with a long translated policy title and several source links. Check that the return deadline and its exception stay together when the text wraps. Follow each link by keyboard and check the destination. A screenshot can show clipping, while a screen reader test can tell you whether two links sound identical.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Prepare a mobile review of this answer in English and Korean. Verify the translated exception, capture the narrow layout and list keyboard and screen reader checks that still need a run.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/materials-and-visuals/#omh-localization-review"><code>omh-localization-review</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-visual-qa"><code>omh-visual-qa</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-accessibility-audit"><code>omh-accessibility-audit</code></a></p>
+          <a class="text-link" href="/docs/design-orchestration/#evidence-title">Evidence for a rendered design</a>
+        </section>
+
+        <section class="docs-section" id="related">
+          <h2>Related AI workflows</h2>
+          <div class="reference-grid">
+            <a class="reference-link" href="/use-cases/ai-agents/"><span>AI workflow</span><h3>Multi-agent workflows in Hermes Agent</h3><p>Use OMH to choose Gemini or GPT by task, coordinate parallel agents, manage context and memory, and compare coding agents on the same bug fix.</p></a>
+            <a class="reference-link" href="/use-cases/local-llms/"><span>AI workflow</span><h3>Local LLMs, fine-tuning and inference with Hermes Agent</h3><p>Use OMH to check Ollama or vLLM, choose between RAG and LoRA, test quantization, benchmark inference latency and assess new model releases.</p></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span><a href="/docs/skills/">Skill instructions and examples</a></span><span><a href="/use-cases/">All use cases</a></span></footer>
+  </body>
+</html>

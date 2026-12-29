@@ -2770,11 +2770,31 @@ a.reference-link:hover,
   text-transform: uppercase;
 }
 
+.skills-page .docs-hero > p {
+  max-width: var(--measure);
+  color: var(--muted);
+}
+
+.skills-page .skill-updates {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.skill-updates strong {
+  color: var(--ink);
+}
+
+.skill-updates a {
+  color: var(--accent);
+}
+
 .skill-card__source {
   margin-top: 14px !important;
   font-size: 13px !important;
 }
 
+.skill-workflows a,
 .skill-card__source a,
 .skill-ref {
   color: var(--accent);
@@ -2861,6 +2881,59 @@ a.reference-link:hover,
 .use-case-examples {
   display: grid;
   gap: 12px;
+}
+
+.ai-question,
+#ai-workflows {
+  scroll-margin-top: 96px;
+}
+
+.ai-question > p,
+.ai-question h2 {
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .use-case-page .docs-toc--mobile {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 12px 0;
+  }
+
+  .use-case-page .docs-toc--mobile a {
+    padding: 6px 10px 6px 0;
+  }
+
+  .ai-question h2 {
+    font-size: 25px;
+  }
+}
+
+.ai-prompt {
+  max-width: var(--measure);
+  margin: 20px 0;
+  padding: 16px 20px;
+  background: var(--soft);
+  border-left: 2px solid var(--observed);
+}
+
+.ai-prompt strong {
+  font-size: 14px;
+}
+
+.ai-prompt p {
+  margin: 4px 0 0;
+  color: var(--ink);
+}
+
+.ai-skills {
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+.ai-skills a {
+  color: var(--accent);
 }
 
 .use-case-examples li {

@@ -1,4 +1,4 @@
-"""The public skill guide (site/docs/skills/) is rendered from skills/*/SKILL.md.
+"""The public skill guide comes from SKILL.md and optional full-contract.md.
 
 The Pages workflow re-renders it on every deploy, so a skill edit never needs a
 manual regen. These tests pin what the renderer must keep true on the current
@@ -8,9 +8,12 @@ and each card carries the skill's own words.
 
 from __future__ import annotations
 
+import html
 import importlib.util
+import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
@@ -61,6 +64,70 @@ class SiteSkillGuideTests(unittest.TestCase):
                 self.assertTrue(rec["why"] or rec["summary"])
                 self.assertIn(rec["lane"], {lane for lane, _, _ in self.mod.LANES})
 
+    def test_skill_links_and_structured_lists_match_the_visible_cards(self) -> None:
+        def items(page):
+            blocks = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)]
+            [listing] = [b for b in blocks if b["@type"] == "ItemList"]
+            links = listing["itemListElement"]
+            self.assertEqual(listing["numberOfItems"], len(links))
+            self.assertEqual([link["position"] for link in links], list(range(1, len(links) + 1)))
+            return [(link["name"], link["url"]) for link in links]
+
+        lanes = []
+        for _, key, _ in self.mod.LANES:
+            page = self.mod.render_lane(self.records, key)
+            slug, label, *_ = self.mod.LANE_PAGES[key]
+            base = f"/docs/skills/{slug}/"
+            lanes.append((label, self.mod.ORIGIN + base))
+            names = re.findall(r'<details class="skill-card" id="([^"]+)"', page)
+            self.assertEqual(items(page), [(name, self.mod.ORIGIN + base + "#" + name) for name in names])
+            for name in names:
+                with self.subTest(skill=name):
+                    link = f'<a href="{base}#{name}">Link to {name}</a>'
+                    self.assertEqual(self.page.count(link), 1)
+                    self.assertEqual(page.count(link), 1)
+        self.assertEqual(items(self.page), lanes)
+
+    def test_good_examples_follow_their_source_in_both_card_views(self) -> None:
+        pages = self.mod.pages(self.records)
+        for rec in self.records:
+            name = rec["name"]
+            with self.subTest(skill=name):
+                source = ROOT / "skills" / name
+                good = None
+                for rel in ("SKILL.md", "references/full-contract.md"):
+                    if not (source / rel).is_file():
+                        continue
+                    text = (source / rel).read_text(encoding="utf-8")
+                    good = re.search(r"Good example:\s*- Prompt: (.+)\n- Expected behavior: (.+)", text)
+                    if good:
+                        break
+                lane = pages[self.mod.lane_file(self.mod.lane_key(rec))]
+                for page in (self.page, lane):
+                    card = page.split(f'<details class="skill-card" id="{name}"', 1)[1].split("</details>", 1)[0]
+                    self.assertIn(f"/skills/{name}/SKILL.md", card)
+                    if not good:
+                        self.assertNotIn("skill-example__prompt", card)
+                        continue
+                    self.assertEqual((rec["prompt"], rec["expected"]), good.groups())
+                    self.assertIn(f"/skills/{name}/{rel}", card)
+                    for label, expected in zip(("prompt", "result"), good.groups(), strict=True):
+                        [body] = re.findall(rf'<p class="skill-example__{label}">(.*?)</p>', card)
+                        self.assertEqual(html.unescape(re.sub(r"<[^>]+>", "", body)), expected.replace("`", ""))
+
+    def test_related_links_come_from_public_skill_references(self) -> None:
+        records = {r["name"]: r for r in self.records}
+        for name, record in records.items():
+            card = self.page.split(f'id="{name}"', 1)[1].split("</details>", 1)[0]
+            linked = dict(record["related_links"])
+            with self.subTest(skill=name):
+                self.assertNotIn(name, linked)
+                self.assertTrue(set(record["related"]) <= linked.keys())
+                for neighbor, path in linked.items():
+                    self.assertTrue(neighbor in record["related"] or name in records[neighbor]["related"])
+                    self.assertEqual(path, self.mod.skill_path(records[neighbor]))
+                    self.assertIn(f'href="{path}">{neighbor}</a>', card)
+
     def test_shared_rail_lines_do_not_repeat_across_cards(self) -> None:
         counts: dict[str, int] = {}
         for rec in self.records:
@@ -83,6 +150,55 @@ class SiteSkillGuideTests(unittest.TestCase):
         # this override a filter leaves every lane heading on screen with no cards.
         css = (ROOT / "site" / "styles.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.skill-lane\[hidden\],\s*\.skill-card\[hidden\]\s*\{\s*display: none;")
+
+    def test_search_finds_workflows_and_examples_and_reveals_filtered_hashes(self) -> None:
+        # Run the generated script with just the DOM events and text sources it uses.
+        script = self.page.split("<script>", 1)[1].split("</script>", 1)[0]
+        harness = """
+const assert = require("node:assert/strict");
+const control = () => ({
+  addEventListener(event, fn) { this[event] = fn; },
+  setAttribute() {}
+});
+const input = control(), count = {}, all = control(), window = control();
+all.dataset = {laneFilter: "all"};
+const card = (name, fields) => ({
+  dataset: {lane: "code"}, classList: {contains: c => c === "skill-card"},
+  querySelectorAll(selectors) {
+    return Object.entries({"summary span": name, ...fields})
+      .filter(([key]) => selectors.split(", ").includes(key))
+      .map(([, textContent]) => ({textContent}));
+  },
+  scrollIntoView() { this.scrolled = true; }
+});
+const app = card("omh-llm-app-dev", {
+  ".skill-workflows a": "How do I diagnose a wrong answer in a RAG pipeline?",
+  ".skill-example p": "An invoice-field extractor"
+});
+const review = card("omh-code-review", {".skill-card__lead": "Review average coverage"});
+const ids = {"skill-search": input, "skill-count": count, "skill-expand": control(), "omh-code-review": review};
+const location = {hash: "#omh-code-review"};
+const document = {
+  getElementById: id => ids[id],
+  querySelectorAll: s => ({"[data-lane-filter]": [all], ".skill-card": [app, review], ".skill-lane": []})[s]
+};
+"""
+        checks = """
+for (const query of ["rag", "invoice-field extractor"]) {
+  input.value = query;
+  input.input();
+  assert.equal(count.textContent, "1");
+  assert.equal(app.hidden, false);
+  assert.equal(review.hidden, true);
+}
+window.hashchange();
+assert.equal(review.hidden, false);
+assert.equal(review.open, true);
+assert.equal(review.scrolled, true);
+assert.equal(count.textContent, "2");
+"""
+        result = subprocess.run(["node", "-"], input=harness + script + checks, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pages_workflow_refreshes_the_guide(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
