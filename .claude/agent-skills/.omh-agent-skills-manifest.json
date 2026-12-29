@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "4870d561742f5e2ec0b549cd824487159e050a48eb71ee1e3cb337ff7e374fa4",
+  "catalog_revision": "1a1810f751a05b3b5ee7d2b6ba48a2c0a248ac6f168919a4e74cec03dbaf5917",
   "files": {
     "omh-accessibility-audit/SKILL.md": "d5dfe3c5d4907485a754905ea9b576e21215be08e0425db08e678bdc474d94f4",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -66,9 +66,9 @@
     "omh-code-review/references/risk-selection.md": "4debf90097724b47e23f9ae0fac6290e60d6f7e52fa2edcf63f3ff06f192e04e",
     "omh-code-review/references/smell-baseline.md": "73ad8dd8b4e4652cea012de347fcbbf225d11a351935f928eecd4475a2575254",
     "omh-codebase-onboarding/SKILL.md": "a6bb9c36e30960a8454a63bdc8238f1beaddce8c5eb16447ce85da285605ad55",
-    "omh-codebase-uml/SKILL.md": "bbf26876977682947abcd023f1f7f135e6ca0950c250be12c6bb55f634c92375",
+    "omh-codebase-uml/SKILL.md": "48e98bcf7a94190bbcb2eab40a29ba6064dbcfa191bc532e198e887ee8e66294",
     "omh-codebase-uml/references/design-study.md": "e6722d7ad56cffffaf738cf5efbbdc17d6df96b6a037bd1d11614f319f5c1379",
-    "omh-codegraph-refresh/SKILL.md": "465c485b133c2f0134f711686588b980cbddd74c47f30f29e0764129b3d400d6",
+    "omh-codegraph-refresh/SKILL.md": "6769c75dfa169e3ed1a75e870647d3e7ab04efd190cc4907c533049049cb5e82",
     "omh-commit-pr-authoring/SKILL.md": "b47a6966bad2dacc78ff9042018ebc0afe8024539ad83b57c46ef5ca8d77632c",
     "omh-commit-pr-authoring/references/commit-and-pr-conventions.md": "b61ea0271331231e685e94a70c2787ca3bb4c74523e89540bd1dbaabcd35da99",
     "omh-commit-pr-authoring/toolkit/README.md": "5113cf156753524b72acfe3e6b627fa6a8a0afbd5b15a52b8de4990c796f16d5",

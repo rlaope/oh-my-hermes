@@ -314,8 +314,9 @@ from .screen import (
     cursor_up,
 )
 from .session_picker import DELETE as SESSION_DELETE
-from .session_picker import (CURRENT_NOT_DELETED, LOAD_OLDER, LOCAL_HISTORY, PICK, RENAME, PickerAction, SessionPicker,
-                             SessionRow, active_waiting_ids, pointer, session_rows)
+from .session_picker import (CURRENT_NOT_DELETED, FOLDER_BUSY, LOAD_OLDER, LOCAL_HISTORY, PICK, PROJECT_NEEDS_SHARED, RENAME,
+                             SET_PROJECT, PickerAction, SessionPicker, SessionRow, active_waiting_ids, pointer, session_rows)
+from .session_projects import Projects
 from .rewind_picker import KEYS as REWIND_PICKER_KEYS
 from .rewind_picker import PICK as REWIND_PICK
 from .rewind_picker import RewindPicker, rewind_rows
@@ -1483,6 +1484,7 @@ CALL_FAILED_PHRASES = {
     "command.dispatch": "run the command",
     "session.list": "list the stored sessions",
     "session.title": "rename the session",
+    "session.project": "change the project",
     "session.delete": "delete the session",
 }
 
@@ -11319,6 +11321,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return
         profile = self.launch_profile  # only the gateway's session info names its effective profile
         picker = SessionPicker([], current=self.stored_id, profiles=(), gateway_profile=profile, gateway_loading=True,
+                               projects=Projects(self.environ, gateway_profile=profile), project_editable=self.shared_gateway,
                                inventory_status="Reading local profiles…", gateway_status="Waiting for Hermes…")
         self._session_picker_from_colon = from_colon
         self.picker = picker
@@ -11480,7 +11483,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         typed = bool(draft) and self.list_asked_draft is not None and draft != self.list_asked_draft
         self.list_asked_draft = None
         self._session_picker_from_colon = from_colon
-        self.picker = SessionPicker(rows, current=self.stored_id, query=query, waiting=typed, next_page=next_page)
+        self.picker = SessionPicker(rows, current=self.stored_id, query=query, waiting=typed, next_page=next_page,
+                                    projects=Projects(self.environ, gateway_profile=self.launch_profile),
+                                    project_editable=self.shared_gateway)
         self._settle_list()
 
     def _picker_arms(self, event: Key | Paste) -> bool:
@@ -11612,14 +11617,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else:
                     self._read_local_picker_history(picker, row)
             return
-        if action.kind in (RENAME, SESSION_DELETE):  # the picker stays open, its row saying how the call went
+        if action.kind in (RENAME, SESSION_DELETE, SET_PROJECT):  # the picker stays open, its row saying how the call went
             row = next((row for row in self.picker.rows if row.id == action.session_id), None)
             if row is None or row.local is not None:
                 return
             if row.read_only:
                 self._edit_refused(self.picker, row.id, SESSION_EDIT_READ_ONLY)
                 return
-            self._edit_session(self.picker, action)
+            edit = self._set_project if action.kind == SET_PROJECT else self._edit_session
+            edit(self.picker, action)
             return
         if action.kind == PICK:
             row = picker.selected()
@@ -11918,6 +11924,45 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._say_unanswered(None, method, seconds)
 
         if self._request(method, params, done, refused, unanswered) is not None:
+            picker.asked(action)
+        else:
+            picker.refused(target, SESSION_EDIT_NOT_SENT)
+
+    def _set_project(self, picker: SessionPicker, action: PickerAction) -> None:
+        """Ctrl+E's pick: the gateway child's `session.project`, the owner's membership edit and, only with
+        "move folder too", its workspace move. A folder never moves under a running turn."""
+        target = action.session_id
+        row = next((row for row in picker.rows if row.local is None and row.id == target), None)
+        if row is None or row.read_only:
+            return
+        if not self.shared_gateway:
+            self._edit_refused(picker, target, PROJECT_NEEDS_SHARED)
+            return
+        current = target in (self.sid, self.stored_id) or self.stored_id in row.lineage
+        if action.folder and (self._busy() if current else row.running):
+            self._edit_refused(picker, target, FOLDER_BUSY)
+            return
+        params = {"session_id": self.sid if current and self.sid else target,
+                  "project_id": action.project_id}
+        if action.folder:
+            params["cwd"] = action.folder
+
+        def done(_result: dict[str, Any]) -> None:
+            picker.project_answered(target)
+
+        def refused(error: dict[str, Any]) -> bool:
+            picker.project_answered(target)
+            message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
+            if not self._edit_refused(picker, target, message):
+                self.transcript.add_aside(NoticeBlock(f"Project update: {message}.", NOTICE_WARN))
+            return True
+
+        def unanswered(seconds: float) -> None:
+            picker.project_answered(target)
+            if not self._edit_refused(picker, target, SESSION_EDIT_UNANSWERED.format(seconds=seconds)):
+                self._say_unanswered(None, "session.project", seconds)
+
+        if self._request("session.project", params, done, refused, unanswered) is not None:
             picker.asked(action)
         else:
             picker.refused(target, SESSION_EDIT_NOT_SENT)

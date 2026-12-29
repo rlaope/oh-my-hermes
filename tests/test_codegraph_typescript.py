@@ -20,6 +20,8 @@ class CodegraphTypescriptTests(unittest.TestCase):
     def setUp(self):
         tmp = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.root, self.home = tmp / "repo", tmp / "omh"
+        # A TMPDIR inside a checkout must not bind hints to the outer repository.
+        (self.root / ".git").mkdir(parents=True)
         self.enterContext(patch.dict(os.environ, {
             "OMH_HOME": str(self.home), "HERMES_HOME": str(tmp / "hermes"),
         }))

@@ -33,6 +33,7 @@ from ..awareness import (
 from ..memory_admission import read_project_memory_policy
 from ..metadata import MEMORY_PROVIDER_NAME
 from ..codegraph_hint import pre_edit_hint
+from .. import card_contract, codegraph_context
 from ..work_resume import resume_hint
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
@@ -881,10 +882,17 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     opened = main_session.open_turn(display_kind=_turn_display_kind(kwargs.get("conversation_history")), **kwargs) or {}
     if opened.get("action") or opened.get("alone"):
         return opened
-    payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    optional_graph: list[str] = []
+    payload = _with_room_instruction(_turn_context(optional_graph=optional_graph, **kwargs), _room_instruction(kwargs))
     payload = _with_room_instruction(payload, opened.get("context", ""))
     payload = _with_room_instruction(payload, media_instruction(parent_session_id=kwargs.get("parent_session_id")))
-    return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+    payload = _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+    # Price the final fence, joins and late instructions, not just the note.
+    if optional_graph and not (payload or {}).get("action") and not (payload or {}).get("block"):
+        candidate = _with_room_instruction(payload, optional_graph[0])
+        if candidate and turn_budget.codegraph_fits(optional_graph[0], str(candidate["context"])):
+            return candidate
+    return payload
 
 
 def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: Mapping) -> bool:
@@ -973,7 +981,7 @@ def _with_room_instruction(payload: dict[str, object] | None, note: str) -> dict
     return payload
 
 
-def _turn_context(**kwargs) -> dict[str, object] | None:
+def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] | None:
     """The turn's OMH context: role, status, route hint and the rest."""
     # A detached fork is not one of the session's turns, and gets nothing.
     # Hermes builds its background review and the `/btw` side question as a
@@ -1486,6 +1494,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                     context_parts.append(prior)
             if impact := pre_edit_hint(request_message, omh_home=omh_home):
                 context_parts.append(impact)
+            if card_contract.setting(Path(hermes_home), "codegraph_context") == "true":
+                if summary := codegraph_context.cached_summary(omh_home):
+                    optional_graph.append(summary)
         # In a console session, a choice the reply stops on goes through
         # Hermes' `clarify` picker rather than a prose list: on the session's
         # first turn, and on the person's next turn after a clarify timed out

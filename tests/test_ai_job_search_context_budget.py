@@ -747,7 +747,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Restoring those bodies reproduces main's 0a213608...5a52.
         # The revised category recommendations move only model-setup.
         # Restoring its prior body reproduces 734990cb...8a2c.
-        self.assertEqual(_digest(legacy_hashes), '6c5eae8c4a754cdbd2484766fba5464446ff34b2ed824184cec2efd747433198')
+        # Only codegraph-refresh and codebase-uml add JavaScript, Rust and Go (previously 6c5eae8c...3198).
+        self.assertEqual(_digest(legacy_hashes), '0e234a3d73fe811317691cab355626c447d0a912b58d3a0761c6a58bf9b0ca9b')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

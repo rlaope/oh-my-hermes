@@ -4,6 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh codegraph` now indexes JavaScript, Rust and Go alongside Python and
+  TypeScript.** A large drop in symbols keeps the previous cache unless you
+  pass `--force`. Enable `plugins.entries.omh.settings.codegraph_context` to
+  give local chat a cached list of production paths when the turn has room.
+  The option is off by default. (#4185)
+
+- **See and change a session’s project in `/sessions` and `/resume`.** On a shared
+  Hermes gateway, press Ctrl+E on an editable row to assign or remove a project
+  without switching sessions. Tab also moves the working folder between turns.
+  Hermes can repair a missing folder when assigning a project. (#4334 by @DanRioDev)
+
 - **Silent background notifications stay out of chat.** OMH no longer attaches
   an Agents update to a Hermes silence marker. The next visible reply can
   still show the pending update, including the end of a delegated run.
