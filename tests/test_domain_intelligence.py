@@ -58,6 +58,13 @@ def _domain_args(action: str, kind: str, reference: str, domain: str, *options: 
     return ["memory", action, "--scope-kind", kind, "--scope-ref", reference, "--domain", domain, *options]
 
 
+def _retire_sales_profile(paths, scope_ref, *, retired_by, reason):
+    return retire_domain_profile(
+        paths, scope_kind="organization", scope_ref=scope_ref, domain_id="sales",
+        retired_by=retired_by, reason=reason,
+    )
+
+
 class DomainIntelligenceTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_capture_review_approve_list_and_retire_lifecycle(self) -> None:
@@ -105,14 +112,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual(listing["counts"]["profiles"], 1)
             self.assertEqual(listing["profiles"][0]["profile_id"], profile["profile_id"])
 
-            retired = retire_domain_profile(
-                paths,
-                scope_kind="organization",
-                scope_ref="org-acme",
-                domain_id="sales",
-                retired_by="domain-curator",
-                reason="superseded",
-            )
+            retired = _retire_sales_profile(paths, "org-acme", retired_by="domain-curator", reason="superseded")
             self.assertEqual(retired["decision"], "retired")
             assert_fields(self, retired, "profile", revision=2, status="retired")
             self.assertEqual(list_domain_profiles(paths)["counts"]["profiles"], 0)
@@ -527,22 +527,8 @@ class DomainIntelligenceTests(unittest.TestCase):
             )["candidate"]
             approved = approve_domain_candidate(paths, str(candidate2["candidate_id"]), approved_by="operator-1")
             with self.assertRaisesRegex(ValueError, "invalid_review_reason_code"):
-                retire_domain_profile(
-                    paths,
-                    scope_kind="organization",
-                    scope_ref="org-av4",
-                    domain_id="sales",
-                    retired_by="operator-1",
-                    reason="because this is obsolete",
-                )
-            retired = retire_domain_profile(
-                paths,
-                scope_kind="organization",
-                scope_ref="org-av4",
-                domain_id="sales",
-                retired_by="operator-1",
-                reason="superseded",
-            )
+                _retire_sales_profile(paths, "org-av4", retired_by="operator-1", reason="because this is obsolete")
+            retired = _retire_sales_profile(paths, "org-av4", retired_by="operator-1", reason="superseded")
             self.assertEqual(approved["review"]["reviewer_claim"], "operator-1")
             self.assertEqual(retired["review"]["reason_code"], "superseded")
 

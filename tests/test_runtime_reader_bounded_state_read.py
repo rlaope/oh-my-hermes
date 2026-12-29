@@ -78,6 +78,13 @@ class ReversedJsonlLinesTests(unittest.TestCase):
             )
 
 
+def _last_progress_row(path, binding_id, instance_id):
+    return runtime_reader._last_valid_jsonl_row(
+        path, runtime_reader._valid_progress_event, binding_id, instance_id,
+        canonical=runtime_reader.canonical_progress_record,
+    )
+
+
 class LastValidProgressRowTests(unittest.TestCase):
     def test_reads_only_the_tail_of_a_large_log(self) -> None:
         binding_id = "run:run-a:codex"
@@ -104,13 +111,7 @@ class LastValidProgressRowTests(unittest.TestCase):
                 return handle
 
             with patch.object(io, "open", side_effect=counting_open):
-                row = runtime_reader._last_valid_jsonl_row(
-                    path,
-                    runtime_reader._valid_progress_event,
-                    binding_id,
-                    instance_id,
-                    canonical=runtime_reader.canonical_progress_record,
-                )
+                row = _last_progress_row(path, binding_id, instance_id)
 
         self.assertEqual(row, _progress_event(binding_id, instance_id, 20_000))
         # The answer sits in the final line, so one chunk is the whole read.
@@ -132,25 +133,13 @@ class LastValidProgressRowTests(unittest.TestCase):
                 for event in runtime_reader._read_jsonl(path)
                 if runtime_reader._valid_progress_event(event, binding_id, instance_id)
             ][-1]
-            row = runtime_reader._last_valid_jsonl_row(
-                path,
-                runtime_reader._valid_progress_event,
-                binding_id,
-                instance_id,
-                canonical=runtime_reader.canonical_progress_record,
-            )
+            row = _last_progress_row(path, binding_id, instance_id)
 
         self.assertEqual(row, expected)
 
     def test_absent_log_reads_as_empty(self) -> None:
         with TemporaryDirectory() as tmp:
-            row = runtime_reader._last_valid_jsonl_row(
-                Path(tmp) / "absent.jsonl",
-                runtime_reader._valid_progress_event,
-                "run:run-a:codex",
-                "inst-a",
-                canonical=runtime_reader.canonical_progress_record,
-            )
+            row = _last_progress_row(Path(tmp) / "absent.jsonl", "run:run-a:codex", "inst-a")
         self.assertEqual(row, {})
 
 

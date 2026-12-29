@@ -80,6 +80,10 @@ def _shell_confinement(worktree: Path):
     return prepare_fanout_filesystem_confinement(worktree, {}, (("/bin/sh", "-c", "exit 0"),))
 
 
+def _run_captured(command, worktree, env, **options):
+    return subprocess.run(command, cwd=worktree, env=env, text=True, capture_output=True, check=False, **options)
+
+
 class _ConfinedSpawnContract:
     """Real-sandbox checks every enforcing backend must pass on its own host."""
 
@@ -141,14 +145,7 @@ class _ConfinedSpawnContract:
                 str(outside),
             )
 
-            completed = subprocess.run(
-                confinement.command(argv),
-                cwd=worktree,
-                env={},
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            completed = _run_captured(confinement.command(argv), worktree, {})
 
             self.assertEqual(completed.returncode, 0)
             self.assertRegex(completed.stdout.strip(), r"^inside_exit=0 outside_exit=[1-9][0-9]*$")
@@ -761,9 +758,9 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(subprocess.run((str(program),), capture_output=True, text=True, check=True).stdout, "REAL\n")
             # The state the CLI writes on every run stays writable.
-            completed = subprocess.run(
+            completed = _run_captured(
                 confinement.command(("/bin/sh", "-c", f"mkdir -p '{cli / 'logs'}' && touch '{cli / 'sessions.db'}'")),
-                cwd=worktree, env=confinement.command_environment(), text=True, capture_output=True, check=False,
+                worktree, confinement.command_environment(),
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
@@ -842,10 +839,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertTrue(confinement.receipt["enforced"])
             command = confinement.command(argv)
             assert command is not None
-            completed = subprocess.run(
-                command, cwd=worktree, env=confinement.command_environment(),
-                text=True, capture_output=True, check=False,
-            )
+            completed = _run_captured(command, worktree, confinement.command_environment())
 
             self.assertEqual((completed.returncode, completed.stdout), (0, "ok\n"), completed.stderr)
 
@@ -888,10 +882,7 @@ print("write_synchronize=%s" % cf.CFPreferencesAppSynchronize(domain))
             defaults_command = confinement.command(defaults_argv)
             assert command is not None and defaults_command is not None
             try:
-                completed = subprocess.run(
-                    command, cwd=worktree, env=confinement.command_environment(),
-                    text=True, capture_output=True, check=False, timeout=60,
-                )
+                completed = _run_captured(command, worktree, confinement.command_environment(), timeout=60)
                 defaults = subprocess.run(
                     defaults_command, cwd=worktree, env=confinement.command_environment(), capture_output=True, check=False,
                 )
@@ -1255,9 +1246,9 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
         self, confinement: FanoutFilesystemConfinement, cwd: Path, script: str,
         environment: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            confinement.command(("/bin/sh", "-c", script)), cwd=cwd,
-            env=confinement.command_environment(environment), text=True, capture_output=True, check=False,
+        return _run_captured(
+            confinement.command(("/bin/sh", "-c", script)), cwd,
+            confinement.command_environment(environment),
         )
 
     def test_own_branch_commits_and_shared_metadata_stays_read_only(self) -> None:

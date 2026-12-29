@@ -99,6 +99,13 @@ def _session_info(session_id: str, **overrides: str) -> dict[str, str]:
     return info
 
 
+def _before_turn(case, session_id, user_message, *, is_first_turn):
+    return llm_hooks.pre_llm_call(
+        omh_home=str(case.omh_home), hermes_home=str(case.hermes_home),
+        session_id=session_id, user_message=user_message, is_first_turn=is_first_turn,
+    )
+
+
 class SectionTestCase(unittest.TestCase):
     def setUp(self) -> None:
         llm_hooks._reset_awareness_section_state()
@@ -111,23 +118,11 @@ class SectionTestCase(unittest.TestCase):
         self.hermes_home.mkdir()
 
     def first_turn_context(self, session_id: str) -> str:
-        payload = llm_hooks.pre_llm_call(
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-            session_id=session_id,
-            user_message=_PLAIN_REQUEST,
-            is_first_turn=True,
-        )
+        payload = _before_turn(self, session_id, _PLAIN_REQUEST, is_first_turn=True)
         return str((payload or {}).get("context", ""))
 
     def later_turn(self, session_id: str) -> str:
-        payload = llm_hooks.pre_llm_call(
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-            session_id=session_id,
-            user_message="thanks",
-            is_first_turn=False,
-        )
+        payload = _before_turn(self, session_id, "thanks", is_first_turn=False)
         return str((payload or {}).get("context", ""))
 
 
@@ -455,13 +450,7 @@ class DoctorDeliveryTests(SectionTestCase):
 
     def test_a_routed_first_turn_counts_the_section_once(self) -> None:
         llm_hooks.awareness_system_prompt_section(_session_info("s-routed"))
-        payload = llm_hooks.pre_llm_call(
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-            session_id="s-routed",
-            user_message=_ROUTED_REQUEST,
-            is_first_turn=True,
-        )
+        payload = _before_turn(self, "s-routed", _ROUTED_REQUEST, is_first_turn=True)
         context = str((payload or {}).get("context", ""))
         self.assertNotIn("[OMH Route Hint]", context)  # F7: computed, not injected
         self.assertNotIn(awareness_primer_context(), context)
@@ -504,13 +493,7 @@ class ForkedRenderTests(SectionTestCase):
     """A routed review fork renders under its parent's session id."""
 
     def routed_later_turn(self, session_id: str) -> str:
-        payload = llm_hooks.pre_llm_call(
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-            session_id=session_id,
-            user_message=_ROUTED_REQUEST,
-            is_first_turn=False,
-        )
+        payload = _before_turn(self, session_id, _ROUTED_REQUEST, is_first_turn=False)
         return str((payload or {}).get("context", ""))
 
     def test_a_fork_render_for_a_resumed_parent_keeps_the_per_turn_primer(self) -> None:

@@ -1308,6 +1308,13 @@ class ChatVocabularyContainmentTests(unittest.TestCase):
                 )
 
 
+def _active_codex_summary(event):
+    return {
+        "schema_version": "codex_progress_summary/v1", "status": "activity_observed",
+        "latest_progress_event": {"event_type": event},
+    }
+
+
 class SilentLossTests(unittest.TestCase):
     """DEFECT 6: four small losses, each real on its own."""
 
@@ -1380,11 +1387,7 @@ class SilentLossTests(unittest.TestCase):
             routed_reasoning_effort="xhigh",
             tokens_total=10,
             elapsed_seconds=5,
-            codex_progress_summary={
-                "schema_version": "codex_progress_summary/v1",
-                "status": "activity_observed",
-                "latest_progress_event": {"event_type": "repo_exploration"},
-            },
+            codex_progress_summary=_active_codex_summary("repo_exploration"),
         )
         rendered = {json.dumps(dict(signal)) for _ in range(5)}
         self.assertEqual(len(rendered), 1)
@@ -1404,11 +1407,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
 
     def test_a_refused_word_explains_itself_from_the_stored_event_alone(self) -> None:
         event = self._event(
-            codex_progress_summary={
-                "schema_version": "codex_progress_summary/v1",
-                "status": "activity_observed",
-                "latest_progress_event": {"event_type": "turn.completed"},
-            }
+            codex_progress_summary=_active_codex_summary("turn.completed")
         )
         record = progress_event_normalization(event)
         self.assertEqual(record["schema_version"], OWNER_PROGRESS_NORMALIZATION_SCHEMA_VERSION)
@@ -1427,11 +1426,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
         for event in (
             self._event(explicit_event_type="hallucinated_event"),
             self._event(
-                codex_progress_summary={
-                    "schema_version": "codex_progress_summary/v1",
-                    "status": "activity_observed",
-                    "latest_progress_event": {"event_type": "turn.completed"},
-                }
+                codex_progress_summary=_active_codex_summary("turn.completed")
             ),
         ):
             record = progress_event_normalization(event)
@@ -1456,11 +1451,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
             binding = build_run_binding("run-836-projection", "codex", now=_NOW)
             signal = build_safe_progress_signal(
                 executor_profile="codex",
-                codex_progress_summary={
-                    "schema_version": "codex_progress_summary/v1",
-                    "status": "activity_observed",
-                    "latest_progress_event": {"event_type": "turn.completed"},
-                },
+                codex_progress_summary=_active_codex_summary("turn.completed"),
             )
             event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)

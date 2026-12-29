@@ -35,6 +35,13 @@ def _stamp(moment):
     return moment.isoformat().replace("+00:00", "Z")
 
 
+def _successful_unit(unit_id, run_ref, finished_at):
+    return {
+        "unit_id": unit_id, "run_ref": run_ref, "status": "completed",
+        "process_succeeded": True, "finished_at": finished_at,
+    }
+
+
 class DispatchOutcomesTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
@@ -93,27 +100,9 @@ class DispatchOutcomesTest(unittest.TestCase):
         self._write_summary(
             FANOUT_A,
             [
-                {
-                    "unit_id": "referenced",
-                    "run_ref": f"{FANOUT_A}-referenced",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": after_plan,
-                },
-                {
-                    "unit_id": "early",
-                    "run_ref": f"{FANOUT_A}-early",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": before_plan,
-                },
-                {
-                    "unit_id": "silent",
-                    "run_ref": f"{FANOUT_A}-silent",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": after_plan,
-                },
+                _successful_unit("referenced", f"{FANOUT_A}-referenced", after_plan),
+                _successful_unit("early", f"{FANOUT_A}-early", before_plan),
+                _successful_unit("silent", f"{FANOUT_A}-silent", after_plan),
             ],
         )
 

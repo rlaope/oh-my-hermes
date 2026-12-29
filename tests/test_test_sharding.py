@@ -461,6 +461,21 @@ class RealInventoryTests(unittest.TestCase):
             self.assertRegex(entry.added, r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _plan_single_shard(root, plan_path):
+    return run_tool(
+        PLAN_PY, "--shards", "1", "--durations", str(root / "timings.json"),
+        "--quarantine", str(root / "quarantine.json"), "--out", str(plan_path),
+        "--start-dir", str(root),
+    )
+
+
+def _run_fixture_shard(root, plan_path, output, *options):
+    return run_tool(
+        RUN_PY, "--plan", str(plan_path), "--lane", "fixture", "--shard", "0",
+        *options, "--out", str(output), "--start-dir", str(root),
+    )
+
+
 class RunShardTests(unittest.TestCase):
     """run.py executes exactly the planned IDs, fail-closed on failures."""
 
@@ -511,47 +526,17 @@ class RunShardTests(unittest.TestCase):
             # No quarantined module in this fixture: point the quarantine at
             # nothing by using an empty entries file instead.
             write_json(root / "quarantine.json", {"version": 1, "entries": []})
-            result = run_tool(
-                PLAN_PY,
-                "--shards",
-                "1",
-                "--durations",
-                str(root / "timings.json"),
-                "--quarantine",
-                str(root / "quarantine.json"),
-                "--out",
-                str(plan_path),
-                "--start-dir",
-                str(root),
-            )
+            result = _plan_single_shard(root, plan_path)
             self.assertEqual(result.returncode, 0, result.stderr)
             out = root / "result.json"
-            ran = run_tool(
-                RUN_PY,
-                "--plan",
-                str(plan_path),
-                "--lane",
-                "fixture",
-                "--shard",
-                "0",
-                "--out",
-                str(out),
-                "--start-dir",
-                str(root),
-            )
+            ran = _run_fixture_shard(root, plan_path, out)
             self.assertNotEqual(ran.returncode, 0)
             payload = json.loads(out.read_text(encoding="utf-8"))
             assert_fields(self, payload, failures=["test_delta.TestDelta.test_bad"], attempt=1)
-            ran = run_tool(
-                RUN_PY, "--plan", str(plan_path), "--lane", "fixture", "--shard", "0",
-                "--attempt", "3", "--out", str(out), "--start-dir", str(root),
-            )
+            ran = _run_fixture_shard(root, plan_path, out, "--attempt", "3")
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["attempt"], 3)
-            ran = run_tool(
-                RUN_PY, "--plan", str(plan_path), "--lane", "fixture", "--shard", "0",
-                "--attempt", "0", "--out", str(root / "never.json"), "--start-dir", str(root),
-            )
+            ran = _run_fixture_shard(root, plan_path, root / "never.json", "--attempt", "0")
             self.assertEqual(ran.returncode, 2)
             self.assertFalse((root / "never.json").exists())
 
@@ -582,34 +567,10 @@ class RunShardTests(unittest.TestCase):
             plan_path = root / "plan.json"
             write_json(root / "quarantine.json", {"version": 1, "entries": []})
             write_json(root / "timings.json", {"version": 1, "durations": {}})
-            result = run_tool(
-                PLAN_PY,
-                "--shards",
-                "1",
-                "--durations",
-                str(root / "timings.json"),
-                "--quarantine",
-                str(root / "quarantine.json"),
-                "--out",
-                str(plan_path),
-                "--start-dir",
-                str(root),
-            )
+            result = _plan_single_shard(root, plan_path)
             self.assertEqual(result.returncode, 0, result.stderr)
             out = root / "result.json"
-            ran = run_tool(
-                RUN_PY,
-                "--plan",
-                str(plan_path),
-                "--lane",
-                "fixture",
-                "--shard",
-                "0",
-                "--out",
-                str(out),
-                "--start-dir",
-                str(root),
-            )
+            ran = _run_fixture_shard(root, plan_path, out)
             self.assertNotEqual(ran.returncode, 0)
             payload = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(payload["failures"], ["test_subtests.TestSub.test_sub_failure"])
@@ -659,56 +620,18 @@ class RunShardTests(unittest.TestCase):
             plan_path = root / "plan.json"
             write_json(root / "quarantine.json", {"version": 1, "entries": []})
             write_json(root / "timings.json", {"version": 1, "durations": {}})
-            result = run_tool(
-                PLAN_PY,
-                "--shards",
-                "1",
-                "--durations",
-                str(root / "timings.json"),
-                "--quarantine",
-                str(root / "quarantine.json"),
-                "--out",
-                str(plan_path),
-                "--start-dir",
-                str(root),
-            )
+            result = _plan_single_shard(root, plan_path)
             self.assertEqual(result.returncode, 0, result.stderr)
 
             # Test serial runner
             out_serial = root / "result_serial.json"
-            ran_serial = run_tool(
-                RUN_PY,
-                "--plan",
-                str(plan_path),
-                "--lane",
-                "fixture",
-                "--shard",
-                "0",
-                "--out",
-                str(out_serial),
-                "--start-dir",
-                str(root),
-            )
+            ran_serial = _run_fixture_shard(root, plan_path, out_serial)
             self.assertNotEqual(ran_serial.returncode, 0)
             payload_serial = json.loads(out_serial.read_text(encoding="utf-8"))
 
             # Test worker runner (--workers 2)
             out_worker = root / "result_worker.json"
-            ran_worker = run_tool(
-                RUN_PY,
-                "--plan",
-                str(plan_path),
-                "--lane",
-                "fixture",
-                "--shard",
-                "0",
-                "--workers",
-                "2",
-                "--out",
-                str(out_worker),
-                "--start-dir",
-                str(root),
-            )
+            ran_worker = _run_fixture_shard(root, plan_path, out_worker, "--workers", "2")
             self.assertNotEqual(ran_worker.returncode, 0)
             payload_worker = json.loads(out_worker.read_text(encoding="utf-8"))
 

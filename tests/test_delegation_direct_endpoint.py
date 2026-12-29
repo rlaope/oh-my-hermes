@@ -933,15 +933,19 @@ class StatusNamesTheEndpointTest(GuardTestCase):
                 )
 
 
+def _write_test_route(case, session_id, task_id, *, model, provider, **options):
+    return write_route_with_baseline(
+        case.home, omh_home=case.omh_home, session_id=session_id, task_id=task_id,
+        model=model, provider=provider, **options,
+    )
+
+
 class RestoreIsNotASwitchTest(GuardTestCase):
     def test_restoring_the_persons_provider_beside_a_direct_endpoint_is_not_refused(self) -> None:
         for person in ("person-provider", "bedrock"):
             with self.subTest(person=person):
                 self.write_config(f"  provider: '{person}'\n")
-                routed = write_route_with_baseline(
-                    self.home, omh_home=self.omh_home, session_id="s1", task_id="t1",
-                    model="routed-model", provider="og",
-                )
+                routed = _write_test_route(self, "s1", "t1", model="routed-model", provider="og")
                 self.assertEqual(routed["status"], "routed", routed)
                 with self.config.open("a", encoding="utf-8") as handle:
                     handle.write(f"  base_url: {ENDPOINT}\n")
@@ -995,13 +999,8 @@ class FrozenWorkerConfigTest(GuardTestCase):
             )
             self.assert_refused(raw, before, "frozen_worker_config", ["config.yaml"])
 
-            guarded = write_route_with_baseline(
-                self.home,
-                omh_home=self.omh_home,
-                session_id="card-s",
-                task_id="card-t",
-                model="routed-model",
-                provider="openrouter",
+            guarded = _write_test_route(
+                self, "card-s", "card-t", model="routed-model", provider="openrouter",
                 reasoning_effort="high",
             )
             self.assert_refused(guarded, before, "frozen_worker_config", ["config.yaml"])
@@ -1082,14 +1081,7 @@ class FrozenWorkerConfigTest(GuardTestCase):
 
     def test_clear_and_baseline_restore_still_work_under_frozen_worker(self) -> None:
         self.write_config("  model: person-model\n  provider: anthropic\n")
-        written = write_route_with_baseline(
-            self.home,
-            omh_home=self.omh_home,
-            session_id="s1",
-            task_id="t1",
-            model="temp-model",
-            provider="openrouter",
-        )
+        written = _write_test_route(self, "s1", "t1", model="temp-model", provider="openrouter")
         self.assertEqual(written["status"], "routed", written)
         with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
             restored = restore_delegation_baseline(
@@ -1103,14 +1095,7 @@ class FrozenWorkerConfigTest(GuardTestCase):
 
     def test_dispatch_route_hooks_skip_file_state_under_frozen_worker(self) -> None:
         self.write_config("  max_iterations: 50\n")
-        other = write_route_with_baseline(
-            self.home,
-            omh_home=self.omh_home,
-            session_id="other-s",
-            task_id="other-t",
-            model="other-model",
-            provider="openrouter",
-        )
+        other = _write_test_route(self, "other-s", "other-t", model="other-model", provider="openrouter")
         self.assertEqual(other["status"], "routed", other)
         before = self.config.read_bytes()
         record_before = delegation_route_restore_path(self.omh_home).read_bytes()

@@ -26,6 +26,10 @@ class _CompletedProcess:
         self.stderr = stderr
 
 
+def _assess_tree(case, observations, *, current_tree):
+    return assess_quality_evidence(case.package, observations, omh_home=case.omh_home, current_tree=current_tree)
+
+
 class QualityEvidenceRecordsTests(unittest.TestCase):
     def setUp(self) -> None:
         # addCleanup (not tearDown): registered immediately so a later
@@ -294,9 +298,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         observation = self._observation(observed_tree="tree-aaa")
         self.assertEqual(validate_quality_evidence_observation(observation, self.package), [])
 
-        assessment = assess_quality_evidence(
-            self.package, [observation], omh_home=self.omh_home, current_tree="tree-aaa"
-        )
+        assessment = _assess_tree(self, [observation], current_tree="tree-aaa")
 
         self.assertEqual(assessment["dimensions"]["source_freshness"]["status"], "satisfied")
         self.assertEqual(assessment["dimensions"]["scenario_coverage"]["status"], "satisfied")
@@ -305,9 +307,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
     def test_evidence_observed_against_another_tree_is_stale(self) -> None:
         observation = self._observation(observed_tree="tree-aaa")
 
-        assessment = assess_quality_evidence(
-            self.package, [observation], omh_home=self.omh_home, current_tree="tree-bbb"
-        )
+        assessment = _assess_tree(self, [observation], current_tree="tree-bbb")
 
         self.assertIn("stale_tree", assessment["reasons"])
         self.assertEqual(assessment["dimensions"]["source_freshness"]["status"], "unsatisfied")
@@ -319,9 +319,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         record = self.omh_home / str(observation["record_ref"])
         before = record.read_text(encoding="utf-8")
 
-        assess_quality_evidence(
-            self.package, [observation], omh_home=self.omh_home, current_tree="tree-bbb"
-        )
+        _assess_tree(self, [observation], current_tree="tree-bbb")
 
         self.assertEqual(observation["observed_tree"], "tree-aaa")
         self.assertEqual(record.read_text(encoding="utf-8"), before)
@@ -330,9 +328,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         fresh = self._observation(evidence_id="fresh", observed_tree="tree-bbb")
         stale = self._observation(evidence_id="stale", observed_tree="tree-aaa")
 
-        assessment = assess_quality_evidence(
-            self.package, [fresh, stale], omh_home=self.omh_home, current_tree="tree-bbb"
-        )
+        assessment = _assess_tree(self, [fresh, stale], current_tree="tree-bbb")
 
         self.assertEqual(assessment["dimensions"]["source_freshness"]["status"], "unsatisfied")
         self.assertEqual(assessment["dimensions"]["source_freshness"]["evidence_ids"], ["fresh"])
@@ -342,9 +338,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         self.assertNotIn("observed_tree", observation)
 
         baseline = assess_quality_evidence(self.package, [observation], omh_home=self.omh_home)
-        with_current_tree = assess_quality_evidence(
-            self.package, [observation], omh_home=self.omh_home, current_tree="tree-bbb"
-        )
+        with_current_tree = _assess_tree(self, [observation], current_tree="tree-bbb")
 
         self.assertEqual(with_current_tree, baseline)
         self.assertNotIn("stale_tree", with_current_tree["reasons"])
@@ -368,9 +362,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         payload["observed_tree"] = "tree-bbb"
         record.write_text(json.dumps(payload), encoding="utf-8")
 
-        assessment = assess_quality_evidence(
-            self.package, [observation], omh_home=self.omh_home, current_tree="tree-aaa"
-        )
+        assessment = _assess_tree(self, [observation], current_tree="tree-aaa")
         self.assertIn("unresolved_observed_record", assessment["reasons"])
 
     def test_builder_stamps_the_observed_tree_only_when_one_is_supplied(self) -> None:

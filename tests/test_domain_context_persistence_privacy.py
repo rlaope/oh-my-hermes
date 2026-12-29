@@ -15,6 +15,13 @@ from omh.workflows.domain_intelligence import retire_domain_profile
 from omh.wrapper_sessions import create_or_resume_wrapper_session
 
 
+def _open_discord_session(case, metadata, binding_factory):
+    return create_or_resume_wrapper_session(
+        case.paths, case.message, source="discord", source_metadata=metadata,
+        _host_project_binding_factory=binding_factory,
+    )
+
+
 class DomainContextPersistencePrivacyMixin:
     def test_applied_interaction_leaves_authoritative_sources_unchanged(self) -> None:
         from test_domain_context_privacy import (
@@ -57,13 +64,7 @@ class DomainContextPersistencePrivacyMixin:
             return self._binding_factory()
 
         metadata = {"source_event_id": "event-002", "channel_ref": "channel-002"}
-        first = create_or_resume_wrapper_session(
-            self.paths,
-            self.message,
-            source="discord",
-            source_metadata=metadata,
-            _host_project_binding_factory=binding_factory,
-        )
+        first = _open_discord_session(self, metadata, binding_factory)
         self.assertIn("domain_routing_context", first["interaction"])
         self.assertNotIn("domain_routing_context", first["session"])
 
@@ -74,13 +75,7 @@ class DomainContextPersistencePrivacyMixin:
             domain_id=str(self.profile["domain_id"]),
             reason="superseded",
         )
-        second = create_or_resume_wrapper_session(
-            self.paths,
-            self.message,
-            source="discord",
-            source_metadata=metadata,
-            _host_project_binding_factory=binding_factory,
-        )
+        second = _open_discord_session(self, metadata, binding_factory)
 
         self.assertTrue(second["resumed"])
         self.assertNotIn("domain_routing_context", second["interaction"])
@@ -112,12 +107,8 @@ class DomainContextPersistencePrivacyMixin:
         from test_domain_context_privacy import _assert_no_private_material
 
         self._applied_interaction()
-        create_or_resume_wrapper_session(
-            self.paths,
-            self.message,
-            source="discord",
-            source_metadata={"source_event_id": "event-004", "channel_ref": "channel-004"},
-            _host_project_binding_factory=self._binding_factory,
+        _open_discord_session(
+            self, {"source_event_id": "event-004", "channel_ref": "channel-004"}, self._binding_factory,
         )
         start_codex_delegation_lifecycle(
             self.paths,

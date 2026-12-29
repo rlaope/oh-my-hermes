@@ -944,6 +944,13 @@ class RouteVocabularyPolicyTests(unittest.TestCase):
                     self.assertIn(entry["model_id"], catalog_models, (profile, role))
 
 
+def _synthetic_model(reasoning_efforts):
+    return {
+        "model_id": "synthetic-model", "label": "synthetic", "tier": "frontier",
+        "recommended_roles": ("brain",), "reasoning_efforts": reasoning_efforts,
+    }
+
+
 class EffortLadderTests(unittest.TestCase):
     def test_canonical_ladder_is_weakest_to_strongest(self) -> None:
         self.assertEqual(
@@ -1019,13 +1026,7 @@ class EffortLadderTests(unittest.TestCase):
 
         synthetic = {
             "codex": (
-                {
-                    "model_id": "synthetic-model",
-                    "label": "synthetic",
-                    "tier": "frontier",
-                    "recommended_roles": ("brain",),
-                    "reasoning_efforts": ("low", "xhigh"),
-                },
+                _synthetic_model(("low", "xhigh")),
             ),
         }
         with mock.patch.dict(EXECUTOR_MODEL_OPTIONS, synthetic, clear=True):
@@ -1039,13 +1040,7 @@ class EffortLadderTests(unittest.TestCase):
     def test_canonical_lower_rungs_clamp_across_holes(self) -> None:
         synthetic = {
             "codex": (
-                {
-                    "model_id": "synthetic-model",
-                    "label": "synthetic",
-                    "tier": "frontier",
-                    "recommended_roles": ("brain",),
-                    "reasoning_efforts": ("off", "low", "high"),
-                },
+                _synthetic_model(("off", "low", "high")),
             ),
         }
         with mock.patch.dict(EXECUTOR_MODEL_OPTIONS, synthetic, clear=True):
@@ -1063,13 +1058,7 @@ class EffortLadderTests(unittest.TestCase):
 
         synthetic = {
             "codex": (
-                {
-                    "model_id": "synthetic-model",
-                    "label": "synthetic",
-                    "tier": "frontier",
-                    "recommended_roles": ("brain",),
-                    "reasoning_efforts": (),
-                },
+                _synthetic_model(()),
             ),
         }
         with mock.patch.dict(EXECUTOR_MODEL_OPTIONS, synthetic, clear=True):

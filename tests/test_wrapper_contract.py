@@ -635,6 +635,13 @@ def _comparison_table() -> str:
     )
 
 
+def _research_rendering(body, *, claim_boundary="Research summary is not execution evidence.", **options):
+    return messenger_rendering_contract(
+        visible_prefix="[omh] research", first_line="[omh] research - 비교 결과입니다.",
+        body=body, claim_boundary=claim_boundary, **options,
+    )
+
+
 class WrapperContractTests(unittest.TestCase):
     def test_omh_orchestration_guidance_is_optional_for_first_use(self) -> None:
         route = {
@@ -2030,12 +2037,7 @@ class WrapperContractTests(unittest.TestCase):
             ]
         )
 
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Research summary is not execution evidence.",
-        )
+        rendering = _research_rendering(body)
 
         # Three narrow columns, so this table keeps its columns inside a fence
         # rather than becoming bullets. Either way the markdown table itself is
@@ -2058,13 +2060,7 @@ class WrapperContractTests(unittest.TestCase):
             ]
         )
 
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Research summary is not execution evidence.",
-            render_profile="rich_markdown",
-        )
+        rendering = _research_rendering(body, render_profile="rich_markdown")
 
         assert_fields(self, rendering, render_profile="rich_markdown", body_format="rich_markdown")
         self.assertEqual(rendering["body_text"], body)
@@ -2116,12 +2112,7 @@ class WrapperContractTests(unittest.TestCase):
             ]
         )
 
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Research summary is not execution evidence.",
-        )
+        rendering = _research_rendering(body)
 
         self.assertEqual(rendering["body_text"], "- Hermes: 강점: Gateway")
         self.assertIn("markdown_table_to_bullets", rendering["transforms_applied"])
@@ -2136,12 +2127,7 @@ class WrapperContractTests(unittest.TestCase):
             ]
         )
 
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Research summary is not execution evidence.",
-        )
+        rendering = _research_rendering(body)
 
         # The claim is about the cells, not the shape that carries them: an
         # escaped pipe and one inside a code span both survive the transform.
@@ -2182,12 +2168,7 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_native_render_uses_messenger_safe_body_for_tables(self) -> None:
         body = _comparison_table()
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Not execution evidence.",
-        )
+        rendering = _research_rendering(body, claim_boundary="Not execution evidence.")
         rendered = render_native_command_response(
             {
                 "thread_key": "discord:c1:m1",
@@ -2303,12 +2284,8 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_native_render_stays_silent_for_a_rich_profile_body_that_keeps_tables(self) -> None:
         body = _comparison_table()
-        rendering = messenger_rendering_contract(
-            visible_prefix="[omh] research",
-            first_line="[omh] research - 비교 결과입니다.",
-            body=body,
-            claim_boundary="Not execution evidence.",
-            render_profile="rich_markdown",
+        rendering = _research_rendering(
+            body, claim_boundary="Not execution evidence.", render_profile="rich_markdown",
         )
 
         rendered = render_native_command_response(

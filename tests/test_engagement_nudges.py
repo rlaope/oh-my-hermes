@@ -50,6 +50,12 @@ from omh.plugin_bundle.omh.hooks.session_hooks import subagent_start
 from omh.plugin_bundle.omh.todo_store import build_todo_record, write_todo
 
 
+def _successful_tool_call(tool_name, result, **details):
+    return annotate_engagement_nudge(
+        tool_call_id=uuid4().hex, status="ok", tool_name=tool_name, result=result, **details,
+    )
+
+
 class EngagementNudgeTestCase(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -83,14 +89,9 @@ class EngagementNudgeTestCase(unittest.TestCase):
                 json.dumps({"success": True}) if tool == "patch" else "ok"
             )
         return [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name=tool,
-                result=result,
-                args={"path": "same.py" if same_args else f"file-{index}.py"},
-                session_id=session,
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                tool, result, args={"path": "same.py" if same_args else f"file-{index}.py"},
+                session_id=session, omh_home=self.home, hermes_home=self.home,
             )
             for index in (next(self.calls) for _ in range(times))
         ]
@@ -310,13 +311,8 @@ class NudgeRidesTheToolResultTests(EngagementNudgeTestCase):
         reset_nudge_budget()
         reset_engagement_declines()
         carried = [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="write_file",
-                result="[1, 2, 3]",
-                session_id="s2",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                "write_file", "[1, 2, 3]", session_id="s2", omh_home=self.home, hermes_home=self.home,
             )
             for _ in range(PLAN_NUDGE_FILE_MUTATION_THRESHOLD + 1)
         ]
@@ -453,23 +449,13 @@ class DistinctSearchTests(EngagementNudgeTestCase):
         # this is the property that says the nudge is using it rather than
         # something of its own.
         for _ in range(DELEGATION_NUDGE_DIRECT_READ_THRESHOLD):
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"pattern": "def x", "path": "src"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", "ok", args={"pattern": "def x", "path": "src"}, session_id="s1",
+                omh_home=self.home, hermes_home=self.home,
             )
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"path": "src", "pattern": "def x"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", "ok", args={"path": "src", "pattern": "def x"}, session_id="s1",
+                omh_home=self.home, hermes_home=self.home,
             )
 
         self.assertEqual(engagement_nudge_declines().get("below_read_threshold"), 10)
@@ -487,20 +473,18 @@ class DistinctSearchTests(EngagementNudgeTestCase):
         fired = []
         for tool in sorted(nudges.DIRECT_READ_TOOLS):
             fired.append(
-                annotate_engagement_nudge(
-                    tool_call_id=uuid4().hex, status="ok",
-                    tool_name=tool, result="ok", args={"path": "same.py"},
-                    session_id="s1", omh_home=self.home, hermes_home=self.home,
+                _successful_tool_call(
+                    tool, "ok", args={"path": "same.py"}, session_id="s1", omh_home=self.home,
+                    hermes_home=self.home,
                 )
                 is not None
             )
         self.assertNotIn(True, fired)
         self.assertEqual(len(nudges.DIRECT_READ_TOOLS), DELEGATION_NUDGE_DIRECT_READ_THRESHOLD - 1)
 
-        last = annotate_engagement_nudge(
-            tool_call_id=uuid4().hex, status="ok",
-            tool_name="read_file", result="ok", args={"path": "other.py"},
-            session_id="s1", omh_home=self.home, hermes_home=self.home,
+        last = _successful_tool_call(
+            "read_file", "ok", args={"path": "other.py"}, session_id="s1", omh_home=self.home,
+            hermes_home=self.home,
         )
 
         self.assertIsNotNone(last)
@@ -529,14 +513,9 @@ class NudgeBudgetSurvivesARestartTests(EngagementNudgeTestCase):
 
     def _spend(self, session: str, start: int, count: int) -> list[bool]:
         return [
-            annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result="ok",
-                args={"path": f"file-{index}.py"},
-                session_id=session,
-                omh_home=self.home,
-                hermes_home=self.home,
+            _successful_tool_call(
+                "search_files", "ok", args={"path": f"file-{index}.py"}, session_id=session,
+                omh_home=self.home, hermes_home=self.home,
             )
             is not None
             for index in range(start, start + count)
@@ -610,14 +589,9 @@ class NudgeBudgetSurvivesARestartTests(EngagementNudgeTestCase):
     def test_the_store_holds_counters_and_no_call_text(self) -> None:
         sentinel = "ZZNUDGEARGSENTINELZZ"
         for index in range(DELEGATION_NUDGE_DIRECT_READ_THRESHOLD + 2):
-            _ = annotate_engagement_nudge(
-                tool_call_id=uuid4().hex, status="ok",
-                tool_name="search_files",
-                result=f"{sentinel}-result",
-                args={"pattern": sentinel, "path": f"src/{index}"},
-                session_id="s1",
-                omh_home=self.home,
-                hermes_home=self.home,
+            _ = _successful_tool_call(
+                "search_files", f"{sentinel}-result", args={"pattern": sentinel, "path": f"src/{index}"},
+                session_id="s1", omh_home=self.home, hermes_home=self.home,
             )
 
         written = engagement_nudge_store_path(self.home).read_text(encoding="utf-8")

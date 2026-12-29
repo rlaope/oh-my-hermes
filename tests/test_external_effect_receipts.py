@@ -1368,6 +1368,13 @@ class ReceiptStoreScopeTests(unittest.TestCase):
             self.assertEqual(len(read_external_effect_receipts(paths, run_id=run_id)), 1)
 
 
+def _mint_delivery_receipt(paths):
+    return mint_external_effect_receipt(
+        paths, effect_id="delivery:prep-1", action="message_sent", acting_surface="adapter_quality_delivery",
+        observed_result="succeeded", external_ref="slack:message-1",
+    )
+
+
 class ReceiptStoreDurabilityTests(unittest.TestCase):
     """DEFECT 6: a torn write must not take the next record with it."""
 
@@ -1418,14 +1425,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             store_path.parent.mkdir(parents=True, exist_ok=True)
             store_path.mkdir()
 
-            failed = mint_external_effect_receipt(
-                paths,
-                effect_id="delivery:prep-1",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                external_ref="slack:message-1",
-            )
+            failed = _mint_delivery_receipt(paths)
 
             self.assertEqual(failed["schema_version"], EXTERNAL_EFFECT_MINT_RESULT_SCHEMA_VERSION)
             self.assertFalse(failed["minted"])
@@ -1438,14 +1438,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             assert_fields(self, logged, 0, effect_id="delivery:prep-1", outcome="not_written")
 
             store_path.rmdir()
-            recovered = mint_external_effect_receipt(
-                paths,
-                effect_id="delivery:prep-1",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                external_ref="slack:message-1",
-            )
+            recovered = _mint_delivery_receipt(paths)
 
             self.assertTrue(recovered["minted"])
             self.assertEqual(recovered["outcome"], "recorded")
@@ -1581,22 +1574,8 @@ class ReceiptIdempotencyTests(unittest.TestCase):
 
     def test_mint_reports_a_replay_as_already_recorded(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            first = mint_external_effect_receipt(
-                paths,
-                effect_id="delivery:prep-1",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                external_ref="slack:message-1",
-            )
-            replay = mint_external_effect_receipt(
-                paths,
-                effect_id="delivery:prep-1",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                external_ref="slack:message-1",
-            )
+            first = _mint_delivery_receipt(paths)
+            replay = _mint_delivery_receipt(paths)
 
             self.assertTrue(first["minted"])
             self.assertEqual(first["outcome"], "recorded")

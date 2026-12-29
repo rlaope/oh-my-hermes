@@ -398,6 +398,10 @@ class CatalogTranscriptionTests(unittest.TestCase):
                 )
 
 
+def _install_skill_router(paths):
+    return _install_plugin(paths, "typesafe-skill-router", "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n")
+
+
 class PostureTests(unittest.TestCase):
     def test_a_home_with_no_plugins_is_absent(self) -> None:
         with temporary_project(_paths) as paths:
@@ -551,11 +555,7 @@ class PostureTests(unittest.TestCase):
 
     def test_a_read_hook_declaration_establishes_the_overlap(self) -> None:
         with temporary_project(_paths) as paths:
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+            _install_skill_router(paths)
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
@@ -930,11 +930,7 @@ class DoctorCheckTests(unittest.TestCase):
 
     def test_a_hook_overlap_warns_and_names_the_shared_hook(self) -> None:
         with temporary_project(_paths) as paths:
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+            _install_skill_router(paths)
             _enable(paths, "typesafe-skill-router")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
 
@@ -989,11 +985,7 @@ class DoctorCheckTests(unittest.TestCase):
         # that it was missing and an operator whose sweep was complete read
         # about a directory OMH could not clear.
         with temporary_project(_paths) as paths:
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+            _install_skill_router(paths)
             _enable(paths, "typesafe-skill-router")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
 

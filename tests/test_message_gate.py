@@ -234,6 +234,10 @@ class PayloadShapeTests(unittest.TestCase):
         self.assertEqual(render_message_gate_lines({}), [])
 
 
+def _delegate_to_codex(message, *, source, **options):
+    return build_chat_interaction_payload(message, source=source, executor_target="codex", mode="delegate", **options)
+
+
 class WiringTests(unittest.TestCase):
     """Where the gate attaches -- and, more importantly, where it must not."""
 
@@ -286,9 +290,7 @@ class WiringTests(unittest.TestCase):
     def test_every_follow_up_fits_one_message_on_every_platform(self) -> None:
         for source in ("discord", "slack", "telegram", "generic", "hermes"):
             with self.subTest(source=source):
-                rendering = build_chat_interaction_payload(
-                    CODING_MESSAGE, source=source, executor_target="codex", mode="delegate"
-                )["chat_response"]["messenger_rendering"]
+                rendering = _delegate_to_codex(CODING_MESSAGE, source=source)["chat_response"]["messenger_rendering"]
                 ceiling = int(rendering["chunking"]["max_recommended_chars"])
                 for text in rendering["follow_up_texts"]:
                     self.assertLessEqual(len(text), ceiling)
@@ -296,9 +298,7 @@ class WiringTests(unittest.TestCase):
     def test_the_gated_body_still_chunks_under_every_platform_ceiling(self) -> None:
         for source in ("discord", "slack", "telegram"):
             with self.subTest(source=source):
-                rendering = build_chat_interaction_payload(
-                    CODING_MESSAGE, source=source, executor_target="codex", mode="delegate"
-                )["chat_response"]["messenger_rendering"]
+                rendering = _delegate_to_codex(CODING_MESSAGE, source=source)["chat_response"]["messenger_rendering"]
                 ceiling = int(rendering["chunking"]["hard_limit_chars"])
                 for chunk in rendering["chunked_body_texts"]:
                     self.assertLessEqual(len(chunk), ceiling)
@@ -309,9 +309,7 @@ class WiringTests(unittest.TestCase):
         # default `metadata_only` posture the message must not appear anywhere
         # a messenger would post, in any form.
         marker = "SENTINELTOKEN0413"
-        payload = build_chat_interaction_payload(
-            f"{CODING_MESSAGE} {marker}", source="discord", executor_target="codex", mode="delegate"
-        )
+        payload = _delegate_to_codex(f"{CODING_MESSAGE} {marker}", source="discord")
         self.assertEqual(payload["redaction_policy"], "metadata_only")
         self.assertNotIn("message", payload)
         response = payload["chat_response"]
@@ -328,13 +326,7 @@ class WiringTests(unittest.TestCase):
 
     def test_an_admitted_message_reaches_the_task_row_and_only_there(self) -> None:
         marker = "SENTINELTOKEN0413"
-        payload = build_chat_interaction_payload(
-            f"{CODING_MESSAGE} {marker}",
-            source="discord",
-            executor_target="codex",
-            mode="delegate",
-            include_message=True,
-        )
+        payload = _delegate_to_codex(f"{CODING_MESSAGE} {marker}", source="discord", include_message=True)
         self.assertEqual(payload["redaction_policy"], "stdout_includes_message")
         gate = payload["chat_response"]["message_gate"]
         self.assertIn(marker, gate["fields"]["task"])

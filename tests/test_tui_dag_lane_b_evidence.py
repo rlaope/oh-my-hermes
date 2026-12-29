@@ -159,6 +159,10 @@ class LaneBLazyImportTests(unittest.TestCase):
         self.assertEqual(done.stdout.splitlines(), ["after import: []", "read: None", "after read: True"])
 
 
+def _seed_api_run(home, session_id, **details):
+    return _seed_record(home, session_id, "r1", node_id="api", **details)
+
+
 class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
     def test_three_tier_parity_in_basic_catalog_and_markdown_fallback(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -272,12 +276,8 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 {"n": 2, "outcome": "accepted", "token": "   ", "criteria": {"c1": "met"}},
                 {"n": True, "outcome": "accepted", "token": "tok2", "criteria": {"c1": "met"}},
             ):
-                _seed_record(
-                    omh_home,
-                    "sess-1",
-                    "r1",
-                    node_id="api",
-                    criteria=[{"id": "c1", "text": "Schema verified"}],
+                _seed_api_run(
+                    omh_home, "sess-1", criteria=[{"id": "c1", "text": "Schema verified"}],
                     attempts=[bad_latest],
                 )
                 bad = read_step_evidence(omh_home, "sess-1", "d:r1:api")
@@ -288,12 +288,8 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 self.assertNotIn("c1: met", bad_text)
 
             # 3. Undeclared criterion IDs are never shown.
-            _seed_record(
-                omh_home,
-                "sess-1",
-                "r1",
-                node_id="api",
-                criteria=[{"id": "c1", "text": "Schema verified"}],
+            _seed_api_run(
+                omh_home, "sess-1", criteria=[{"id": "c1", "text": "Schema verified"}],
                 attempts=[{"n": 1, "outcome": "accepted", "token": "tok1", "criteria": {"c1": "met", "undeclared": "met"}}],
             )
             declared_only = read_step_evidence(omh_home, "sess-1", "d:r1:api")
@@ -336,20 +332,13 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             home.session("seg-old", SOL)
             home.rotate("seg-old", PARENT, at=10.0)
             home.session("foreign-chat", SOL)
-            _seed_record(
-                home.omh,
-                "seg-old",
-                "r1",
-                node_id="api",
+            _seed_api_run(
+                home.omh, "seg-old",
                 attempts=[{"n": 1, "outcome": "accepted", "token": "seg1", "handoff_checked": True}],
                 handoff_text="Rotated owner handoff body",
             )
-            _seed_record(
-                home.omh,
-                "foreign-chat",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "for1"}],
+            _seed_api_run(
+                home.omh, "foreign-chat", attempts=[{"n": 1, "outcome": "accepted", "token": "for1"}],
                 handoff_text="FOREIGN SECRET",
             )
             ok = read_step_evidence(
@@ -567,12 +556,8 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
     def test_retired_settled_run_evidence_stays_reachable_via_dag_slash_command(self) -> None:
         with homes() as home:
             home.session("sess-1", SOL)
-            _seed_record(
-                home.omh,
-                "sess-1",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "tok1"}],
+            _seed_api_run(
+                home.omh, "sess-1", attempts=[{"n": 1, "outcome": "accepted", "token": "tok1"}],
                 handoff_text="Settled /dag handoff",
             )
             app, client = make_app(
@@ -604,20 +589,12 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             home.session("seg-old", SOL)
             home.rotate("seg-old", "seg-new", at=10.0)
             home.rotate("seg-new", PARENT, at=20.0)
-            _seed_record(
-                home.omh,
-                "seg-old",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "oldtok"}],
+            _seed_api_run(
+                home.omh, "seg-old", attempts=[{"n": 1, "outcome": "accepted", "token": "oldtok"}],
                 handoff_text="Old owner r1 handoff",
             )
-            _seed_record(
-                home.omh,
-                "seg-new",
-                "r1",
-                node_id="api",
-                attempts=[{"n": 1, "outcome": "accepted", "token": "newtok"}],
+            _seed_api_run(
+                home.omh, "seg-new", attempts=[{"n": 1, "outcome": "accepted", "token": "newtok"}],
                 handoff_text="DIFFERENT OWNER SECRET",
             )
             app, client = make_app(

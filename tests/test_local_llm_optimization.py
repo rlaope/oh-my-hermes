@@ -427,6 +427,13 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         self.assertTrue(fork_called)
 
 
+def _annotate_successful_edit(case, tool_name, args):
+    return syntax_check.annotate_edit_syntax_error(
+        tool_name=tool_name, args=args, result=json.dumps({"status": "ok"}),
+        workspace_root=str(case.workspace), hermes_home=str(case.home),
+    )
+
+
 class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -529,12 +536,9 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN", data[syntax_check.SYNTAX_CHECK_KEY])
 
         # Mode-less V4A patch (Hermes' advertised V4A shape) is syntax-checked too.
-        v4a_out = syntax_check.annotate_edit_syntax_error(
-            tool_name="patch",
-            args={"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
-            result=json.dumps({"status": "ok"}),
-            workspace_root=str(self.workspace),
-            hermes_home=str(self.home),
+        v4a_out = _annotate_successful_edit(
+            self, "patch",
+            {"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
         )
         self.assertIsNotNone(v4a_out)
         self.assertIn("Python SyntaxError", json.loads(v4a_out or "{}")[syntax_check.SYNTAX_CHECK_KEY])
@@ -543,13 +547,7 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         outside = self.root / "outside.py"
         outside.write_text("def bad(:\n", encoding="utf-8")
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "../outside.py"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "../outside.py"})
         )
 
         # Symlinked ancestor directory is rejected.
@@ -559,26 +557,14 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         (outside_dir / "bad.py").write_text("def bad(:\n", encoding="utf-8")
         link_dir.symlink_to(outside_dir, target_is_directory=True)
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "linked_dir/bad.py"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "linked_dir/bad.py"})
         )
 
         # JSONC files (`tsconfig.json`, `.vscode/settings.json`) are skipped.
         tsconfig = self.workspace / "tsconfig.json"
         tsconfig.write_text("// comment\n{\"compilerOptions\": {}}\n", encoding="utf-8")
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "tsconfig.json"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "tsconfig.json"})
         )
 
     def test_auto_lsp_and_impact_check_activate_on_local_when_pyright_present(self) -> None:

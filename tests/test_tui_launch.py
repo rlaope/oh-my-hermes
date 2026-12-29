@@ -162,13 +162,16 @@ class AvailabilityTests(unittest.TestCase):
         self.assertNotIn("require is not defined", result.stderr)
 
 
+def _launch_environment(env, **options):
+    return launch.omh_tui_environment(
+        env, python="/py", site="/site", omh_home=Path("/o"),
+        fallback_sentinel=Path("/t/f"), session_file=Path("/t/s"), **options,
+    )
+
+
 class EnvironmentTests(unittest.TestCase):
     def test_the_environment_adds_six_names_and_keeps_the_rest(self) -> None:
-        env = launch.omh_tui_environment(
-            {"PATH": "/bin", "HERMES_HOME": "/h"},
-            python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-            session_file=Path("/t/s"),
-        )
+        env = _launch_environment({"PATH": "/bin", "HERMES_HOME": "/h"})
         self.assertEqual(env["HERMES_TUI_DIR"], str(launch.FRONTEND_DIR))
         assert_fields(self, env, OMH_TUI_PYTHON="/py", OMH_TUI_SITE="/site")
         self.assertEqual(env["OMH_HOME"], str(Path("/o")))
@@ -179,19 +182,11 @@ class EnvironmentTests(unittest.TestCase):
     def test_only_a_bare_resume_asks_for_the_picker_and_an_inherited_ask_is_dropped(self) -> None:
         for pick, expected in ((True, "1"), (False, None)):
             with self.subTest(pick=pick):
-                env = launch.omh_tui_environment(
-                    {launch.PICK_SESSION_ENV: "1"},
-                    python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-                    session_file=Path("/t/s"), pick_session=pick,
-                )
+                env = _launch_environment({launch.PICK_SESSION_ENV: "1"}, pick_session=pick)
                 self.assertEqual(env.get(launch.PICK_SESSION_ENV), expected)
 
     def test_a_site_left_in_the_environment_is_replaced(self) -> None:
-        env = launch.omh_tui_environment(
-            {launch.SITE_ENV: "/another/tree"},
-            python="/py", site="/site", omh_home=Path("/o"), fallback_sentinel=Path("/t/f"),
-            session_file=Path("/t/s"),
-        )
+        env = _launch_environment({launch.SITE_ENV: "/another/tree"})
         self.assertEqual(env[launch.SITE_ENV], "/site")
 
     def _import_root_in_a_fresh_process(self, root: Path) -> dict:

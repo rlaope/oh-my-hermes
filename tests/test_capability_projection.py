@@ -212,6 +212,10 @@ class BudgetedProjectionTests(unittest.TestCase):
             self.assertGreater(payload["budget_drop"]["dropped_count"], 0)
 
 
+def _approve_plan(**options):
+    return approve_capability_authority(task_id="task-1", granted_capabilities=["plan"], **options)
+
+
 class ApprovedAuthorityTests(unittest.TestCase):
     """AC2: a refresh cannot silently alter approved authority."""
 
@@ -362,27 +366,16 @@ class ApprovedAuthorityTests(unittest.TestCase):
     def test_an_approved_envelope_pins_the_permission_profile_and_its_digest(self) -> None:
         envelope = {"schema_version": "task_authority_envelope/v1", "permission_profile": "handoff_only"}
 
-        authority = approve_capability_authority(
-            task_id="task-1",
-            granted_capabilities=["plan"],
-            authority_envelope=envelope,
-        )
+        authority = _approve_plan(authority_envelope=envelope)
 
         self.assertEqual(authority.permission_profile, "handoff_only")
         self.assertNotEqual(authority.envelope_digest, "")
         with self.assertRaises(CapabilityProjectionError):
-            approve_capability_authority(
-                task_id="task-1",
-                granted_capabilities=["plan"],
-                permission_profile="full_loop",
-                authority_envelope=envelope,
-            )
+            _approve_plan(permission_profile="full_loop", authority_envelope=envelope)
 
     def test_an_unsupported_permission_profile_is_refused(self) -> None:
         with self.assertRaises(CapabilityProjectionError) as caught:
-            approve_capability_authority(
-                task_id="task-1", granted_capabilities=["plan"], permission_profile="do_anything"
-            )
+            _approve_plan(permission_profile="do_anything")
 
         self.assertIn("full_loop", str(caught.exception))
 

@@ -189,6 +189,13 @@ class PluginRiskAuditTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["scanned_file_count"], 2)
         self.assertEqual(payload["not_observed"]["plugin_registration"]["status"], "not_observed")
 
+def _declared_hook(hook, effect, *, host_contract="bounded", timeout_semantics="not_applicable"):
+    return {
+        "hook": hook, "declared_in": "provides_hooks", "effect": effect,
+        "host_contract": host_contract, "timeout_semantics": timeout_semantics,
+    }
+
+
 class DeclaredHookClassificationTests(unittest.TestCase):
     """The declared-hook projection: what a hook would do, never what it did.
 
@@ -221,13 +228,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         self.assertEqual(
             payload["declared_hooks"]["hooks"],
             [
-                {
-                    "hook": "post_tool_call",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                }
+                _declared_hook("post_tool_call", "observer", timeout_semantics="fail_open")
             ],
         )
 
@@ -237,13 +238,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
         self.assertEqual(
             payload["declared_hooks"]["hooks"][0],
-            {
-                "hook": "pre_tool_call",
-                "declared_in": "provides_hooks",
-                "effect": "policy_gate",
-                "host_contract": "bounded",
-                "timeout_semantics": "fail_closed",
-            },
+            _declared_hook("pre_tool_call", "policy_gate", timeout_semantics="fail_closed"),
         )
         self.assertEqual(payload["declared_hooks"]["effects"], ["policy_gate"])
 
@@ -263,41 +258,11 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         self.assertEqual(
             payload["declared_hooks"]["hooks"],
             [
-                {
-                    "hook": "on_session_finalize",
-                    "declared_in": "provides_hooks",
-                    "effect": "lifecycle_callback",
-                    "host_contract": "caller_thread",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "on_stream_delta",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "queued_worker",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "post_llm_call",
-                    "declared_in": "provides_hooks",
-                    "effect": "observer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                },
-                {
-                    "hook": "subagent_stop",
-                    "declared_in": "provides_hooks",
-                    "effect": "lifecycle_callback",
-                    "host_contract": "caller_thread",
-                    "timeout_semantics": "not_applicable",
-                },
-                {
-                    "hook": "transform_tool_result",
-                    "declared_in": "provides_hooks",
-                    "effect": "result_transformer",
-                    "host_contract": "bounded",
-                    "timeout_semantics": "fail_open",
-                },
+                _declared_hook("on_session_finalize", "lifecycle_callback", host_contract="caller_thread"),
+                _declared_hook("on_stream_delta", "observer", host_contract="queued_worker"),
+                _declared_hook("post_llm_call", "observer", timeout_semantics="fail_open"),
+                _declared_hook("subagent_stop", "lifecycle_callback", host_contract="caller_thread"),
+                _declared_hook("transform_tool_result", "result_transformer", timeout_semantics="fail_open"),
             ],
         )
         self.assertEqual(payload["declared_hooks"]["classification_status"], "classified")

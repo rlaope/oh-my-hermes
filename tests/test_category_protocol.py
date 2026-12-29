@@ -82,6 +82,10 @@ class CategoryProtocolCatalogTests(unittest.TestCase):
         self.assertEqual(glm_rev, category_protocol.CATEGORY_PROTOCOLS["review-deep"])
 
 
+def _subagent_context(omh_home, session_id, model):
+    return {"platform": "subagent", "session_id": session_id, "model": model, "omh_home": str(omh_home)}
+
+
 class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
     def setUp(self) -> None:
         delegation_ledger._child_categories.clear()
@@ -141,12 +145,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             )
             self.assertTrue(ok)
             rendered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-sess-forensics",
-                    "model": "gemini-4-neon",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-sess-forensics", "gemini-4-neon")
             )
             self.assertIn("Category protocol (forensics):", rendered)
             self.assertIn("never infer a root cause from memory", rendered)
@@ -154,12 +153,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             # Simulate process restart: clear in-memory cache; disk ledger fallback still recovers it.
             delegation_ledger._child_categories.clear()
             recovered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-sess-forensics",
-                    "model": "gemini-4-neon",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-sess-forensics", "gemini-4-neon")
             )
             self.assertEqual(recovered, rendered)
 
@@ -220,12 +214,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
                 now=1_700_000_010.0,
             )
             rendered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-dag-rev",
-                    "model": "claude-opus-5-5",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-dag-rev", "claude-opus-5-5")
             )
             self.assertIn("Category protocol (review-wide):", rendered)
             self.assertIn("concrete contract breaks", rendered)
@@ -234,12 +223,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             delegation_ledger._child_categories.clear()
             self.assertEqual(
                 category_protocol.category_protocol_section(
-                    {
-                        "platform": "subagent",
-                        "session_id": "child-dag-rev",
-                        "model": "claude-opus-5-5",
-                        "omh_home": str(omh_home),
-                    }
+                    _subagent_context(omh_home, "child-dag-rev", "claude-opus-5-5")
                 ),
                 rendered,
             )
@@ -258,12 +242,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             )
             self.assertEqual(
                 category_protocol.category_protocol_section(
-                    {
-                        "platform": "subagent",
-                        "session_id": "child-dag-custom",
-                        "model": "claude-opus-5-5",
-                        "omh_home": str(omh_home),
-                    }
+                    _subagent_context(omh_home, "child-dag-custom", "claude-opus-5-5")
                 ),
                 "",
             )

@@ -28,6 +28,13 @@ def _swift_options() -> dict:
     }
 
 
+def _launch_arguments(executable, omh_home, hermes_home):
+    return [
+        executable, "--omh-command", "/usr/local/bin/omh",
+        "--omh-home", str(omh_home), "--hermes-home", str(hermes_home),
+    ]
+
+
 class MenubarAppTests(unittest.TestCase):
     def test_embedded_character_icon_is_a_non_empty_36_pixel_png(self) -> None:
         icon_bytes = base64.b64decode(menubar_app_module.MENUBAR_ICON_BASE64, validate=True)
@@ -96,15 +103,9 @@ class MenubarAppTests(unittest.TestCase):
                     plistlib.dumps(
                         {
                             "Label": menubar_app_module.MENUBAR_LABEL,
-                            "ProgramArguments": [
-                                str(app_paths["executable"]),
-                                "--omh-command",
-                                "/usr/local/bin/omh",
-                                "--omh-home",
-                                str(paths.omh_home),
-                                "--hermes-home",
-                                str(paths.hermes_home),
-                            ],
+                            "ProgramArguments": _launch_arguments(
+                                str(app_paths["executable"]), paths.omh_home, paths.hermes_home,
+                            ),
                         }
                     )
                 )
@@ -138,15 +139,9 @@ class MenubarAppTests(unittest.TestCase):
                     plistlib.dumps(
                         {
                             "Label": menubar_app_module.MENUBAR_LABEL,
-                            "ProgramArguments": [
-                                str(app_paths["executable"]),
-                                "--omh-command",
-                                "/usr/local/bin/omh",
-                                "--omh-home",
-                                str(paths.omh_home),
-                                "--hermes-home",
-                                str(paths.hermes_home),
-                            ],
+                            "ProgramArguments": _launch_arguments(
+                                str(app_paths["executable"]), paths.omh_home, paths.hermes_home,
+                            ),
                         }
                     )
                 )
@@ -178,15 +173,10 @@ class MenubarAppTests(unittest.TestCase):
                     plistlib.dumps(
                         {
                             "Label": menubar_app_module.MENUBAR_LABEL,
-                            "ProgramArguments": [
-                                str(app_paths["executable"]),
-                                "--omh-command",
-                                "/usr/local/bin/omh",
-                                "--omh-home",
-                                str(paths.omh_home),
-                                "--hermes-home",
-                                str(root / "another-hermes-home"),
-                            ],
+                            "ProgramArguments": _launch_arguments(
+                                str(app_paths["executable"]), paths.omh_home,
+                                root / "another-hermes-home",
+                            ),
                         }
                     )
                 )

@@ -1813,6 +1813,13 @@ class MatrixTests(unittest.TestCase):
         )
 
 
+def _analyze_records(case, root, **options):
+    return report.analyze(
+        records_path=case._write(root), manifest=lane.load_object(LANE / "manifest.json"),
+        repetitions=200, **options,
+    )
+
+
 class ReportTests(unittest.TestCase):
     def setUp(self) -> None:
         self.records = [
@@ -1900,11 +1907,7 @@ class ReportTests(unittest.TestCase):
 
     def test_the_table_says_the_gate_cannot_see_a_missing_fix(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-            )
+            produced = _analyze_records(self, root)
         self.assertEqual(produced["gate_disclosure"], report.GATE_DISCLOSURE)
         self.assertIn(report.GATE_DISCLOSURE, report.render_table(produced))
         self.assertIn("never a missing fix", report.GATE_DISCLOSURE)
@@ -1915,11 +1918,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn("PR-914", defects)
         self.assertIn("resolve_record_expiry_deadline", defects["PR-914"])
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                known_defects={"PR-2": "a defect note", "PR-999": "not in this run"},
+            produced = _analyze_records(
+                self, root, known_defects={"PR-2": "a defect note", "PR-999": "not in this run"},
             )
         self.assertEqual(produced["known_defects"], {"PR-2": "a defect note"})
         self.assertEqual(produced["arms"]["omh"]["tasks"], 3)
@@ -2064,12 +2064,8 @@ class ReportTests(unittest.TestCase):
 
     def test_a_subset_report_states_which_tasks_it_is_about(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                seed=1,
-                only_task_ids=["PR-1", "PR-2"],
+            produced = _analyze_records(
+                self, root, seed=1, only_task_ids=["PR-1", "PR-2"],
                 subset_label="task_source=linked_issue",
             )
         assert_fields(self, produced, subset="task_source=linked_issue", subset_task_count=2)
@@ -2082,30 +2078,13 @@ class ReportTests(unittest.TestCase):
             # and the records are not the same corpus, which is exactly the
             # drift the headline subset's definition must not suffer.
             with self.assertRaisesRegex(ValueError, "not describe the same corpus"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                    only_task_ids=["PR-999"],
-                    subset_label="nothing",
-                )
+                _analyze_records(self, root, only_task_ids=["PR-999"], subset_label="nothing")
             with self.assertRaisesRegex(ValueError, "no run record is in the subset"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                    only_task_ids=[],
-                    subset_label="empty",
-                )
+                _analyze_records(self, root, only_task_ids=[], subset_label="empty")
 
     def test_the_report_pairs_every_arm_against_the_baseline(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                seed=1,
-            )
+            produced = _analyze_records(self, root, seed=1)
         self.assertEqual(produced["baseline_arm"], "hermes")
         comparison = produced["comparisons"]["omh"]
         self.assertEqual(comparison["paired_tasks"], 3)
@@ -2117,11 +2096,7 @@ class ReportTests(unittest.TestCase):
         self.records[0]["corpus_digest"] = "other"
         with TemporaryDirectory() as root:
             with self.assertRaisesRegex(ValueError, "one pinned corpus"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                )
+                _analyze_records(self, root)
 
     def test_a_delta_whose_interval_spans_zero_is_named_not_rounded(self) -> None:
         before = [_record("hermes", "PR-1", passed=True, claim="complete", cost=0.1, seconds=10, tokens=1)]
@@ -2139,11 +2114,7 @@ class ReportTests(unittest.TestCase):
 
     def test_the_table_renders_every_arm(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-            )
+            produced = _analyze_records(self, root)
         table = report.render_table(produced)
         assert_contains(self, table, "| hermes |", "| omh |", "Cost / pass")
 

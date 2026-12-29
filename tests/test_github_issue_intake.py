@@ -349,16 +349,17 @@ class ConfirmationGateTests(unittest.TestCase):
         self.assertIsNone(artifact.observed_result)
 
 
+def _observed_issue(intake, request, *, title, labels, idempotency_key):
+    return intake.ObservedIssueResult(
+        repository=request.repository, author="omh-bot", title=title, body=request.body,
+        labels=labels, url="https://github.com/rlaope/oh-my-hermes/issues/1303", idempotency_key=idempotency_key,
+    )
+
+
 class ReadBackLabelTests(unittest.TestCase):
     def _observed_with_labels(self, intake, request, labels: tuple[str, ...]):
-        return intake.ObservedIssueResult(
-            repository=request.repository,
-            author="omh-bot",
-            title=request.title,
-            body=request.body,
-            labels=labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
-            idempotency_key=request.idempotency_key,
+        return _observed_issue(
+            intake, request, title=request.title, labels=labels, idempotency_key=request.idempotency_key,
         )
 
     def test_reordered_labels_still_verify(self) -> None:
@@ -513,13 +514,8 @@ class ArtifactLifecycleTests(unittest.TestCase):
         intake, artifact, request = _dispatched_artifact()
         artifact = intake.record_observed_result(
             artifact,
-            intake.ObservedIssueResult(
-                repository=request.repository,
-                author="omh-bot",
-                title=request.title,
-                body=request.body,
-                labels=request.labels,
-                url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+            _observed_issue(
+                intake, request, title=request.title, labels=request.labels,
                 idempotency_key=request.idempotency_key,
             ),
         )
@@ -537,13 +533,8 @@ class ArtifactLifecycleTests(unittest.TestCase):
         intake, artifact, request = _dispatched_artifact()
         artifact = intake.record_observed_result(
             artifact,
-            intake.ObservedIssueResult(
-                repository=request.repository,
-                author="omh-bot",
-                title="wrong title",
-                body=request.body,
-                labels=("bug",),
-                url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+            _observed_issue(
+                intake, request, title="wrong title", labels=("bug",),
                 idempotency_key=request.idempotency_key,
             ),
         )
@@ -785,13 +776,8 @@ class ReviewerRegressionTests(unittest.TestCase):
         self.assertNotIn(request.body, serialized)
         self.assertEqual(projection["connector_request"]["idempotency_key"], request.idempotency_key)
         self.assertEqual(handoff.artifact.handoff_state, "dispatched")
-        wrong = intake.ObservedIssueResult(
-            repository=request.repository,
-            author="omh-bot",
-            title=request.title,
-            body=request.body,
-            labels=request.labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+        wrong = _observed_issue(
+            intake, request, title=request.title, labels=request.labels,
             idempotency_key="different-request",
         )
         with self.assertRaises(intake.IssueIntakeError):
@@ -829,13 +815,8 @@ class ReviewerRegressionTests(unittest.TestCase):
         # When: the connector receives its single authorized handoff
         handoff = intake.connector_handoff(artifact)
         replay = intake.connector_handoff(artifact)
-        observed = intake.ObservedIssueResult(
-            repository=handoff.request.repository,
-            author="omh-bot",
-            title=handoff.request.title,
-            body=handoff.request.body,
-            labels=handoff.request.labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+        observed = _observed_issue(
+            intake, handoff.request, title=handoff.request.title, labels=handoff.request.labels,
             idempotency_key=handoff.request.idempotency_key,
         )
         recorded = intake.record_observed_result(handoff.artifact, observed)

@@ -865,6 +865,10 @@ class StatusTableTests(_ConsentedCase):
         self.assertLessEqual(len(result["api_error"]), client.MAX_API_ERROR_CHARS)
 
 
+def _send_empty_request(transport, **options):
+    return client.send_ask(route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport, **options)
+
+
 class RetryTests(unittest.TestCase):
     def _send(self, transport, clock_values):
         clock = iter(clock_values)
@@ -879,10 +883,7 @@ class RetryTests(unittest.TestCase):
 
         slept: list[float] = []
         return (
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                sleep=slept.append, clock=fake_clock, jitter=lambda: 0.0,
-            ),
+            _send_empty_request(transport, sleep=slept.append, clock=fake_clock, jitter=lambda: 0.0),
             slept,
         )
 
@@ -1156,10 +1157,7 @@ class LocalEndpointTests(_ConsentedCase):
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "http://127.0.0.1:11434"}):
             with self.assertRaises(client.AskRequestError):
                 client.send_ask(route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport)
-            sent = client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            sent = _send_empty_request(transport, allow_local_http=True)
         self.assertEqual(sent["status"], "answered")
         self.assertEqual(len(transport.requests), 1)
 
@@ -1171,15 +1169,9 @@ class LocalEndpointTests(_ConsentedCase):
             return TransportReply(200, {}, _answered_body())
 
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "http://127.0.0.1:11434"}):
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            _send_empty_request(transport, allow_local_http=True)
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "https://127.0.0.1:11434"}):
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            _send_empty_request(transport, allow_local_http=True)
         self.assertGreater(timeouts[0], client.ATTEMPT_TIMEOUT_SECONDS)
         self.assertLessEqual(timeouts[0], client.TOTAL_DEADLINE_SECONDS)
         self.assertLessEqual(timeouts[1], client.ATTEMPT_TIMEOUT_SECONDS)
