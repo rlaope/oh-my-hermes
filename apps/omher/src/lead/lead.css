@@ -1,0 +1,61 @@
+.lead-home, .lead-line, .lead-strip, .lead-list button, .lead-lane {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.lead-home, .lead-list button, .lead-strip button, .lead-board button, .lead-brief button, .lead-digest button {
+  padding: 5px 8px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--body);
+  font-size: var(--fs-sm);
+}
+.lead-home { margin: 4px 8px; background: var(--selected); }
+.lead-home small { font-size: 11px; }
+.lead-board h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
+.lead-board article { border-color: var(--line-strong); }
+.peek-col .sp-page-path { display: none; }
+/* A small Room inside a wide window needs its own chat/board tabs. */
+.peek-col .rm-top { height: auto; flex-wrap: wrap; gap: 0 6px; padding: 0 10px; }
+.peek-col .rm-top-who { flex: 1 1 0; height: 52px; }
+.peek-col .rm-top .rm-top-meta { flex: 1 1 0; min-width: 0; }
+.peek-col .rm-chat-title-row { flex-wrap: wrap; height: 22px; overflow: hidden; }
+.peek-col .rm-top-row2 { flex-basis: 100%; margin-left: 0; }
+.peek-col .rm-ws-tabs { display: inline-flex; }
+.peek-col .rm-board-toggle-btn, .peek-col .rm-ws-splitter, .peek-col .rm-row-avatars,
+.peek-col .rm-ws.split.narrow-board .rm-ws-chat, .peek-col .rm-ws.split.narrow-chat .rm-ws-right { display: none; }
+.peek-col .rm-ws.split .rm-ws-chat { flex: 1 1 auto; max-width: none; border-right: 0; }
+.lead-home span, .lead-list span, .lead-list b, .lead-lane span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-home small, .lead-home b { display: block; overflow: hidden; text-overflow: ellipsis; }
+.lead-list { min-height: 0; flex: 1; overflow: auto; padding: 0 8px; }
+.lead-list section { border-top: 1px solid var(--line); margin: 4px 0; padding: 4px 0; }
+.lead-line button:first-child { flex: 1; }
+.lead-list .lead-thread { padding-left: 16px; width: 100%; }
+.lead-list .lead-track, .lead-list [data-muted=true] button, .lead-strip, .lead-digest summary,
+.lead-line small, .lead-thread small, .lead-board small, .lead-lane small { color: var(--muted); font-size: var(--fs-xs); }
+.lead-thread small, .lead-lane small { margin-left: auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.lead-list button:is(:hover, [aria-current=true]), .lead-strip button:hover, .lead-board button:hover,
+.lead-digest button:hover, .lead-brief button:hover { background: var(--selected); color: var(--ink); }
+.lead-sessions { max-height: 25%; }
+.lead-strip { flex-wrap: wrap; padding: 6px 12px; min-height: 40px; border-bottom: 1px solid var(--line); }
+.lead-strip b { color: var(--ink); overflow-wrap: anywhere; }
+.lead-strip button { display: inline-flex; align-items: center; gap: 4px; background: var(--side); }
+.lead-close { margin-left: auto; }
+.lead-board { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.lead-board article, .lead-brief { padding: 10px 12px; border-left: 2px solid var(--warn); overflow-wrap: anywhere; }
+.lead-lane { width: 100%; }
+.lead-digest, .lead-brief { margin: 12px 0; font-size: var(--fs-sm); color: var(--body); }
+.lead-digest summary { cursor: pointer; padding: 6px 0; }
+.lead-brief small { color: var(--warn-text); display: block; }
+.lead-brief p, .lead-board p { margin: 4px 0; }
+.lead-brief button { background: var(--side); margin-right: 6px; }
+.window[data-layout-view=lead] .main-split { position: relative; }
+.peek-col { position: relative; min-height: 0; display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 420px); border-left: 1px solid var(--line); background: var(--bg); }
+.lead-resize { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; z-index: 1; cursor: col-resize; touch-action: none; }
+.lead-resize:hover, .lead-resize:focus-visible { background: var(--selected); }
+[data-lead-sheet] > .peek-col { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 2; border: none; }
+[data-lead-sheet] > .main-primary { visibility: hidden; }
+[data-lead-sheet] .lead-resize { display: none; }
+.narrow .lead-strip { padding-left: 48px; }
+.window[data-layout-view=lead] .composer:focus-within, .peek-col .rm-page textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

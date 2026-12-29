@@ -1,3 +1,5 @@
+import type { LeadConfig } from "../layout/layoutConfig";
+import { shouldNotify } from "../lead/model";
 import type { ChatPreview } from "../preview/chatPreview";
 import type { GenuiTaskCard } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
@@ -4372,7 +4374,7 @@ export interface Actions {
   setKanbanBoard(show: boolean): void;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
-  send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
+  send(text: string, opts?: VoiceSendOptions & { queue?: boolean }, targetBot?: string): Promise<void>;
   persistent(params: OpMap["chat.persistent"]["params"]): Promise<OpMap["chat.persistent"]["result"]>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
@@ -4383,8 +4385,8 @@ export interface Actions {
   /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
   dropSuggestion(key: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[]): Promise<void>;
-  interrupt(): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], targetBot?: string): Promise<void>;
+  interrupt(targetBot?: string): Promise<void>;
   /** Discard the turns Hermes lost in a restart in `bot`'s main chat, or with `session` in its thread or folder chat
    *  (`chat.discard`): Hermes never runs them again and the messages waiting behind them run. The main chat or thread
    *  is read again after it; a folder chat drops its note (its turn's events follow). Rejects with Hermes' refusal,
@@ -6673,7 +6675,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async persistent(params) {
       const { bot, session, action, text } = params;
       const chat = state.chats[bot];
-      if (action !== "leave" && (state.selectedBot !== bot || state.ui.thread || chat?.sessionId !== session)) {
+      if (action !== "leave" && (chat?.sessionId !== session ||
+          ((state.selectedBot !== bot || state.ui.thread) && !(action === "input" && leadFocus?.name === bot)))) {
         throw new Error(tr("chat.connecting"));
       }
       const track = action === "input" || action === "tick" || action === "resume";
@@ -6699,14 +6702,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "target.set", bot, target });
     },
     sendReply(bot, target, text, files) {
-      if (state.selectedBot !== bot || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
+      if ((state.selectedBot !== bot && leadFocus?.name !== bot) || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
       const id = `local-${++localSeq}`;
       held.set(id, { bot, text, wire: text, target, files });
       dispatch({ type: "local.user", bot, id, text, target, files: shownFiles(files), now: now(), held: true });
       if (state.chats[bot]?.target === target) dispatch({ type: "target.set", bot });
       flushQueues();
     },
-    send: (text, opts) => sendMain(state.selectedBot, text, opts, true),
+    send: (text, opts, targetBot) => sendMain(botArg(targetBot), text, opts, true),
     setReplyTo(chip, bot) {
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
@@ -6714,10 +6717,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dropSuggestion(key) {
       dispatch({ type: "suggestion.drop", bot: key });
     },
-    async sendWithFiles(text, files) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, targetBot) {
+      const bot = botArg(targetBot);
       if (!bot) return;
-      if (!files.length) return actions.send(text);
+      if (!files.length) return actions.send(text, undefined, bot);
       return sendFiles(bot, { bot }, text, files);
     },
     async threadSendWithFiles(bot, thread, text, files) {
@@ -6797,8 +6800,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.draft", bot, files: p.files, text: typed ? `${p.text}\n${typed}` : p.text });
       persistHeldQueues();
     },
-    async interrupt() {
-      const bot = state.selectedBot;
+    async interrupt(targetBot) {
+      const bot = botArg(targetBot);
       if (!bot) return;
       try {
         await bridge.request("chat.interrupt", { bot });
@@ -7808,12 +7811,25 @@ export function soundOf(a: Action, state: AppState, board: SoundBoard): void {
       watching: (key) => watchingChat(state, key),
       open: (key, id) => selectAsks(state).some((x) => x.bot === key && x.item.request_id === id),
     });
+    if (s?.sound === "pop" && quietLeadUpdate(state, ev.bot, false)) return;
     if (s) board.offer(s.sound, s.ask ? { chat: ev.bot, id: s.ask } : undefined);
   }
 }
 
 /** Rings with no words wait for the question that says what they want (notify.ts `createNoteGate`). */
 const noteGate = createNoteGate();
+
+// The mounted Space projection also covers folder-only threads without storing their paths.
+// Supplied by the mounted desktop shell only: never pull layout or IPC into the phone bundle.
+let leadFocus: { name: string; prefs: LeadConfig; muted: ReadonlySet<string> } | null = null;
+export function setLeadFocus(focus: typeof leadFocus) { leadFocus = focus; }
+
+function quietLeadUpdate(state: AppState, key: string, background: boolean): boolean {
+  if (!leadFocus) return false;
+  const { bot, session } = chatTarget(key, botNames(state));
+  const { name, prefs, muted } = leadFocus;
+  return muted.has(key) || !shouldNotify(prefs, name, bot, !!session || background, false);
+}
 
 /** A system notification for a chat event, unless the person is looking at that chat. SESSIONS chats
  *  (`fold:` / `agent:` keys) name themselves through their route and open their own view. A question with no text
@@ -7823,6 +7839,7 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
   const watching = (bot: string) => watchingChat(state, bot);
   const note = noteFor(ev, { name: (key) => askFrom(state, key), watching, errors: notifyErrorsEnabled() });
   if (!note) return;
+  if (ev.event === "message" && quietLeadUpdate(state, note.bot, !!ev.watch)) return;
   const asks = ev.event === "approval.request" || ev.event === "clarify.request" || ev.event === "secure.request";
   const empty = ev.event === "clarify.request" && !ev.question.trim();
   noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () =>
@@ -7836,7 +7853,7 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
 
 /** One note for the automation answers `bot` got while omher was closed ("<bot>: N watch alerts"). */
 export function notifyWatchMissed(bot: string, rows: Msg[], state: AppState): void {
-  if (!notifyEnabled() || watchingChat(state, bot)) return;
+  if (!notifyEnabled() || watchingChat(state, bot) || quietLeadUpdate(state, bot, true)) return;
   const who = state.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const note = watchMissedNote(who, bot, rows);
   if (note) void showNote(note, () => void singleton?.actions.selectBot(bot), true);

@@ -228,7 +228,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
   const layout = useLayoutConfig();
-  const narrow = useNarrow();
+  const narrow = useNarrow() || layout.config.view === "lead";
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -2135,7 +2135,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                         e.preventDefault();
                         void onFilesPicked(files);
                       }}
-                      placeholder={t("rooms.sendPh")}
+                      placeholder={layout.config.view === "lead" && selectedRoom ? t("cmp.message", { bot: selectedRoom.name }) : t("rooms.sendPh")}
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
                     />

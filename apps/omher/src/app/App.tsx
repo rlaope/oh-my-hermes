@@ -15,6 +15,8 @@ import { botResolver } from "../chat/parts/mentions";
 import { slots } from "../features";
 import { Sidebar } from "../sidebar/Sidebar";
 import { SpaceRail, useSpaceJump } from "../sidebar/SpaceRail";
+import { LeadContext, useLead } from "../lead/useLead";
+import { LeadBoard, LeadPeek, LeadStrip, LeadUpdates } from "../lead/Lead";
 import { Chat } from "../chat/Chat";
 import { HomePage } from "../home/HomePage";
 import { DetailsFallback } from "./DetailsFallback";
@@ -102,8 +104,22 @@ export function App() {
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
   useEffect(() => applyDocumentZoom(effectiveZoom), [effectiveZoom]);
-  useShortcuts();
-  useAsksBadge();
+  const lead = useLead(s, layout.config);
+  const split = useRef<HTMLDivElement>(null);
+  const [small, setSmall] = useState(false);
+  const anchored = !!lead;
+  useLayoutEffect(() => {
+    if (!anchored || !split.current) return;
+    const el = split.current;
+    const update = () => setSmall(el.clientWidth < 840 || window.innerWidth < 1100);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [anchored]);
+  const sheet = lead?.peek && (small || narrow || lead.prefs.openTarget === "replace" ||
+    !["space", "chat", "rooms", "session", "tasks", "threads"].includes(s.ui.view));
+  useAsksBadge(lead);
   useMruTracker();
   useSpaceJump();
   const term = useTermPanel();
@@ -172,6 +188,14 @@ export function App() {
   const Details = slots.detailsPanel;
   const close = useCallback(() => getStore().actions.togglePanel(false), []);
   const [drawer, setDrawer] = useState(false);
+  const dismissPeek = lead?.peek ? lead.close : undefined;
+  const closePeek = useCallback((event: KeyboardEvent) => {
+    if (drawer || escapeIsTheirs(event.target as Element | null) || overlayCount() || document.querySelector("[aria-modal=true]")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) dismissPeek?.();
+  }, [drawer, dismissPeek]);
+  useShortcuts(dismissPeek ? closePeek : undefined);
   const shown = `${s.ui.view}|${s.selectedBot}|${s.ui.thread}|${s.ui.session}`;
   useEffect(() => setDrawer(false), [s.ui.view, s.ui.thread, s.ui.session, narrow]);
   const lastBot = useRef(s.selectedBot);
@@ -181,13 +205,13 @@ export function App() {
   }, [s.selectedBot]);
   const covered = chatCovered(narrow, { panel: panelOpen, max: panelMax, drawer });
   const overlays = useSyncExternalStore(subscribeOverlays, overlayCount, overlayCount);
-  usePhoneBack(narrow, phoneLayers({ view: s.ui.view, back: s.ui.back, panel: panelOpen, max: panelMax, drawer, overlays }), {
+  usePhoneBack(narrow, phoneLayers({ view: lead?.peek ? "session" : s.ui.view, back: s.ui.back, panel: panelOpen, max: panelMax, drawer, overlays }), {
     overlay: closeTopOverlay,
     drawer: () => setDrawer(false),
     max: () => s.setPanelMax(false),
     panel: () => s.togglePanel(false),
     page: () => s.closeSettings(),
-    view: () => s.openSession(null),
+    view: lead?.close ?? (() => s.openSession(null)),
   });
   const sideWrap = useRef<HTMLDivElement>(null);
   const menuB = useRef<HTMLButtonElement>(null);
@@ -265,7 +289,45 @@ export function App() {
     ? ({ "--omher-custom-accent": layout.config.accent } as CSSProperties)
     : undefined;
 
+  const primaryMentions = useMemo(() => lead ? { ...mentions, current: lead.name } : mentions, [mentions, lead?.name]);
+  const route = lead?.showBoard ? <LeadBoard lead={lead} /> : s.ui.view === "home" ? (
+      <MemoHomePage
+        onBoard={() => {
+          s.setKanbanBoard(true);
+          s.showWorkspace();
+        }}
+      />
+    ) : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+      <AutomationsPage />
+    ) : s.ui.view === "plugins" ? (
+      <PluginsPage />
+    ) : s.ui.view === "apps" ? (
+      <AppsPage />
+    ) : s.ui.view === "tasks" ? (
+      <TasksPage />
+    ) : s.ui.view === "threads" ? (
+      <ThreadsOverview />
+    ) : s.ui.view === "space" && s.ui.spaceId ? (
+      <SpacePage spaceId={s.ui.spaceId} onOpenThread={lead ? s.openThread : undefined} />
+    ) : s.ui.view === "rooms" ? (
+      <RoomsPage />
+    ) : s.ui.view === "session" ? (
+      <Suspense fallback={null}>
+        <SessionView />
+      </Suspense>
+    ) : showKanban ? (
+      <KanbanView
+        config={layout.config}
+        onOpenCard={(botName, threadId) => {
+          if (threadId) void s.openThread(botName, threadId);
+          else void s.selectBot(botName);
+        }}
+        onOpenRoom={(roomId) => s.openRooms(roomId, { fromKanban: true })}
+        onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
+      />
+    ) : <Chat role={lead ? "peek" : undefined} />;
   return (
+    <LeadContext.Provider value={lead}>
     <MentionContext.Provider value={mentions}>
     <div
       className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}${narrow ? " narrow" : ""}${drawer ? " drawer-open" : ""}`}
@@ -345,8 +407,12 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="main-split">
-          <div className="main-primary">
+        <div ref={split} className="main-split" data-lead-sheet={sheet || undefined}>
+          <div className="main-primary" data-testid={lead ? "lead-chat" : undefined} inert={sheet}
+            onClickCapture={lead?.peek ? e => {
+              // The inspector follows selection. A click in the pinned header must not inspect a sibling.
+              if ((e.target as Element).closest("[data-testid=header]")) lead.close();
+            } : undefined}>
             {showKanbanReturn && (
               <div className="kb-return-bar" data-testid="kanban-return-bar">
                 <button
@@ -359,43 +425,14 @@ export function App() {
                 </button>
               </div>
             )}
-            {s.ui.view === "home" ? (
-              <MemoHomePage
-                onBoard={() => {
-                  s.setKanbanBoard(true);
-                  s.showWorkspace();
-                }}
-              />
-            ) : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
-              <AutomationsPage />
-            ) : s.ui.view === "plugins" ? (
-              <PluginsPage />
-            ) : s.ui.view === "apps" ? (
-              <AppsPage />
-            ) : s.ui.view === "tasks" ? (
-              <TasksPage />
-            ) : s.ui.view === "threads" ? (
-              <ThreadsOverview />
-            ) : s.ui.view === "space" && s.ui.spaceId ? (
-              <SpacePage spaceId={s.ui.spaceId} />
-            ) : s.ui.view === "rooms" ? (
-              <RoomsPage />
-            ) : s.ui.view === "session" ? (
-              <Suspense fallback={null}>
-                <SessionView />
-              </Suspense>
-            ) : showKanban ? (
-              <KanbanView
-                config={layout.config}
-                onOpenCard={(botName, threadId) => {
-                  if (threadId) void s.openThread(botName, threadId);
-                  else void s.selectBot(botName);
-                }}
-                onOpenRoom={(roomId) => s.openRooms(roomId, { fromKanban: true })}
-                onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
-              />
-            ) : <Chat />}
+            {lead ? <>
+              <LeadStrip lead={lead} />
+              <MentionContext.Provider value={primaryMentions}>
+                <Chat key={lead.name} botName={lead.name} role="lead" Updates={LeadUpdates} />
+              </MentionContext.Provider>
+            </> : route}
           </div>
+          {lead?.peek && <LeadPeek lead={lead}>{route}</LeadPeek>}
           {previewOpen && (
             <Suspense fallback={null}>
               <PreviewPane target={preview} />
@@ -464,5 +501,6 @@ export function App() {
       <GotoPicker />
     </div>
     </MentionContext.Provider>
+    </LeadContext.Provider>
   );
 }
