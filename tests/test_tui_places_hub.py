@@ -384,3 +384,13 @@ class PlacesHubTests(unittest.TestCase):
         screen = draw(hub, 80, 24)
         self.assertRegex(screen, r"Digest · \d+d ago · Disk is full")
         self.assertRegex(screen, r"Digest · \d+d ago · All green")
+
+    def test_an_untitled_session_and_an_inbox_session_show_no_raw_id(self) -> None:
+        raw = "local-dbc09a3ee2498a77c72575835b016f5c634231185940afdcef13b936f0d33b50"
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(InboxEntry("a", raw, "job", "Digest", 1, "p", True, False))))
+        screen = draw(hub, 120, 24)
+        self.assertNotIn(raw[:20], screen)
+        self.assertIn("session …f0d33b50", screen)
+        from omh.tui.places_hub import _session_title
+        self.assertRegex(_session_title(SessionRow(raw, "", "cli", 1_800_000_000.0, 2)), r"^Untitled session · \d\d-\d\d")
