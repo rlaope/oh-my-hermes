@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, openBotList } from "./chat-actions";
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -17,8 +18,7 @@ const NAMES = ["oh-my-hermes-contribution", "omh-frontend", "omh-visual-qa"];
 const DESC = ["Follow the actual contribution rules.", "Build and refine the UI.", "Review rendered screens, <b>not HTML</b>."];
 async function scene(page: Page, names = NAMES) {
   await mock("mock.skills", { add: names.map((name, i) => ({ name, description: DESC[i % 3] })) });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await emit([{ event: "turn.start" }, ...names.flatMap((name, i) => [
     { event: "tool.start", tool_id: `s${i}`, name: "skill_view", detail: name },
     { event: "skill", name },
@@ -270,8 +270,7 @@ for (const [lang, count, title] of [["ko", "스킬 3", "이번 작업에 사용�
     await page.addInitScript((lang) => localStorage.setItem("omher.lang", lang), lang);
     // scene's English headline assertion is deliberately separate from the translated skill controls.
     await mock("mock.skills", { add: NAMES.map((name, i) => ({ name, description: DESC[i] })) });
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toBeVisible();
+    await openBotList(page);
     await emit([{ event: "turn.start" }, ...NAMES.map((name) => ({ event: "skill", name }))]);
     await expect(page.getByTestId("activity-skills")).toHaveText(count);
     await page.getByTestId("activity-skills").focus();

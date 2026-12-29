@@ -16,10 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _platform_support import requires_symlinks
-
-load_local_package()
 
 from omh.commands.profile_isolation import _profile_isolation_exit_code  # noqa: E402
 from omh.maintenance.profile_isolation import (  # noqa: E402

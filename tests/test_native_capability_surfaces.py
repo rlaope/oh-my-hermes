@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_primer_payload, workflow_context_card_for_workflow
 from omh.routing import recommend as recommend_module

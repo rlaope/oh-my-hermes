@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.localized_chat_copy import build_localized_chat_copy_demo, localized_chat_copy_errors
 
@@ -11,11 +12,8 @@ class LocalizedChatCopyTests(unittest.TestCase):
     def test_localized_chat_copy_demo_checks_non_english_card_frames(self) -> None:
         payload = build_localized_chat_copy_demo(source="discord")
 
-        self.assertEqual(payload["schema_version"], "localized_chat_copy/v1")
-        self.assertEqual(payload["source"], "discord")
-        self.assertEqual(payload["summary"]["case_count"], 8)
-        self.assertEqual(payload["summary"]["passing_count"], 8)
-        self.assertEqual(payload["summary"]["locale_count"], 6)
+        assert_fields(self, payload, schema_version="localized_chat_copy/v1", source="discord")
+        assert_fields(self, payload, "summary", case_count=8, passing_count=8, locale_count=6)
         self.assertTrue(payload["summary"]["all_passing"])
         self.assertEqual(localized_chat_copy_errors(payload), [])
         self.assertIn("translation service quality", payload["claim_boundary"])
@@ -34,12 +32,10 @@ class LocalizedChatCopyTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
-        self.assertIn("OMH localized chat copy", stdout)
-        self.assertIn("Result: 8/8 localized card cases passing", stdout)
-        self.assertIn("Locales: 6", stdout)
-        self.assertIn("Japanese catalog picker: ok", stdout)
-        self.assertIn("Korean image summary: ok", stdout)
-        self.assertIn("Korean agent ops status: ok", stdout)
+        assert_contains(self, stdout,
+            "OMH localized chat copy", "Result: 8/8 localized card cases passing", "Locales: 6",
+            "Japanese catalog picker: ok", "Korean image summary: ok", "Korean agent ops status: ok",
+        )
 
         status, stdout, stderr = run_cli(["demo", "localized-chat-copy", "--json"], output_json=False)
 

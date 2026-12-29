@@ -2,26 +2,11 @@
 // sessions.ts moveRow): a line shows where, letting go puts it there, and the order is what comes back after a
 // restart. A row of another folder takes no drop; a press that does not move stays a click.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, usePlatform } from "./term-find-helpers";
+import { mock, openApp, mockResetHook, openKept } from "./term-find-helpers";
 
 type W = { __omherSessions: { startTerminal(a: string, c: string): string; getState(): { list: { id: string; cwd: string }[] } } };
 
-/** open the app with fresh storage once; a reload keeps it (a restart) */
-async function openKept(page: Page) {
-  await usePlatform(page);
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("__kept")) {
-      for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.splits", "omher.termpanel.tabs", "__omherMockHistory", "omher.term"]) localStorage.removeItem(k);
-      sessionStorage.setItem("__kept", "1");
-    }
-  });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as W).__omherSessions.startTerminal("shell", c), cwd);
 const order = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as W).__omherSessions.getState().list.filter((r) => r.cwd === c).map((r) => r.id), cwd);

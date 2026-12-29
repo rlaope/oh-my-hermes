@@ -6,23 +6,12 @@
 // or typed for it: no `--resume`, no restore line, no restore question, not paused. A row the shell did not keep
 // restores as before.
 import { expect, test, type Page } from "@playwright/test";
+import { newTerm } from "./terminal-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const CONV = "11111111-2222-4333-8444-555555555555";
-
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
 
 type Call = { op: string; id?: number; agent?: string; link?: string; resume?: string; sessionId?: string; data?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []) as Call[]);
@@ -58,17 +47,6 @@ async function open(page: Page, platform = "MacIntel") {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 }
 
-async function newTerm(page: Page, agent: string): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
-
 /** The restart: the shell kept `links`, whose programs printed `out` meanwhile. */
 async function restartKeeping(page: Page, links: string[], out: Record<string, string>) {
   await page.evaluate(([l, o]) => {
@@ -78,9 +56,7 @@ async function restartKeeping(page: Page, links: string[], out: Record<string, s
   await page.reload();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Restart to update names the running TERMINALS rows to keep, and none with the switch off", async ({ page }) => {
   await open(page);
@@ -93,8 +69,7 @@ test("Restart to update names the running TERMINALS rows to keep, and none with 
     expect(typeof pty).toBe("number");
     expect(link).toMatch(/^[a-z2-7]{10}$/);
   }
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-keep-update-row")).toContainText("Keep running on update");
   const sw = page.getByTestId("term-keep-update");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
@@ -180,8 +155,7 @@ test("a kept row on another computer whose ssh ends is not connected again: it e
   await open(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-device-trigger").click();
-  await page.getByTestId("session-device-mini").click();
+  for (const id of ["session-device-trigger", "session-device-mini"]) await page.getByTestId(id).click();
   await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows').last()).toContainText("tmux");
   type Rec = { id: string; agent: string; linkId?: string; status: string; remote?: { state: string } };
@@ -233,8 +207,7 @@ test("Restart to update names a kept row as going on, not as interrupted; with t
   const id = await newTerm(page, "shell");
   // a command runs in that Shell (a program other than the shell in front)
   await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
-  await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-download").click();
+  for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
   const ask = async () => {
     await page.getByTestId("update-btn").click();
@@ -246,8 +219,7 @@ test("Restart to update names a kept row as going on, not as interrupted; with t
   await expect(page.getByTestId("update-go")).toHaveText("Update and restart");
   await page.getByTestId("update-cancel").click();
   // the switch off: the same row is interrupted, and named so
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await page.getByTestId("term-keep-update").getByRole("radio", { name: "Off" }).click();
   await ask();
   await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");
@@ -316,12 +288,10 @@ for (const platform of ["Linux x86_64", "Win32"]) {
     const id = await newTerm(page, "shell");
     await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
     expect(await keepRows(page)).toEqual([]);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-terminal").click();
+    for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("term-remote-terms-row")).toBeVisible();
     await expect(page.getByTestId("term-keep-update-row")).toHaveCount(0);
-    await page.getByTestId("update-btn").click();
-    await page.getByTestId("update-download").click();
+    for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
     await page.getByTestId("update-btn").click();
     await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");

@@ -5,17 +5,14 @@
 // drag ends (let go, the window losing focus), each terminal whose size changed is told once, and one whose size did
 // not change is told nothing. Typing still goes through during a drag.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { ptyOf } from "./terminal-actions";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 import { dragRowOnto, openFromSidebar } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string; ptyOf(id: string): number | null };
 type Call = { op: string; id?: number; cols?: number; rows?: number; data?: string };
 const start = (page: Page, cwd: string, agent = "shell") => page.evaluate(([c, a]) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal(a, c), [cwd, agent] as const);
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const calls = (page: Page) =>
   page.evaluate(() => {
     const w = window as unknown as { __omherSessionCalls?: Call[]; __omherShellCalls?: Call[] };
@@ -75,9 +72,7 @@ async function slowDrag(page: Page, from: { x: number; y: number }, dx: number, 
 
 const each = (ids: string[], n: number) => Object.fromEntries(ids.map((id) => [id, n]));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a divider between three panes dragged for two seconds: no pane's program hears a size until it is let go, then each hears one; typing goes through meanwhile", async ({ page }) => {
   await openApp(page);

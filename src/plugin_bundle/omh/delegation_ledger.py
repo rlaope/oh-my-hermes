@@ -507,9 +507,7 @@ def tools_of(history: object) -> dict[str, int]:
         else:
             continue
         name = _text(raw_name, WORD_LIMIT)
-        if not name:
-            continue
-        if name not in counts and len(counts) >= TOOL_HISTORY_LIMIT:
+        if not name or (name not in counts and len(counts) >= TOOL_HISTORY_LIMIT):
             continue
         counts[name] = min(counts.get(name, 0) + 1, 9_999)
     return counts

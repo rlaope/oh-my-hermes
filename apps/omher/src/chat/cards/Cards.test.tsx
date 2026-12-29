@@ -153,9 +153,8 @@ describe("open approval card", () => {
 
   it("preserves the plan, the asking subagent and non-command requests", () => {
     const html = render({ command: "", plan: "Update the tests", subagent: { id: "a", name: "Reviewer" } });
-    expect(text(html)).toContain("Subagent Reviewer asks");
-    expect(text(html)).toContain("Start working on this plan?");
-    expect(text(html)).toContain("Update the tests");
+    for (const fragment of ["Subagent Reviewer asks", "Start working on this plan?", "Update the tests"])
+      expect(text(html)).toContain(fragment);
     expect(html).not.toContain("card-shell");
     expect(render({ command: "", title: "Allow access?" })).toContain(">Allow access?<");
   });

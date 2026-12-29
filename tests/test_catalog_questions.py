@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.routing.catalog_questions import is_file_or_text_lookup_question, is_skill_catalog_question
 
 

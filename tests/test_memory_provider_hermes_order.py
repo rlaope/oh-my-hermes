@@ -14,14 +14,12 @@ These cases drive the provider in the host's order and nothing else.
 from __future__ import annotations
 
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
 from project_identity_fixture import memory_paths as resolve_paths  # noqa: E402
 from test_memory_prefetch_canonical import approve, provider, rendered_ids  # noqa: E402
@@ -38,8 +36,7 @@ def hermes_turn(live, turn: int, message: str, **kwargs) -> str:
 
 class HermesHookOrderTests(unittest.TestCase):
     def test_the_first_turn_serves_the_record_without_a_queued_render(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             record = approve(root, "OMH uses deterministic token recall for memory packs")
             live = provider(root)
@@ -49,8 +46,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertIsNotNone(live.latest_prefetch_receipt(), "a served pack leaves its receipt")
 
     def test_an_unmatched_first_turn_withholds_old_memory_but_shows_this_conversation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             old = approve(root, "Release approvals need a checklist")
             current = approve(root, "This conversation chose a short answer", source_ref="hermes-session:session-a")
@@ -65,8 +61,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertEqual(receipt["selection"]["query_fallback"]["readmitted_count"], 2)
 
     def test_every_later_turn_serves_too_after_the_host_queues_the_finished_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             approve(root, "OMH uses deterministic token recall for memory packs")
             record = approve(root, "Memory packs are rebuilt after each turn ends")
@@ -80,8 +75,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_the_pack_is_ranked_for_the_current_message_not_the_previous_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             packs = approve(root, "OMH uses deterministic token recall for memory packs")
             deploy = approve(root, "Production deploys run from the release branch only")
@@ -95,8 +89,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertEqual(rendered_ids(second), [packs["record_id"]])
 
     def test_a_due_consolidation_brief_reaches_the_next_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memories = root / ".hermes" / "memories"
             memories.mkdir(parents=True)
             (memories / "MEMORY.md").write_text("- one fact\n", encoding="utf-8")
@@ -111,8 +104,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertIsNone(resumed.recall_status(), "a brief is a request, not recalled memory")
 
     def test_a_principal_handed_to_prefetch_gets_its_own_render_not_a_blank(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             record = approve(root, "OMH uses deterministic token recall for memory packs")
             live = provider(root)
@@ -137,8 +129,7 @@ class HermesHookOrderTests(unittest.TestCase):
         # what the provider actually handed the host. For a month the two
         # read identically ("nothing") while the defect above blanked every
         # pack, so `never_served` has to be a distinct, loud state.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             approve(root, "OMH uses deterministic token recall for memory packs")
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -166,8 +157,7 @@ class HermesHookOrderTests(unittest.TestCase):
         # previous pack still in place would serve it as if it were ranked for
         # this turn, under a receipt from the other one. Blank first, render
         # last. The turn is still counted.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             approve(root, "OMH uses deterministic token recall for memory packs")
             live = provider(root)
@@ -190,8 +180,7 @@ class HermesHookOrderTests(unittest.TestCase):
         # next turn's hooks run on the main thread. Whatever interleaving
         # happens, a serve must hand back one render whole: the count Hermes
         # prints has to be the number of records in the text it injects.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             approve(root, "OMH uses deterministic token recall for memory packs")
             approve(root, "Production deploys run from the release branch only")
@@ -215,8 +204,7 @@ class HermesHookOrderTests(unittest.TestCase):
             self.assertFalse(worker.is_alive())
 
     def test_an_empty_store_still_serves_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             live = provider(root)
             self.assertEqual(hermes_turn(live, 1, "anything at all"), "")

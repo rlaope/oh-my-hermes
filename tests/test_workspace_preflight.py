@@ -11,12 +11,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_path, temporary_project, temporary_root
+from _fanout_fixtures import _git, _make_repo
+import _load_local_omh  # noqa: F401
 
 from omh.coding.unit_execution_state import (  # noqa: E402
     UNIT_STATE_DATA_MISSING,
@@ -35,23 +35,6 @@ from omh.coding.workspace_preflight import (  # noqa: E402
 )
 
 
-def _git(repo: Path, *argv: str) -> str:
-    completed = subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    )
-    return completed.stdout.strip()
-
-
-def _make_repo(root: Path, name: str = "repo") -> tuple[Path, str]:
-    repo = root / name
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    return repo, _git(repo, "rev-parse", "HEAD")
-
-
 def _by_name(report: dict[str, object]) -> dict[str, dict[str, object]]:
     return {str(check["name"]): check for check in report["checks"]}  # type: ignore[index]
 
@@ -67,8 +50,7 @@ def _case_insensitive(path: Path) -> bool:
 
 class WorkspacePreflightPassTests(unittest.TestCase):
     def test_a_healthy_worktree_passes_every_check_and_leaves_nothing_behind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             report = probe_workspace(repo, base_ref=sha, target_ref=sha)
 
@@ -92,8 +74,7 @@ class WorkspacePreflightPassTests(unittest.TestCase):
             )
 
     def test_a_passing_report_names_no_state_and_no_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             report = probe_workspace(repo, base_ref=sha, target_ref=None)
 
@@ -101,8 +82,7 @@ class WorkspacePreflightPassTests(unittest.TestCase):
             self.assertEqual(workspace_preflight_reason(report), "")
 
     def test_the_real_index_is_never_touched_by_the_index_write_check(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
             index = Path(_git(repo, "rev-parse", "--absolute-git-dir")) / "index"
             before = index.read_bytes()
 
@@ -115,8 +95,7 @@ class WorkspacePreflightPassTests(unittest.TestCase):
 
 class WorkspacePreflightFileWriteTests(unittest.TestCase):
     def test_a_worktree_that_does_not_exist_blocks_on_file_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "no-such-worktree"
+        with temporary_path("no-such-worktree") as missing:
 
             report = probe_workspace(missing, base_ref=None, target_ref=None)
 
@@ -133,8 +112,7 @@ class WorkspacePreflightFileWriteTests(unittest.TestCase):
         "root ignores the write bit, so a read-only directory proves nothing",
     )
     def test_an_unwritable_worktree_blocks_before_any_spawn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
             os.chmod(repo, 0o500)
             try:
                 report = probe_workspace(repo, base_ref=sha, target_ref=None)
@@ -148,8 +126,7 @@ class WorkspacePreflightFileWriteTests(unittest.TestCase):
 
 class WorkspacePreflightIndexWriteTests(unittest.TestCase):
     def test_a_path_that_is_not_a_repository_blocks_on_index_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            plain = Path(tmp) / "plain"
+        with temporary_path("plain") as plain:
             plain.mkdir()
 
             report = probe_workspace(plain, base_ref=None, target_ref=None)
@@ -163,8 +140,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
             self.assertEqual(workspace_preflight_unit_state(report), UNIT_STATE_PERMISSION_BLOCKED)
 
     def test_an_object_store_that_refuses_a_write_blocks_on_index_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
             git_dir = Path(_git(repo, "rev-parse", "--absolute-git-dir"))
 
             def runner(argv, **kwargs):
@@ -191,8 +167,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
         # it is git's own work, which the unit's fence confines on a reused
         # worktree. Observed at every git call, because a scratch file the
         # probe removes again leaves nothing to find afterwards.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             worktree = root / "unit"
             _git(repo, "worktree", "add", "-q", "-b", "agent/unit", str(worktree))
@@ -232,16 +207,14 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
         # block on an object-store write that never happened.
         from omh.coding.fanout_dispatch import signal_safe_unit_runner
 
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             report = probe_workspace(repo, base_ref=sha, target_ref=None, runner=signal_safe_unit_runner)
 
             self.assertTrue(_by_name(report)[CHECK_GIT_INDEX_WRITE]["ok"], report)
 
     def test_a_runner_that_cannot_take_stdin_is_a_blocker_not_an_exception(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, *, cwd, text, capture_output, timeout, env):
                 return subprocess.run(
@@ -262,8 +235,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
             stdout = ""
             stderr = ""
 
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, **kwargs):
                 if argv[:2] == ["git", "update-index"]:
@@ -276,8 +248,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
             self.assertIn(CHECK_GIT_INDEX_WRITE, report["blocking"])
 
     def test_a_git_binary_that_cannot_be_run_is_a_blocker_not_an_exception(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, **kwargs):
                 raise OSError("git is not executable here")
@@ -295,8 +266,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
 
 class WorkspacePreflightObjectsTests(unittest.TestCase):
     def test_a_base_ref_that_is_not_present_blocks_as_data_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, _sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, _sha):
 
             report = probe_workspace(
                 repo, base_ref="0" * 40, target_ref=None
@@ -308,8 +278,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
             self.assertIn("base_ref", str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"]))
 
     def test_two_histories_with_no_merge_base_block_as_data_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             # An orphan branch shares no commit with the base, which is the
             # same answer the incident's missing merge-base produced.
@@ -332,8 +301,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
         # version and by whether `GIT_NO_LAZY_FETCH` is understood. The runner
         # states the two facts the check reads -- the clone is partial, and the
         # scan printed a missing object -- without depending on either.
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, **kwargs):
                 if argv[:3] == ["git", "config", "--get"]:
@@ -353,14 +321,12 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
             self.assertEqual(report["blocking"], [CHECK_OBJECTS_PRESENT])
             self.assertEqual(workspace_preflight_unit_state(report), UNIT_STATE_DATA_MISSING)
             detail = str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"])
-            self.assertIn("2 object(s)", detail)
-            self.assertIn("fetching them is not permitted here", detail)
+            assert_contains(self, detail, "2 object(s)", "fetching them is not permitted here")
 
     def test_a_partial_clone_with_every_object_present_still_passes(self) -> None:
         # A partial clone is not a failure. It is reported, and only an
         # actually absent object blocks.
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, **kwargs):
                 if argv[:4] == ["git", "config", "--get", "extensions.partialClone"]:
@@ -371,19 +337,16 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
 
             self.assertTrue(report["ok"], report)
             detail = str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"])
-            self.assertIn("partial clone", detail)
-            self.assertIn("no absent objects", detail)
+            assert_contains(self, detail, "partial clone", "no absent objects")
 
     def test_the_missing_object_scan_never_reaches_a_network(self) -> None:
         seen: list[list[str]] = []
 
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             def runner(argv, **kwargs):
                 seen.append(list(argv))
-                self.assertEqual(kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
-                self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+                assert_fields(self, kwargs, "env", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
                 if argv[:4] == ["git", "config", "--get", "extensions.partialClone"]:
                     return subprocess.CompletedProcess(argv, 0, "origin\n", "")
                 return subprocess.run(argv, **kwargs)
@@ -397,8 +360,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
 
 class WorkspacePreflightCaseCollisionTests(unittest.TestCase):
     def test_tracked_paths_differing_only_in_case_block_on_an_insensitive_filesystem(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, _sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, _sha):
             # `update-index --cacheinfo` writes both spellings into the tree
             # without either ever existing on disk, which is the only way to
             # build this fixture on a case-insensitive filesystem.
@@ -426,8 +388,7 @@ class WorkspacePreflightCaseCollisionTests(unittest.TestCase):
             self.assertIn("README.md vs readme.md", str(check["detail"]))
 
     def test_a_tree_without_collisions_passes_on_either_filesystem(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo, sha = _make_repo(Path(tmp))
+        with temporary_project(_make_repo) as (repo, sha):
 
             report = probe_workspace(repo, base_ref=sha, target_ref=None)
 

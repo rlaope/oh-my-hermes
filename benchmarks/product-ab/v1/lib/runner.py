@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,8 +123,7 @@ def _version(executable: str, flag: str) -> str:
         return "not_on_path"
     try:
         completed = subprocess.run(
-            [executable, flag], capture_output=True, text=True, encoding="utf-8",
-            errors="replace", check=False, timeout=60
+            [executable, flag], **TEXT_CAPTURE, timeout=60
         )
     except (OSError, subprocess.SubprocessError):
         return "unavailable"

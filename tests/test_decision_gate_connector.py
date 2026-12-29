@@ -8,10 +8,8 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_omh_paths
+from _cli_harness import assert_cli_ok, run_cli
 from omh.commands.decision_gate import apply_connector_decision_answer  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.runtime.artifacts import validate_runtime  # noqa: E402
@@ -58,8 +56,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
         }
 
     def test_given_a_bound_event_when_applied_then_it_advances_only_its_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths)
             untouched = create_or_resume_wrapper_session(paths, "make a plan for the billing migration", source="discord")["session"]
 
@@ -71,8 +68,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_given_a_gate_bound_to_session_a_when_event_names_session_b_then_it_refuses_without_mutating_b(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_a, gate = self._started_gate(paths, actor="actor-bound")
             session_b = create_or_resume_wrapper_session(paths, "make a plan for the inventory migration", source="discord")["session"]
 
@@ -88,8 +84,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(read_connector_decision_receipts(paths), [])
 
     def test_given_an_answered_gate_when_a_new_event_arrives_then_it_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-replay")
 
             first = apply_connector_decision_answer(
@@ -103,8 +98,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(second["status"], "superseded")
 
     def test_given_an_identical_event_when_retried_then_it_replays_and_recovers_consumption(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-recovery")
             payload = self._payload(session, gate, event_id="event-recovery", actor="actor-recovery")
 
@@ -120,8 +114,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
     def test_given_a_stale_wrapper_revision_when_an_event_arrives_then_no_answer_is_written(self) -> None:
         from omh.wrapper_sessions import record_plan_decision
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-stale")
             record_plan_decision(paths, str(session["session_id"]), "revise")
 
@@ -135,8 +128,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
     def test_given_a_crash_after_answer_append_when_the_same_event_retries_then_only_that_event_recovers(self) -> None:
         from omh.workflows import decision_gate_receipts
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-crash")
             payload = self._payload(session, gate, event_id="event-crash", actor="actor-crash")
             append = decision_gate_receipts.append_store_line
@@ -158,8 +150,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(different_event["status"], "superseded")
 
     def test_given_invalid_timestamps_when_applied_then_it_writes_no_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths)
             payload = self._payload(session, gate)
 
@@ -179,8 +170,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(read_connector_decision_receipts(paths), [])
 
     def test_given_concurrent_events_when_applied_then_only_one_wins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-race")
             barrier = Barrier(2)
 
@@ -222,8 +212,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
                 self.assertEqual(len(read_connector_decision_receipts(paths)), 1)
 
     def test_given_a_cancelled_session_when_an_event_names_another_answered_gate_then_it_is_cancelled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             answered, other_gate = self._started_gate(paths, actor="actor-1")
             apply_connector_decision_answer(paths, **self._payload(answered, other_gate), trusted_now=_NOW)
             session = create_or_resume_wrapper_session(paths, "make a plan for the billing migration", source="discord")["session"]
@@ -236,14 +225,13 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual((result["status"], result["reason_code"]), ("cancelled", "cancelled"))
 
     def test_given_an_open_wrapper_gate_when_the_public_cli_answers_then_it_returns_a_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             current = utc_now()
             session, gate = self._started_gate(paths, actor="actor-cli", now=current)
             payload = self._payload(session, gate, event_id="event-cli", actor="actor-cli")
             payload["observed_at"] = current
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 [
                     "--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home),
                     "runtime", "decision-gate", "answer",
@@ -255,16 +243,13 @@ class ConnectorDecisionGateTests(unittest.TestCase):
                     "--wrapper-session-ref", payload["wrapper_session_ref"],
                     "--wrapper-expected-revision", str(payload["wrapper_expected_revision"]),
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(json.loads(stdout)["status"], "applied")
 
     def test_given_a_cancelled_session_when_an_event_arrives_then_no_receipt_is_written(self) -> None:
         from omh.wrapper_sessions import record_plan_decision
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-cancelled")
             record_plan_decision(paths, str(session["session_id"]), "cancel")
 
@@ -276,8 +261,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(read_connector_decision_receipts(paths), [])
 
     def test_given_an_unknown_gate_when_an_event_arrives_then_no_receipt_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             payload = {"gate_id": "gate-unknown", "expected_resume_digest": "a" * 64, "choice": "approve", "actor": "actor-unknown", "connector": "discord", "channel_ref": "channel-unknown", "thread_ref": "thread-unknown", "interaction_ref": "interaction-unknown", "authentication_method": "host_authenticated", "observed_at": _OBSERVED, "event_id": "event-unknown", "wrapper_session_ref": session["session_id"], "wrapper_expected_revision": session["record_revision"]}
 
@@ -287,8 +271,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(read_connector_decision_receipts(paths), [])
 
     def test_given_an_unexpected_actor_when_an_event_arrives_then_no_receipt_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-bound")
 
             result = apply_connector_decision_answer(
@@ -302,8 +285,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
         from omh.workflows.decision_gate_receipts import wrapper_gate_binding
         from omh.workflows.decision_gates import open_decision_gate
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             gate = open_decision_gate(
                 paths,
@@ -326,8 +308,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             self.assertEqual(read_connector_decision_receipts(paths), [])
 
     def test_given_concurrent_identical_events_when_applied_then_one_receipt_is_replayed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session, gate = self._started_gate(paths, actor="actor-identical")
             payload = self._payload(session, gate, event_id="event-identical", actor="actor-identical")
             barrier = Barrier(2)

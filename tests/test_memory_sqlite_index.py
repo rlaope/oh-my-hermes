@@ -15,11 +15,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+from _assertions import assert_each_field, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_json, run_cli
 from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
-
-load_local_package()
 from memory_recall_fixture import GLOBAL, PROJECT, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory, memory_records, memory_sqlite_index  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_selector import select_memory_recall  # noqa: E402
@@ -155,8 +154,7 @@ class DirectoryFingerprintTests(unittest.TestCase):
 
     @requires_symlinks
     def test_links_and_missing_directories_cannot_validate_reuse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             directory = root / "memory" / "records"
             fingerprint = memory_sqlite_index.directory_fingerprint
             self.assertIsNone(fingerprint(directory))
@@ -173,18 +171,20 @@ class DirectoryFingerprintTests(unittest.TestCase):
             self.assertIsNone(fingerprint(directory))
 
     def test_unsupported_scan_or_unreadable_directory_means_no_reuse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp).resolve()
+        with temporary_root(resolve=True) as directory:
             with patch.object(os, "supports_fd", set()):
                 self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
             (directory / "nested.json").mkdir()
             self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
 
 
+def _reviewed_project_memory(record_id, summary, **options):
+    return reviewed(record_id, scope=PROJECT, summary=summary, **options)
+
+
 class IncrementalSyncTests(unittest.TestCase):
     def test_add_edit_same_second_size_and_mtime_and_delete_match_direct_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
@@ -213,8 +213,8 @@ class IncrementalSyncTests(unittest.TestCase):
 
             # Edit 1: same-second SIZE change (force identical mtime_ns!).
             orig_stat = p1.stat()
-            r1_edited, v1_edited = reviewed(
-                "mem-1", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline with canary gates"
+            r1_edited, v1_edited = _reviewed_project_memory(
+                "mem-1", "Deploy via OCI auto-deploy pipeline with canary gates",
             )
             p1.write_text(json.dumps(r1_edited, sort_keys=True), encoding="utf-8", newline="\n")
             os.utime(p1, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
@@ -270,8 +270,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertNotIn("mem-2", fts_scores)
 
     def test_sync_counts_objects_without_rebuilding_them_in_memory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             for i in range(6):
                 _write_pair(root, *reviewed(f"row-{i}"))
@@ -332,8 +331,7 @@ class IncrementalSyncTests(unittest.TestCase):
                     raise sqlite3.OperationalError("no such function: json_valid")
                 return super().execute(sql, parameters)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("article"))
             (memory / "records" / "array.json").write_text("[1]", encoding="utf-8")
@@ -347,8 +345,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(refreshed.unreadable, ())
 
     def test_sync_repairs_cached_corruption_and_prunes_removed_embeddings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("kept"))
             removed, _ = _write_pair(root, *reviewed("deleted"))
@@ -367,8 +364,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual([row["record_id"] for row in snapshot.records], ["kept"])
 
     def test_readonly_merges_changes_with_cache_in_canonical_filename_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("mid"))
             gone, _ = _write_pair(root, *reviewed("gone"))
@@ -385,8 +381,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(updated.reviews, current.reviews)
 
     def test_bulk_sync_drops_stale_fts_rows_across_batches_in_disk_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             memory = home / "memory"
             names = [f"mem-{i:04d}" for i in reversed(range(280))]
@@ -426,8 +421,7 @@ class IncrementalSyncTests(unittest.TestCase):
             conn.close()
 
     def test_structured_schema_or_over_nested_file_cannot_hide_healthy_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             good = reviewed("healthy")
             _write_pair(root, *good)
@@ -456,8 +450,7 @@ class IncrementalSyncTests(unittest.TestCase):
                 self.assertEqual(unreadable, ["deep.json"])
 
     def test_unusable_index_metadata_is_a_cache_miss(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             memory = home / "memory"
             record, review = reviewed("mem-int")
@@ -473,8 +466,7 @@ class IncrementalSyncTests(unittest.TestCase):
 
     def test_atomic_replace_same_size_and_same_mtime_invalidates_via_inode(self) -> None:
         """atomic_write_json creates a new inode: even identical size + identical mtime_ns must invalidate."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             r1, v1 = reviewed("mem-ino", scope=PROJECT, summary="Deploy target alpha cluster")
             p1, vpath = _write_pair(root, r1, v1)
@@ -501,8 +493,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(snap2.records[0]["summary"], "Deploy target gamma cluster")
 
     def test_empty_or_nonexistent_store_does_not_create_sqlite(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             snap = memory_records.read_record_store_snapshot((omh_home,))
             self.assertEqual(snap.records, ())
@@ -511,8 +502,7 @@ class IncrementalSyncTests(unittest.TestCase):
 
 class RecoveryAndSafetyTests(unittest.TestCase):
     def test_corrupt_sqlite_file_auto_recovers_cleanly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-recover", scope=PROJECT, summary="SQLite cache can always be rebuilt from JSON")
@@ -534,8 +524,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
             self.assertEqual(count, 1)
 
     def test_readonly_cache_defers_to_canonical_files_with_active_sidecars(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             record, review = reviewed("row")
             _write_pair(root, record, review)
@@ -552,8 +541,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
                     sidecar.unlink()
 
     def test_operational_error_lock_contention_never_unlinks_active_sqlite_db(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-lock", scope=PROJECT, summary="Lock contention must never unlink DB")
@@ -583,8 +571,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
 
     @requires_posix_permissions
     def test_readonly_directory_falls_back_gracefully_without_chmod(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-ro", scope=PROJECT, summary="Read-only store fallback preserves all records")
@@ -668,36 +655,18 @@ class RecoveryAndSafetyTests(unittest.TestCase):
 
 class Fts5MultilingualTests(unittest.TestCase):
     def test_fts5_searches_cjk_and_ascii_and_handles_punctuation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
             pairs = [
-                reviewed(
-                    "mem-ko",
-                    scope=PROJECT,
-                    summary="프로덕션 배포는 main 머지 후 자동으로 실행된다",
-                    tags=["deploy", "배포"],
-                ),
-                reviewed(
-                    "mem-en",
-                    scope=PROJECT,
-                    summary="Database migrations use PostgreSQL advisory locks",
+                _reviewed_project_memory("mem-ko", "프로덕션 배포는 main 머지 후 자동으로 실행된다", tags=["deploy", "배포"]),
+                _reviewed_project_memory(
+                    "mem-en", "Database migrations use PostgreSQL advisory locks",
                     tags=["postgres", "migrations"],
                 ),
-                reviewed(
-                    "mem-ja",
-                    scope=PROJECT,
-                    summary="本番環境のデプロイ手順はチェックリストに従う",
-                    tags=["release"],
-                ),
-                reviewed(
-                    "mem-zh",
-                    scope=PROJECT,
-                    summary="发布流程需要通过自动化测试和代码审查",
-                    tags=["ci"],
-                ),
+                _reviewed_project_memory("mem-ja", "本番環境のデプロイ手順はチェックリストに従う", tags=["release"]),
+                _reviewed_project_memory("mem-zh", "发布流程需要通过自动化测试和代码审查", tags=["ci"]),
             ]
             for rec, rev in pairs:
                 _write_pair(root, rec, rev)
@@ -725,8 +694,7 @@ class Fts5MultilingualTests(unittest.TestCase):
             self.assertTrue(set(punct_scores) & {"mem-ko", "mem-en"})
 
     def test_graceful_non_fts5_fallback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-nofts", scope=PROJECT, summary="Works without FTS5 extension")
@@ -750,6 +718,18 @@ class Fts5MultilingualTests(unittest.TestCase):
             self.assertEqual(scores, {})
 
 
+def _prefetch_deployment(snapshot, scopes, *, embed_fn):
+    """Run the Korean deployment query without query fallback."""
+    return memory_records.select_prefetch_records(
+        snapshot,
+        "배포 방식",
+        allowed_scopes=scopes,
+        now=NOW,
+        query_fallback=False,
+        embed_fn=embed_fn,
+    )
+
+
 class VectorAndHybridRecallTests(unittest.TestCase):
     def test_vector_pack_unpack_and_cosine_similarity(self) -> None:
         vec = [0.25, -0.5, 0.75, 1.0]
@@ -769,8 +749,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             pack_vector([float("nan"), 1.0])
 
     def test_pure_offline_zero_network_modules_and_non_fatal_embed_fn_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             r1, v1 = reviewed("mem-net", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
             _write_pair(root, r1, v1)
@@ -788,37 +767,21 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                     def _failing(_text: str, _err: Exception = exc) -> list[float]:
                         raise _err
 
-                    sel_fail = memory_records.select_prefetch_records(
-                        snap,
-                        "배포 방식",
-                        allowed_scopes=[PROJECT],
-                        now=NOW,
-                        query_fallback=False,
-                        embed_fn=_failing,
-                    )
+                    sel_fail = _prefetch_deployment(snap, [PROJECT], embed_fn=_failing)
                     self.assertEqual(sel_fail.pack["included_records"], [])
 
     def test_hybrid_cross_lingual_korean_query_rescues_english_record_and_preserves_all_gates(self) -> None:
         """Korean query '배포 방식' rescues English OCI deploy record while respecting scope, expiry, archive, and subject collapse."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
-            r_target, v_target = reviewed(
-                "mem-deploy-current",
-                scope=PROJECT,
-                summary="Deploy via OCI auto-deploy pipeline",
-                tags=["oci", "pipeline"],
-                subject="deploy-method",
-                approved_at="2026-10-10T00:00:00Z",
+            r_target, v_target = _reviewed_project_memory(
+                "mem-deploy-current", "Deploy via OCI auto-deploy pipeline", tags=["oci", "pipeline"],
+                subject="deploy-method", approved_at="2026-10-10T00:00:00Z",
             )
-            r_old_subject, v_old_subject = reviewed(
-                "mem-deploy-old",
-                scope=PROJECT,
-                summary="Deploy via manual scp script",
-                tags=["scp"],
-                subject="deploy-method",
+            r_old_subject, v_old_subject = _reviewed_project_memory(
+                "mem-deploy-old", "Deploy via manual scp script", tags=["scp"], subject="deploy-method",
                 approved_at="2026-09-01T00:00:00Z",
             )
             foreign_scope = {"kind": "project", "ref": "project:other-repo"}
@@ -828,26 +791,17 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                 summary="Deploy via OCI auto-deploy pipeline in foreign repo",
                 approved_at="2026-10-12T00:00:00Z",
             )
-            r_expired, v_expired = reviewed(
-                "mem-deploy-expired",
-                scope=PROJECT,
-                summary="Staging OCI deploy window ended last week",
+            r_expired, v_expired = _reviewed_project_memory(
+                "mem-deploy-expired", "Staging OCI deploy window ended last week",
                 retention={"class": "volatile", "admitted_at": "2026-09-20T00:00:00Z", "expires_at": "2026-10-01T00:00:00Z"},
-                ttl={"expires_at": "2026-10-01T00:00:00Z"},
-                approved_at="2026-09-20T00:00:00Z",
+                ttl={"expires_at": "2026-10-01T00:00:00Z"}, approved_at="2026-09-20T00:00:00Z",
             )
-            r_archived, v_archived = reviewed(
-                "mem-deploy-archived",
-                scope=PROJECT,
-                summary="Deploy via OCI auto-deploy legacy runbook",
-                attention={"tier": "archive"},
-                approved_at="2026-10-05T00:00:00Z",
+            r_archived, v_archived = _reviewed_project_memory(
+                "mem-deploy-archived", "Deploy via OCI auto-deploy legacy runbook",
+                attention={"tier": "archive"}, approved_at="2026-10-05T00:00:00Z",
             )
-            r_unrelated, v_unrelated = reviewed(
-                "mem-standup",
-                scope=PROJECT,
-                summary="Team standup happens at 10am every Monday",
-                tags=["standup"],
+            r_unrelated, v_unrelated = _reviewed_project_memory(
+                "mem-standup", "Team standup happens at 10am every Monday", tags=["standup"],
                 approved_at="2026-10-11T00:00:00Z",
             )
 
@@ -883,14 +837,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                     return [0.98, 0.10]
                 return [0.05, 0.99]
 
-            hybrid_sel = memory_records.select_prefetch_records(
-                snapshot,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=mock_embed,
-            )
+            hybrid_sel = _prefetch_deployment(snapshot, [PROJECT, GLOBAL], embed_fn=mock_embed)
             included_ids = [item["record_id"] for item in hybrid_sel.pack["included_records"]]
             self.assertEqual(included_ids, ["mem-deploy-current"])
             self.assertTrue(hybrid_sel.configuration.get("hybrid_semantic"))
@@ -909,14 +856,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 
             # Second query reuses cached record embeddings in index.sqlite (embeds query only!).
             calls_before_second = len(embed_calls)
-            hybrid_sel_2 = memory_records.select_prefetch_records(
-                snapshot,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=mock_embed,
-            )
+            hybrid_sel_2 = _prefetch_deployment(snapshot, [PROJECT, GLOBAL], embed_fn=mock_embed)
             self.assertEqual([item["record_id"] for item in hybrid_sel_2.pack["included_records"]], ["mem-deploy-current"])
             self.assertEqual(len(embed_calls) - calls_before_second, 1)
 
@@ -925,8 +865,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertGreater(hybrid_scores.fused_scores.get("mem-deploy-current", 0.0), 0.0)
 
     def test_scoped_recall_does_not_wipe_other_scope_embeddings_and_reindex_prunes_deleted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             scope_a = {"kind": "project", "ref": "project:alpha"}
@@ -946,9 +885,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 
             # Run scoped recall for scope A only -> must NOT wipe scope B's cached embedding!
             snap = memory_records.read_record_store_snapshot((omh_home,))
-            sel = memory_records.select_prefetch_records(
-                snap, "배포 방식", allowed_scopes=[scope_a], now=NOW, query_fallback=False, embed_fn=embed_fn
-            )
+            sel = _prefetch_deployment(snap, [scope_a], embed_fn=embed_fn)
             self.assertEqual([item["record_id"] for item in sel.pack["included_records"]], ["mem-alpha"])
 
             conn = sqlite3.connect(str(sqlite_index_path(memory_dir)))
@@ -964,8 +901,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertEqual(res2.embedding_count, 1)
 
     def test_write_cache_false_creates_zero_files_even_with_embeddings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-ro-embed", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
@@ -974,14 +910,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             # Part 1: no index.sqlite yet -> write_cache=False creates nothing at all.
             before = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             snap = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
-            sel = memory_records.select_prefetch_records(
-                snap,
-                "배포 방식",
-                allowed_scopes=[PROJECT],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=lambda _text: [1.0, 0.0],
-            )
+            sel = _prefetch_deployment(snap, [PROJECT], embed_fn=lambda _text: [1.0, 0.0])
             after = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             self.assertEqual([item["record_id"] for item in sel.pack["included_records"]], ["mem-ro-embed"])
             self.assertEqual(after, before)
@@ -1012,14 +941,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             before_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             with patch.object(memory_sqlite_index, "connect_readonly", side_effect=spy_connect_ro):
                 snap_warm = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
-                sel_warm = memory_records.select_prefetch_records(
-                    snap_warm,
-                    "배포 방식",
-                    allowed_scopes=[PROJECT],
-                    now=NOW,
-                    query_fallback=False,
-                    embed_fn=lambda _text: [1.0, 0.0],
-                )
+                sel_warm = _prefetch_deployment(snap_warm, [PROJECT], embed_fn=lambda _text: [1.0, 0.0])
             after_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             self.assertEqual([item["record_id"] for item in sel_warm.pack["included_records"]], ["mem-ro-embed"])
             self.assertFalse(shm_seen_during_open)
@@ -1028,8 +950,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertEqual(after_warm, before_warm)
 
     def test_multi_home_embeddings_write_only_to_each_records_owning_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home_a = root / "home_a"
             home_b = root / "home_b"
 
@@ -1044,14 +965,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                 vpath.write_text(json.dumps(rev, sort_keys=True), encoding="utf-8", newline="\n")
 
             snap = memory_records.read_record_store_snapshot((home_a, home_b))
-            sel = memory_records.select_prefetch_records(
-                snap,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=lambda _text: [1.0, 0.0],
-            )
+            sel = _prefetch_deployment(snap, [PROJECT, GLOBAL], embed_fn=lambda _text: [1.0, 0.0])
             self.assertEqual(
                 sorted(item["record_id"] for item in sel.pack["included_records"]),
                 ["mem-home-a", "mem-home-b"],
@@ -1133,8 +1047,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 class ScaleCacheHitAndCliTests(unittest.TestCase):
     def test_warm_sqlite_snapshot_avoids_all_disk_json_reads_on_550_records(self) -> None:
         count = 550
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             records_dir = memory_dir / "records"
@@ -1143,10 +1056,9 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             reviews_dir.mkdir(parents=True)
 
             for idx in range(count):
-                rec, rev = reviewed(
+                rec, rev = _reviewed_project_memory(
                     f"mem-{idx:04d}",
-                    scope=PROJECT,
-                    summary=f"Service shard {idx} deploys through OCI pipeline with automated smoke test {idx}",
+                    f"Service shard {idx} deploys through OCI pipeline with automated smoke test {idx}",
                     tags=["deploy", "oci", f"shard-{idx % 12}"],
                 )
                 (records_dir / f"{rec['record_id']}.json").write_text(
@@ -1176,10 +1088,8 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             self.assertEqual(warm_snap.reviews, direct_revs)
 
             # Modifying 1 single record triggers exactly 1 disk JSON read on the next turn.
-            edited_rec, _ = reviewed(
-                "mem-0042",
-                scope=PROJECT,
-                summary="Service shard 42 deploys through OCI canary pipeline",
+            edited_rec, _ = _reviewed_project_memory(
+                "mem-0042", "Service shard 42 deploys through OCI canary pipeline",
                 tags=["deploy", "oci", "canary"],
             )
             (records_dir / "mem-0042.json").write_text(json.dumps(edited_rec), encoding="utf-8", newline="\n")
@@ -1191,8 +1101,7 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             self.assertEqual(len(delta_snap.records), count)
 
     def test_cli_memory_reindex_rebuilds_and_reports_metrics(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             r1, v1 = reviewed("mem-cli-1", scope=PROJECT, summary="CLI reindex test record one")
@@ -1200,17 +1109,12 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             _write_pair(root, r1, v1)
             _write_pair(root, r2, v2)
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "memory", "reindex"]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "omh_memory_sqlite_reindex/v1")
-            self.assertTrue(payload["rebuilt"])
-            self.assertTrue(payload["used_sqlite"])
-            self.assertEqual(payload["indexed_records"], 2)
-            self.assertEqual(payload["indexed_reviews"], 2)
-            self.assertEqual(payload["unreadable_count"], 0)
+            assert_each_field(self.assertTrue, payload, "rebuilt", "used_sqlite")
+            assert_fields(self, payload, indexed_records=2, indexed_reviews=2, unreadable_count=0)
             self.assertIsInstance(payload["fts5_enabled"], bool)
             self.assertEqual(payload["embedding_count"], 0)
             self.assertGreaterEqual(payload["elapsed_ms"], 0.0)

@@ -10,10 +10,9 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_workspace
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.plugin_bundle.omh import host_observation
 from omh.plugin_bundle.omh.host_observation import observe_plugin_hook_call
 from _module_patch import patch_modules
@@ -38,6 +37,12 @@ def _record_standalone_hooks(
             )
             for item_index in range(count)
         ]
+
+
+def _observe_host(base: list[str], session: str, event: str, *fields: str):
+    return run_cli(base + [
+        "plugin", "observe-host", "--host", "hermes-agent", "--session", session, "--event", event, *fields,
+    ])
 
 
 class PluginHostObservationTests(unittest.TestCase):
@@ -141,120 +146,64 @@ class PluginHostObservationTests(unittest.TestCase):
                 )
 
             self.assertIsNotNone(result)
-            self.assertEqual(result["status"], "not_recorded")
-            self.assertEqual(result["runtime_readiness"], "not_observed")
+            assert_fields(self, result, status="not_recorded", runtime_readiness="not_observed")
 
     def test_plugin_observations_accepts_json_flag_for_operator_smoke_checks(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "plugin",
-                        "observe-host",
-                        "--host",
-                        "hermes-agent",
-                        "--session",
-                        "session-json-smoke",
-                        "--event",
-                        "tool_call",
-                        "--tool",
-                        "omh_status",
-                        "--evidence-ref",
-                        "plugin:tool_call:omh_status",
-                    ]
+                _observe_host(base, "session-json-smoke", "tool_call",
+                    "--tool", "omh_status",
+                    "--evidence-ref", "plugin:tool_call:omh_status",
                 )[0],
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["plugin", "observations", "--json"], output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["plugin", "observations", "--json"], output_json=False))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_plugin_host_observations/v1")
             self.assertEqual(payload["observations"][0]["tool"], "omh_status")
 
     def test_plugin_host_observation_records_runtime_load_without_execution_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-123",
-                    "--event",
-                    "plugin_load",
-                ]
-            )
+            status, stdout, stderr = _observe_host(base, "session-123", "plugin_load")
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("require at least one --evidence-ref", stderr)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-123",
-                    "--event",
-                    "plugin_load",
-                    "--status",
-                    "observed",
-                    "--evidence-ref",
-                    "host-log:plugin-loaded",
-                    "--message",
-                    "Hermes host reported OMH plugin loaded.",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-123", "plugin_load",
+                "--status", "observed",
+                "--evidence-ref", "host-log:plugin-loaded",
+                "--message", "Hermes host reported OMH plugin loaded.",
             )
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             observation = json.loads(stdout)["observation"]
-            self.assertEqual(observation["schema_version"], "omh_plugin_host_observation/v1")
-            self.assertTrue(observation["observed"])
-            self.assertEqual(observation["host"], "hermes-agent")
-            self.assertEqual(observation["session_id"], "session-123")
-            self.assertEqual(observation["event"], "plugin_load")
-            self.assertEqual(observation["evidence_refs"], ["host-log:plugin-loaded"])
-            self.assertEqual(observation["runtime_readiness"], "active_runtime_observed")
+            assert_field_checks(self, observation, schema_version="omh_plugin_host_observation/v1", observed=TRUTHY)
+            assert_fields(self, observation,
+                host="hermes-agent", session_id="session-123", event="plugin_load",
+                evidence_refs=["host-log:plugin-loaded"], runtime_readiness="active_runtime_observed",
+            )
             self.assertTrue(observation["native_integration_active"])
             self.assertEqual(observation["redaction_policy"], "metadata_only_bounded")
-            self.assertIn("plugin event", observation["claim_boundary"])
-            self.assertIn("not coding dispatch", observation["claim_boundary"])
+            assert_contains_at(self, observation, ("claim_boundary",), "plugin event", "not coding dispatch")
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["last_plugin_runtime_observed"]["session_id"], "session-123")
             self.assertEqual(state["last_plugin_runtime_readiness"], "active_runtime_observed")
 
-            status, stdout, stderr = run_cli(base + ["plugin", "observations", "--limit", "1"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["plugin", "observations", "--limit", "1"]))
             observations = json.loads(stdout)["observations"]
             self.assertEqual(len(observations), 1)
             self.assertEqual(observations[0]["session_id"], "session-123")
 
-            status, stdout, stderr = run_cli(base + ["probe", "--parity", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertTrue(payload["plugin_runtime_observed"])
-            self.assertTrue(payload["plugin_runtime_active"])
+            assert_each_field(self.assertTrue, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertTrue(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "available")
             self.assertIn("session-123", caps["plugin_runtime_observed"]["message"])
@@ -265,51 +214,29 @@ class PluginHostObservationTests(unittest.TestCase):
                 {item["id"] for item in payload["parity_matrix"]["recommended_next_prs"]},
             )
 
-            status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["doctor", "--json"], output_json=False))
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
-            self.assertTrue(checks["plugin_runtime_observed"]["ok"])
-            self.assertTrue(checks["plugin_runtime_observed"]["observed"])
+            assert_each_field(self.assertTrue, checks, "ok", "observed", path=("plugin_runtime_observed",))
             self.assertEqual(checks["plugin_runtime_observed"]["severity"], "ok")
             self.assertIn("session-123", checks["plugin_runtime_observed"]["message"])
 
     def test_plugin_host_not_observed_records_do_not_claim_native_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-124",
-                    "--event",
-                    "plugin_load",
-                    "--status",
-                    "not_observed",
-                    "--message",
-                    "Host checked but did not see the plugin loaded.",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-124", "plugin_load",
+                "--status", "not_observed",
+                "--message", "Host checked but did not see the plugin loaded.",
             )
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             self.assertFalse(json.loads(stdout)["observation"]["observed"])
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("not_observed", caps["plugin_runtime_observed"]["message"])
@@ -318,123 +245,53 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "not_observed")
 
     def test_latest_not_observed_record_stops_stale_plugin_ready_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "plugin",
-                        "observe-host",
-                        "--host",
-                        "hermes-agent",
-                        "--session",
-                        "session-128",
-                        "--event",
-                        "plugin_load",
-                        "--evidence-ref",
-                        "host-log:plugin-loaded",
-                    ]
-                )[0],
+                _observe_host(base, "session-128", "plugin_load", "--evidence-ref", "host-log:plugin-loaded")[0],
                 0,
             )
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "plugin",
-                        "observe-host",
-                        "--host",
-                        "hermes-agent",
-                        "--session",
-                        "session-128",
-                        "--event",
-                        "status_query",
-                        "--status",
-                        "not_observed",
-                        "--message",
-                        "Host checked the session and did not see OMH plugin status.",
-                    ]
+                _observe_host(base, "session-128", "status_query",
+                    "--status", "not_observed",
+                    "--message", "Host checked the session and did not see OMH plugin status.",
                 )[0],
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("not_observed", caps["plugin_runtime_observed"]["message"])
 
-            status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["doctor", "--json"], output_json=False))
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
-            self.assertTrue(checks["plugin_runtime_observed"]["ok"])
-            self.assertFalse(checks["plugin_runtime_observed"]["observed"])
-            self.assertEqual(checks["plugin_runtime_observed"]["severity"], "warning")
+            assert_field_checks(self, checks, "plugin_runtime_observed", ok=TRUTHY, observed=FALSY, severity="warning")
             self.assertIn("not_observed", checks["plugin_runtime_observed"]["message"])
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertIsNone(state["last_plugin_runtime_observed"])
             self.assertEqual(state["last_plugin_runtime_readiness"], "not_observed")
 
     def test_latest_blocked_record_stops_stale_plugin_ready_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "plugin",
-                        "observe-host",
-                        "--host",
-                        "hermes-agent",
-                        "--session",
-                        "session-129",
-                        "--event",
-                        "plugin_load",
-                        "--evidence-ref",
-                        "host-log:plugin-loaded",
-                    ]
-                )[0],
+                _observe_host(base, "session-129", "plugin_load", "--evidence-ref", "host-log:plugin-loaded")[0],
                 0,
             )
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "plugin",
-                        "observe-host",
-                        "--host",
-                        "hermes-agent",
-                        "--session",
-                        "session-129",
-                        "--event",
-                        "status_query",
-                        "--status",
-                        "blocked",
-                        "--message",
-                        "Host could not inspect the current plugin session.",
-                    ]
+                _observe_host(base, "session-129", "status_query",
+                    "--status", "blocked",
+                    "--message", "Host could not inspect the current plugin session.",
                 )[0],
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("blocked", caps["plugin_runtime_observed"]["message"])
@@ -443,152 +300,66 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "blocked")
 
     def test_plugin_host_observation_rejects_sensitive_or_unbounded_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-130",
-                    "--event",
-                    "plugin_load",
-                    "--evidence-ref",
-                    "host-log:plugin-loaded",
-                    "--message",
-                    "raw prompt included private-token-123",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-130", "plugin_load",
+                "--evidence-ref", "host-log:plugin-loaded",
+                "--message", "raw prompt included private-token-123",
             )
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("metadata-only", stderr)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-131",
-                    "--event",
-                    "plugin_load",
-                    "--evidence-ref",
-                    "secret:abc",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-131", "plugin_load",
+                "--evidence-ref", "secret:abc",
             )
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("metadata-only", stderr)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-132",
-                    "--event",
-                    "plugin_load",
-                    "--evidence-ref",
-                    "host-log:plugin-loaded",
-                    "--message",
-                    "x" * 281,
-                ]
+            status, stdout, stderr = _observe_host(base, "session-132", "plugin_load",
+                "--evidence-ref", "host-log:plugin-loaded",
+                "--message", "x" * 281,
             )
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("280 characters or fewer", stderr)
 
     def test_plugin_unload_observation_is_runtime_evidence_not_native_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-127",
-                    "--event",
-                    "plugin_unload",
-                    "--status",
-                    "observed",
-                    "--evidence-ref",
-                    "host-log:plugin-unloaded",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-127", "plugin_unload",
+                "--status", "observed",
+                "--evidence-ref", "host-log:plugin-unloaded",
             )
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             self.assertTrue(json.loads(stdout)["observation"]["observed"])
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_runtime_active=FALSY, native_integration_claim_ready=FALSY)
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "available")
-            self.assertIn("plugin_unload", caps["plugin_runtime_observed"]["message"])
-            self.assertIn("historical", caps["plugin_runtime_observed"]["message"])
+            assert_contains_at(self, caps, ("plugin_runtime_observed", "message"), "plugin_unload", "historical")
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertIsNone(state["last_plugin_runtime_observed"])
             self.assertEqual(state["last_plugin_runtime_readiness"], "historical_runtime_observed")
 
     def test_plugin_host_tool_and_hook_observations_require_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-125",
-                    "--event",
-                    "tool_call",
-                    "--evidence-ref",
-                    "host-log:tool",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-125", "tool_call",
+                "--evidence-ref", "host-log:tool",
             )
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("requires --tool", stderr)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plugin",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-126",
-                    "--event",
-                    "hook_call",
-                    "--evidence-ref",
-                    "host-log:hook",
-                ]
+            status, stdout, stderr = _observe_host(base, "session-126", "hook_call",
+                "--evidence-ref", "host-log:hook",
             )
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")

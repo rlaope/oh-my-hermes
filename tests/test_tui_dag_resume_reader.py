@@ -8,9 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 import omh.plugin_bundle.omh.delegation_graph as delegation_graph  # noqa: E402

@@ -330,9 +330,7 @@ class ApprovalBypassWriteEconomyTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = str(Path(self._tmp.name) / "omh")
+        self.home = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh")
         self.host_enabled = True
         previous = {name: sys.modules.get(name) for name in ("tools", "tools.approval")}
 

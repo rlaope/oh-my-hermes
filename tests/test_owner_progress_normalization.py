@@ -18,9 +18,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from omh.coding import status_board  # noqa: E402
@@ -46,7 +47,6 @@ from omh.executor_progress import (  # noqa: E402
     PROGRESS_SUMMARY_SOURCES,
     TERMINAL_EVENT_TYPES,
     ExecutorProgressError,
-    build_progress_binding,
     build_progress_event,
     build_safe_progress_signal,
     correlation_root_for,
@@ -55,6 +55,7 @@ from omh.executor_progress import (  # noqa: E402
     progress_event_normalization,
     update_binding_reporter_state,
 )
+from _executor_progress_fixtures import build_run_binding
 from omh.owner_progress_normalization import (  # noqa: E402
     MAPPING_CONFIDENCES,
     MAPPING_NOTES,
@@ -99,6 +100,15 @@ _PROFILE_BY_OWNER = {
     "pi-family-runtime": "pi_family_runtime",
     "hermes": "hermes_local",
 }
+
+
+def _event_for_signal(binding: dict, signal: dict) -> dict:
+    return build_progress_event(
+        binding,
+        event_type=infer_progress_event_type(signal),
+        signal=signal,
+        observed_at=_NOW,
+    )
 
 
 def _paths(root: Path) -> OmhPaths:
@@ -147,11 +157,10 @@ class NormalizationRecordShapeTests(unittest.TestCase):
         )
 
         self.assertEqual(record["schema_version"], OWNER_PROGRESS_NORMALIZATION_SCHEMA_VERSION)
-        self.assertEqual(record["source_event"], "targeted_tests_passed")
-        self.assertEqual(record["source_version"], "codex_progress_summary/v1")
-        self.assertEqual(record["correlation"], "codex_session:sess-1")
-        self.assertEqual(record["normalized_event"], "tests_passed")
-        self.assertEqual(record["mapping_confidence"], "lossy")
+        assert_fields(self, record,
+            source_event="targeted_tests_passed", source_version="codex_progress_summary/v1",
+            correlation="codex_session:sess-1", normalized_event="tests_passed", mapping_confidence="lossy",
+        )
         self.assertEqual(record["claim_boundary"], OWNER_PROGRESS_NORMALIZATION_CLAIM_BOUNDARY)
         self.assertIn("not result", record["claim_boundary"])
 
@@ -268,8 +277,7 @@ class DeterministicOwnerFixtureTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(set(records)), 1)
         record = normalize_owner_progress_event(PI_DISTRIBUTION_HOST, "workflow_completed")
-        self.assertEqual(record["owner"], "pi-family-runtime")
-        self.assertEqual(record["normalized_event"], "executor_completed")
+        assert_fields(self, record, owner="pi-family-runtime", normalized_event="executor_completed")
 
     def test_progress_lane_profile_spellings_fold_onto_their_owner(self) -> None:
         for spelling, owner in (
@@ -297,8 +305,7 @@ class DeterministicOwnerFixtureTests(unittest.TestCase):
     def test_an_absent_source_event_is_absent_not_unmapped_guesswork(self) -> None:
         record = normalize_owner_progress_event("codex", "   ")
         self.assertEqual(record["source_event"], "")
-        self.assertEqual(record["mapping_confidence"], "absent")
-        self.assertEqual(record["mapping_note"], "no_source_event_reported")
+        assert_fields(self, record, mapping_confidence="absent", mapping_note="no_source_event_reported")
         self.assertEqual(record["normalized_event"], UNMAPPED_NORMALIZED_EVENT)
 
 
@@ -343,8 +350,7 @@ class UnmappedStaysVisibleTests(unittest.TestCase):
 
     def test_a_multiline_word_cannot_smuggle_a_blob_into_a_record(self) -> None:
         record = normalize_owner_progress_event("codex", "line one\nline two\ttail")
-        self.assertNotIn("\n", record["source_event"])
-        self.assertNotIn("\t", record["source_event"])
+        assert_excludes_at(self, record, ("source_event",), "\n", "\t")
         self.assertEqual(record["source_event"], "line oneline twotail")
 
     # --- the four collapse sites -------------------------------------------
@@ -413,28 +419,21 @@ class UnmappedStaysVisibleTests(unittest.TestCase):
 
     def test_collapse_site_status_board_keeps_the_downgrade_and_the_word(self) -> None:
         """status_board.normalize_status kept the safe downgrade, lost the word."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             fanout_dir = paths.fanout_contracts_dir / _FANOUT_ID
             fanout_dir.mkdir(parents=True, exist_ok=True)
-            (fanout_dir / "dispatch_summary.json").write_text(
-                json.dumps(
-                    {
-                        "fanout_id": _FANOUT_ID,
-                        "units": [
-                            {"unit_id": "u-odd", "owner": "codex", "status": "quiesced"},
-                            {"unit_id": "u-known", "owner": "codex", "status": "completed"},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(fanout_dir / "dispatch_summary.json", {
+                "fanout_id": _FANOUT_ID,
+                "units": [
+                    {"unit_id": "u-odd", "owner": "codex", "status": "quiesced"},
+                    {"unit_id": "u-known", "owner": "codex", "status": "completed"},
+                ],
+            })
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 payload = build_status_board(paths, now=_NOW)
 
         rows = {str(unit["unit_id"]): unit for unit in payload["units"]}
-        self.assertEqual(rows["u-odd"]["status"], "prepared_not_observed")
-        self.assertEqual(rows["u-odd"]["unmapped_source_status"], "quiesced")
+        assert_fields(self, rows, "u-odd", status="prepared_not_observed", unmapped_source_status="quiesced")
         self.assertEqual(rows["u-known"]["status"], "completed")
         self.assertNotIn("unmapped_source_status", rows["u-known"])
 
@@ -605,19 +604,12 @@ class EndStateNeedsCorroborationTests(unittest.TestCase):
             with self.subTest(owner=owner, source_event=source_event):
                 profile = _PROFILE_BY_OWNER[owner]
                 signal = self._signal(owner, source_event)
-                binding = build_progress_binding(
-                    target_type="run",
-                    target_id="run-836",
-                    executor_profile=profile,
+                binding = build_run_binding(
+                    "run-836", profile,
                     observed_hermes_execution=profile == "hermes_local",
                     now=_NOW,
                 )
-                event = build_progress_event(
-                    binding,
-                    event_type=infer_progress_event_type(signal),
-                    signal=signal,
-                    observed_at=_NOW,
-                )
+                event = _event_for_signal(binding, signal)
                 updated = update_binding_reporter_state(binding, event, reported=True, reported_at=_NOW)
                 self.assertEqual(updated["state"], "active")
                 self.assertEqual(event["event_type"], UNMAPPED_NORMALIZED_EVENT)
@@ -755,19 +747,12 @@ class CallerReportedNarrationCannotCorroborateItselfTests(unittest.TestCase):
         )
 
     def _event_and_binding_state(self, profile: str, signal: dict) -> tuple[dict, str]:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-self-corroboration",
-            executor_profile=profile,
+        binding = build_run_binding(
+            "run-813-self-corroboration", profile,
             observed_hermes_execution=profile == "hermes_local",
             now=_NOW,
         )
-        event = build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        event = _event_for_signal(binding, signal)
         updated = update_binding_reporter_state(binding, event, reported=True, reported_at=_NOW)
         return event, str(updated["state"])
 
@@ -800,8 +785,7 @@ class CallerReportedNarrationCannotCorroborateItselfTests(unittest.TestCase):
                                 "latest_progress_event": {"event_type": source_event},
                             },
                         )
-                        self.assertNotIn("progress_status", signal)
-                        self.assertNotIn("progress_summary_source", signal)
+                        assert_excludes(self, signal, "progress_status", "progress_summary_source")
                     else:
                         signal = self._caller_reported_signal(owner, status=status, source_event=source_event)
                         self.assertEqual(signal["progress_summary_source"], CALLER_REPORTED_SUMMARY)
@@ -1038,18 +1022,8 @@ class AnExplicitEventCannotLaunderAnOwnerWordTests(unittest.TestCase):
 
     def test_the_refusal_keeps_the_raw_word_and_says_which_refusal_it_was(self) -> None:
         signal = self._signal("claude_code", "workflow_completed")
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-explicit",
-            executor_profile="claude_code",
-            now=_NOW,
-        )
-        event = build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        binding = build_run_binding("run-813-explicit", "claude_code", now=_NOW)
+        event = _event_for_signal(binding, signal)
         record = progress_event_normalization(event)
         self.assertEqual(record["source_event"], "workflow_completed")
         self.assertEqual(record["mapping_note"], "self_reported_end_state_not_corroborated")
@@ -1086,18 +1060,8 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
             executor_profile="claude_code",
             profile_progress_summary=dict(summary),
         )
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-stored",
-            executor_profile="claude_code",
-            now=_NOW,
-        )
-        return build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        binding = build_run_binding("run-813-stored", "claude_code", now=_NOW)
+        return _event_for_signal(binding, signal)
 
     def test_re_inference_over_the_stored_signal_reaches_the_same_verdict(self) -> None:
         for summary in (
@@ -1135,8 +1099,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
         )
         record = progress_event_normalization(event)
         self.assertEqual(event["event_type"], UNMAPPED_NORMALIZED_EVENT)
-        self.assertEqual(record["source_event"], "vibes_checked")
-        self.assertEqual(record["mapping_note"], "source_event_not_in_owner_dialect")
+        assert_fields(self, record, source_event="vibes_checked", mapping_note="source_event_not_in_owner_dialect")
 
     def test_the_projection_keeps_the_refusal_after_a_round_trip(self) -> None:
         from omh.executor_progress import (
@@ -1145,14 +1108,8 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-813-projection",
-                executor_profile="claude_code",
-                now=_NOW,
-            )
+        with temporary_project(_paths) as paths:
+            binding = build_run_binding("run-813-projection", "claude_code", now=_NOW)
             signal = build_safe_progress_signal(
                 executor_profile="claude_code",
                 profile_progress_summary={
@@ -1160,12 +1117,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
                     "latest_progress_event": {"event_type": "workflow_completed"},
                 },
             )
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)
@@ -1294,8 +1246,7 @@ class OwnerEvidenceCeilingTests(unittest.TestCase):
         for owner in ("codex", "claude-code", "hermes"):
             with self.subTest(owner=owner):
                 record = normalize_owner_progress_event(owner, "full_tests_passed")
-                self.assertEqual(record["normalized_event"], "tests_passed")
-                self.assertEqual(record["normalized_evidence_tier"], "verified")
+                assert_fields(self, record, normalized_event="tests_passed", normalized_evidence_tier="verified")
 
     def test_an_pi_family_verification_word_never_becomes_a_verified_lane_event(self) -> None:
         signal = build_safe_progress_signal(
@@ -1357,6 +1308,13 @@ class ChatVocabularyContainmentTests(unittest.TestCase):
                 )
 
 
+def _active_codex_summary(event):
+    return {
+        "schema_version": "codex_progress_summary/v1", "status": "activity_observed",
+        "latest_progress_event": {"event_type": event},
+    }
+
+
 class SilentLossTests(unittest.TestCase):
     """DEFECT 6: four small losses, each real on its own."""
 
@@ -1387,8 +1345,7 @@ class SilentLossTests(unittest.TestCase):
             status="cancelled",
             severity="catastrophic",
         )
-        self.assertEqual(event["status"], "observed")
-        self.assertEqual(event["severity"], "info")
+        assert_fields(self, event, status="observed", severity="info")
         self.assertEqual(event["omitted"]["unmapped_source_status"], "cancelled")
         self.assertEqual(event["omitted"]["unmapped_source_severity"], "catastrophic")
         self.assertNotIn("unmapped_source_event", event["omitted"])
@@ -1418,8 +1375,7 @@ class SilentLossTests(unittest.TestCase):
     def test_the_owner_less_resolver_cannot_buy_a_verification_claim(self) -> None:
         record = normalize_shared_progress_event("full_tests_passed")
         self.assertEqual(record["normalized_event"], UNMAPPED_NORMALIZED_EVENT)
-        self.assertEqual(record["mapping_note"], "owner_stream_cannot_carry_the_source_evidence_tier")
-        self.assertEqual(record["owner"], "")
+        assert_fields(self, record, mapping_note="owner_stream_cannot_carry_the_source_evidence_tier", owner="")
         self.assertFalse(record["owner_supported"])
 
     def test_serializing_one_signal_twice_is_byte_identical(self) -> None:
@@ -1431,11 +1387,7 @@ class SilentLossTests(unittest.TestCase):
             routed_reasoning_effort="xhigh",
             tokens_total=10,
             elapsed_seconds=5,
-            codex_progress_summary={
-                "schema_version": "codex_progress_summary/v1",
-                "status": "activity_observed",
-                "latest_progress_event": {"event_type": "repo_exploration"},
-            },
+            codex_progress_summary=_active_codex_summary("repo_exploration"),
         )
         rendered = {json.dumps(dict(signal)) for _ in range(5)}
         self.assertEqual(len(rendered), 1)
@@ -1449,32 +1401,17 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
     """DEFECT 7: an operator seeing `unmapped_source_event` can reach the reasoning."""
 
     def _event(self, **signal_kwargs: object) -> dict:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-836-consumer",
-            executor_profile="codex",
-            now=_NOW,
-        )
+        binding = build_run_binding("run-836-consumer", "codex", now=_NOW)
         signal = build_safe_progress_signal(executor_profile="codex", **signal_kwargs)
-        return build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        return _event_for_signal(binding, signal)
 
     def test_a_refused_word_explains_itself_from_the_stored_event_alone(self) -> None:
         event = self._event(
-            codex_progress_summary={
-                "schema_version": "codex_progress_summary/v1",
-                "status": "activity_observed",
-                "latest_progress_event": {"event_type": "turn.completed"},
-            }
+            codex_progress_summary=_active_codex_summary("turn.completed")
         )
         record = progress_event_normalization(event)
         self.assertEqual(record["schema_version"], OWNER_PROGRESS_NORMALIZATION_SCHEMA_VERSION)
-        self.assertEqual(record["source_event"], "turn.completed")
-        self.assertEqual(record["mapping_confidence"], "unmapped")
+        assert_fields(self, record, source_event="turn.completed", mapping_confidence="unmapped")
         self.assertEqual(record["mapping_note"], "self_reported_end_state_not_corroborated")
         self.assertEqual(record["source_evidence_tier"], "result_claimed")
         self.assertEqual(record["normalized_evidence_tier"], "preparation")
@@ -1489,11 +1426,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
         for event in (
             self._event(explicit_event_type="hallucinated_event"),
             self._event(
-                codex_progress_summary={
-                    "schema_version": "codex_progress_summary/v1",
-                    "status": "activity_observed",
-                    "latest_progress_event": {"event_type": "turn.completed"},
-                }
+                codex_progress_summary=_active_codex_summary("turn.completed")
             ),
         ):
             record = progress_event_normalization(event)
@@ -1514,28 +1447,13 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-836-projection",
-                executor_profile="codex",
-                now=_NOW,
-            )
+        with temporary_project(_paths) as paths:
+            binding = build_run_binding("run-836-projection", "codex", now=_NOW)
             signal = build_safe_progress_signal(
                 executor_profile="codex",
-                codex_progress_summary={
-                    "schema_version": "codex_progress_summary/v1",
-                    "status": "activity_observed",
-                    "latest_progress_event": {"event_type": "turn.completed"},
-                },
+                codex_progress_summary=_active_codex_summary("turn.completed"),
             )
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)
@@ -1554,21 +1472,10 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-836-mapped",
-                executor_profile="codex",
-                now=_NOW,
-            )
+        with temporary_project(_paths) as paths:
+            binding = build_run_binding("run-836-mapped", "codex", now=_NOW)
             signal = build_safe_progress_signal(executor_profile="codex", explicit_event_type="diff_started")
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)

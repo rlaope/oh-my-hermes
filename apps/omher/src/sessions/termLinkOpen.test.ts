@@ -16,9 +16,7 @@ describe("opening a terminal link from outside", () => {
 
   it("an id no session holds, or a malformed one, opens nothing", () => {
     const before = getStore().getState().ui.session;
-    expect(openTermLinkId("zzzzzzzzzz")).toBe(false);
-    expect(openTermLinkId("ZZZZZZZZZZ")).toBe(false);
-    expect(openTermLinkId("../../etc")).toBe(false);
+    for (const id of ["zzzzzzzzzz", "ZZZZZZZZZZ", "../../etc"]) expect(openTermLinkId(id)).toBe(false);
     expect(getStore().getState().ui.session).toBe(before);
   });
 });

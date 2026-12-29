@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
+from ..core.record_values import is_mapping as _is_object_mapping
 from ..capabilities.hooks import hook_manifest
 from ..capabilities.skills import skill_capabilities
 from ..routing.chat import route_chat_message
@@ -209,10 +210,6 @@ def _mapping(value: object) -> dict[str, object]:
     if not _is_object_mapping(value):
         return {}
     return _string_keyed_mapping(value)
-
-
-def _is_object_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
-    return isinstance(value, Mapping)
 
 
 def _string_keyed_mapping(value: Mapping[object, object]) -> dict[str, object]:

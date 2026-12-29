@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from argparse import Namespace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 import _local_package  # noqa: F401
 from omh.commands import setup as setup_commands
 from omh.install import installer, plugin_pack, self_update
@@ -17,8 +16,7 @@ from omh.system.paths import OmhPaths
 
 class SkillPackSingleReadAndManifestTests(unittest.TestCase):
     def test_warm_unchanged_install_skips_rewriting_manifest_and_detects_edits(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths = OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes")
             first = installer.install_skill_pack(paths, profile="core")
             self.assertEqual(first["skill_profile"], "core")
@@ -44,8 +42,7 @@ class PluginPackScandirAndSmokeCacheTests(unittest.TestCase):
     def test_scandir_unmanaged_entries_allows_real_bytecode_and_flags_counterfeit_and_strays(self) -> None:
         import py_compile
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths = OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes")
             paths.hermes_home.mkdir(parents=True)
             plugin_pack.install_plugin_bundle(paths)
@@ -67,8 +64,7 @@ class PluginPackScandirAndSmokeCacheTests(unittest.TestCase):
 
 class ParallelProfileSyncTests(unittest.TestCase):
     def test_sync_hermes_profiles_preserves_sorted_order_across_parallel_workers(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / "omh"
             hermes_home = root / "hermes"
             profiles_root = hermes_home / "profiles"
@@ -91,8 +87,7 @@ class ParallelProfileSyncTests(unittest.TestCase):
     def test_sync_hermes_profiles_serializes_shared_state_writes_and_cold_smoke(self) -> None:
         import json
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / "omh"
             hermes_home = root / "hermes"
             hermes_home.mkdir(parents=True)
@@ -130,8 +125,7 @@ class ParallelProfileSyncTests(unittest.TestCase):
 
 class HostPipDiscoveryTests(unittest.TestCase):
     def test_finds_bootstrap_pip_when_running_interpreter_lacks_pip(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             platform = SelfUpdatePlatform.host()
             bootstrap_venv = root / "generations" / "bootstrap" / "venv"
             scripts = platform.scripts_dir(bootstrap_venv)

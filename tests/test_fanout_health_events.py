@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import _fanout_health_journal_cases as _journal_cases
+from _test_temp_root import temporary_path, temporary_profile_workspace, temporary_project, temporary_root
 from _fanout_health_event_support import (
     Clock as _Clock,
     SHA as _SHA,
@@ -16,9 +15,7 @@ from _fanout_health_event_support import (
     ready as _ready,
     runner as _runner,
 )
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import fanout_run_journal_path, write_fanout_contract  # noqa: E402
@@ -35,15 +32,21 @@ from omh.system.local_store import read_jsonl_objects  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 
 
+def _dispatch_with_health_clock(paths, contract, repo, sha):
+    return dispatch_fanout(
+        paths, contract, goal_text="health telemetry", repo_root=repo, base_sha=sha,
+        runner=_runner, readiness=_ready, emit_health_events=True, health_clock=_Clock(),
+    )
+
+
+def _health_events(emit, clock):
+    return FanoutHealthEvents(fanout_id="fanout-abcdef123456", revision=_SHA, emit=emit, clock=clock)
+
+
 class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
     def test_explicit_missing_stage_revision_is_not_replaced_by_the_base(self) -> None:
         recorded = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456",
-            revision=_SHA,
-            emit=recorded.append,
-            clock=_Clock(),
-        )
+        events = _health_events(recorded.append, _Clock())
 
         events.queued(
             "core:verification",
@@ -64,12 +67,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_same_millisecond_lifecycle_is_preserved(self) -> None:
         recorded = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456",
-            revision=_SHA,
-            emit=recorded.append,
-            clock=lambda: 7,
-        )
+        events = _health_events(recorded.append, lambda: 7)
 
         events.queued("core", dependencies=(), resource_class="codex")
         events.started("core")
@@ -81,9 +79,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         )
 
     def test_diamond_events_reconcile_through_the_real_projector(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract = write_fanout_contract(
                 paths,
                 build_fanout_contract(
@@ -133,9 +129,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_revision_override_is_preserved_across_a_stage_lifecycle(self) -> None:
         observed = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456", revision=_SHA, emit=observed.append, clock=_Clock()
-        )
+        events = _health_events(observed.append, _Clock())
         producer_revision = "b" * 40
         integrated_revision = "c" * 40
 
@@ -162,20 +156,9 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         self.assertEqual([event.revision for event in observed[3:]], [integrated_revision] * 3)
 
     def test_enabled_dispatch_writes_private_events_consumed_by_the_projector(self) -> None:
-        with TemporaryDirectory() as directory:
-            paths, repo, sha, contract = _dispatch_fixture(Path(directory))
+        with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text="health telemetry",
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner,
-                readiness=_ready,
-                emit_health_events=True,
-                health_clock=_Clock(),
-            )
+            summary = _dispatch_with_health_clock(paths, contract, repo, sha)
 
             fanout_id = str(contract["fanout_id"])
             path = fanout_health_events_path(paths, fanout_id)
@@ -199,26 +182,14 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         limit = sys.get_int_max_str_digits()
         if not limit or limit > 16000:
             self.skipTest("integer limit outside the event line budget")
-        with TemporaryDirectory() as directory:
-            journal = Path(directory) / "events.jsonl"
+        with temporary_path("events.jsonl") as journal:
             journal.write_text('{"at_ms":' + "9" * (limit + 1) + "}\n", encoding="utf-8")
             self.assertEqual(_read_bounded_event_records(journal), ([], "health_event_journal_invalid"))
 
     def test_malformed_direct_journal_is_a_gap_not_a_legacy_timing_fallback(self) -> None:
-        with TemporaryDirectory() as directory:
-            paths, repo, sha, contract = _dispatch_fixture(Path(directory))
+        with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
             fanout_id = str(contract["fanout_id"])
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text="health telemetry",
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner,
-                readiness=_ready,
-                emit_health_events=True,
-                health_clock=_Clock(),
-            )
+            _dispatch_with_health_clock(paths, contract, repo, sha)
             fanout_health_events_path(paths, fanout_id).write_text("{not-json}\n", encoding="utf-8")
 
             projected = project_fanout_critical_path_health(paths, fanout_id)
@@ -227,8 +198,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
             self.assertIn(("", "health_event_journal_invalid"), projected.evidence_gaps)
 
     def test_dispatch_write_failure_preserves_unit_status_and_readiness(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             baseline_paths, baseline_repo, baseline_sha, baseline_contract = _dispatch_fixture(root / "baseline")
             failed_paths, failed_repo, failed_sha, failed_contract = _dispatch_fixture(root / "failed")
             baseline = dispatch_fanout(
@@ -244,17 +214,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
                 "omh.coding.fanout_dispatch.write_fanout_health_event",
                 side_effect=OSError("journal unavailable"),
             ):
-                failed = dispatch_fanout(
-                    failed_paths,
-                    failed_contract,
-                    goal_text="health telemetry",
-                    repo_root=failed_repo,
-                    base_sha=failed_sha,
-                    runner=_runner,
-                    readiness=_ready,
-                    emit_health_events=True,
-                    health_clock=_Clock(),
-                )
+                failed = _dispatch_with_health_clock(failed_paths, failed_contract, failed_repo, failed_sha)
 
             baseline_unit = baseline["units"][0]
             failed_unit = failed["units"][0]
@@ -266,10 +226,9 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
 
     def test_writer_failure_is_non_blocking_and_does_not_fabricate_lifecycle_events(self) -> None:
         attempts: list[str] = []
-        events = FanoutHealthEvents(
-            fanout_id="fanout-abcdef123456", revision=_SHA,
-            emit=lambda event: (attempts.append(event.event), (_ for _ in ()).throw(OSError("offline")))[1],
-            clock=_Clock(),
+        events = _health_events(
+            lambda event: (attempts.append(event.event), (_ for _ in ()).throw(OSError("offline")))[1],
+            _Clock(),
         )
 
         events.queued("core", dependencies=(), resource_class="codex")

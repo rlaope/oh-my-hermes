@@ -19,10 +19,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_field_checks
+from _cli_harness import assert_cli_json, run_cli
 from omh.hermes_ops import (
     build_scheduled_ops_blueprint,
     list_hermes_ops_blueprints,
@@ -117,8 +115,7 @@ class PreparedNativeBlueprintRecordTests(unittest.TestCase):
         blueprint = build_scheduled_ops_blueprint(prompt, created_at="2026-06-16T00:00:00Z")
         native = blueprint["native_blueprint"]
 
-        self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
-        self.assertFalse(blueprint["silence_policy"]["requires_confirmation"])
+        assert_field_checks(self, blueprint, "silence_policy", mode="only_report_changes", requires_confirmation=FALSY)
         self.assertTrue(
             native["block"]["prompt"].endswith("If nothing changed since the previous run, reply with [SILENT] alone.")
         )
@@ -130,8 +127,7 @@ class PreparedNativeBlueprintRecordTests(unittest.TestCase):
             created_at="2026-06-16T00:00:00Z",
         )
 
-        self.assertEqual(blueprint["silence_policy"]["mode"], "report_each_run")
-        self.assertTrue(blueprint["silence_policy"]["requires_confirmation"])
+        assert_field_checks(self, blueprint, "silence_policy", mode="report_each_run", requires_confirmation=TRUTHY)
         self.assertIn("prompt", blueprint["native_blueprint"]["needs_confirmation"])
 
     def test_a_long_request_stores_only_the_preview_and_leaves_the_prompt_open(self) -> None:
@@ -243,9 +239,7 @@ class LegacyBlueprintCompatTests(unittest.TestCase):
 
             validation = validate_hermes_ops_store(paths)
 
-            self.assertEqual(validation["errors"], [])
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["blueprint_count"], 1)
+            assert_field_checks(self, validation, errors=[], ok=TRUTHY, blueprint_count=1)
             self.assertEqual(len(list_hermes_ops_blueprints(paths)), 1)
             self.assertEqual(show_hermes_ops_blueprint(paths, legacy["blueprint_id"])["schema_version"], "hermes_ops_blueprint/v1")
 
@@ -378,8 +372,7 @@ class WatchGraduationBlueprintTests(unittest.TestCase):
             created_at="2026-06-16T00:00:00Z",
         )
         self.assertEqual(validate_hermes_ops_blueprint(blueprint), [])
-        self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
-        self.assertFalse(blueprint["silence_policy"]["requires_confirmation"])
+        assert_field_checks(self, blueprint, "silence_policy", mode="only_report_changes", requires_confirmation=FALSY)
         self.assertTrue(
             blueprint["native_blueprint"]["block"]["prompt"].endswith(
                 "If nothing changed since the previous run, reply with [SILENT] alone."
@@ -399,7 +392,7 @@ class WatchGraduationBlueprintTests(unittest.TestCase):
 
     def test_cli_blueprint_watch_graduation_flag(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
                     "--omh-home",
                     str(Path(tmp) / ".omh"),
@@ -409,9 +402,7 @@ class WatchGraduationBlueprintTests(unittest.TestCase):
                     "--watch-graduation",
                     "--dry-run",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             blueprint = payload["blueprint"]
             self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
             self.assertIs(blueprint["native_blueprint"]["cronjob_manage_create"]["continuity"], True)

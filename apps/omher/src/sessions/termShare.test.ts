@@ -1,3 +1,4 @@
+import { manualClock } from "./__fixtures__/manualClock";
 import { describe, expect, it, vi } from "vitest";
 import { cleanPrompt, createTermShare, MockShare, PENDING_MAX, statusOf, WAIT_NOTE_MS, type ShareRequest, type ShareStatus } from "./termShare";
 import { LOOK_MS, type Look } from "./termDeliver";
@@ -7,39 +8,9 @@ import type { getSessions } from "./sessions";
 
 const rec = (over: Partial<SessionRec> = {}): SessionRec => ({ id: "s1", linkId: "abcdefgh23", agent: "shell", cwd: "/home/you/code/web-app", startedAt: 1_700_000_000_000, status: "running", view: "terminal", ...over });
 
-/** A clock with timers run by hand. */
 function clock() {
-  let now = 1_700_000_000_000;
-  let n = 0;
-  const q: { at: number; id: number; fn: () => void }[] = [];
-  const flush = async () => {
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-  };
-  return {
-    now: () => now,
-    later: (fn: () => void, ms: number) => {
-      q.push({ at: now + ms, id: ++n, fn });
-      return n;
-    },
-    cancel: (id: unknown) => {
-      const i = q.findIndex((x) => x.id === id);
-      if (i >= 0) q.splice(i, 1);
-    },
-    async run(ms = 0) {
-      const end = now + ms;
-      await flush();
-      for (;;) {
-        q.sort((a, b) => a.at - b.at || a.id - b.id);
-        const next = q[0];
-        if (!next || next.at > end) break;
-        q.shift();
-        now = next.at;
-        next.fn();
-        await flush();
-      }
-      now = end;
-    },
-  };
+  const timer = manualClock(1_700_000_000_000);
+  return { ...timer, run: (ms = 0) => timer.run(ms) };
 }
 
 function world(list: SessionRec[], o: { canType?: boolean } = {}) {

@@ -11,9 +11,8 @@ from types import SimpleNamespace
 from typing import Iterator
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.quality.routing_question_corpus import (  # noqa: E402
     DETERMINISTIC_ARM,
@@ -204,8 +203,7 @@ class RoutingQuestionLaneArgvTests(unittest.TestCase):
             )
         self.assertEqual(argv[:5], ["/tmp/fake-hermes", "--oneshot", "answer these", "--in", str(Path("/tmp/workspace"))])
         self.assertEqual(argv[argv.index("--toolsets") + 1], "file")
-        self.assertNotIn("hermes-child", argv)
-        self.assertNotIn("--confirm-dispatch", argv)
+        assert_excludes(self, argv, "hermes-child", "--confirm-dispatch")
 
     def test_batch_run_ids_are_unique_per_batch(self) -> None:
         with _lane_import_scope():
@@ -326,17 +324,12 @@ class RoutingQuestionLanePromptTests(unittest.TestCase):
             filename = prompts.ANSWER_FILENAME
         self.assertIn("MANDATORY COMPLETION CONTRACT", prompt)
         self.assertIn(filename, prompt)
-        self.assertIn("routing_question_answers/v1", prompt)
-        self.assertIn('"arm": "my-arm"', prompt)
-        self.assertIn("case-a", prompt)
-        self.assertIn("case-b", prompt)
-        self.assertIn("item 1/2", prompt)
-        self.assertIn("item 2/2", prompt)
-        self.assertIn("fits::plan", prompt)
-        self.assertIn("fits::review", prompt)
+        assert_contains(self, prompt,
+            "routing_question_answers/v1", '"arm": "my-arm"', "case-a", "case-b", "item 1/2", "item 2/2",
+            "fits::plan", "fits::review",
+        )
         # The two question kinds are described as what they are.
-        self.assertIn("relative choice", prompt)
-        self.assertIn("without reference to the others", prompt)
+        assert_contains(self, prompt, "relative choice", "without reference to the others")
 
     def test_a_batch_is_refused_rather_than_truncated(self) -> None:
         with _lane_import_scope():
@@ -391,8 +384,7 @@ class RoutingQuestionLaneExternalAnswerTests(unittest.TestCase):
                 written = lines_path.read_text(encoding="utf-8")
         self.assertTrue(array_report["ok"], array_report["problems"])
         self.assertTrue(lines_report["ok"], lines_report["problems"])
-        self.assertEqual(lines_report["arms"], ["external"])
-        self.assertEqual(lines_report["row_count"], 1)
+        assert_fields(self, lines_report, arms=["external"], row_count=1)
         self.assertTrue(written.endswith("\n"))
         self.assertEqual(json.loads(written.strip())["case_id"], "case-a")
 
@@ -422,9 +414,7 @@ class RoutingQuestionLaneExternalAnswerTests(unittest.TestCase):
                 missing = external.validate_answer_file(Path(root) / "nope.jsonl")
         self.assertFalse(report["ok"])
         reasons = " ".join(problem["reason"] for problem in report["problems"])
-        self.assertIn("schema_version is not", reasons)
-        self.assertIn("names no arm", reasons)
-        self.assertIn("line is not JSON", reasons)
+        assert_contains(self, reasons, "schema_version is not", "names no arm", "line is not JSON")
         self.assertFalse(missing["ok"])
         self.assertIn("not readable", missing["problems"][0]["reason"])
 
@@ -537,16 +527,11 @@ class RoutingQuestionLaneContractTests(unittest.TestCase):
         # re-cuts every one of them.
         parser = build_parser()
         args = parser.parse_args(["chat", "route-questions", "export"])
-        self.assertEqual(args.limit, 3)
-        self.assertEqual(args.source, "discord")
+        assert_attributes(self, args, limit=3, source="discord")
         help_text = _option_help(parser, ["chat", "route-questions", "export"], "--limit")
-        self.assertIn("candidate handoff", help_text)
-        self.assertIn("digest_match", help_text)
+        assert_contains(self, help_text, "candidate handoff", "digest_match")
         readme = (LANE / "README.md").read_text(encoding="utf-8")
-        self.assertIn("--limit 3", readme)
-        self.assertIn("digest_match", readme)
-        self.assertIn("not_live_joinable", readme)
-        self.assertIn("message_sha256", readme)
+        assert_contains(self, readme, "--limit 3", "digest_match", "not_live_joinable", "message_sha256")
 
     def test_the_jev_arm_recipe_is_operator_run_and_hides_the_answer_key(self) -> None:
         # A decision-plugin arm is driven by the operator over the exported
@@ -556,8 +541,7 @@ class RoutingQuestionLaneContractTests(unittest.TestCase):
         section = readme.split("## Producing an external arm", 1)[1].split("\n## ", 1)[0]
         self.assertIn("OMH never calls the plugin", section)
         self.assertIn("never the item's `expected` or `deterministic` fields", section)
-        self.assertIn("`question.questions`", section)
-        self.assertIn("score --preflight", section)
+        assert_contains(self, section, "`question.questions`", "score --preflight")
 
     def test_the_lane_never_imports_the_package_it_measures(self) -> None:
         # The lane measures the installed product through its executable. An
@@ -569,8 +553,7 @@ class RoutingQuestionLaneContractTests(unittest.TestCase):
 
     def test_the_lane_ignores_its_own_artifacts(self) -> None:
         ignored = (LANE / ".gitignore").read_text(encoding="utf-8").split()
-        self.assertIn("artifacts/", ignored)
-        self.assertIn("__pycache__/", ignored)
+        assert_contains(self, ignored, "artifacts/", "__pycache__/")
 
     def test_the_lane_ships_no_test_directory_of_its_own(self) -> None:
         # A test under benchmarks/ is invisible to the shard inventory, so this

@@ -8,10 +8,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes as tree
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 from _installer_home import InstallerNeedsItsOwnHome, own_home
 
@@ -21,10 +22,6 @@ INSTALL_SCRIPT_TIMEOUT = 180
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/claude_context/base-pack-empty-config.md"
-
-
-def tree(root: Path) -> dict[str, bytes]:
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def description(content: str) -> str:
@@ -155,8 +152,7 @@ class CommittedPackTests(unittest.TestCase):
         self.assertEqual(json.loads((ROOT / ".codex/manifest.json").read_bytes())["source"], "agent-skills")
 
     def test_gate_catches_a_stale_missing_or_extra_claude_pack_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             command = ["docs", "agent-skills", "--output", str(root / "agent-skills")]
             self.assertEqual(run_cli(command)[0], 0)
             self.assertEqual(run_cli(command + ["--check"])[0], 0)
@@ -179,8 +175,7 @@ class InstallTests(unittest.TestCase):
         cls.enterClassContext(patch("subprocess.Popen", InstallerNeedsItsOwnHome))
 
     def test_claude_installer_writes_the_short_descriptions_and_codex_keeps_portable_bytes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             for host in ("claude", "codex"):
                 result = subprocess.run(["sh", str(ROOT / f".{host}/install.sh")], cwd=repo, env=own_home(repo),
                                         capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
@@ -194,8 +189,7 @@ class InstallTests(unittest.TestCase):
             install_agent_skills,
         )
 
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             target, mirror = home / ".agents/skills", home / ".claude/skills"
             # A mirror holding the portable bytes: the Claude copy equals them today, so it reads fresh.
             old = install_agent_skills(target, mirror=None)
@@ -223,8 +217,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(status["locally_modified"], ["mirror:omh-plan/SKILL.md"])
 
     def test_cli_host_install_and_clone_script_write_the_same_claude_tree(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             cli, script, home = root / "cli", root / "script", root / "home"
             for path in (cli, script, home):
                 path.mkdir()
@@ -260,8 +253,7 @@ class ContextParserTests(unittest.TestCase):
         module = self.load()
         with self.assertRaises(ValueError):
             module.parse_context("## Context Usage\n")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "context.md"
+        with temporary_path("context.md") as path:
             path.write_text("nothing\n", encoding="utf-8")
             self.assertEqual(module.main([str(path)]), 2)
 

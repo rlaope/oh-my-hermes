@@ -3,9 +3,7 @@ import { attachKind, badgeFor, limitReason, MAX_BYTES, MAX_IMAGES, previewKind, 
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
-    expect(attachKind("a.PNG")).toBe("image");
-    expect(attachKind("scan.jpeg")).toBe("image");
-    expect(attachKind("messenger.jfif")).toBe("image");
+    for (const name of ["a.PNG", "scan.jpeg", "messenger.jfif"]) expect(attachKind(name)).toBe("image");
     expect(attachKind("pasted", "image/png")).toBe("image");
     expect(attachKind("", "image/webp")).toBe("image");
     expect(attachKind("report.pdf")).toBe("pdf");

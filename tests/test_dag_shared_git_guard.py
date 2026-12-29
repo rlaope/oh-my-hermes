@@ -10,13 +10,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import test_dag_tool as dag_tests  # noqa: E402
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, dag_shared_git, dag_workspace  # noqa: E402
+from omh.plugin_bundle.omh import kanban_dag_evidence
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
@@ -503,8 +502,6 @@ class SharedGitGuardTests(_SharedGitFixture):
         )
 
     def test_nested_shell_command_accepts_single_argument_callers(self) -> None:
-        from omh.plugin_bundle.omh import dag_shared_git
-
         self.assertEqual(dag_shared_git._nested_shell_command(["-c", "echo x > src/x.py"]), "echo x > src/x.py")
         self.assertEqual(
             dag_shared_git._nested_shell_command(["-euo", "pipefail", "-c", "git stash"]),
@@ -1053,8 +1050,6 @@ class SettleOverlappingCommitTests(_SharedGitFixture):
         self.assertEqual(self.settle_both(), [("clean", []), ("clean", [])])
 
     def test_rewound_head_is_not_evidence_of_an_independent_commit(self) -> None:
-        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
-
         _git(self.repo, "commit", "-qm", "ui", "--", "src/ui.py")
         stale_head = _git(self.repo, "rev-parse", "HEAD").strip()
         _git(self.repo, "reset", "--hard", "HEAD~1")
@@ -1066,8 +1061,6 @@ class SettleOverlappingCommitTests(_SharedGitFixture):
         ), {"src/ui.py"})
 
     def test_history_walk_limit_applies_even_when_the_endpoint_diff_is_small(self) -> None:
-        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
-
         base = _git(self.repo, "rev-parse", "HEAD").strip()
         _git(self.repo, "commit", "-qam", "both")
         (self.repo / "src/api.py").write_text("api = 2\n", encoding="utf-8")

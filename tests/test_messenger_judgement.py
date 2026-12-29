@@ -232,6 +232,13 @@ class TokenTests(unittest.TestCase):
         self.assertNotIn(judge.SILENT_TOKEN, addressed)
 
 
+def _group_source(platform, chat_id):
+    return SimpleNamespace(
+        platform=SimpleNamespace(value=platform), chat_id=chat_id, thread_id="171.1",
+        chat_type="group", user_id="U9", profile="alpha-bot",
+    )
+
+
 class RoomTests(StoreReset):
     def test_judged_room_needs_allow_silence_capability_and_no_streaming(self) -> None:
         self.assertTrue(judge.judged_room(judged_gateway(self.adapter), None, self.home))
@@ -324,10 +331,7 @@ class RoomTests(StoreReset):
 
     def test_multiplexed_routed_profile_with_streaming_off_is_judged(self) -> None:
         # Launch profile has streaming on, while the routed profile disables it.
-        routed_source = SimpleNamespace(
-            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
-            chat_type="group", user_id="U9", profile="alpha-bot",
-        )
+        routed_source = _group_source("slack", "C1")
         gateway = judged_gateway(self.adapter, streaming=True)
         gateway.config.multiplex_profiles = True
         gateway._primary_profile_name = "default"
@@ -349,10 +353,7 @@ class RoomTests(StoreReset):
 
     def test_uncached_or_non_multiplex_routed_profile_fails_closed_even_if_yaml_says_false(self) -> None:
         # Hermes keeps gateway.config.streaming when multiplex_profiles is False or the profile is uncached.
-        routed_source = SimpleNamespace(
-            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
-            chat_type="group", user_id="U9", profile="alpha-bot",
-        )
+        routed_source = _group_source("slack", "C1")
         gateway = judged_gateway(self.adapter, streaming=True)
         with hermes_modules(config={"model": {"default": "m"}, "streaming": {"enabled": False}}):
             self.assertTrue(judge.streaming_possible(gateway, routed_source, self.home))
@@ -364,14 +365,8 @@ class RoomTests(StoreReset):
             self.assertFalse(judge.judged_room(gateway, routed_source, self.home))
 
     def test_per_platform_display_streaming_false_uses_hermes_capability_seam(self) -> None:
-        slack_source = SimpleNamespace(
-            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
-            chat_type="group", user_id="U9", profile="alpha-bot",
-        )
-        discord_source = SimpleNamespace(
-            platform=SimpleNamespace(value="discord"), chat_id="D1", thread_id="171.1",
-            chat_type="group", user_id="U9", profile="alpha-bot",
-        )
+        slack_source = _group_source("slack", "C1")
+        discord_source = _group_source("discord", "D1")
         gateway = judged_gateway(self.adapter, streaming=True)
         cfg = {
             "model": {"default": "m"},

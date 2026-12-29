@@ -11,7 +11,7 @@ import { t, type Key } from "../i18n";
 import { AgentMark } from "../sessions/AgentMark";
 import { tildePath, type AgentId } from "../sessions/agents";
 import { getHost } from "../sessions/host";
-import { isTopDialog } from "../lib/topDialog";
+import { isTopDialog, trapDialogTab } from "../lib/topDialog";
 import { useSessions } from "../sessions/sessions";
 import { ageOf } from "../sessions/SessionsSection";
 import { historyOn } from "../sessions/term/history";
@@ -78,18 +78,8 @@ function Card({ v }: { v: AskView }) {
         later();
         return;
       }
-      if (e.key !== "Tab" || !box.current) return;
-      const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
-      const at = document.activeElement;
-      const inside = !!at && box.current.contains(at);
-      if (e.shiftKey && (at === els[0] || !inside)) {
-        e.preventDefault();
-        els[els.length - 1].focus();
-      } else if (!e.shiftKey && (at === els[els.length - 1] || !inside)) {
-        e.preventDefault();
-        els[0].focus();
-      }
+      if (e.key !== "Tab") return;
+      trapDialogTab(e, box, FOCUSABLE);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);

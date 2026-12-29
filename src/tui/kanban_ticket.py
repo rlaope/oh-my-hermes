@@ -32,6 +32,7 @@ from .kanban_guards import (
     GuardedHermesClient,
     PreconditionPin,
     TypedReceipt,
+    _write_refusal,
     clean_cli_message,
     parse_json_stdout,
 )
@@ -259,6 +260,62 @@ class CaptureResult:
     idempotent_replay: bool = False
     db_committed: bool | None = None
     receipt: TypedReceipt | None = None
+
+
+def _capture_failure(
+    board: str,
+    outcome: str,
+    message: str,
+    *,
+    preview: QueueAdmissionPreview | None = None,
+    conflict_code: str | None = None,
+    idempotency_key: str = "",
+    db_committed: bool | None = None,
+    task_id: str | None = None,
+) -> CaptureResult:
+    """No confirmed status or owner. Only report an uncommitted write when certain."""
+    return CaptureResult(
+        False,  # ok
+        outcome,
+        board,
+        task_id,
+        "",  # status
+        "",  # assignee
+        message,
+        preview,
+        conflict_code,
+        idempotency_key,
+        False,  # idempotent_replay
+        db_committed,
+    )
+
+
+def _queue_preview_failure(
+    board: str,
+    outcome: str,
+    summary: str,
+    *,
+    conflict_code: str | None = None,
+    effective_assignee: str = "",
+    dispatch_enabled: bool | None = None,
+    owner_source: str = "",
+    idempotency_key: str = "",
+) -> QueueAdmissionPreview:
+    """An invalid preview has no predicted status and cannot dispatch."""
+    return QueueAdmissionPreview(
+        board,
+        "queue",
+        "",  # would_status
+        effective_assignee,
+        dispatch_enabled,
+        False,  # would_dispatch
+        summary,
+        False,  # ok
+        outcome,
+        conflict_code,
+        owner_source,
+        idempotency_key=idempotency_key,
+    )
 
 
 class TicketEvidenceReader:
@@ -745,48 +802,21 @@ class TicketMutator:
         """Capture a ticket into triage without dispatch, even if board has default_assignee."""
         clean_title = title.strip()
         if not clean_title:
-            return CaptureResult(
-                ok=False,
-                outcome="invalid_argument",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Title is required.",
-            )
+            return _capture_failure(board, "invalid_argument", "Title is required.")
         if not SLUG.fullmatch(board):
-            return CaptureResult(
-                ok=False,
-                outcome="invalid_argument",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"Invalid board slug: {board!r}",
-            )
+            return _capture_failure(board, "invalid_argument", f"Invalid board slug: {board!r}")
         if _is_fenced_worker_env(self.environ):
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Inside a running Kanban worker; triage capture is disabled.",
+            return _capture_failure(
+                board, "unsupported", "Inside a running Kanban worker; triage capture is disabled.",
             )
         preview = self.preview_queue_admission(
             board, title=clean_title, parents=parents, triage=True, board_info=board_info
         )
         probe = self.guarded.probe_capabilities()
         if not probe.supported:
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=probe.reason or "Host Hermes CLI does not support guarded triage capture.",
+            return _capture_failure(
+                board, "unsupported",
+                probe.reason or "Host Hermes CLI does not support guarded triage capture.",
                 preview=preview,
             )
         idem = idempotency_key or f"omh-triage-{uuid.uuid4().hex[:12]}"
@@ -806,72 +836,30 @@ class TicketMutator:
         try:
             proc = self.guarded._run_raw(*args)
         except FileNotFoundError as exc:
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=str(exc),
-                preview=preview,
-            )
+            return _capture_failure(board, "unsupported", str(exc), preview=preview)
         except subprocess.TimeoutExpired:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes timed out during triage capture; refresh before retrying.",
+            return _capture_failure(
+                board, "unknown", "Hermes timed out during triage capture; refresh before retrying.",
                 preview=preview,
             )
         except OSError as exc:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"Failed to invoke Hermes ({exc}).",
-                preview=preview,
-            )
+            return _capture_failure(board, "unknown", f"Failed to invoke Hermes ({exc}).", preview=preview)
         if proc.returncode != 0:
             msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"{msg} Refresh to check the result before retrying.",
+            return _capture_failure(
+                board, "unknown", f"{msg} Refresh to check the result before retrying.",
                 preview=preview,
             )
         try:
             payload = parse_json_stdout(proc.stdout)
         except json.JSONDecodeError:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes returned invalid JSON for triage capture.",
+            return _capture_failure(
+                board, "unknown", "Hermes returned invalid JSON for triage capture.",
                 preview=preview,
             )
         if not isinstance(payload, Mapping):
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes returned malformed JSON for triage capture.",
+            return _capture_failure(
+                board, "unknown", "Hermes returned malformed JSON for triage capture.",
                 preview=preview,
             )
         tid = str(payload.get("id") or "")
@@ -965,101 +953,43 @@ class TicketMutator:
         """Read-only OMH Queue for Hermes preview (zero writes, works on stock Hermes)."""
         clean_title = title.strip()
         if not clean_title:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary="Title is required to preview Queue for Hermes.",
-                ok=False,
-                outcome="invalid_argument",
+            return _queue_preview_failure(
+                board, "invalid_argument", "Title is required to preview Queue for Hermes.",
                 conflict_code="invalid_argument",
             )
         if not SLUG.fullmatch(board):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=f"Invalid board slug: {board!r}",
-                ok=False,
-                outcome="invalid_argument",
+            return _queue_preview_failure(
+                board, "invalid_argument", f"Invalid board slug: {board!r}",
                 conflict_code="invalid_argument",
             )
         if _is_fenced_worker_env(self.environ):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary="Inside a running Kanban worker; Queue for Hermes is disabled.",
-                ok=False,
-                outcome="unsupported",
+            return _queue_preview_failure(
+                board, "unsupported", "Inside a running Kanban worker; Queue for Hermes is disabled.",
                 conflict_code="fenced_worker",
             )
         probe = self.guarded.probe_capabilities()
         refusal = probe.refusal_reason("queue-admission")
         if refusal is not None:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=refusal,
-                ok=False,
-                outcome="unsupported",
-                conflict_code="unsupported",
-            )
+            return _queue_preview_failure(board, "unsupported", refusal, conflict_code="unsupported")
         clean_parents = tuple(p.strip() for p in parents if p.strip())
         for pid in clean_parents:
             if not TASK_ID.fullmatch(pid):
-                return QueueAdmissionPreview(
-                    board=board,
-                    mode="queue",
-                    would_status="",
-                    effective_assignee="",
-                    dispatch_enabled=None,
-                    would_dispatch=False,
-                    summary=f"Invalid parent task ID: {pid!r}",
-                    ok=False,
-                    outcome="invalid_argument",
+                return _queue_preview_failure(
+                    board, "invalid_argument", f"Invalid parent task ID: {pid!r}",
                     conflict_code="invalid_argument",
                 )
         idem = idempotency_key or f"omh-queue-{uuid.uuid4().hex[:12]}"
         if not self._board_exists_for_queue(board):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=f"Board {board!r} does not exist.",
-                ok=False,
-                outcome="conflict",
+            return _queue_preview_failure(
+                board, "conflict", f"Board {board!r} does not exist.",
                 conflict_code="board_not_found",
                 idempotency_key=idem,
             )
         info = read_board_info(self.root, board, current_slug=board)
         if info.is_archived:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
+            return _queue_preview_failure(
+                board, "conflict", f"Board {board!r} is archived; cannot queue new tickets.",
                 dispatch_enabled=info.dispatch_enabled,
-                would_dispatch=False,
-                summary=f"Board {board!r} is archived; cannot queue new tickets.",
-                ok=False,
-                outcome="conflict",
                 conflict_code="board_archived",
                 idempotency_key=idem,
             )
@@ -1107,16 +1037,11 @@ class TicketMutator:
                                 (pid,),
                             ).fetchone()
                             if prow is None:
-                                return QueueAdmissionPreview(
-                                    board=board,
-                                    mode="queue",
-                                    would_status="",
+                                return _queue_preview_failure(
+                                    board, "conflict",
+                                    f"Parent task {pid} was not found on board {board!r}.",
                                     effective_assignee=eff_owner,
                                     dispatch_enabled=info.dispatch_enabled,
-                                    would_dispatch=False,
-                                    summary=f"Parent task {pid} was not found on board {board!r}.",
-                                    ok=False,
-                                    outcome="conflict",
                                     conflict_code="missing_parent",
                                     owner_source=owner_source,
                                     idempotency_key=idem,
@@ -1125,29 +1050,17 @@ class TicketMutator:
                 finally:
                     conn.close()
             except (OSError, sqlite3.Error) as exc:
-                return QueueAdmissionPreview(
-                    board=board,
-                    mode="queue",
-                    would_status="",
+                return _queue_preview_failure(
+                    board, "unknown", f"Could not read board {board!r}: {exc}",
                     effective_assignee=eff_owner,
                     dispatch_enabled=info.dispatch_enabled,
-                    would_dispatch=False,
-                    summary=f"Could not read board {board!r}: {exc}",
-                    ok=False,
-                    outcome="unknown",
                     idempotency_key=idem,
                 )
         elif clean_parents:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
+            return _queue_preview_failure(
+                board, "conflict", f"Parent task {clean_parents[0]} was not found on board {board!r}.",
                 effective_assignee=eff_owner,
                 dispatch_enabled=info.dispatch_enabled,
-                would_dispatch=False,
-                summary=f"Parent task {clean_parents[0]} was not found on board {board!r}.",
-                ok=False,
-                outcome="conflict",
                 conflict_code="missing_parent",
                 owner_source=owner_source,
                 idempotency_key=idem,
@@ -1244,20 +1157,22 @@ class TicketMutator:
         """Deliberate Queue for Hermes admission using stock ``hermes kanban create``."""
         clean_title = title.strip()
         if not clean_title:
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="", message="Title is required.", preview=preview, db_committed=False,
+            return _capture_failure(
+                board, "invalid_argument", "Title is required.",
+                preview=preview,
+                db_committed=False,
             )
         if not SLUG.fullmatch(board):
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="", message=f"Invalid board slug: {board!r}", preview=preview, db_committed=False,
+            return _capture_failure(
+                board, "invalid_argument", f"Invalid board slug: {board!r}",
+                preview=preview,
+                db_committed=False,
             )
         if _is_fenced_worker_env(self.environ):
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message="Inside a running Kanban worker; Queue for Hermes is disabled.",
-                preview=preview, db_committed=False,
+            return _capture_failure(
+                board, "unsupported", "Inside a running Kanban worker; Queue for Hermes is disabled.",
+                preview=preview,
+                db_committed=False,
             )
         if (
             not preview.ok
@@ -1267,19 +1182,16 @@ class TicketMutator:
             or not preview.would_status
             or not preview.idempotency_key
         ):
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="",
-                message="Valid Queue for Hermes preview with policy digest and predicted status is required.",
-                preview=preview, db_committed=False,
+            return _capture_failure(
+                board, "invalid_argument",
+                "Valid Queue for Hermes preview with policy digest and predicted status is required.",
+                preview=preview,
+                db_committed=False,
             )
         probe = self.guarded.probe_capabilities()
         refusal = probe.refusal_reason("queue-admission")
         if refusal is not None:
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message=refusal, preview=preview, db_committed=False,
-            )
+            return _capture_failure(board, "unsupported", refusal, preview=preview, db_committed=False)
 
         clean_parents = tuple(p.strip() for p in parents if p.strip())
         explicit_owner = assignee.strip()
@@ -1290,14 +1202,9 @@ class TicketMutator:
             or preview.draft_parents != clean_parents
             or preview.draft_assignee != explicit_owner
         ):
-            return CaptureResult(
-                ok=False,
-                outcome="conflict",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Draft changed since Queue for Hermes preview; refresh preview before queuing.",
+            return _capture_failure(
+                board, "conflict",
+                "Draft changed since Queue for Hermes preview; refresh preview before queuing.",
                 preview=preview,
                 conflict_code="draft_drift",
                 idempotency_key=preview.idempotency_key,
@@ -1315,14 +1222,8 @@ class TicketMutator:
             idempotency_key=preview.idempotency_key,
         )
         if not fresh.ok:
-            return CaptureResult(
-                ok=False,
-                outcome=fresh.outcome,
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=fresh.summary,
+            return _capture_failure(
+                board, fresh.outcome, fresh.summary,
                 preview=fresh,
                 conflict_code=fresh.conflict_code,
                 idempotency_key=preview.idempotency_key,
@@ -1333,14 +1234,9 @@ class TicketMutator:
             or fresh.would_status != preview.would_status
             or fresh.effective_assignee != preview.effective_assignee
         ):
-            return CaptureResult(
-                ok=False,
-                outcome="conflict",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Board policy or parent state changed since preview; refresh preview before queuing.",
+            return _capture_failure(
+                board, "conflict",
+                "Board policy or parent state changed since preview; refresh preview before queuing.",
                 preview=fresh,
                 conflict_code="policy_drift",
                 idempotency_key=preview.idempotency_key,
@@ -1365,67 +1261,60 @@ class TicketMutator:
         try:
             proc = self.guarded._run_raw(*args)
         except (PermissionError, FileNotFoundError) as exc:
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message=str(exc), preview=preview,
-                idempotency_key=preview.idempotency_key, db_committed=False,
+            return _capture_failure(
+                board, "unsupported", str(exc),
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
+                db_committed=False,
             )
         except subprocess.TimeoutExpired:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes timed out during Queue for Hermes; refresh state before retrying — the write may have landed.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            return _capture_failure(
+                board, "unknown",
+                "Hermes timed out during Queue for Hermes; refresh state before retrying — the write may have landed.",
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
             )
         except OSError as exc:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message=f"Could not invoke Hermes ({exc}); refresh state before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            return _capture_failure(
+                board, "unknown", f"Could not invoke Hermes ({exc}); refresh state before retrying.",
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
             )
 
         if proc.returncode != 0:
             msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"{msg} Refresh to check the result before retrying.",
+            return _capture_failure(
+                board, "unknown", f"{msg} Refresh to check the result before retrying.",
                 preview=preview,
                 idempotency_key=preview.idempotency_key,
-                db_committed=None,
             )
 
         try:
             parsed = parse_json_stdout(proc.stdout)
         except json.JSONDecodeError:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes returned invalid JSON for Queue for Hermes; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            return _capture_failure(
+                board, "unknown",
+                "Hermes returned invalid JSON for Queue for Hermes; refresh before retrying.",
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
             )
         if not isinstance(parsed, Mapping):
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes returned malformed JSON for Queue for Hermes; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            return _capture_failure(
+                board, "unknown",
+                "Hermes returned malformed JSON for Queue for Hermes; refresh before retrying.",
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
             )
 
         task_id = str(parsed.get("id") or "").strip() or None
         status = str(parsed.get("status") or "").strip()
         assignee_out = str(parsed.get("assignee") or "").strip()
         if task_id is None or not TASK_ID.fullmatch(task_id) or not status:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=task_id,
-                status="", assignee="",
-                message="Hermes returned an incomplete task payload; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
+            return _capture_failure(
+                board, "unknown", "Hermes returned an incomplete task payload; refresh before retrying.",
+                task_id=task_id,
+                preview=preview,
+                idempotency_key=preview.idempotency_key,
             )
 
         replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)
@@ -1478,10 +1367,9 @@ class TicketMutator:
         self, board: str, action: str, args: Sequence[str], *, task_id: str, pin: PreconditionPin,
     ) -> TypedReceipt:
         if not pin.expected_revision or not pin.expected_status:
-            return TypedReceipt(
-                ok=False, outcome="unsupported", action=action, board=board, task_id=task_id,
-                message="Nothing was submitted: reopen the ticket to obtain a native guarded revision.",
-                db_committed=False, comment_written=False,
+            return _write_refusal(
+                action, board, task_id, "unsupported",
+                "Nothing was submitted: reopen the ticket to obtain a native guarded revision.",
             )
         return self.guarded.execute_guarded(board, action, args, task_id=task_id, pin=pin)
 
@@ -1496,15 +1384,9 @@ class TicketMutator:
         pin: PreconditionPin,
     ) -> TypedReceipt:
         if title is None and body is None and priority is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="edit",
-                board=board,
-                task_id=task_id,
-                message="Provide at least one field to edit (title, body, or priority).",
-                db_committed=False,
-                comment_written=False,
+            return _write_refusal(
+                "edit", board, task_id, "invalid_argument",
+                "Provide at least one field to edit (title, body, or priority).",
             )
         args: list[str] = []
         if title is not None:
@@ -1525,15 +1407,9 @@ class TicketMutator:
         self, action: str, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin
     ) -> TypedReceipt:
         if not TASK_ID.fullmatch(parent_id) or not TASK_ID.fullmatch(child_id):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=child_id,
-                message="Both parent and child must be valid Kanban task IDs.",
-                db_committed=False,
-                comment_written=False,
+            return _write_refusal(
+                action, board, child_id, "invalid_argument",
+                "Both parent and child must be valid Kanban task IDs.",
             )
         return self._execute_guarded(board, action, ["--", parent_id, child_id], task_id=child_id, pin=pin)
 
@@ -1556,15 +1432,8 @@ class TicketMutator:
     ) -> TypedReceipt:
         src = Path(file_path).expanduser()
         if not src.is_file():
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="attach",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment file does not exist: {src}",
-                db_committed=False,
-                comment_written=False,
+            return _write_refusal(
+                "attach", board, task_id, "invalid_argument", f"Attachment file does not exist: {src}",
             )
         args: list[str] = []
         if name:
@@ -1582,16 +1451,10 @@ class TicketMutator:
         att_id = int(attachment_id)
         db_path = self._board_db_optional(board)
         if db_path is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: board DB not found.",
+            return _write_refusal(
+                "attach-rm", board, task_id, "conflict",
+                f"Cannot verify attachment [{att_id}] ownership for {task_id}: board DB not found.",
                 conflict_code="attachment_ownership_unverified",
-                db_committed=False,
-                comment_written=False,
             )
         try:
             with closing(connect_readonly(db_path, timeout=0.25)) as conn:
@@ -1602,41 +1465,23 @@ class TicketMutator:
                 ).fetchone()
                 conn.execute("ROLLBACK")
         except (sqlite3.Error, *IO_ERRORS) as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: {exc}",
+            return _write_refusal(
+                "attach-rm", board, task_id, "conflict",
+                f"Cannot verify attachment [{att_id}] ownership for {task_id}: {exc}",
                 conflict_code="attachment_ownership_unverified",
-                db_committed=False,
-                comment_written=False,
             )
         if row is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment [{att_id}] not found on {board}; refusing attach-rm.",
+            return _write_refusal(
+                "attach-rm", board, task_id, "conflict",
+                f"Attachment [{att_id}] not found on {board}; refusing attach-rm.",
                 conflict_code="attachment_not_found",
-                db_committed=False,
-                comment_written=False,
             )
         owner_task = str(row[0] or "")
         if owner_task != task_id:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment [{att_id}] belongs to {owner_task or '?'}, not pinned ticket {task_id}; refusing attach-rm.",
+            return _write_refusal(
+                "attach-rm", board, task_id, "conflict",
+                f"Attachment [{att_id}] belongs to {owner_task or '?'}, not pinned ticket {task_id}; refusing attach-rm.",
                 conflict_code="attachment_ownership_mismatch",
-                db_committed=False,
-                comment_written=False,
             )
         return self._execute_guarded(
             board, "attach-rm", ["--", str(att_id)], task_id=task_id, pin=pin

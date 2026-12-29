@@ -4,9 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 
 from omh.coding.inflight import (  # noqa: E402
     INFLIGHT_CLAIM_BOUNDARY,
@@ -44,8 +44,7 @@ def _fields(**overrides: str) -> dict[str, str]:
 
 class WriteReadRoundTripTest(unittest.TestCase):
     def test_written_marker_is_read_back_with_its_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_path = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
 
             self.assertTrue(marker_path.exists())
@@ -59,29 +58,22 @@ class WriteReadRoundTripTest(unittest.TestCase):
             self.assertEqual(marker["schema_version"], INFLIGHT_MARKER_SCHEMA_VERSION)
             self.assertEqual(marker["claim_boundary"], INFLIGHT_CLAIM_BOUNDARY)
             self.assertEqual(marker["fanout_id"], _FANOUT_ID)
-            self.assertEqual(marker["unit_id"], "core")
-            self.assertEqual(marker["marker_status"], "present")
-            self.assertEqual(marker["owner"], "codex")
-            self.assertEqual(marker["model"], "gpt-5.6-sol")
-            self.assertEqual(marker["reasoning_effort"], "medium")
-            self.assertEqual(marker["run_ref"], "run-core")
-            self.assertEqual(marker["worktree"], "/tmp/worktrees/core")
-            self.assertEqual(marker["started_at"], "2026-08-03T09:00:00Z")
+            assert_fields(self, marker,
+                unit_id="core", marker_status="present", owner="codex", model="gpt-5.6-sol",
+                reasoning_effort="medium", run_ref="run-core", worktree="/tmp/worktrees/core",
+                started_at="2026-08-03T09:00:00Z",
+            )
             self.assertTrue(marker["written_at"])
 
     def test_marker_never_claims_liveness(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             marker = read_inflight_markers(paths)[0]
             self.assertEqual(marker["liveness"], "unknown")
-            self.assertNotIn("stale", marker)
-            self.assertNotIn("running", marker)
-            self.assertNotIn("alive", marker)
+            assert_excludes(self, marker, "stale", "running", "alive")
 
     def test_persisted_payload_is_flat_and_scalar(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_path = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             import json
 
@@ -92,28 +84,24 @@ class WriteReadRoundTripTest(unittest.TestCase):
                 self.assertIsInstance(value, str, msg=f"{key} must persist as a string")
 
     def test_missing_started_at_defaults_to_write_time(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", {"owner": "codex"})
             marker = read_inflight_markers(paths)[0]
             self.assertTrue(marker["started_at"])
             self.assertEqual(marker["started_at"], marker["written_at"])
 
     def test_unknown_field_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(InflightMarkerError):
                 write_inflight_marker(paths, _FANOUT_ID, "core", _fields(prompt="secret"))
 
     def test_non_scalar_field_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(InflightMarkerError):
                 write_inflight_marker(paths, _FANOUT_ID, "core", {"owner": {"nested": "value"}})
 
     def test_invalid_ids_are_rejected_on_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(InflightMarkerError):
                 write_inflight_marker(paths, "../escape", "core", _fields())
             with self.assertRaises(InflightMarkerError):
@@ -122,8 +110,7 @@ class WriteReadRoundTripTest(unittest.TestCase):
 
 class ClearIdempotencyTest(unittest.TestCase):
     def test_clear_twice_returns_true_then_false(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_path = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             self.assertTrue(clear_inflight_marker(paths, _FANOUT_ID, "core"))
             self.assertFalse(marker_path.exists())
@@ -131,19 +118,16 @@ class ClearIdempotencyTest(unittest.TestCase):
             self.assertEqual(read_inflight_markers(paths), [])
 
     def test_clear_never_written_marker_returns_false(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertFalse(clear_inflight_marker(paths, _FANOUT_ID, "never-written"))
 
     def test_clear_with_invalid_ids_returns_false_without_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertFalse(clear_inflight_marker(paths, "../escape", "core"))
             self.assertFalse(clear_inflight_marker(paths, _FANOUT_ID, "../escape"))
 
     def test_clear_in_finally_does_not_mask_the_dispatch_exception(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             cleared: list[bool] = []
 
             def dispatch(unit_id: str) -> None:
@@ -170,13 +154,11 @@ class ClearIdempotencyTest(unittest.TestCase):
 
 class ReadResilienceTest(unittest.TestCase):
     def test_missing_root_reads_as_empty_list(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(read_inflight_markers(paths), [])
 
     def test_malformed_marker_is_reported_unreadable_without_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             good = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             (good.parent / "broken.json").write_text("{not json", encoding="utf-8")
             (good.parent / "listy.json").write_text("[1, 2, 3]", encoding="utf-8")
@@ -199,17 +181,12 @@ class ReadResilienceTest(unittest.TestCase):
             markers = read_inflight_markers(paths)
             self.assertEqual(len(markers), 1)
             broken = markers[0]
-            self.assertEqual(broken["marker_status"], "unreadable")
-            self.assertEqual(broken["owner"], "")
-            self.assertEqual(broken["worktree"], "")
-            self.assertEqual(broken["started_at"], "")
-            self.assertNotIn("error", broken)
-            self.assertNotIn("path", broken)
+            assert_fields(self, broken, marker_status="unreadable", owner="", worktree="", started_at="")
+            assert_excludes(self, broken, "error", "path")
             self.assertNotIn(tmp, repr(broken))
 
     def test_absent_and_unreadable_are_distinguished(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_path = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             inflight_dir = marker_path.parent
             # A dangling symlink is listed by the directory scan but is not
@@ -220,15 +197,12 @@ class ReadResilienceTest(unittest.TestCase):
             (inflight_dir / "notafile.json").mkdir()
 
             statuses = {marker["unit_id"]: marker["marker_status"] for marker in read_inflight_markers(paths)}
-            self.assertEqual(statuses["core"], "present")
-            self.assertEqual(statuses["vanished"], "absent")
-            self.assertEqual(statuses["notafile"], "unreadable")
+            assert_fields(self, statuses, core="present", vanished="absent", notafile="unreadable")
             for status in statuses.values():
                 self.assertIn(status, INFLIGHT_MARKER_STATUSES)
 
     def test_non_marker_entries_are_ignored(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_path = write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             (marker_path.parent / "notes.txt").write_text("ignored", encoding="utf-8")
             (marker_path.parent / "Bad Unit.json").write_text("{}", encoding="utf-8")
@@ -242,8 +216,7 @@ class ReadResilienceTest(unittest.TestCase):
 
 class OrderingAndLimitTest(unittest.TestCase):
     def test_results_sort_by_started_at_then_unit_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "zeta", _fields(started_at="2026-08-03T09:00:00Z"))
             write_inflight_marker(paths, _FANOUT_ID, "alpha", _fields(started_at="2026-08-03T09:00:00Z"))
             write_inflight_marker(paths, _FANOUT_ID, "beta", _fields(started_at="2026-08-03T08:00:00Z"))
@@ -262,8 +235,7 @@ class OrderingAndLimitTest(unittest.TestCase):
             self.assertEqual(read_inflight_markers(paths), read_inflight_markers(paths))
 
     def test_limit_truncates_after_sorting(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "zeta", _fields(started_at="2026-08-03T09:00:00Z"))
             write_inflight_marker(paths, _FANOUT_ID, "beta", _fields(started_at="2026-08-03T08:00:00Z"))
 
@@ -272,8 +244,7 @@ class OrderingAndLimitTest(unittest.TestCase):
             self.assertEqual(read_inflight_markers(paths, limit=-3), [])
 
     def test_every_entry_carries_the_full_field_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             marker = read_inflight_markers(paths)[0]
             for name in INFLIGHT_MARKER_FIELDS:

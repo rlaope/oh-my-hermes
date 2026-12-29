@@ -8,21 +8,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _platform_support import requires_symlinks
-
-load_local_package()
 
 from omh.install.installer import uninstall_skill_pack  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
+from omh.install.uninstall_safety import linked_removal_reason
 
 
 class UninstallHomeOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = TemporaryDirectory(prefix="uninstall-ownership-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="uninstall-ownership-"))).resolve()
         self.home = self.root / "home"
         self.hermes = self.home / ".hermes"
         self.omh = self.home / ".omh"
@@ -93,13 +89,9 @@ class UninstallHomeOwnershipTests(unittest.TestCase):
         personal.append(edited)
 
         args = ["--hermes-home", str(self.hermes), "--omh-home", str(target), "uninstall", "--keep-command", "--json"]
-        status, stdout, stderr = run_cli([*args, "--dry-run"])
-        self.assertEqual(status, 0, stderr)
-        planned = json.loads(stdout)
+        planned = assert_cli_json(self, run_cli([*args, "--dry-run"]))
         self.assertTrue(rendered.is_file())
-        status, stdout, stderr = run_cli(args)
-        self.assertEqual(status, 0, stderr)
-        actual = json.loads(stdout)
+        actual = assert_cli_json(self, run_cli(args))
         self.assertEqual(planned["kept_paths"], actual["kept_paths"])
         reasons = {item["path"]: item["reason"] for item in actual["kept_paths"]}
         for path in personal:
@@ -189,11 +181,10 @@ class UninstallHomeOwnershipTests(unittest.TestCase):
 
     def test_owned_home_foreign_entries_survive_cli_remove_files(self) -> None:
         personal, notes, _ = self._setup_with_foreign_entries()
-        status, stdout, stderr = run_cli([
+        stdout = assert_cli_ok(self, run_cli([
             "--hermes-home", str(self.hermes), "--omh-home", str(self.omh),
             "uninstall", "--remove-files", "--keep-command", "--json",
-        ])
-        self.assertEqual(status, 0, stderr)
+        ]))
         self.assertEqual(sorted(self.omh.iterdir()), sorted([notes, personal]))
         reasons = {item["path"]: item["reason"] for item in json.loads(stdout)["kept_paths"]}
         self.assertEqual(reasons.get(str(personal)), "not created by OMH")
@@ -402,16 +393,12 @@ class SystemRootAliasTests(unittest.TestCase):
 
 class LinkedRemovalReasonTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = TemporaryDirectory(prefix="linked-removal-reason-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="linked-removal-reason-"))).resolve()
         self.boundary = self.root / "managed"
         (self.boundary / "sub").mkdir(parents=True)
         (self.root / "outside").mkdir(parents=True)
 
     def test_allows_boundary_and_valid_nested_child_paths(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         nested_file = self.boundary / "sub" / "file.txt"
         nested_file.write_text("ok\n", encoding="utf-8")
         self.assertIsNone(linked_removal_reason(self.boundary, self.boundary))
@@ -419,8 +406,6 @@ class LinkedRemovalReasonTests(unittest.TestCase):
         self.assertIsNone(linked_removal_reason(nested_file, self.boundary))
 
     def test_rejects_parent_directory_traversal(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         for candidate in (
             self.boundary / ".." / "outside",
             self.boundary / "sub" / ".." / ".." / "outside",
@@ -431,15 +416,11 @@ class LinkedRemovalReasonTests(unittest.TestCase):
                 self.assertIsNotNone(reason)
 
     def test_rejects_path_outside_boundary(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         reason = linked_removal_reason(self.root / "outside", self.boundary)
         self.assertEqual(reason, "removal target is outside its managed directory")
 
     @requires_symlinks
     def test_rejects_symlink_followed_by_parent_traversal(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         link = self.boundary / "link"
         link.symlink_to(self.root / "outside", target_is_directory=True)
         reason = linked_removal_reason(link / ".." / "inside", self.boundary)

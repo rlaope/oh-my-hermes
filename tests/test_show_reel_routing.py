@@ -4,9 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.paths import resolve_paths
 from omh.routing.chat import route_chat_message
 from omh.routing.recommend import recommend_skills

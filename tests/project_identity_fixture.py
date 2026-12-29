@@ -1,13 +1,16 @@
 """Plain-file repository fixtures; no resolver mocks or git subprocesses."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from _local_package import load_local_package
 
 load_local_package()
-from omh.paths import resolve_paths as _resolve_paths
+from omh.paths import OmhPaths, resolve_paths as _resolve_paths
 from omh.profiles.setup import write_setup_profile
 from omh.plugin_bundle.omh.project_identity import resolve_project_identity
 
@@ -44,6 +47,14 @@ def memory_paths(omh_home, hermes_home=None, **kwargs):
         seed_project_identity(paths.omh_home.parent)
     pin_review_first(paths)
     return paths
+
+
+@contextmanager
+def temporary_memory_paths() -> Iterator[OmhPaths]:
+    """Isolate one review-first project and both of its homes for a test."""
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        yield memory_paths(root / ".omh", root / ".hermes")
 
 
 def pin_review_first(paths) -> None:

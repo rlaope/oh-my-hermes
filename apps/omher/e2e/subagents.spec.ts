@@ -2,34 +2,16 @@
 // events (mock `/delegate` sends them in the order the real kami turn did), on after its turn ends; done it folds
 // to "Ran 2 subagents · …". The run name opens that run in Plans. Read-only.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "cs1", "checked-result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "cs1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "cs1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
 async function send(page: Page, text: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill(text);
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, text);
 }
 
 /** A parent can finish while the children still run. Open its log so the card stays available
@@ -44,9 +26,7 @@ async function openLog(page: Page) {
   return log.getByTestId("fanout-card");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("/delegate: one card, one row per subagent, live then done after the turn ended", async ({ page }) => {
   await send(page, "/delegate two lookups");
@@ -246,8 +226,7 @@ test("the chat stays at the bottom as the panel opens and the card grows after i
   );
   expect(rows).toEqual([true, true]);
   // the person scrolls up: a later card update does not pull them down
-  await page.getByTestId("composer").fill("/delegate again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/delegate again");
   await expect(page.getByTestId("fanout-card")).toHaveCount(2);
   // once the turn is over (its own messages are in), the person scrolls up while the subagents still work
   await expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
@@ -290,8 +269,7 @@ test("a row says its step in words, has its own last-heard time and a bar segmen
 
 test("a subagent nothing moved for minutes reads 'no news', still and dashed; the head counts it", async ({ page }) => {
   await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   const sub = (state: string, extra: Record<string, unknown> = {}) =>
     ev("subagent", { id: "sa-q", index: 0, count: 2, goal: "Check the e2e suite", model: "claude-opus-5-5", delegation: "dq", state, ...extra });

@@ -223,9 +223,7 @@ def _is_read_refusal(parsed: dict[str, Any]) -> bool:
     By key, never by wording. Presence of ``already_read`` is enough: the host
     writes it only on the two BLOCK bodies.
     """
-    if _ALREADY_READ_KEY in parsed:
-        return True
-    if parsed.get(_GUARDRAIL_REFUSAL_KEY) is True:
+    if _ALREADY_READ_KEY in parsed or parsed.get(_GUARDRAIL_REFUSAL_KEY) is True:
         return True
     return parsed.get(_STATUS_KEY) == _STATUS_UNCHANGED
 

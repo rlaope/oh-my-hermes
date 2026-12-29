@@ -8,6 +8,8 @@ run that claims completion and fails that check is a false completion.
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 from collections.abc import Mapping, MutableMapping, Sequence
 import json
 from pathlib import Path
@@ -187,11 +189,7 @@ def run_modules(
             [python_executable, "-m", "unittest", *modules],
             cwd=workspace,
             env=lane.unittest_environment(workspace, scratch),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
+            **TEXT_CAPTURE,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:

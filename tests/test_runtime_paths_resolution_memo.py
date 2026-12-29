@@ -18,9 +18,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import runtime_paths as paths
 from _module_patch import patch_modules
 
@@ -31,9 +29,7 @@ def _setting(value) -> str:
 
 class ResolutionMemoTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "profile"
         self.home.mkdir()
         self.config_path = self.home / "config.yaml"

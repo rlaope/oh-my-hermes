@@ -19,9 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from omh.coding import unit_prompt_protocol  # noqa: E402
@@ -319,9 +317,7 @@ class DoctorPlatformCheckTests(unittest.TestCase):
     so a rename shows as a warning instead of every child quietly losing the protocol."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=self.root / "omh", hermes_home=self.root / "hermes")
 
     def install(self, source: str | None) -> Path:

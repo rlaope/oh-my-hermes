@@ -13,9 +13,7 @@ describe("modelFavorites", () => {
   afterEach(() => resetModelFavoritesForTest());
 
   it("parses deduplicated valid keys from storage and ignores malformed data", () => {
-    expect(readModelFavorites({ getItem: () => null })).toEqual([]);
-    expect(readModelFavorites({ getItem: () => "not-json" })).toEqual([]);
-    expect(readModelFavorites({ getItem: () => "{}" })).toEqual([]);
+    for (const stored of [null, "not-json", "{}"]) expect(readModelFavorites({ getItem: () => stored })).toEqual([]);
     expect(
       readModelFavorites({
         getItem: (k) => (k === MODEL_FAVS_KEY ? JSON.stringify(["anthropic/claude-opus-5-5", "bad", 42, "anthropic/claude-opus-5-5", "openai/gpt-6.1"]) : null),

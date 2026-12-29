@@ -178,6 +178,45 @@ def opaque_ref(value: str, *, field: str, error: type[Exception]) -> str:
         raise error(str(exc)) from exc
 
 
+def _append_record_shape_errors(
+    errors: list[str],
+    record: Mapping[str, Any],
+    keys: tuple[str, ...],
+    schema_version: str,
+    *,
+    label: str,
+    raw_keys: frozenset[str],
+    reported_claims: Sequence[str] | None = None,
+    string_fields: tuple[str, ...] = (),
+    vocabularies: tuple[tuple[str, tuple[str, ...]], ...] = (),
+) -> None:
+    """Check a closed record after its caller has reported any forbidden claims."""
+    forbidden = sorted(key for key in record if str(key).lower() in raw_keys)
+    if forbidden:
+        errors.append(f"{label} must not carry raw or hidden keys: {forbidden}")
+    # Both directions: an unsupported key is a field nothing guards, and a
+    # missing key is a field a reader will treat as absent rather than as broken.
+    expected = set(keys)
+    extra = set(record) - expected
+    if extra or reported_claims or forbidden:
+        if reported_claims is not None:
+            extra = extra - set(reported_claims)
+        extra = extra - set(forbidden)
+    if extra:
+        errors.append(f"{label} has unsupported keys: {sorted(extra)}")
+    missing = expected - set(record)
+    if missing:
+        errors.append(f"{label} is missing keys: {sorted(missing)}")
+    if record.get("schema_version") != schema_version:
+        errors.append(f"{label} schema_version must be {schema_version}")
+    for key in string_fields:
+        if not isinstance(record.get(key), str):
+            errors.append(f"{label} {key} must be a string")
+    for key, vocabulary in vocabularies:
+        if record.get(key) not in vocabulary:
+            errors.append(f"{label} {key} is unsupported: {record.get(key)!r}")
+
+
 def reference_errors(value: Any, *, field: str, label: str, required: bool) -> list[str]:
     """Every reason one stored value is not an opaque reference.
 

@@ -62,14 +62,8 @@ describe("Kanban items", () => {
   it("needs Hermes 0.21.4; an unknown version is let through", () => {
     expect(kanbanVersionOk("0.21.3")).toBe(false);
     expect(kanbanVersionOk("0.20.9")).toBe(false);
-    expect(kanbanVersionOk("0.21.4")).toBe(true);
-    expect(kanbanVersionOk("0.22.9")).toBe(true);
-    expect(kanbanVersionOk("0.23.3")).toBe(true);
-    expect(kanbanVersionOk("0.23.5")).toBe(true);
-    expect(kanbanVersionOk("0.24.0")).toBe(true);
-    expect(kanbanVersionOk("1.0.0")).toBe(true);
-    expect(kanbanVersionOk("0.0.0")).toBe(true);
-    expect(kanbanVersionOk("mock")).toBe(true);
+    for (const version of ["0.21.4", "0.22.9", "0.23.3", "0.23.5", "0.24.0", "1.0.0", "0.0.0", "mock"])
+      expect(kanbanVersionOk(version)).toBe(true);
     expect(kanbanVersionOk(undefined)).toBe(true);
   });
 });

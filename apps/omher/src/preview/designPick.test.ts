@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { beforeEach, describe, expect, it } from "vitest";
 import { releaseTerminalDrafts, termDraftRoot } from "../app/drafts";
 import { resetTermSettings, writeTermSettings } from "../sessions/term/settings";
@@ -94,13 +95,11 @@ describe("designPick helpers", () => {
       styles: { display: "inline-flex", fontSize: "14px" },
     });
 
-    expect(text).toContain("[UI Element from Preview]");
-    expect(text).toContain("- Element: `<button#submit.cta>`");
-    expect(text).toContain("- Selector: `#submit`");
-    expect(text).toContain("- Source: `src/App.tsx:18`");
-    expect(text).toContain('- Text: "Deploy now"');
-    expect(text).toContain("- Bounds: `120×36 @ (10, 20)`");
-    expect(text).toContain("- Styles: `display: inline-flex; font-size: 14px`");
+    for (const fragment of [
+      "[UI Element from Preview]", "- Element: `<button#submit.cta>`", "- Selector: `#submit`",
+      "- Source: `src/App.tsx:18`", '- Text: "Deploy now"', "- Bounds: `120×36 @ (10, 20)`",
+      "- Styles: `display: inline-flex; font-size: 14px`",
+    ]) expect(text).toContain(fragment);
   });
 
   it("appends context to drafts without duplicating", () => {
@@ -148,11 +147,7 @@ describe("designPick helpers", () => {
 describe("preview pane state (opt-in default OFF)", () => {
   beforeEach(() => {
     const kept = new Map<string, string>();
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => void kept.set(k, v),
-      removeItem: (k: string) => void kept.delete(k),
-    };
+    (globalThis as { localStorage?: unknown }).localStorage = mapStorage(kept);
     resetTermSettings();
     closePreview();
   });

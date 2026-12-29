@@ -20,9 +20,7 @@ SPEC.loader.exec_module(verify_landed)
 @requires_posix  # the fake `gh` is a shebang script on a ':'-joined PATH
 class VerifyLandedTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.remote = self.base / "remote.git"
         self.work = self.base / "work"
         self.git(self.base, "init", "--bare", str(self.remote))

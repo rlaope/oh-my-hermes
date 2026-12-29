@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_project, temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding import status_board  # noqa: E402
 from omh.coding.inflight import write_inflight_marker  # noqa: E402
@@ -38,18 +38,11 @@ def _paths(root: Path) -> OmhPaths:
 def _write_fanout(paths: OmhPaths, fanout_id: str, *, units: list[dict], titles: dict[str, str]) -> None:
     fanout_dir = paths.fanout_contracts_dir / fanout_id
     fanout_dir.mkdir(parents=True, exist_ok=True)
-    (fanout_dir / "dispatch_summary.json").write_text(
-        json.dumps({"fanout_id": fanout_id, "units": units}), encoding="utf-8"
-    )
-    (fanout_dir / "fanout_contract.json").write_text(
-        json.dumps(
-            {
-                "fanout_id": fanout_id,
-                "units": [{"unit_id": unit_id, "title": title} for unit_id, title in titles.items()],
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(fanout_dir / "dispatch_summary.json", {"fanout_id": fanout_id, "units": units})
+    write_json_fixture(fanout_dir / "fanout_contract.json", {
+        "fanout_id": fanout_id,
+        "units": [{"unit_id": unit_id, "title": title} for unit_id, title in titles.items()],
+    })
 
 
 def _marker(**overrides) -> dict:
@@ -70,50 +63,35 @@ def _marker(**overrides) -> dict:
 
 class StatusBoardBuildTests(unittest.TestCase):
     def test_empty_state_renders_without_crashing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 payload = build_status_board(paths, now=_NOW)
         self.assertEqual(payload["schema_version"], CODING_STATUS_BOARD_SCHEMA_VERSION)
-        self.assertEqual(payload["unit_count"], 0)
-        self.assertEqual(payload["running_count"], 0)
-        self.assertEqual(payload["units"], [])
+        assert_fields(self, payload, unit_count=0, running_count=0, units=[])
         self.assertEqual(payload["observed_at"], _NOW)
         self.assertEqual(payload["claim_boundary"], CODING_STATUS_BOARD_CLAIM_BOUNDARY)
         text = render_status_board_text(payload)
-        self.assertIn("No coding work observed.", text)
-        self.assertIn("0 running of 0 observed", text)
+        assert_contains(self, text, "No coding work observed.", "0 running of 0 observed")
 
     def test_running_unit_with_full_data(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[_marker()]):
                 payload = build_status_board(paths, now=_NOW)
-        self.assertEqual(payload["unit_count"], 1)
-        self.assertEqual(payload["running_count"], 1)
-        self.assertEqual(payload["sources_used"], ["inflight_markers"])
+        assert_fields(self, payload, unit_count=1, running_count=1, sources_used=["inflight_markers"])
         unit = payload["units"][0]
-        self.assertEqual(unit["unit_id"], "research")
-        self.assertEqual(unit["status"], "running")
-        self.assertEqual(unit["runtime"], "claude")
-        self.assertEqual(unit["runtime_host"], "local")
-        self.assertEqual(unit["model"], "fable-5")
-        self.assertEqual(unit["model_label"], "fable-5 high")
-        self.assertEqual(unit["run_ref"], "run-research")
-        self.assertEqual(unit["elapsed_seconds"], 2100)
-        self.assertEqual(unit["elapsed_text"], "35m")
+        assert_fields(self, unit,
+            unit_id="research", status="running", runtime="claude", runtime_host="local", model="fable-5",
+            model_label="fable-5 high", run_ref="run-research", elapsed_seconds=2100, elapsed_text="35m",
+        )
         # A running unit has reported no token total, so the board says so.
-        self.assertEqual(unit["tokens_total"], "unknown")
-        self.assertEqual(unit["tokens_text"], "unknown")
-        self.assertEqual(unit["session_ref"], "unknown")
+        assert_fields(self, unit, tokens_total="unknown", tokens_text="unknown", session_ref="unknown")
         self.assertNotIn("fanout_id", unit)
         # The worktree path is where the unit runs, not observed progress.
         self.assertEqual(unit["summary"], "")
         self.assertNotIn("/w/research", render_status_board_text(payload))
 
     def test_completed_unit_with_unknown_tokens(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 _FANOUT_ID,
@@ -134,19 +112,14 @@ class StatusBoardBuildTests(unittest.TestCase):
                 payload = build_status_board(paths, now=_NOW)
         unit = payload["units"][0]
         self.assertEqual(payload["sources_used"], ["dispatch_summary"])
-        self.assertEqual(unit["label"], "Core work")
-        self.assertEqual(unit["status"], "completed")
-        self.assertEqual(unit["model_label"], "gpt-5.6-sol xhigh")
+        assert_fields(self, unit, label="Core work", status="completed", model_label="gpt-5.6-sol xhigh")
         # The float duration is floored to a whole second; no float survives.
         self.assertEqual(unit["elapsed_seconds"], 92)
         self.assertIsInstance(unit["elapsed_seconds"], int)
-        self.assertEqual(unit["elapsed_text"], "1m")
-        self.assertEqual(unit["tokens_total"], "unknown")
-        self.assertEqual(unit["tokens_text"], "unknown")
+        assert_fields(self, unit, elapsed_text="1m", tokens_total="unknown", tokens_text="unknown")
 
     def test_observed_tokens_render_thousands_separated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 _FANOUT_ID,
@@ -166,22 +139,18 @@ class StatusBoardBuildTests(unittest.TestCase):
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 payload = build_status_board(paths, now=_NOW)
         unit = payload["units"][0]
-        self.assertEqual(unit["tokens_total"], 10_000_000)
-        self.assertEqual(unit["tokens_text"], "10,000,000")
-        self.assertEqual(unit["session_ref"], "sess-7")
-        self.assertEqual(unit["model_label"], "fable-5")
+        assert_fields(self, unit,
+            tokens_total=10_000_000, tokens_text="10,000,000", session_ref="sess-7", model_label="fable-5",
+        )
         text = render_status_board_text(payload)
-        self.assertIn("research work", text)
-        self.assertIn("10,000,000", text)
-        self.assertIn("35m", text)
+        assert_contains(self, text, "research work", "10,000,000", "35m")
 
     def test_provider_prefixed_model_id_renders_intact(self) -> None:
         # A unit routed from a local-inventory catalog carries a
         # provider-prefixed model id ("provider/model_id", the shape
         # `inventory_model_catalog` derives for the pi-family runtime); the slash
         # must survive into the label on every render surface.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 _FANOUT_ID,
@@ -208,8 +177,7 @@ class StatusBoardBuildTests(unittest.TestCase):
         self.assertNotIn(" — (", bullets)
 
     def test_mixed_running_and_completed_ordering_and_dedup(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_fanout(
                 paths,
                 _FANOUT_ID,
@@ -224,8 +192,7 @@ class StatusBoardBuildTests(unittest.TestCase):
             with patch.object(status_board, "read_inflight_markers", return_value=[_marker()]):
                 payload = build_status_board(paths, now=_NOW)
         self.assertEqual(payload["unit_count"], 2)
-        self.assertEqual(payload["running_count"], 1)
-        self.assertEqual(payload["sources_used"], ["inflight_markers", "dispatch_summary"])
+        assert_fields(self, payload, running_count=1, sources_used=["inflight_markers", "dispatch_summary"])
         statuses = [unit["status"] for unit in payload["units"]]
         labels = [unit["label"] for unit in payload["units"]]
         self.assertEqual(statuses, ["running", "completed"])
@@ -236,12 +203,10 @@ class StatusBoardBuildTests(unittest.TestCase):
             _marker(unit_id=f"unit-{index}", run_ref=f"run-{index}", fanout_id=_FANOUT_ID)
             for index in range(5)
         ]
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=markers):
                 payload = build_status_board(paths, limit=2, now=_NOW)
-        self.assertEqual(payload["unit_count"], 5)
-        self.assertEqual(payload["running_count"], 5)
+        assert_fields(self, payload, unit_count=5, running_count=5)
         self.assertEqual(len(payload["units"]), 2)
         text = render_status_board_text(payload)
         self.assertIn("Showing 2 of 5 units; 3 not shown because of the display limit.", text)
@@ -249,8 +214,7 @@ class StatusBoardBuildTests(unittest.TestCase):
         self.assertIn("Showing 2 of 5 units; 3 not shown because of the display limit.", bullets)
 
     def test_real_inflight_markers_reach_the_board(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(
                 paths,
                 _FANOUT_ID,
@@ -268,26 +232,22 @@ class StatusBoardBuildTests(unittest.TestCase):
             payload = build_status_board(paths, now=_NOW)
         self.assertEqual(payload["running_count"], 1)
         unit = payload["units"][0]
-        self.assertEqual(unit["unit_id"], "research")
-        self.assertEqual(unit["runtime"], "claude")
-        self.assertEqual(unit["model_label"], "fable-5 high")
-        self.assertEqual(unit["elapsed_text"], "35m")
-        self.assertEqual(unit["tokens_text"], "unknown")
+        assert_fields(self, unit,
+            unit_id="research", runtime="claude", model_label="fable-5 high", elapsed_text="35m",
+            tokens_text="unknown",
+        )
 
     def test_unreadable_markers_are_dropped_not_shown_as_running(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             marker_dir = paths.fanout_contracts_dir / _FANOUT_ID / "inflight"
             marker_dir.mkdir(parents=True)
             (marker_dir / "broken.json").write_text("{not json", encoding="utf-8")
             payload = build_status_board(paths, now=_NOW)
-        self.assertEqual(payload["unit_count"], 0)
-        self.assertEqual(payload["running_count"], 0)
+        assert_fields(self, payload, unit_count=0, running_count=0)
         self.assertNotIn("broken", render_status_board_text(payload))
 
     def test_now_is_not_read_from_the_clock_when_provided(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 with patch.object(status_board, "utc_now", side_effect=AssertionError("clock read")):
                     payload = build_status_board(paths, now=_NOW)
@@ -298,8 +258,7 @@ class UnknownRenderingTests(unittest.TestCase):
     def test_every_optional_field_renders_unknown(self) -> None:
         bare = {"unit_id": "bare", "started_at": "", "owner": "", "owner_host": "", "model": "",
                 "reasoning_effort": "", "run_ref": "", "worktree": "", "fanout_id": ""}
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[bare]):
                 payload = build_status_board(paths, now=_NOW)
         unit = payload["units"][0]
@@ -316,24 +275,19 @@ class UnknownRenderingTests(unittest.TestCase):
             "session_ref",
         ):
             self.assertEqual(unit[field], "unknown", field)
-        self.assertEqual(unit["label"], "bare")
-        self.assertEqual(unit["model_label"], "executor default")
-        self.assertEqual(unit["summary"], "")
+        assert_fields(self, unit, label="bare", model_label="executor default", summary="")
         text = render_status_board_text(payload)
-        self.assertIn("unknown", text)
-        self.assertIn("bare", text)
+        assert_contains(self, text, "unknown", "bare")
         # Alignment survives an all-unknown row: every data line matches the
         # header row width, so the board is still a readable table.
         lines = [line for line in text.splitlines() if line.startswith(("LABEL", "bare"))]
         self.assertEqual(len(lines), 2)
 
     def test_unparseable_started_at_is_unknown_not_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[_marker(started_at="soon")]):
                 payload = build_status_board(paths, now=_NOW)
-        self.assertEqual(payload["units"][0]["elapsed_seconds"], "unknown")
-        self.assertEqual(payload["units"][0]["elapsed_text"], "unknown")
+        assert_fields(self, payload, "units", 0, elapsed_seconds="unknown", elapsed_text="unknown")
 
 
 class FormattingTests(unittest.TestCase):
@@ -449,10 +403,7 @@ class MessengerProfileTests(unittest.TestCase):
 
     def test_limited_markdown_is_flat_bullets(self) -> None:
         body = status_board_messenger_body(self._payload(), render_profile="limited_markdown")
-        self.assertNotIn("|", body)
-        self.assertNotIn("**", body)
-        self.assertNotIn("```", body)
-        self.assertNotIn("  -", body)
+        assert_excludes(self, body, "|", "**", "```", "  -")
         bullets = [line for line in body.splitlines() if line.startswith("- ")]
         self.assertEqual(len(bullets), 2)
         # Runtime and model read as ONE field. Separating them with a dash as
@@ -474,8 +425,7 @@ class MessengerProfileTests(unittest.TestCase):
         self.assertIn(CODING_STATUS_BOARD_CLAIM_BOUNDARY, self._payload()["claim_boundary"])
 
     def test_limited_markdown_empty_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 payload = build_status_board(paths, now=_NOW)
         body = status_board_messenger_body(payload, render_profile="limited_markdown")
@@ -499,8 +449,7 @@ class LocaleTests(unittest.TestCase):
         self.assertIn("코딩 작업 현황", text)
         # Column headers stay dialect-neutral so the table reads the same
         # everywhere; only the surrounding copy is localized.
-        self.assertIn("LABEL", text)
-        self.assertIn("RUNTIME", text)
+        assert_contains(self, text, "LABEL", "RUNTIME")
 
 
 class UnmappedStatusIsVisibleTests(unittest.TestCase):
@@ -554,8 +503,7 @@ class UnmappedStatusIsVisibleTests(unittest.TestCase):
 
     def test_the_payload_still_carries_the_field_on_its_own(self) -> None:
         rows = {str(unit["unit_id"]): unit for unit in self._payload("quiesced")["units"]}
-        self.assertEqual(rows["odd"]["unmapped_source_status"], "quiesced")
-        self.assertEqual(rows["odd"]["status"], "prepared_not_observed")
+        assert_fields(self, rows, "odd", unmapped_source_status="quiesced", status="prepared_not_observed")
         self.assertNotIn("unmapped_source_status", rows["known"])
 
 
@@ -648,8 +596,7 @@ class UnmappedStatusPluginParityTests(unittest.TestCase):
         # Two markers, two live-looking processes, one of them stuck. The
         # headline is the line a supervisor reads at a glance, and "2 running"
         # is the exact reading the 2026-09-11 incident acted on.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             fanout_id = "fanout-0123456789ab"
             write_inflight_marker(paths, fanout_id, "core", {
@@ -666,10 +613,8 @@ class UnmappedStatusPluginParityTests(unittest.TestCase):
             plugin = read_running_work_board(paths.omh_home)
 
         # The dispatch tally itself does not move -- both units have a marker.
-        self.assertEqual(board["running_count"], 2)
-        self.assertEqual(board["stuck_count"], 1)
-        self.assertEqual(plugin["running_count"], 2)
-        self.assertEqual(plugin["stuck_count"], 1)
+        assert_fields(self, board, running_count=2, stuck_count=1)
+        assert_fields(self, plugin, running_count=2, stuck_count=1)
         self.assertIn("1 running, 1 stuck of 2 observed", render_status_board_text(board))
         self.assertIn("1 running, 1 stuck of 2 observed", render_running_work_block_text(plugin))
 
@@ -680,8 +625,7 @@ class UnmappedStatusPluginParityTests(unittest.TestCase):
             render_running_work_block_text,
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             write_inflight_marker(paths, "fanout-0123456789ab", "core", {
                 "owner": "codex", "run_ref": "run-1", "worktree": str(root),
@@ -716,9 +660,7 @@ class UnmappedStatusPluginParityTests(unittest.TestCase):
         }
         rendered = status_text_for(unit)
         self.assertEqual(rendered, plugin_status_text(unit))
-        self.assertIn("progress_stalled", rendered)
-        self.assertIn("repeated_error:", rendered)
-        self.assertIn("1920s since new output", rendered)
+        assert_contains(self, rendered, "progress_stalled", "repeated_error:", "1920s since new output")
         self.assertNotIn("· running", rendered)
 
     def test_a_running_unit_state_leaves_the_status_cell_untouched(self) -> None:

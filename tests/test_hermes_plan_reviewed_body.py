@@ -4,9 +4,10 @@ import json
 import re
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_contains_at, assert_excludes
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_error, cli_homes, run_cli
 
 REVIEWED = "## Options\n- A: Redis\n- B: sticky sessions (rejected)\n\n## Success criteria\n| Criterion | Task | Verification |\n| p95 under 200ms | T1 | make bench |\n"
 
@@ -14,13 +15,12 @@ REVIEWED = "## Options\n- A: Redis\n- B: sticky sessions (rejected)\n\n## Succes
 class HermesPlanReviewedBodyTests(unittest.TestCase):
     def _run(self, root: Path, *args: str) -> tuple[int, dict, str]:
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), *args]
+            [*cli_homes(root / "omh", root / "hermes"), *args]
         )
         return status, (json.loads(stdout) if stdout.strip().startswith("{") else {}), stderr
 
     def test_plan_file_replaces_the_canned_sections_with_the_reviewed_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
             status, payload, _ = self._run(
@@ -36,8 +36,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertEqual(payload["artifact"]["plan_body"], "reviewed")
 
     def test_accepting_a_reviewed_plan_says_nothing_extra(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Move sessions")
@@ -47,11 +46,9 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertIn("p95 under 200ms", Path(payload["artifact"]["path"]).read_text(encoding="utf-8"))
 
     def test_recording_without_a_body_says_so_and_accept_refuses_the_scaffold(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Move sessions")
-            self.assertIn("scaffold only", payload["say"])
-            self.assertIn("--allow-scaffold", payload["say"])
+            assert_contains_at(self, payload, ("say",), "scaffold only", "--allow-scaffold")
             self.assertEqual(payload["artifact"]["plan_body"], "scaffold")
             path = Path(payload["artifact"]["path"])
             before = path.read_text(encoding="utf-8")
@@ -60,9 +57,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
                     status, accepted, stderr = self._run(root, *argv)
                     self.assertNotEqual(status, 0)
                     self.assertEqual(accepted, {})
-                    self.assertIn("only the generated scaffold", stderr)
-                    self.assertIn("--plan-file", stderr)
-                    self.assertIn("--allow-scaffold", stderr)
+                    assert_contains(self, stderr, "only the generated scaffold", "--plan-file", "--allow-scaffold")
                     # Refused before anything is written: the file stays a draft.
                     self.assertEqual(path.read_text(encoding="utf-8"), before)
             from omh.paths import resolve_paths
@@ -72,8 +67,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertNotIn("plan_accepted", [event.get("event") for event in events])
 
     def test_allow_scaffold_accepts_the_scaffold_on_purpose_and_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Move sessions")
             status, accepted, stderr = self._run(root, "hermes", "plan-accept", "--allow-scaffold", payload["artifact"]["path"])
             self.assertEqual((status, stderr), (0, ""))
@@ -83,8 +77,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertIn("scaffold", accepted["journal_event"]["summary"])
 
     def test_a_scaffold_record_is_not_ready_for_acceptance_in_the_machine_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             task = "implement durable observation journal with tests"
             _, scaffold, _ = self._run(root, "hermes", "plan", "--record", task)
             contract = scaffold["wrapper_contract"]
@@ -115,8 +108,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertEqual(blocked["wrapper_contract"]["next_action"], "ask_clarification")
 
     def test_the_recorded_scaffold_file_says_what_stdout_says(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             task = "implement durable observation journal with tests"
             _, scaffold, _ = self._run(root, "hermes", "plan", "--record", task)
             self.assertEqual(scaffold["plan"]["deep_interview"]["after_answer_next_action"], "record_reviewed_plan")
@@ -124,11 +116,9 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
                 scaffold["wrapper_contract"]["deep_interview"]["after_answer_next_action"], "record_reviewed_plan"
             )
             text = Path(scaffold["artifact"]["path"]).read_text(encoding="utf-8")
-            self.assertIn("- Readiness: `needs_reviewed_body`", text)
-            self.assertIn("- Coding handoff ready: `false`", text)
+            assert_contains(self, text, "- Readiness: `needs_reviewed_body`", "- Coding handoff ready: `false`")
             self.assertIn("- Next action: `record_reviewed_plan`", text)
-            self.assertNotIn("ready_for_acceptance", text)
-            self.assertNotIn("accept_or_revise_plan", text)
+            assert_excludes(self, text, "ready_for_acceptance", "accept_or_revise_plan")
 
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
@@ -140,8 +130,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
     def test_a_bundle_file_carries_no_plan_readiness_to_disagree_with_stdout(self) -> None:
         # `mark_payload_as_planning_input` runs after the write; that is safe only
         # while the bundle file renders none of the fields it changes.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "bundle.md"
             body.write_text("### Hard Constraints\n- keep p95\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "--input-bundle", "Redis proposal")
@@ -151,8 +140,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
                 self.assertNotIn(line, text)
 
     def test_re_accepting_an_accepted_scaffold_is_not_a_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Move sessions")
             path = payload["artifact"]["path"]
             self.assertEqual(self._run(root, "hermes", "plan-accept", "--allow-scaffold", path)[0], 0)
@@ -165,8 +153,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
     def test_plan_accept_takes_the_ask_every_time_executor(self) -> None:
         # A setup profile's `choose` default already reaches the context pack,
         # so the flag accepts the same value instead of rejecting it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Move sessions")
@@ -177,19 +164,16 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertEqual(accepted["context_pack"]["context_pack"]["executor_target"], "choose")
 
     def test_allow_scaffold_changes_nothing_for_a_reviewed_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Move sessions")
             status, accepted, _ = self._run(root, "hermes", "plan-accept", "--allow-scaffold", payload["artifact"]["path"])
             self.assertEqual(status, 0)
-            self.assertNotIn("say", accepted)
-            self.assertNotIn("reviewed_body", accepted)
+            assert_excludes(self, accepted, "say", "reviewed_body")
 
     def test_bundle_is_recorded_as_input_and_cannot_be_accepted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "bundle.md"
             body.write_text("### Hard Constraints\n- keep p95\n### Open Questions\n- cost?\n", encoding="utf-8")
             status, payload, _ = self._run(
@@ -201,30 +185,27 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             text = Path(path).read_text(encoding="utf-8")
             self.assertIn("INPUT TO PLANNING, NOT A PLAN", text)
             self.assertNotIn("Review-gated Hermes plan", text)
-            status, _, stderr = run_cli(
-                ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "hermes", "plan-accept", path]
-            )
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(
+                [*cli_homes(root / "omh", root / "hermes"), "hermes", "plan-accept", path]
+            ))
             self.assertIn("hermes_plan/v1", stderr)
 
     def test_flags_need_record_and_a_non_empty_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "reviewed.md"
             body.write_text(REVIEWED, encoding="utf-8")
             empty = root / "empty.md"
             empty.write_text("  \n", encoding="utf-8")
-            args = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "hermes", "plan"]
+            args = [*cli_homes(root / "omh", root / "hermes"), "hermes", "plan"]
             self.assertNotEqual(run_cli([*args, "--plan-file", str(body), "x y"])[0], 0)
             self.assertNotEqual(run_cli([*args, "--record", "--input-bundle", "x y"])[0], 0)
-            status, _, stderr = run_cli([*args, "--record", "--plan-file", str(empty), "x y"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli([*args, "--record", "--plan-file", str(empty), "x y"]))
             self.assertIn("empty", stderr)
 
 
     def _delegate(self, root: Path, plan_path: str) -> dict:
         status, stdout, _ = run_cli(
-            ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"),
+            [*cli_homes(root / "omh", root / "hermes"),
              "coding", "delegate", "--executor", "codex", "--from-plan", plan_path]
         )
         self.assertEqual(status, 0)
@@ -241,8 +222,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             " ".join(f"src/a{i}/m{i}.py" for i in range(60)),
         ]
         for row in rows:
-            with self.subTest(row=row[:40]), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(row=row[:40]), temporary_root() as root:
                 body = root / "b.md"
                 body.write_text("## Plan\n" + row + "\n", encoding="utf-8")
                 _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Add a session store")
@@ -251,8 +231,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
                 self.assertTrue(self._delegate(root, path)["dispatchable"])
 
     def test_a_target_the_user_named_in_the_task_statement_is_still_gated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("## Plan\n- edit it\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Edit /etc/hosts to add a host")
@@ -289,8 +268,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
         ]
         for task in tasks:
             for with_body in (False, True):
-                with self.subTest(task=task[:30], with_body=with_body), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(task=task[:30], with_body=with_body), temporary_root() as root:
                     path = self._accepted_plan(root, task, with_body)
                     self.assertFalse(self._delegate(root, str(path))["dispatchable"])
 
@@ -312,23 +290,20 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             for with_body in (False, True):
                 if name == "scaffold_goal" and with_body:
                     continue
-                with self.subTest(case=name, with_body=with_body), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(case=name, with_body=with_body), temporary_root() as root:
                     path = self._accepted_plan(root, "Edit /etc/hosts to add a host", with_body)
                     path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
                     self.assertFalse(self._delegate(root, str(path))["dispatchable"])
 
     def test_a_body_edited_after_recording_is_scanned_whole(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = self._accepted_plan(root, "Add a session store", True)
             self.assertTrue(self._delegate(root, str(path))["dispatchable"])
             path.write_text(path.read_text(encoding="utf-8").replace("- edit it", "- edit /etc/hosts"), encoding="utf-8")
             self.assertFalse(self._delegate(root, str(path))["dispatchable"])
 
     def test_a_reviewed_body_naming_an_outside_path_says_so_without_gating(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("## Plan\n- Write scope: /etc/hosts\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Add a session store")
@@ -338,8 +313,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertTrue(self._delegate(root, payload["artifact"]["path"])["dispatchable"])
 
     def test_an_accepted_scaffold_says_so_downstream(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Add a session store")
             path = payload["artifact"]["path"]
             self.assertEqual(self._run(root, "hermes", "plan-accept", "--allow-scaffold", path)[0], 0)
@@ -348,14 +322,12 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertIn("plan_body=scaffold", json.dumps(delegated))
 
     def test_bundle_stdout_is_not_ready_for_acceptance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("### Open Questions\n- cost?\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "--input-bundle", "Redis proposal")
             text = json.dumps(payload)
-            self.assertNotIn("ready_for_acceptance", text)
-            self.assertNotIn("requires_plan_acceptance", text)
+            assert_excludes(self, text, "ready_for_acceptance", "requires_plan_acceptance")
             self.assertEqual(payload["wrapper_contract"]["next_action"], "hand_bundle_to_planner")
             self.assertIn("planning input", payload["say"])
 
@@ -363,8 +335,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
         from omh.paths import resolve_paths
         from omh.runtime.generated_artifacts import _scan_plans
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("## Plan\n- a\n", encoding="utf-8")
             _, plan, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Redis proposal")
@@ -375,8 +346,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertEqual([m["source_schema_version"] for m in members], ["hermes_plan/v1"])
 
     def test_reviewed_files_drop_the_generated_composition_and_blocked_verdict(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("## Plan\n- a\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "zzz")
@@ -389,9 +359,8 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertNotIn("Composed Workflow", Path(composed["artifact"]["path"]).read_text(encoding="utf-8"))
 
     def test_plan_file_edge_cases(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            args = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "hermes", "plan"]
+        with temporary_root() as root:
+            args = [*cli_homes(root / "omh", root / "hermes"), "hermes", "plan"]
             self.assertNotEqual(run_cli([*args, "--record", "--plan-file", "", "x y"])[0], 0)
             self.assertNotEqual(run_cli([*args, "--record", "--plan-file", str(root), "x y"])[0], 0)
             self.assertNotEqual(run_cli([*args, "--input-bundle", "accept", str(root / "p.md")])[0], 0)
@@ -405,8 +374,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             self.assertIn("step\u2028two", text)
 
     def test_reviewed_plan_with_a_short_task_agrees_between_stdout_and_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             body = root / "b.md"
             body.write_text("## Plan\n- a\n", encoding="utf-8")
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "zzz")
@@ -420,8 +388,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
         from omh.paths import resolve_paths
         from omh.runtime.generated_artifacts import _scan_plans
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, plan, _ = self._run(root, "hermes", "plan", "--record", "Add a session store")
             path = Path(plan["artifact"]["path"])
             (path.parent / "handwritten.md").write_text("---\nschema_version: hermes_plan/v0\n---\n# x\n", encoding="utf-8")
@@ -443,8 +410,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
         self.assertEqual(lines.count("----- BEGIN ACCEPTED HERMES PLAN -----"), 1)
 
     def test_unknown_plan_body_is_reported_as_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Add a session store")
             path = Path(payload["artifact"]["path"])
             path.write_text(path.read_text(encoding="utf-8").replace("plan_body: scaffold\n", ""), encoding="utf-8")

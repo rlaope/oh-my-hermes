@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_each_field, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.coding.routing_observation import (  # noqa: E402
     ROUTING_OBSERVATION_SCHEMA_VERSION,
@@ -61,18 +60,11 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             run_id="run-1",
         )
         self.assertEqual(payload["schema_version"], ROUTING_OBSERVATION_SCHEMA_VERSION)
-        self.assertEqual(payload["claim"], "prepared")
-        self.assertEqual(payload["status"], "prepared")
-        self.assertEqual(payload["parent_session_id"], "parent-1")
-        self.assertEqual(payload["child_session_id"], "child-1")
-        self.assertEqual(payload["run_id"], "run-1")
-        self.assertEqual(payload["category"], "deep")
-        self.assertEqual(payload["lane"], "coding")
-        self.assertEqual(payload["role"], "implementation")
-        self.assertEqual(payload["selected_owner"], "hermes")
-        self.assertEqual(payload["selected_provider"], "openai-codex")
-        self.assertEqual(payload["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(payload["selected_reasoning"], "high")
+        assert_fields(self, payload,
+            claim="prepared", status="prepared", parent_session_id="parent-1", child_session_id="child-1",
+            run_id="run-1", category="deep", lane="coding", role="implementation", selected_owner="hermes",
+            selected_provider="openai-codex", selected_model="gpt-5.6-sol", selected_reasoning="high",
+        )
         for field in ("turn", "tools", "elapsed_seconds", "tokens", "cost_usd", "rate_tokens_per_second"):
             self.assertIsNone(payload[field], field)
         self.assertIsNone(payload["current_action"])
@@ -107,14 +99,10 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 {"provider": "qwen-oauth", "model": "qwen3-coder", "reasoning": "medium"},
             ],
         )
-        self.assertEqual(payload["fallback_index"], 1)
-        self.assertEqual(payload["selected_provider"], "qwen-oauth")
-        self.assertEqual(payload["selected_model"], "qwen3-coder")
-        self.assertEqual(payload["claim"], "observed")
-        self.assertEqual(payload["status"], "running")
-        self.assertEqual(payload["turn"], 2)
-        self.assertEqual(payload["tools"], 4)
-        self.assertEqual(payload["tokens"], 1200)
+        assert_fields(self, payload,
+            fallback_index=1, selected_provider="qwen-oauth", selected_model="qwen3-coder", claim="observed",
+            status="running", turn=2, tools=4, tokens=1200,
+        )
 
     def test_existing_executor_latest_event_shape_is_consumed(self) -> None:
         payload = build_routing_observation(
@@ -133,12 +121,10 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 },
             }),
         )
-        self.assertEqual(payload["status"], "completed")
-        self.assertEqual(payload["selected_owner"], "codex")
-        self.assertEqual(payload["run_id"], "run-2")
-        self.assertEqual(payload["selected_reasoning"], "xhigh")
-        self.assertEqual(payload["tokens"], 42)
-        self.assertEqual(payload["elapsed_seconds"], 3)
+        assert_fields(self, payload,
+            status="completed", selected_owner="codex", run_id="run-2", selected_reasoning="xhigh", tokens=42,
+            elapsed_seconds=3,
+        )
 
     def test_hermes_manifest_and_session_observation_drive_status_transitions(self) -> None:
         route = self._route()
@@ -179,8 +165,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             ),
         )
         self.assertEqual((payload["claim"], payload["status"]), ("prepared", "prepared"))
-        self.assertIsNone(payload["tokens"])
-        self.assertIsNone(payload["cost_usd"])
+        assert_each_field(self.assertIsNone, payload, "tokens", "cost_usd")
 
     def test_arbitrary_mappings_cannot_forge_completion_tokens_or_cost(self) -> None:
         forged_child = {
@@ -203,12 +188,9 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             session_observation=forged_session,
         )
         self.assertEqual((payload["claim"], payload["status"]), ("prepared", "prepared"))
-        self.assertIsNone(payload["tokens"])
-        self.assertIsNone(payload["cost_usd"])
+        assert_each_field(self.assertIsNone, payload, "tokens", "cost_usd")
         rendered = "\n".join(render_routing_status_rows(payload))
-        self.assertNotIn("completed", rendered)
-        self.assertNotIn("987654", rendered)
-        self.assertNotIn("4321.25", rendered)
+        assert_excludes(self, rendered, "completed", "987654", "4321.25")
 
     def test_output_cannot_serialize_secrets_transcript_or_prose(self) -> None:
         route = self._route()
@@ -231,8 +213,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
         serialized = json.dumps(payload, sort_keys=True)
         for forbidden in ("hunter2", "transcript", "raw user prompt", "/private", "model prose", "password=oops", "sk-"):
             self.assertNotIn(forbidden, serialized)
-        self.assertEqual(payload["reason"], "dispatch_failed")
-        self.assertEqual(payload["provenance"], "runtime_observation")
+        assert_fields(self, payload, reason="dispatch_failed", provenance="runtime_observation")
 
     def test_validator_rejects_added_body_fields(self) -> None:
         payload = build_routing_observation(route=self._route())
@@ -297,8 +278,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 }
             }),
         )
-        self.assertIsNone(payload["turn"])
-        self.assertIsNone(payload["tools"])
+        assert_each_field(self.assertIsNone, payload, "turn", "tools")
         self.assertEqual(payload["tokens"], 0)
 
     def test_authenticated_zero_metric_without_status_is_observed_not_prepared(self) -> None:
@@ -322,12 +302,8 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 "rate_tokens_per_second": 7.5,
             }),
         )
-        self.assertIsNone(payload["turn"])
-        self.assertIsNone(payload["tools"])
-        self.assertIsNone(payload["tokens"])
-        self.assertEqual(payload["elapsed_seconds"], 4.5)
-        self.assertEqual(payload["cost_usd"], 0.25)
-        self.assertEqual(payload["rate_tokens_per_second"], 7.5)
+        assert_each_field(self.assertIsNone, payload, "turn", "tools", "tokens")
+        assert_fields(self, payload, elapsed_seconds=4.5, cost_usd=0.25, rate_tokens_per_second=7.5)
 
     def test_invalid_identifier_is_dropped_instead_of_republished(self) -> None:
         payload = build_routing_observation(
@@ -336,9 +312,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             child_session_id="api_token",
             run_id="/Users/person/private",
         )
-        self.assertIsNone(payload["parent_session_id"])
-        self.assertIsNone(payload["child_session_id"])
-        self.assertIsNone(payload["run_id"])
+        assert_each_field(self.assertIsNone, payload, "parent_session_id", "child_session_id", "run_id")
 
 
 class RoutingObservationRenderTests(unittest.TestCase):
@@ -382,9 +356,7 @@ class RoutingObservationRenderTests(unittest.TestCase):
         self.assertEqual(projection["cli_status_rows"], list(render_routing_status_rows(payload)))
         self.assertEqual(projection["messaging_code_block_text"], text)
         self.assertEqual(projection["desktop_code_block_text"], text)
-        self.assertNotIn("```", text)
-        self.assertNotIn("unknown", text)
-        self.assertNotIn("turn 0", text)
+        assert_excludes(self, text, "```", "unknown", "turn 0")
 
 
 if __name__ == "__main__":

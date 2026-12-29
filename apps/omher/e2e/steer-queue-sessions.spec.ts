@@ -1,6 +1,8 @@
 // steer queue sessions: in a SESSIONS chat, a message sent while the agent answers waits as a plain "Waiting" bubble
 // with no buttons, and goes out after the turn. Runs on the mock host (src/sessions/host.ts MockChat).
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -8,11 +10,8 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 async function mock(op: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   await new Promise<string>((res) => {
     ws.onmessage = (m) => res(String(m.data));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -20,9 +19,7 @@ async function mock(op: string) {
   ws.close();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Input = { kind: string; text?: string; id?: string };
 const inputs = (page: Page) =>
@@ -43,12 +40,8 @@ async function running(page: Page, agent: "claude" | "codex" | "omo" | "dsh") {
   // shots are 900x600, laid out at that size from the start
   if (process.env.OMHER_SHOTS) await page.setViewportSize({ width: 900, height: 600 });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
@@ -72,8 +65,7 @@ test("Codex: a waiting message has no buttons and goes out after the turn", asyn
   const b = bubble(page, "also check the changelog");
   await expect(b.getByTestId("bubble-queued")).toHaveText("Waiting");
   await b.hover();
-  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
-  await expect(b.getByTestId("queue-mark")).toHaveCount(0);
+  for (const id of ["queue-acts", "queue-mark"]) await expect(b.getByTestId(id)).toHaveCount(0);
   // held in omher: not sent to the agent yet
   expect(await sent(page)).toEqual(["/status", "/slow"]);
   await expect.poll(() => sent(page), { timeout: 15000 }).toEqual(["/status", "/slow", "also check the changelog"]);

@@ -23,14 +23,12 @@ import json
 import marshal
 import os
 from pathlib import Path, PureWindowsPath
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import GLOBAL, Payload, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import _governance_safety as safety  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory, memory_records  # noqa: E402
@@ -182,8 +180,7 @@ class PerRenderScanWorkTests(unittest.TestCase):
             _write(root, *reviewed(f"mem-{index}", scope=GLOBAL, summary=_summary(index)))
 
     def test_an_unchanged_store_is_not_scanned_again(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._store(root, 3)
             with _scans() as scans:
                 live = provider(root)
@@ -198,8 +195,7 @@ class PerRenderScanWorkTests(unittest.TestCase):
             self.assertEqual(sorted(rendered_ids(pack)), ["mem-0", "mem-1", "mem-2"])
 
     def test_one_new_record_costs_one_scan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._store(root, 3)
             live = provider(root)
             live.queue_prefetch(QUERY)
@@ -210,8 +206,7 @@ class PerRenderScanWorkTests(unittest.TestCase):
             self.assertIn("mem-3", rendered_ids(pack))
 
     def test_a_record_that_became_unsafe_is_refused_on_the_next_render(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._store(root, 3)
             live = provider(root)
             live.queue_prefetch(QUERY)
@@ -228,8 +223,7 @@ class PerRenderScanWorkTests(unittest.TestCase):
             self.assertEqual(len(snapshot.records), 3)
 
     def test_the_snapshot_reads_each_review_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._store(root, 3)
             with patch.object(memory_records, "_read_reviews", wraps=memory_records._read_reviews) as reads:
                 snapshot = memory_records.read_record_store_snapshot((root / ".omh",))
@@ -250,8 +244,7 @@ class StoreListingTests(unittest.TestCase):
              "j.json", f"{chr(0x3C2)}z.json", f"{chr(0x3C3)}a.json")
 
     def test_candidates_keep_the_order_sorted_paths_had(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+        with temporary_root() as directory:
             for name in (*self.NAMES, "notes.txt"):
                 (directory / name).write_text("{}", encoding="utf-8", newline="\n")
             candidates = hermes_memory._json_candidates(directory)
@@ -271,8 +264,7 @@ class StoreListingTests(unittest.TestCase):
         def ascii_fold(name: str) -> str:
             return "".join(char.lower() if char.isascii() else char for char in name)
 
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+        with temporary_root() as directory:
             for name in self.NAMES:
                 (directory / name).write_text("{}", encoding="utf-8", newline="\n")
             with patch.object(hermes_memory.os.path, "normcase", ascii_fold):
@@ -287,8 +279,7 @@ class StoreListingTests(unittest.TestCase):
     def test_the_expiry_count_lists_the_records_once_and_still_counts_legacy_records(self) -> None:
         now = datetime.now(timezone.utc)
         stamp = (now + timedelta(days=3)).isoformat().replace("+00:00", "Z")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root, *reviewed(
                 "mem-soon", scope=GLOBAL, summary=_summary(0),
                 retention={"class": "standard", "admitted_at": "2026-09-01T00:00:00Z", "expires_at": stamp},

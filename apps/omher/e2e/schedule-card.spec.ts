@@ -1,44 +1,25 @@
 // One approval card for several scheduled jobs (Hermes v1.1.0): each job has a checkbox, an allow sends the ticked
 // ones and nothing else can allow the card.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.CARDS_SHOTS || "test-results";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 const answers = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "approval.respond").map((c: any) => c.params);
 
 async function ask(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const { request_id } = await mock("mock.ask", { bot: "kami", kind: "schedule" });
   const card = page.getByTestId("timeline").getByTestId("card-approval");
   await expect(card).toBeVisible();
   return { card, request_id, allow: card.getByRole("button", { name: "Allow selected" }), deny: card.getByRole("button", { name: "Deny" }) };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats and a reload", async ({ page }) => {
   const { card, request_id, allow } = await ask(page);

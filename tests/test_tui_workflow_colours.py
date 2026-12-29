@@ -4,9 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.skin_pack import SKIN_THEMES, default_theme, hex_to_rgb  # noqa: E402
 from omh.tui.style import COLOR_16, COLOR_256, NO_COLOR, Style  # noqa: E402

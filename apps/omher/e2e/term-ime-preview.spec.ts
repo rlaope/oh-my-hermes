@@ -4,27 +4,16 @@
 // syllable is sent as the next one starts, before the program's echo moves the cursor, so the new preview sat on the
 // cell where that syllable was then drawn and hid it, and jumped two cells right on the next keystroke.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark", viewport: { width: 1280, height: 820 } });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function shell(page: Page) {
   await page.addInitScript(() => {
@@ -35,11 +24,9 @@ async function shell(page: Page) {
     localStorage.setItem("omher.theme", "dark");
     (window as unknown as Record<string, unknown>).__omherPickFolder = "/home/you/code/web-app";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("(mock)");
 }

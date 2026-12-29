@@ -20,9 +20,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands import auto_resume as command  # noqa: E402
 # Imported here, before any test patches `bare_launch._launch_hermes_tui`: `main` binds that name at its first import,
@@ -138,9 +135,7 @@ class PolicyTests(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.home = self.root / "home"
         self.home.mkdir()

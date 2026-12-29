@@ -4,7 +4,7 @@
 // once with Focus for each row and Dismiss, the same relative file in another worktree is no overlap, a dismissed pair
 // comes back only for a new file, and Settings › Terminal turns it all off (the page then asks for no paths).
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Edit = { path: string; at: number };
 type Facts = { status?: string | null; tail?: { turn?: string | null; changedAt: number; edits?: Edit[] } | null };
@@ -38,9 +38,7 @@ async function agentRow(page: Page, agent: string, cwd: string): Promise<{ id: s
   return { id, pty: (await page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id))! };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("two rows that edit one file are marked and listed once; Focus, Dismiss, a new file, worktrees", async ({ page }) => {
   await openApp(page);
@@ -72,8 +70,7 @@ test("two rows that edit one file are marked and listed once; Focus, Dismiss, a 
   await expect(entry).toHaveCount(1);
   await expect(entry.getByTestId("needs-tag")).toHaveText("Same file");
   await expect(entry.getByTestId("needs-overlap-files")).toHaveText(/^Both edited (b\d\.ts|app\.ts), (b\d\.ts|app\.ts), (b\d\.ts|app\.ts) \+2$/);
-  await expect(entry).toContainText("api · Claude Code");
-  await expect(entry).toContainText("api · Codex");
+  for (const text of ["api · Claude Code", "api · Codex"]) await expect(entry).toContainText(text);
   expect(await page.evaluate(() => (window as unknown as W).__omherBadge ?? 0)).toBe(badge);
 
   // Focus opens that row with the keyboard in its terminal, and types nothing
@@ -83,8 +80,7 @@ test("two rows that edit one file are marked and listed once; Focus, Dismiss, a 
   expect(writes).toBe(0);
 
   // Dismiss: the entry and the marks leave, and stay away while only those files overlap
-  await page.getByTestId("needs-strip").click();
-  await page.getByTestId("needs-overlap-dismiss").click();
+  for (const id of ["needs-strip", "needs-overlap-dismiss"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("needs-strip")).toHaveCount(0);
   await expect(markA).toHaveCount(0);
   await page.waitForTimeout(2_500);
@@ -121,8 +117,7 @@ test("Settings › Terminal turns it off: no paths asked, marks and entries gone
 
   // the switch in Settings › Terminal is on by default
   await setTerm(page, { overlapWarn: true });
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-overlap-row")).toContainText("Same-file edit warning");
   await expect(page.getByTestId("term-overlap").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("term-overlap").getByRole("radio", { name: "Off" }).click();

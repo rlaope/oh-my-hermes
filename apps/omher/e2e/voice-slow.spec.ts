@@ -4,6 +4,7 @@
 // so at most one request is on its way and one slice records; the draft fills before the stop, and the stop waits for
 // what is on its way plus one transcription, never for a queue. The recording API is faked in the page (no device).
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** One simulated transcription, real time. */
@@ -13,23 +14,7 @@ const SLICE_MS = 5000;
 /** Room for the page, the bridge frame and the fake recorder's own delay. */
 const SLACK_MS = 800;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 const requests = async (): Promise<number> =>
   ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "voice.transcribe").length;

@@ -1,10 +1,11 @@
+import { readPreference, saveIfAvailable } from "../lib/localPrefs";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Bot, OpMap } from "../lib/protocol";
 import { getStore, pickRoomHost, useStore, type Actions, type AppState } from "../state/store";
 import { matchesSearch } from "../lib/textMatch";
 import { isTopDialog } from "../lib/topDialog";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { quietDaysOf, quietRoomIds } from "./roomCleanup";
@@ -31,19 +32,12 @@ export function takePendingRoomSettings(roomId: string | null | undefined): bool
 }
 
 function readCollapsed(): boolean {
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(COLLAPSED_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readPreference(COLLAPSED_KEY, (raw) => raw === "1", () => false);
 }
 
 function writeCollapsed(v: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
-  } catch {
-    // storage unavailable
-  }
+  // storage unavailable
+  saveIfAvailable(COLLAPSED_KEY, () => (v ? "1" : "0"));
 }
 
 function clampRoomsH(h: number): number {
@@ -85,6 +79,20 @@ interface RoomMenuState {
   name: string;
   x: number;
   y: number;
+}
+
+function roomMenuItem(testId: string, label: Key, onClick: () => void) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="row-mi"
+      data-testid={testId}
+      onClick={onClick}
+    >
+      {t(label)}
+    </button>
+  );
 }
 
 function RoomRowMenu({
@@ -146,56 +154,22 @@ function RoomRowMenu({
         btns[(i + (e.key === "ArrowDown" ? 1 : btns.length - 1)) % btns.length]?.focus();
       }}
     >
-      <button
-        type="button"
-        role="menuitem"
-        className="row-mi"
-        data-testid="room-menu-rename"
-        onClick={() => {
-          onClose();
-          onRename();
-        }}
-      >
-        {t("rooms.renameAction")}
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="row-mi"
-        data-testid="room-menu-settings"
-        onClick={() => {
-          onClose();
-          onSettings();
-        }}
-      >
-        {t("rooms.settings")}
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="row-mi"
-        data-testid="room-menu-new"
-        onClick={() => {
-          onClose();
-          onNew();
-        }}
-      >
-        {t("rooms.create")}
-      </button>
-      {onSelect && (
-        <button
-          type="button"
-          role="menuitem"
-          className="row-mi"
-          data-testid="room-menu-select"
-          onClick={() => {
-            onClose();
-            onSelect();
-          }}
-        >
-          {t("rooms.selectRooms")}
-        </button>
-      )}
+      {roomMenuItem("room-menu-rename", "rooms.renameAction", () => {
+        onClose();
+        onRename();
+      })}
+      {roomMenuItem("room-menu-settings", "rooms.settings", () => {
+        onClose();
+        onSettings();
+      })}
+      {roomMenuItem("room-menu-new", "rooms.create", () => {
+        onClose();
+        onNew();
+      })}
+      {onSelect && roomMenuItem("room-menu-select", "rooms.selectRooms", () => {
+        onClose();
+        onSelect();
+      })}
       <div className="row-menu-sep" role="separator" />
       <button
         type="button"

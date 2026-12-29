@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.system.buzz_delivery import parse_buzz_delivery_receipt
 
@@ -42,8 +41,7 @@ class BuzzDeliveryEvidenceTests(unittest.TestCase):
         )
         payload = parse_buzz_delivery_receipt(oversized)
 
-        self.assertEqual(payload["status"], "event_accepted")
-        self.assertEqual(payload["event_id"], "evt123")
+        assert_fields(self, payload, status="event_accepted", event_id="evt123")
         self.assertFalse(payload["retry_safe"])
         rendered = json.dumps(payload, sort_keys=True)
         self.assertNotIn(secret, rendered)
@@ -55,8 +53,7 @@ class BuzzDeliveryEvidenceTests(unittest.TestCase):
             stdout = json.dumps({"accepted": True, "event_id": event_id})
             with self.subTest(event_id=event_id):
                 payload = parse_buzz_delivery_receipt(stdout)
-                self.assertEqual(payload["status"], "ambiguous")
-                self.assertEqual(payload["reason_code"], "receipt_missing_event_id")
+                assert_fields(self, payload, status="ambiguous", reason_code="receipt_missing_event_id")
                 self.assertIsNone(payload["event_id"])
 
     def test_untrusted_event_identifier_text_never_becomes_delivery_evidence(self) -> None:
@@ -70,8 +67,7 @@ class BuzzDeliveryEvidenceTests(unittest.TestCase):
             stdout = json.dumps({"accepted": True, "event_id": event_id})
             with self.subTest(event_id=event_id):
                 payload = parse_buzz_delivery_receipt(stdout)
-                self.assertEqual(payload["status"], "ambiguous")
-                self.assertEqual(payload["reason_code"], "receipt_missing_event_id")
+                assert_fields(self, payload, status="ambiguous", reason_code="receipt_missing_event_id")
                 self.assertIsNone(payload["event_id"])
                 self.assertNotIn(event_id, json.dumps(payload, sort_keys=True))
 

@@ -2,26 +2,11 @@
 // bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
 // no Push.
 import { expect, test, type Page } from "@playwright/test";
+import { openSshCard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "s1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "s1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "s1", "result");
 
 const WRITES = ["panel.commit", "panel.push", "panel.open_pr"];
 const writes = async () => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => WRITES.includes(c.op));
@@ -36,9 +21,7 @@ async function openDiff(page: Page, path: string) {
   await page.getByTestId("panel-diff-pick").selectOption(path);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("commit, push and open a PR, each on its own press, with the result line of each", async ({ page }) => {
   await openDiff(page, "/w/gateway-keepalive");
@@ -47,8 +30,7 @@ test("commit, push and open a PR, each on its own press, with the result line of
   await expect(page.getByTestId("diff-ship-files")).toHaveText("3 of 3 files");
   // only Commit makes sense before anything is committed; nothing was written by opening the tab
   await expect(page.getByTestId("diff-ship-commit")).toBeEnabled();
-  await expect(page.getByTestId("diff-ship-push")).toBeDisabled();
-  await expect(page.getByTestId("diff-ship-pr")).toBeDisabled();
+  for (const id of ["diff-ship-push", "diff-ship-pr"]) await expect(page.getByTestId(id)).toBeDisabled();
   expect(await writes()).toEqual([]);
 
   const msg = 'Lower idle_timeout to 55 — "재시도" fix\n\nUpstream closes at 60s.';
@@ -103,9 +85,7 @@ test("an SSH peer bot gets no ship row in the Diff tab", async ({ page }) => {
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await expect(card).toBeVisible();
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
@@ -155,9 +135,7 @@ test("Branch scope switches via keyboard, hides DiffShip, notes uncommitted file
   await page.getByTestId("diff-line").first().focus();
   await page.keyboard.press("c");
   await page.getByTestId("diff-comment-input").fill("check keepalive default");
-  await page.getByTestId("diff-comment-save").click();
-  await page.getByTestId("diff-comments-send").click();
-  await page.getByTestId("diff-send-bot").click();
+  for (const id of ["diff-comment-save", "diff-comments-send", "diff-send-bot"]) await page.getByTestId(id).click();
   await expect(page.locator("textarea").first()).toHaveValue(/Review comments on fix\/keepalive \(a91b0c2\.\.f123456\) \(1\):/);
 
   // Clicking the uncommitted notice link returns to Uncommitted and restores DiffShip

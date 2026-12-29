@@ -17,10 +17,8 @@ describe("OSC 52", () => {
   });
 
   it("drops text holding control characters a paste would act on (ESC, Ctrl-O, C1)", () => {
-    expect(parseOsc52(`c;${b64("\x1b[201~rm -rf ~\x0f")}`)).toBeNull();
-    expect(parseOsc52(`c;${b64("run\x0f")}`)).toBeNull();
-    expect(parseOsc52(`c;${b64("c1 \u009b x")}`)).toBeNull();
-    expect(parseOsc52(`c;${b64("nul\x00")}`)).toBeNull();
+    for (const text of ["\x1b[201~rm -rf ~\x0f", "run\x0f", "c1 \u009b x", "nul\x00"])
+      expect(parseOsc52(`c;${b64(text)}`)).toBeNull();
   });
 
   it("never answers a query and drops what is malformed, empty, not UTF-8 or too long", () => {

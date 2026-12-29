@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.common_request_coverage import build_common_request_coverage_demo  # noqa: E402
 from omh.quality.hermes_ux_quality import build_hermes_ux_quality_demo  # noqa: E402

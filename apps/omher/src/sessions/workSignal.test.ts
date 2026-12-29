@@ -41,10 +41,7 @@ describe("what output is a beat", () => {
     expect(drawsText(b(""))).toBe(false);
   });
   it("any word, digit or other character is a beat, braille spinner beside it too", () => {
-    expect(drawsText(b("\x1b[2K\r⠋ Computing… (3s)"))).toBe(true);
-    expect(drawsText(b("12:00:01"))).toBe(true);
-    expect(drawsText(b("✻"))).toBe(true);
-    expect(drawsText(b("한"))).toBe(true);
+    for (const data of ["\x1b[2K\r⠋ Computing… (3s)", "12:00:01", "✻", "한"]) expect(drawsText(b(data))).toBe(true);
   });
   it("a log prints lines; a redraw in place does not", () => {
     expect(printsLines(b("\r\x1b[K   Compiling serde v1.0.200\r\n"))).toBe(true);

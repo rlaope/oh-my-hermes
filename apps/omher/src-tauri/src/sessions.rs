@@ -4787,6 +4787,18 @@ mod tests {
         assert_eq!(s.count(), 0);
     }
 
+    #[cfg(unix)]
+    fn capture_output() -> (Arc<Mutex<Vec<u8>>>, impl FnMut(Output)) {
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let o = out.clone();
+        let capture = move |ev| {
+            if let Output::Data(b) = ev {
+                o.lock().unwrap().extend(b);
+            }
+        };
+        (out, capture)
+    }
+
     /// The real start: a login shell in the folder (else home), echoing what is typed, stopped by close.
     #[cfg(unix)]
     #[test]
@@ -4797,14 +4809,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (wanted, expect) in [(dir.to_str().unwrap().to_string(), &dir), (base.join("gone").to_str().unwrap().to_string(), &home)] {
             let s = Sessions::default();
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let (id, at, missing) = s
-                .start_shell(Some(&wanted), None, None, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell(Some(&wanted), None, None, &home, 120, 24, capture)
                 .unwrap();
             assert_eq!(&at, expect);
             assert_eq!(missing, None);
@@ -4841,14 +4848,9 @@ mod tests {
         let key = "q2w3e4r5t6";
         let s = Sessions::default();
         let store = pr::Store::open(dir.clone());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let started = s
-            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, capture)
             .unwrap();
         assert!(started.resume_line.is_none());
         s.write(started.id, format!("sh '{}'\r", script.display()).as_bytes()).unwrap();
@@ -4898,14 +4900,9 @@ mod tests {
         let store = crate::program_resume::Store::open(dir.clone());
         let s = Sessions::default();
         let grab = |r: Option<ShellResume>| {
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let st = s
-                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, capture)
                 .unwrap();
             s.write(st.id, b"echo \"to\"\"k:[${OSC7577_TOKEN:-none}]\"\r").unwrap();
             assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("tok:[")));
@@ -4931,14 +4928,9 @@ mod tests {
         let s = Sessions::default();
         assert_eq!(s.start_shell(None, None, Some("NOT-A-LINK"), &home, 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
         assert_eq!(s.count(), 0);
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, Some("q2w3e4r5t6"), &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, Some("q2w3e4r5t6"), &home, 120, 24, capture)
             .unwrap();
         s.write(id, b"echo \"link:$OMHER_TERMINAL_LINK:\"\r").unwrap();
         assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("link:q2w3e4r5t6:")), "{:?}", String::from_utf8_lossy(&out.lock().unwrap()));
@@ -4959,14 +4951,9 @@ mod tests {
     fn a_shell_replaced_by_exec_is_the_shell_only_while_a_shell_runs_there() {
         let home = std::env::temp_dir();
         let s = Arc::new(Sessions::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, None, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, None, &home, 120, 24, capture)
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
@@ -5000,14 +4987,9 @@ mod tests {
     fn a_shell_replaced_by_a_program_is_not_the_shell() {
         let home = std::env::temp_dir();
         let s = Arc::new(Sessions::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, None, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, None, &home, 120, 24, capture)
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
@@ -5084,14 +5066,9 @@ mod tests {
             if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
                 continue; // macOS's /bin/bash 3.2: no integration
             }
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let id = s
-                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, capture)
                 .unwrap()
                 .id;
             let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();

@@ -8,33 +8,19 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts  # noqa: E402
 from omh.commands.main import build_parser  # noqa: E402
 from omh.routing.localization import normalized_phrase  # noqa: E402
 from omh.routing.policy import everyday_sense_phrase_unanchored  # noqa: E402
 from omh.routing.chat import public_chat_route_payload  # noqa: E402
 from omh.routing.skill_eval_cues import skill_eval_korean_match  # noqa: E402
-from omh.skills.catalog import builtin_definitions  # noqa: E402
-from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates  # noqa: E402
+from omh.skills.packaging import builtin_skill_templates  # noqa: E402
 
 SKILL = "skill-eval"
 REFERENCE_PATH = "references/with-without-eval.md"
 SIBLINGS = ("skill-health", "skill-scout", "agent-evaluation", "doctor")
-
-
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _reference() -> str:
-    return next(
-        template.content
-        for template in builtin_skill_reference_templates()
-        if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-    )
 
 
 def _write_skill(folder: Path, name: str, description: str) -> Path:
@@ -115,11 +101,11 @@ class SkillEvalCommandTests(unittest.TestCase):
 
 class SkillEvalCatalogTests(unittest.TestCase):
     def test_the_situation_clause_fits_the_hermes_listing(self) -> None:
-        situation = _definition(SKILL).description.split(":", 1)[0] + ":"
+        situation = contracts.definition(SKILL).description.split(":", 1)[0] + ":"
         self.assertLessEqual(len(situation), 51)
 
     def test_the_lift_reference_is_cost_zero_by_default_and_paired(self) -> None:
-        text = _reference()
+        text = contracts.reference(SKILL, REFERENCE_PATH)
         for phrase in ("delegate_task", "cost 0", "approved that spend", "same prompt and model", "not measured"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -128,7 +114,7 @@ class SkillEvalCatalogTests(unittest.TestCase):
         self.assertIn("omh skill-eval", body)
 
     def test_each_sibling_is_named_once_in_do_not_use_when(self) -> None:
-        lines = _definition(SKILL).do_not_use_when
+        lines = contracts.definition(SKILL).do_not_use_when
         for other in SIBLINGS:
             with self.subTest(other=other):
                 self.assertEqual(len([line for line in lines if f"`{other}`" in line]), 1)

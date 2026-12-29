@@ -24,18 +24,16 @@ stops one has to stop the other.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import runtime_paths, todo_reconciliation
-from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks
+from _turn_plan_home import SESSION, PlanHomeTest
+from omh.plugin_bundle.omh.hooks import verify_hooks
 from omh.plugin_bundle.omh.runtime_reader import read_omh_todo
 from omh.plugin_bundle.omh.todo_reconciliation import (
     DISPATCH_COMPLETION_RULE,
@@ -53,24 +51,9 @@ from omh.plugin_bundle.omh.todo_store import (
 )
 
 FANOUT_ID = "fanout-0123456789ab"
-SESSION = "tui-session"
 
 
-class PlanContinuationDirectiveTest(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
-        self.hermes = Path(self._tmp.name) / "hermes"
-        self.hermes.mkdir(parents=True, exist_ok=True)
-        # The turn-end budget remembers the plan stamp its last nudge was
-        # issued on in a process-global map, so a test that fires the hook
-        # leaves a baseline behind for whichever test runs next -- and the CI
-        # shard planner reorders tests run to run. Cleared here and again on
-        # the way out, through the module's named seam.
-        nudge_budget.reset_nudge_budget()
-        self.addCleanup(nudge_budget.reset_nudge_budget)
-
+class PlanContinuationDirectiveTest(PlanHomeTest):
     def _write_plan(self, items, session_ref=SESSION):
         """`items` is a list of `(text, state)` pairs, or `(text, state, blocked_reason)`."""
         record = build_todo_record(

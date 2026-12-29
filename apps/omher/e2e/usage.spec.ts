@@ -4,26 +4,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "u1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "u1", "result");
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
@@ -32,9 +18,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
   await expect(page.getByTestId("usage")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("one mark per provider above the user row; rings only where the source gave a %", async ({ page }) => {
   await open(page);
@@ -168,8 +152,7 @@ test("Settings › General › Show details on hover off: a mark opens its card 
   await page.waitForTimeout(300);
   await expect(card).toHaveCount(0);
   // back on: hover opens the card again
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("set-hover-cards").click();
+  for (const id of ["nav-settings", "set-hover-cards"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("set-hover-cards")).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("bot-kami").click();
   await page.getByTestId("usage-codex").hover();
@@ -241,8 +224,7 @@ test("many providers collapse into a calm +N pill that opens an interactive over
   const usage = page.getByTestId("usage");
   // default 248px sidebar keeps 2 highest-signal meters inline + 1 '+3' pill (never overflows foot-row)
   await expect(usage.locator(".usage-m")).toHaveCount(3);
-  await expect(page.getByTestId("usage-codex")).toBeVisible();
-  await expect(page.getByTestId("usage-claude")).toBeVisible();
+  for (const id of ["usage-codex", "usage-claude"]) await expect(page.getByTestId(id)).toBeVisible();
   const more = page.getByTestId("usage-more");
   await expect(more).toBeVisible();
   await expect(more).toHaveText("+3");
@@ -260,10 +242,8 @@ test("many providers collapse into a calm +N pill that opens an interactive over
   await expect(card).toHaveAttribute("data-view", "more");
   const items = card.getByTestId("usage-more-item");
   await expect(items).toHaveCount(3);
-  await expect(items.nth(0)).toContainText("Antigravity");
-  await expect(items.nth(0)).toContainText("12M tok");
-  await expect(items.nth(1)).toContainText("API usage");
-  await expect(items.nth(1)).toContainText("$12.40 · 30d");
+  for (const text of ["Antigravity", "12M tok"]) await expect(items.nth(0)).toContainText(text);
+  for (const text of ["API usage", "$12.40 · 30d"]) await expect(items.nth(1)).toContainText(text);
   await expect(items.nth(2)).toContainText("Grok");
 
   // drill into Antigravity detail card from the hovered overview (pins automatically), then navigate back

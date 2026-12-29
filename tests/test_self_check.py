@@ -11,9 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.cli import main  # noqa: E402
 from omh.quality import self_check, self_check_scenarios  # noqa: E402
@@ -24,9 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SelfCheckTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.host = self.root / "hermes"
 
@@ -53,10 +50,7 @@ class SelfCheckTests(unittest.TestCase):
     def test_default_is_disposable_only_and_bounded(self):
         with patch.object(self_check, "collect_signals", side_effect=AssertionError):
             payload = json.loads(self.run_cli("--json"))
-        self.assertEqual(payload["field_status"], "not_requested")
-        self.assertEqual(payload["synthetic_status"], "passed")
-        self.assertEqual(payload["signals"], [])
-        self.assertEqual(payload["drafts"], [])
+        assert_fields(self, payload, field_status="not_requested", synthetic_status="passed", signals=[], drafts=[])
         self.assertFalse(list(self.root.iterdir()))
         for args in [("--seed", "-1"), ("--trials", "257"), ("--alerts-only",)]:
             self.run_cli(*args, status=2)
@@ -64,9 +58,7 @@ class SelfCheckTests(unittest.TestCase):
     def test_old_failure_replays_twice_without_running_input_commands(self):
         red = self.failure()
         draft = red["drafts"][0]
-        self.assertEqual(draft["rule"], "resume-normalized")
-        self.assertEqual(draft["status"], "prepared_not_observed")
-        self.assertEqual(draft["evidence"], "reproduced")
+        assert_fields(self, draft, rule="resume-normalized", status="prepared_not_observed", evidence="reproduced")
         draft["reproduce"] = "PRIVATE"
         report = self.write("before.json", red)
         with patch.object(self_check, "run_scenarios", wraps=self_check.run_scenarios) as run:
@@ -138,8 +130,7 @@ class SelfCheckTests(unittest.TestCase):
         self.assertIn("commit_sha", report)
         failure, = (self.omh / "self-check").glob("*.last-failure.json")
         receipt = self_check.read_input(failure)
-        self.assertNotIn("signals", receipt)
-        self.assertNotIn("drafts", receipt)
+        assert_excludes(self, receipt, "signals", "drafts")
         self.assertIn("passed_twice", self.run_cli("--record", "--replay", str(failure)))
         self.assertEqual(receipt, self_check.read_input(failure))
 
@@ -178,8 +169,6 @@ class SelfCheckTests(unittest.TestCase):
         for token in ("pull_request:", "schedule:", "persist-credentials: false", "python -I -m omh.cli",
                       "self-check-index.sh", "if: always()", "windows-latest"):
             self.assertIn(token, workflow)
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertNotIn("--local-signals", workflow)
-        self.assertNotIn(": write", workflow)
+        assert_excludes(self, workflow, "pull_request_target", "--local-signals", ": write")
         skill = (ROOT / "skills/omh-agent-debug/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("omh quality-evidence self-check --json", skill)

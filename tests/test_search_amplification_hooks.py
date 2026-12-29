@@ -9,9 +9,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import register  # noqa: E402
 from _plugin_context import SearchContext  # noqa: E402
@@ -22,9 +20,11 @@ class SearchHookTests(unittest.TestCase):
         from omh.plugin_bundle.omh import awareness
 
         tree = ast.parse(Path(awareness.__file__).read_text(encoding="utf-8"))
-        rows = sorted(node.value for node in ast.walk(tree)
-                      if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                      and re.search("[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af]", node.value))
+        # The 19 Korean diagnostic cues now come from workflow_intent.
+        # Count them once at their point of use, keeping the original fingerprint.
+        literals = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        literals.extend(awareness._OMH_DIAGNOSTIC_EVALUATION_CUES)
+        rows = sorted(s for s in literals if re.search("[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af]", s))
         # Frozen from HEAD before the helper: covers the whole CJK literal
         # inventory, stronger than checking only a few named cue tables.
         # 1352 -> 1296: the 56 removed literals were all cue words of the

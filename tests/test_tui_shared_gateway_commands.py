@@ -12,7 +12,7 @@ import unittest
 
 from _tui_lines import lines_text
 from test_tui_command_output import last, send
-from test_tui_modes import SID, answer, make_app, notices, type_text
+from test_tui_modes import SID, answer, make_app, timed_app, notices, type_text
 from omh.tui.frame import RULE
 from omh.tui.app import (
     CONTEXT_GAUGE_EMPTY,
@@ -150,8 +150,7 @@ class CompressTests(unittest.TestCase):
                 self.assertIsNone(app._compressing_since())  # no gauge: nothing went, or only a preview
 
     def test_a_compress_is_waited_for_as_long_as_hermes_waits_and_never_sent_twice(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         send(app, "/compact")
         [call] = app.pending.values()
         self.assertEqual(call.expires_at, 100.0 + COMPRESS_ANSWER_SECONDS)  # Hermes' COMPRESS_RPC_TIMEOUT, 660 s
@@ -167,8 +166,7 @@ class CompressTests(unittest.TestCase):
         self.assertTrue(last(app).done)
 
     def test_another_command_keeps_the_usual_budget(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         send(app, "/undo")
         [call] = app.pending.values()
         self.assertEqual(call.expires_at, 100.0 + 120.0)
@@ -176,8 +174,7 @@ class CompressTests(unittest.TestCase):
     def test_a_command_sent_while_the_compress_is_out_is_waited_for_until_hermes_runs_it(self) -> None:
         # Measured on Hermes bf0203a794's shared gateway: an /undo sent during a /compress is held until the
         # compression commits, then runs. Given only 120 s, its draft was dropped while Hermes still undid the turn.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.shared_gateway = True
         send(app, "/compress")
         now[0] += 40.0
@@ -197,8 +194,7 @@ class CompressTests(unittest.TestCase):
         self.assertEqual(notices(app, NOTICE_WARN), [])
 
     def test_a_held_command_unanswered_past_its_budget_says_how_long_it_was_waited_for(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         send(app, "/compress")
         send(app, "/retry")
         self.assertEqual(app.pending[2].command.parts, [])  # the stdio entry refuses it as busy, holding nothing
@@ -223,8 +219,7 @@ class CompressTests(unittest.TestCase):
     def test_every_call_sent_while_the_compress_is_out_waits_behind_it(self) -> None:
         # #2352 review: Hermes' shared gateway serves a connection's calls one at a time (bf0203a794
         # `tui_gateway/ws.py`) and awaits /compress inline; a /usage and a plain prompt were held live too.
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.shared_gateway = True
         send(app, "/compress")
         now[0] += 10.0
@@ -237,8 +232,7 @@ class CompressTests(unittest.TestCase):
         self.assertEqual([line.text for line in app.queued], ["plain prompt please"])
 
     def test_a_second_compress_waits_behind_the_first_but_never_past_the_cap(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         app.shared_gateway = True
         send(app, "/compress")
         now[0] += 300.0
@@ -251,8 +245,7 @@ class CompressTests(unittest.TestCase):
         self.assertEqual(app.pending[3].expires_at, 401.0 + HELD_ANSWER_SECONDS)  # behind the later of the two
 
     def test_a_second_compress_that_goes_unanswered_names_the_seconds_it_was_waited_for(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         app.shared_gateway = True
         send(app, "/compress")
         now[0] += 300.0
@@ -265,8 +258,7 @@ class CompressTests(unittest.TestCase):
         self.assertNotIn(COMPRESS_UNANSWERED_NOTICE.format(seconds=COMPRESS_ANSWER_SECONDS), said)
 
     def test_a_steer_held_behind_a_compress_names_the_seconds_it_was_waited_for(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.shared_gateway = True
         send(app, "/compress")
         app.turn_pending = True  # a turn started while it was out

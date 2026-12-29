@@ -26,9 +26,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 

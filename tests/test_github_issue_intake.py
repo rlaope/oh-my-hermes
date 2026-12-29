@@ -8,6 +8,7 @@ observed), authority boundaries, and capability/awareness exposure.
 
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_contains, assert_excludes
 from dataclasses import replace
 import inspect
 import unittest
@@ -88,8 +89,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Given/When: the catalog is loaded
         definition = _definition("github-issue-intake")
         # Then: the workflow keeps the canonical name, category, and exposure
-        self.assertEqual(definition.category, "github-ops")
-        self.assertEqual(definition.phase, "issue-intake")
+        assert_attributes(self, definition, category="github-ops", phase="issue-intake")
         exposure = skill_exposure_payload("github-issue-intake")
         self.assertEqual(exposure["exposure"], "workflow_skill")
         self.assertTrue(exposure["install_visibility"])
@@ -114,9 +114,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Then: confirmation, scoped mutation, security redirect, and no-core-call rules exist
         self.assertIn("confirmation", rules)
         self.assertIn("create_issue", " ".join(definition.safety_rules))
-        self.assertIn("security", rules)
-        self.assertIn("never calls github", rules)
-        self.assertIn("read-back", rules)
+        assert_contains(self, rules, "security", "never calls github", "read-back")
 
     def test_expected_outputs_and_lane_boundaries(self) -> None:
         # Given/When: the catalog definition
@@ -124,8 +122,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Then: the artifact schema and lane separators are declared
         self.assertIn("github_issue_intake/v1", definition.expected_outputs)
         boundaries = " ".join(definition.do_not_use_when)
-        self.assertIn("feedback-triage", boundaries)
-        self.assertIn("github-event-ops", boundaries)
+        assert_contains(self, boundaries, "feedback-triage", "github-event-ops")
 
     def test_harness_separates_prepared_from_observed(self) -> None:
         # Given/When: the harness registry
@@ -212,8 +209,7 @@ class WrapperCardTests(unittest.TestCase):
         response = payload["chat_response"]
         # Then: GitHub mutation and issue creation stay in the not-evidence list
         not_observed = response["state"]["workflow_explanation"]["not_evidence_yet"]
-        self.assertIn("GitHub mutation", not_observed)
-        self.assertIn("issue creation", not_observed)
+        assert_contains(self, not_observed, "GitHub mutation", "issue creation")
         self.assertIn("GitHub mutation", response["claim_boundary"])
 
     def test_card_omits_raw_message(self) -> None:
@@ -237,8 +233,7 @@ class DirectionCheckTests(unittest.TestCase):
         # Then: it carries type, user-visible problem, source summary, smallest
         # desired outcome, included/excluded scope, observed-vs-inferred
         # evidence, and duplicate status
-        self.assertEqual(check.report_type, "bug")
-        self.assertEqual(check.user_visible_problem, "omh setup fails on Windows.")
+        assert_attributes(self, check, report_type="bug", user_visible_problem="omh setup fails on Windows.")
         self.assertEqual(check.source_summary, "Public support-chat report of a Windows setup failure.")
         self.assertEqual(check.smallest_desired_outcome, artifact.desired_outcome)
         self.assertEqual(check.scope_included, artifact.scope_included)
@@ -265,25 +260,29 @@ class DirectionCheckTests(unittest.TestCase):
         self.assertTrue(intake.direction_check_complete(artifact))
 
 
+def _vague_report(intake):
+    return intake.prepare_issue_intake(
+        source_boundary="public_support_chat",
+        classification="unclear",
+        user_visible_problem="",
+        source_summary="Vague public support-chat report.",
+        desired_outcome="",
+        scope_included=(),
+        scope_excluded=(),
+        observed_evidence=(),
+        inference=(),
+        repository="rlaope/oh-my-hermes",
+        title="something is broken",
+        body="",
+        labels=(),
+    )
+
+
 class ConfirmationGateTests(unittest.TestCase):
     def test_confirmation_fails_when_direction_check_incomplete(self) -> None:
         # Given: a duplicate-searched artifact that is still unclear
         intake = _intake_module()
-        artifact = intake.prepare_issue_intake(
-            source_boundary="public_support_chat",
-            classification="unclear",
-            user_visible_problem="",
-            source_summary="Vague public support-chat report.",
-            desired_outcome="",
-            scope_included=(),
-            scope_excluded=(),
-            observed_evidence=(),
-            inference=(),
-            repository="rlaope/oh-my-hermes",
-            title="something is broken",
-            body="",
-            labels=(),
-        )
+        artifact = _vague_report(intake)
         artifact = intake.record_duplicate_search(artifact, ())
         # When/Then: confirmation is refused until the direction check is complete
         self.assertFalse(intake.direction_check_complete(artifact))
@@ -354,16 +353,17 @@ class ConfirmationGateTests(unittest.TestCase):
         self.assertIsNone(artifact.observed_result)
 
 
+def _observed_issue(intake, request, *, title, labels, idempotency_key):
+    return intake.ObservedIssueResult(
+        repository=request.repository, author="omh-bot", title=title, body=request.body,
+        labels=labels, url="https://github.com/rlaope/oh-my-hermes/issues/1303", idempotency_key=idempotency_key,
+    )
+
+
 class ReadBackLabelTests(unittest.TestCase):
     def _observed_with_labels(self, intake, request, labels: tuple[str, ...]):
-        return intake.ObservedIssueResult(
-            repository=request.repository,
-            author="omh-bot",
-            title=request.title,
-            body=request.body,
-            labels=labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
-            idempotency_key=request.idempotency_key,
+        return _observed_issue(
+            intake, request, title=request.title, labels=labels, idempotency_key=request.idempotency_key,
         )
 
     def test_reordered_labels_still_verify(self) -> None:
@@ -406,8 +406,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         intake, artifact = _prepared_artifact()
         # Then: intent, authority, and approval are recorded; nothing is observed
         self.assertEqual(artifact.schema, "github_issue_intake/v1")
-        self.assertEqual(artifact.intended_mutation, "create_issue")
-        self.assertEqual(artifact.repository, "rlaope/oh-my-hermes")
+        assert_attributes(self, artifact, intended_mutation="create_issue", repository="rlaope/oh-my-hermes")
         self.assertEqual(artifact.approval_authority, "public_reporter_scoped")
         self.assertEqual(artifact.confirmation_state, "pending")
         self.assertIsNone(artifact.observed_result)
@@ -424,10 +423,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         self.assertLessEqual(set(data), intake.ARTIFACT_FIELD_ALLOWLIST)
         for key in data:
             with self.subTest(key=key):
-                self.assertNotIn("transcript", key)
-                self.assertNotIn("prompt", key)
-                self.assertNotIn("credential", key)
-                self.assertNotIn("token", key)
+                assert_excludes(self, key, "transcript", "prompt", "credential", "token")
 
     def test_bounded_interview_skips_established_facts_and_caps_at_three(self) -> None:
         # Given: an interview where the desired outcome is already established
@@ -440,32 +436,16 @@ class ArtifactLifecycleTests(unittest.TestCase):
         # Then: at most three questions remain and the established one is skipped
         self.assertLessEqual(len(questions), 3)
         self.assertNotIn("desired outcome", questions)
-        self.assertIn("scope boundary", questions)
-        self.assertIn("missing evidence", questions)
+        assert_contains(self, questions, "scope boundary", "missing evidence")
 
     def test_missing_evidence_stops_with_specific_request(self) -> None:
         # Given: an unclear report with no observed evidence
         intake = _intake_module()
-        artifact = intake.prepare_issue_intake(
-            source_boundary="public_support_chat",
-            classification="unclear",
-            user_visible_problem="",
-            source_summary="Vague public support-chat report.",
-            desired_outcome="",
-            scope_included=(),
-            scope_excluded=(),
-            observed_evidence=(),
-            inference=(),
-            repository="rlaope/oh-my-hermes",
-            title="something is broken",
-            body="",
-            labels=(),
-        )
+        artifact = _vague_report(intake)
         # When: the workflow asks for what is missing
         request = intake.missing_evidence_request(artifact)
         # Then: it names specific evidence instead of filing a vague issue
-        self.assertIn("desired outcome", request)
-        self.assertIn("evidence", request)
+        assert_contains(self, request, "desired outcome", "evidence")
 
     def test_duplicate_match_is_recorded_and_blocks_handoff(self) -> None:
         # Given: a prepared artifact
@@ -517,21 +497,15 @@ class ArtifactLifecycleTests(unittest.TestCase):
         self.assertIsNone(artifact.observed_result)
         self.assertFalse(intake.creation_verified(artifact))
         summary = intake.outcome_summary(artifact)
-        self.assertIn("connector_unavailable", summary)
-        self.assertIn("No issue was filed", summary)
+        assert_contains(self, summary, "connector_unavailable", "No issue was filed")
 
     def test_read_back_verifies_observed_result(self) -> None:
         # Given: a dispatched artifact and a connector-observed creation result
         intake, artifact, request = _dispatched_artifact()
         artifact = intake.record_observed_result(
             artifact,
-            intake.ObservedIssueResult(
-                repository=request.repository,
-                author="omh-bot",
-                title=request.title,
-                body=request.body,
-                labels=request.labels,
-                url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+            _observed_issue(
+                intake, request, title=request.title, labels=request.labels,
                 idempotency_key=request.idempotency_key,
             ),
         )
@@ -549,13 +523,8 @@ class ArtifactLifecycleTests(unittest.TestCase):
         intake, artifact, request = _dispatched_artifact()
         artifact = intake.record_observed_result(
             artifact,
-            intake.ObservedIssueResult(
-                repository=request.repository,
-                author="omh-bot",
-                title="wrong title",
-                body=request.body,
-                labels=("bug",),
-                url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+            _observed_issue(
+                intake, request, title="wrong title", labels=("bug",),
                 idempotency_key=request.idempotency_key,
             ),
         )
@@ -797,13 +766,8 @@ class ReviewerRegressionTests(unittest.TestCase):
         self.assertNotIn(request.body, serialized)
         self.assertEqual(projection["connector_request"]["idempotency_key"], request.idempotency_key)
         self.assertEqual(handoff.artifact.handoff_state, "dispatched")
-        wrong = intake.ObservedIssueResult(
-            repository=request.repository,
-            author="omh-bot",
-            title=request.title,
-            body=request.body,
-            labels=request.labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+        wrong = _observed_issue(
+            intake, request, title=request.title, labels=request.labels,
             idempotency_key="different-request",
         )
         with self.assertRaises(intake.IssueIntakeError):
@@ -841,13 +805,8 @@ class ReviewerRegressionTests(unittest.TestCase):
         # When: the connector receives its single authorized handoff
         handoff = intake.connector_handoff(artifact)
         replay = intake.connector_handoff(artifact)
-        observed = intake.ObservedIssueResult(
-            repository=handoff.request.repository,
-            author="omh-bot",
-            title=handoff.request.title,
-            body=handoff.request.body,
-            labels=handoff.request.labels,
-            url="https://github.com/rlaope/oh-my-hermes/issues/1303",
+        observed = _observed_issue(
+            intake, handoff.request, title=handoff.request.title, labels=handoff.request.labels,
             idempotency_key=handoff.request.idempotency_key,
         )
         recorded = intake.record_observed_result(handoff.artifact, observed)

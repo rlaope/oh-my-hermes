@@ -17,6 +17,7 @@ assertion on the word alone passes with the rule deleted.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at
 import unittest
 
 from omh.capabilities.skills import skill_capabilities
@@ -190,8 +191,7 @@ class ResearchCitationLedgerTests(unittest.TestCase):
         steps = self.definitions["research"].opening_steps
         self.assertEqual(len(steps), 1)
         self.assertIn("set the citation ledger up before the first retrieval", steps[0])
-        self.assertIn("`sources.py --ledger <path> reset`", steps[0])
-        self.assertIn("No lane resets it.", steps[0])
+        assert_contains_at(self, steps, (0,), "`sources.py --ledger <path> reset`", "No lane resets it.")
         body = self.hermes["research"]
         self.assertIn(steps[0], _section(body, "First Steps"))
         self.assertLess(body.index("\n## First Steps\n"), body.index("\n## Catalog Metadata\n"))
@@ -267,8 +267,7 @@ class ResearchCitationLedgerTests(unittest.TestCase):
         self.assertIn("a paper candidate stays `candidate_prepared` until a link is observed another way", body)
         # The states the line names are the workflow's own vocabulary.
         self.assertIn("paper", SOURCE_FINDER_SOURCE_KINDS)
-        self.assertIn("link_observed", SOURCE_FINDER_ACQUISITION_STATES)
-        self.assertIn("candidate_prepared", SOURCE_FINDER_ACQUISITION_STATES)
+        assert_contains(self, SOURCE_FINDER_ACQUISITION_STATES, "link_observed", "candidate_prepared")
         self.assertIn("hermes_tool", SOURCE_FINDER_OBSERVATION_PROVENANCE)
 
     def test_paper_learning_maps_acquisition_to_source_state(self) -> None:
@@ -288,8 +287,7 @@ class ResearchCitationLedgerTests(unittest.TestCase):
             body,
         )
         self.assertIn("without it, plan numbered page ranges before reading", body)
-        self.assertIn("metadata_only", PAPER_LEARNING_SOURCE_STATES)
-        self.assertIn("file_text_extraction_observed", PAPER_LEARNING_SOURCE_STATES)
+        assert_contains(self, PAPER_LEARNING_SOURCE_STATES, "metadata_only", "file_text_extraction_observed")
 
     def test_a_bundled_skill_declines_a_request_only_where_it_is_present(self) -> None:
         """A do-not-use line that names a bundled skill is conditional on it.

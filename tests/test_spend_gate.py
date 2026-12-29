@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from functools import cache
 import re
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.plugin_bundle.omh.awareness import (
     _ROUTE_HINT_RULES,
     _route_hint_rule_matches,
@@ -37,7 +38,7 @@ from omh.routing.recommend import (
     _tokens,
     recommend_skills,
 )
-from omh.skills.catalog import builtin_definitions, omh_skill_display_name
+from omh.skills.catalog import omh_skill_display_name
 from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
 from omh.skills.render import agent_skill_reference_templates, agent_skill_templates
 from omh.wrapper.contract import build_chat_interaction_payload
@@ -47,12 +48,16 @@ PORTABLE = "omh-spend-gate"
 REFERENCE_PATH = "references/spend-rails.md"
 
 
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
+@cache
+def _portable(path: str = "") -> str:
+    """Keep only the two spend-gate texts until this module finishes."""
+    unittest.addModuleCleanup(_portable.cache_clear)
+    if not path:
+        return next(template.content for template in agent_skill_templates() if template.name == PORTABLE)
+    return next(
+        template.content for template in agent_skill_reference_templates()
+        if template.skill_name == PORTABLE and template.relative_path == path
+    )
 
 
 def _bodies() -> dict[str, str]:
@@ -66,24 +71,16 @@ def _bodies() -> dict[str, str]:
         "",
     )
     return {
-        "hermes": next(template.content for template in builtin_skill_templates() if template.name == SKILL)
+        "hermes": contracts.body(SKILL)
         + ("\n" + full_contract if full_contract else ""),
-        "portable": next(template.content for template in agent_skill_templates() if template.name == PORTABLE),
+        "portable": _portable(),
     }
 
 
 def _references() -> dict[str, str]:
     return {
-        "hermes": next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        ),
-        "portable": next(
-            template.content
-            for template in agent_skill_reference_templates()
-            if template.skill_name == PORTABLE and template.relative_path == REFERENCE_PATH
-        ),
+        "hermes": contracts.reference(SKILL, REFERENCE_PATH),
+        "portable": _portable(REFERENCE_PATH),
     }
 
 
@@ -92,16 +89,18 @@ def _hinted_workflows(message: str) -> list[str]:
     return [str(item.get("workflow")) for item in hint.get("hints", []) if isinstance(item, dict)]
 
 
-class SpendGateContractTests(unittest.TestCase):
-    """A pre-spend card on any rail, done only on an observed receipt, never spent from an unattended run."""
-
+class _ProjectionTests(unittest.TestCase):
     def assertInBoth(self, clause: str, texts: dict[str, str]) -> None:
         for projection, text in texts.items():
             with self.subTest(projection=projection, clause=clause[:60]):
                 self.assertIn(clause, text)
 
+
+class SpendGateContractTests(_ProjectionTests):
+    """A pre-spend card on any rail, done only on an observed receipt, never spent from an unattended run."""
+
     def test_card_confirmation_receipt_and_ledger_are_named_outputs(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertEqual(
             mine.expected_outputs,
             ("pre_spend_card/v1", "spend_confirmation/v1", "spend_receipt/v1", "spend_cap_ledger/v1"),
@@ -201,7 +200,9 @@ class SpendGateContractTests(unittest.TestCase):
             bodies["portable"],
         )
         self.assertNotIn("hermes chat -q", bodies["portable"])
-        self.assertTrue(_definition(SKILL).opening_steps[0].startswith("Check that a person can answer in this session"))
+        self.assertTrue(
+            contracts.definition(SKILL).opening_steps[0].startswith("Check that a person can answer in this session")
+        )
 
     def test_a_payment_that_recurs_without_the_agent_is_gated_now(self) -> None:
         self.assertInBoth(
@@ -486,13 +487,13 @@ class SpendGateContractTests(unittest.TestCase):
                 )
 
     def test_each_sibling_is_named_once(self) -> None:
-        mine = _definition(SKILL).do_not_use_when
+        mine = contracts.definition(SKILL).do_not_use_when
         for other in ("browser-operator", "feedback-triage", "finance-analysis", "provider-profile-posture"):
             with self.subTest(sibling=other):
                 self.assertEqual(len([text for text in mine if f"`{other}`" in text]), 1)
 
 
-class SpendGateSiblingTextTests(unittest.TestCase):
+class SpendGateSiblingTextTests(_ProjectionTests):
     """Siblings that meet a spend hand it here, and this skill's prose names siblings by a loadable label."""
 
     def _hermes(self) -> dict[str, str]:
@@ -518,7 +519,7 @@ class SpendGateSiblingTextTests(unittest.TestCase):
         }
         for owner, line in lines.items():
             with self.subTest(owner=owner):
-                self.assertIn(line, _definition(owner).do_not_use_when)
+                self.assertIn(line, contracts.definition(owner).do_not_use_when)
                 self.assertIn(
                     f"- {line.replace('`spend-gate`', '`omh-spend-gate`')}\n",
                     hermes[owner] + "\n" + full_contracts.get(owner, ""),
@@ -531,13 +532,13 @@ class SpendGateSiblingTextTests(unittest.TestCase):
             "`automation-blueprint`, which settles overlap, missed runs, retries, and failure pauses before a Hermes "
             "cron job is created."
         )
-        self.assertIn(line, _definition("loop").do_not_use_when)
+        self.assertIn(line, contracts.definition("loop").do_not_use_when)
         self.assertIn(line.replace("`automation-blueprint`", "`omh-automation-blueprint`"), self._hermes()["loop"])
 
     def test_a_loop_step_that_pays_goes_through_the_gate_and_the_loop_carries_on(self) -> None:
         # A safety rule, not a Do-Not-Use line: only the paying step is the
         # gate's, so nothing here may read as declining the loop itself.
-        loop = _definition("loop")
+        loop = contracts.definition("loop")
         rule = next(text for text in loop.safety_rules if "`omh-spend-gate`" in text)
         self.assertIn("goes through `omh-spend-gate` before it runs, and the loop carries on around it", rule)
         self.assertIn("An agent run on a schedule never spends", rule)
@@ -587,19 +588,10 @@ class SpendGateSiblingTextTests(unittest.TestCase):
             with self.subTest(projection=projection):
                 self.assertNotIn("stays `quoted`", reference)
 
-    def assertInBoth(self, clause: str, texts: dict[str, str]) -> None:
-        for projection, text in texts.items():
-            with self.subTest(projection=projection, clause=clause[:60]):
-                self.assertIn(clause, text)
-
 
 class SpendGateRoutingTests(unittest.TestCase):
     def test_spends_that_score_high_on_the_gates_phrases_dispatch_here(self) -> None:
-        for message in DISPATCHES:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], SKILL)
+        routes.assert_dispatch(self, SKILL, DISPATCHES)
 
     def test_other_spends_ask_with_the_gate_leading(self) -> None:
         # Deliberately conservative: there is no boost, so a clause that scores
@@ -607,23 +599,19 @@ class SpendGateRoutingTests(unittest.TestCase):
         # dispatching.
         for message in LEADS:
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(route["action"], "clarify")
                 self.assertEqual(route["candidate_skill"], SKILL)
 
     def test_the_same_phrases_elsewhere_never_dispatch_or_lead_here(self) -> None:
         for message in NOT_SPENDING:
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), SKILL)
                 self.assertNotEqual(route.get("candidate_skill"), SKILL)
 
     def test_siblings_keep_their_owners(self) -> None:
-        for message, owner in OWNERS:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], owner)
+        routes.assert_dispatch_owners(self, OWNERS)
 
     def test_a_request_marker_outside_the_phrase_is_required(self) -> None:
         # Deliberately conservative: an imperative with no marker routes as
@@ -728,7 +716,7 @@ class SpendGateRoutingTests(unittest.TestCase):
             "please renew the domain registration about money on my behalf",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), SKILL)
                 self.assertNotEqual(route.get("candidate_skill"), SKILL)
 
@@ -835,7 +823,7 @@ class SpendGateRoutingTests(unittest.TestCase):
         # into a clarify.
         for message in ("congress raised the spending cap by 500 billion dollars", "what's my budget for lunch"):
             with self.subTest(message=message):
-                self.assertEqual(_route(message)["action"], "fallback")
+                self.assertEqual(routes.discord_route(message)["action"], "fallback")
 
     def test_an_admitted_sentence_without_a_spend_phrase_routes_as_before(self) -> None:
         # "please renew" admits the sentence, but no phrase of the gate is in
@@ -846,12 +834,12 @@ class SpendGateRoutingTests(unittest.TestCase):
             "please pay attention to the details",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), SKILL)
                 self.assertNotEqual(route.get("candidate_skill"), SKILL)
 
     def test_everyday_cap_and_wallet_phrases_need_a_word_of_paying(self) -> None:
-        for message, withdrawn in (
+        routes.assert_withdrawals(self, SKILL, (
             ("the government raised the spending cap again this year", True),
             ("the photo fell out from my wallet on the bus", True),
             ("set a spending cap before the agent buys anything", False),
@@ -880,9 +868,7 @@ class SpendGateRoutingTests(unittest.TestCase):
             ("can you check out the spending cap for the city council budget", True),
             ("can you check out the spend cap", True),
             ("please check out the receipt from my wallet", True),
-        ):
-            with self.subTest(message=message):
-                self.assertIs(everyday_sense_phrase_unanchored(SKILL, normalized_phrase(message)), withdrawn)
+        ))
 
     def test_the_router_and_the_clause_rule_read_one_everyday_sense_pair(self) -> None:
         # The pair lives in the bundle, which may not import the router; the
@@ -911,7 +897,7 @@ class SpendGateRoutingTests(unittest.TestCase):
         # marker is: a loop that may check out from the person's wallet
         # reaches the gate. Outside a loop the same words do not.
         message = "loop every hour and check out from my wallet when the price drops"
-        route = _route(message)
+        route = routes.discord_route(message)
         self.assertEqual((route["action"], route["selected_skill"], route["reason"]), ("dispatch", SKILL, SPENDING_LOOP_REASON))
         self.assertIn(SKILL, _hinted_workflows(message))
         message = "please check out from my wallet when the price drops"
@@ -929,7 +915,7 @@ class SpendGateRoutingTests(unittest.TestCase):
     def test_a_city_budget_cap_is_not_the_persons_spend(self) -> None:
         # The clause rule admits it ("can you" and the lead "check out"); the
         # everyday-sense anchor is what keeps the gate away.
-        route = _route("can you check out the spending cap for the city council budget")
+        route = routes.discord_route("can you check out the spending cap for the city council budget")
         self.assertNotEqual(route.get("selected_skill"), SKILL)
         self.assertNotEqual(route.get("candidate_skill"), SKILL)
 
@@ -943,7 +929,7 @@ class SpendGateRoutingTests(unittest.TestCase):
             "loop every hour: please renew the domain from my wallet",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(
                     (route["action"], route["selected_skill"], route["reason"]), ("dispatch", SKILL, SPENDING_LOOP_REASON)
                 )
@@ -960,7 +946,7 @@ class SpendGateRoutingTests(unittest.TestCase):
             ),
         ):
             with self.subTest(message=message):
-                self.assertEqual(_route(message)["reason"], reason)
+                self.assertEqual(routes.discord_route(message)["reason"], reason)
                 self.assertNotIn(SKILL, _hinted_workflows(message))
 
     def test_a_loop_watching_a_card_fault_reaches_the_gate_a_documented_residual(self) -> None:
@@ -969,7 +955,7 @@ class SpendGateRoutingTests(unittest.TestCase):
         # fault reaches the gate. Accepted: the other direction would let a
         # loop that spends skip the gate, and this one moves no money. Pinned
         # so that changing it is a decision, not a drift.
-        route = _route("/loop 1h pay with my card on staging returns 500, ping me when it is fixed")
+        route = routes.discord_route("/loop 1h pay with my card on staging returns 500, ping me when it is fixed")
         self.assertEqual(
             (route["action"], route["selected_skill"], route["reason"]), ("dispatch", SKILL, SPENDING_LOOP_REASON)
         )
@@ -978,7 +964,7 @@ class SpendGateRoutingTests(unittest.TestCase):
         # The command itself is the request; nothing else has to mark it.
         for message in ("use spend gate", "run spend gate", "use spend gate for the hotel booking"):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", SKILL))
                 self.assertEqual(awareness_route_hint(message)["selected_workflow"], SKILL)
         # What follows the name is still read: a verb after it makes it a label.
@@ -988,16 +974,16 @@ class SpendGateRoutingTests(unittest.TestCase):
         # both.
         for message in ("spend gate", "use spend gate is greyed out in settings", "spend gate for the hotel booking"):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), SKILL)
                 self.assertNotEqual(route.get("candidate_skill"), SKILL)
                 self.assertNotIn(SKILL, _hinted_workflows(message))
-        route = _route("spend-gate")
+        route = routes.discord_route("spend-gate")
         self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", SKILL))
         self.assertEqual(awareness_route_hint("spend-gate")["selected_workflow"], SKILL)
 
     def test_the_router_the_hint_and_the_markers_read_one_phrase_table(self) -> None:
-        self.assertEqual(_definition(SKILL).triggers, SPEND_GATE_PHRASES)
+        self.assertEqual(contracts.definition(SKILL).triggers, SPEND_GATE_PHRASES)
         rule = next(rule for rule in _ROUTE_HINT_RULES if rule["id"] == "spend_gate")
         self.assertIs(rule["phrases"], SPEND_GATE_PHRASES)
         # Before, the router dispatched the first to the gate while the hint
@@ -1005,7 +991,7 @@ class SpendGateRoutingTests(unittest.TestCase):
         # the gate.
         for message in ("go ahead and pay the 402 challenge for the dataset", "use spend gate"):
             with self.subTest(message=message):
-                self.assertEqual(_route(message)["selected_skill"], SKILL)
+                self.assertEqual(routes.discord_route(message)["selected_skill"], SKILL)
                 self.assertEqual(awareness_route_hint(message)["selected_workflow"], SKILL)
                 self.assertTrue(_spend_awareness_marked(message))
 
@@ -1016,7 +1002,7 @@ class SpendGateRoutingTests(unittest.TestCase):
             "can you use my credit card to buy the concert tickets and share them with my wife",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("selected_skill"), "img-summary")
                 self.assertNotEqual(route.get("candidate_skill"), "img-summary")
         # A bare "my card", or "with my card" before a noun, is not a payment:
@@ -1026,11 +1012,11 @@ class SpendGateRoutingTests(unittest.TestCase):
             "create a share card with my card collection highlights",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", "img-summary"))
 
     def test_only_the_two_hyphenated_names_score_as_bare_tokens(self) -> None:
-        prepared = _prepare_definition(_definition(SKILL))
+        prepared = _prepare_definition(contracts.definition(SKILL))
         held_back = _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS[SKILL]
         self.assertEqual(set(prepared.trigger_tokens) - held_back, {"spend-gate", "pre-spend"})
 
@@ -1291,7 +1277,7 @@ class SpendGateKoreanTests(unittest.TestCase):
     """A Korean spend request reaches the gate on both surfaces (KO-1); the same words' everyday sense does not."""
 
     def _named(self, message: str) -> set[str]:
-        route = _route(message)
+        route = routes.discord_route(message)
         handoff = route.get("candidate_handoff") or {}
         return {
             str(route.get("selected_skill") or ""),
@@ -1324,7 +1310,7 @@ class SpendGateKoreanTests(unittest.TestCase):
             ("헤르메스, 내 카드로 결제해줘", "dispatch"),
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 leading = route["selected_skill"] if action == "dispatch" else route["candidate_skill"]
                 self.assertEqual((route["action"], leading), (action, SKILL))
                 self.assertIn(SKILL, _hinted_workflows(message))
@@ -1464,7 +1450,7 @@ class SpendGateKoreanTests(unittest.TestCase):
     def test_a_korean_loop_that_pays_reaches_the_gate(self) -> None:
         for message in ("/loop 1h 가격 떨어지면 내 카드로 결제해줘", "/loop 30m 재고 생기면 결제"):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(
                     (route["action"], route["selected_skill"], route["reason"]), ("dispatch", SKILL, SPENDING_LOOP_REASON)
                 )
@@ -1480,12 +1466,12 @@ class SpendGateKoreanTests(unittest.TestCase):
             "/loop 1h 가격표 1000원 단위로 갱신해줘",
         ):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route.get("reason"), SPENDING_LOOP_REASON)
                 self.assertNotIn(SKILL, self._named(message))
 
     def test_the_korean_phrases_score_only_whole(self) -> None:
-        prepared = _prepare_definition(_definition(SKILL))
+        prepared = _prepare_definition(contracts.definition(SKILL))
         self.assertEqual(set(prepared.trigger_tokens) & _tokens(" ".join(SPEND_GATE_KOREAN_PHRASES)), set())
         for phrase in SPEND_GATE_KOREAN_PHRASES:
             with self.subTest(phrase=phrase):

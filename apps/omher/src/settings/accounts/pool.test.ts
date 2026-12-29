@@ -98,11 +98,7 @@ describe("needsUpdate", () => {
   it("0.23.3 needs the update; 0.23.5 and later do not; unknown says nothing", () => {
     expect(needsUpdate("0.23.3")).toBe(true);
     expect(needsUpdate("0.22.9")).toBe(true);
-    expect(needsUpdate("0.23.5")).toBe(false);
-    expect(needsUpdate("0.24.0")).toBe(false);
-    expect(needsUpdate("1.0.0")).toBe(false);
-    expect(needsUpdate("")).toBe(false);
-    expect(needsUpdate("mock")).toBe(false);
+    for (const version of ["0.23.5", "0.24.0", "1.0.0", "", "mock"]) expect(needsUpdate(version)).toBe(false);
   });
 });
 

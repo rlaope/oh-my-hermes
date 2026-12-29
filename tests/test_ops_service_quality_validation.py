@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from tests._local_package import load_local_package
@@ -19,23 +20,31 @@ from omh.ops_service_quality import (
 from tests._ops_quality_helpers import object_items
 
 
+def _single_provider_board(title: str, provider, *, created_at: str):
+    return build_ops_service_quality_board(
+        ServiceQualityBoardInput(title=title, providers=(provider,), created_at=created_at)
+    )
+
+
+def _grafana_provider(**options):
+    return build_external_metric_provider(ExternalMetricProviderInput(
+        provider_id="grafana-panel-export",
+        provider_kind="grafana",
+        display_name="Grafana panel export",
+        **options,
+    ))
+
+
+def _prometheus_export(**options):
+    return ExternalMetricProviderInput(
+        provider_id="prometheus-export", provider_kind="prometheus", display_name="Prometheus export", **options,
+    )
+
+
 class OpsServiceQualityValidationTests(unittest.TestCase):
     def test_board_validation_rejects_removed_required_gaps_and_boundaries(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-                metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),),
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered API quality board",
-                providers=(provider,),
-                created_at="2026-07-02T10:04:00Z",
-            )
-        )
+        provider = _grafana_provider(metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),))
+        board = _single_provider_board("Tampered API quality board", provider, created_at="2026-07-02T10:04:00Z")
         board["downgrade_gaps"] = []
         board["accepted_input_contracts"] = ["external_metric_provider/v1"]
         board["specialist_lanes"] = [{"workflow": "reliability-review"}]
@@ -50,22 +59,12 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_board_validation_enforces_top_level_official_shape(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                metric_window="30m",
-                freshness="exported_at=2026-07-02T09:00:00Z",
+            _prometheus_export(
+                metric_window="30m", freshness="exported_at=2026-07-02T09:00:00Z",
                 source_refs=("prometheus://api/v1/query",),
             )
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered service quality board",
-                providers=(provider,),
-                created_at="2026-07-02T10:05:00Z",
-            )
-        )
+        board = _single_provider_board("Tampered service quality board", provider, created_at="2026-07-02T10:05:00Z")
         board["kind"] = "generic_dashboard"
         board["status"] = "observed"
         board["observation_status"] = "observed"
@@ -78,26 +77,12 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
         errors = "; ".join(validate_ops_service_quality_board(board))
 
         self.assertIn("kind must be ops_service_quality_board", errors)
-        self.assertIn("status must remain prepared", errors)
-        self.assertIn("observation_status must remain prepared", errors)
+        assert_contains(self, errors, "status must remain prepared", "observation_status must remain prepared")
         self.assertIn("accepted_input_contracts contains unsupported contracts: legacy_dashboard/v0", errors)
 
     def test_board_validation_rejects_tampered_gap_claims(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-                metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),),
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered gap board",
-                providers=(provider,),
-                created_at="2026-07-02T10:06:00Z",
-            )
-        )
+        provider = _grafana_provider(metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),))
+        board = _single_provider_board("Tampered gap board", provider, created_at="2026-07-02T10:06:00Z")
         for gap in object_items(board, "downgrade_gaps"):
             if gap["code"] == "provider_truth_not_observed":
                 gap["status"] = "observed"
@@ -109,20 +94,8 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
         self.assertIn("downgrade_gaps provider_truth_not_observed message must match canonical missing evidence", errors)
 
     def test_board_validation_rejects_duplicate_gap_overclaims(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Duplicate gap board",
-                providers=(provider,),
-                created_at="2026-07-02T10:07:00Z",
-            )
-        )
+        provider = _grafana_provider()
+        board = _single_provider_board("Duplicate gap board", provider, created_at="2026-07-02T10:07:00Z")
         board["downgrade_gaps"] = [
             {
                 "code": "provider_truth_not_observed",
@@ -183,22 +156,12 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_board_validation_rejects_malformed_top_level_list_items(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                source_refs=("prometheus://api/v1/query",),
-                metric_window="30m",
+            _prometheus_export(
+                source_refs=("prometheus://api/v1/query",), metric_window="30m",
                 freshness="exported_at=2026-07-02T09:00:00Z",
             )
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Malformed list board",
-                providers=(provider,),
-                created_at="2026-07-02T10:08:00Z",
-            )
-        )
+        board = _single_provider_board("Malformed list board", provider, created_at="2026-07-02T10:08:00Z")
         board["metric_providers"] = [*object_items(board, "metric_providers"), "not-a-provider"]
         board["provider_adapters"] = [*object_items(board, "provider_adapters"), "not-an-adapter"]
         board["downgrade_gaps"] = [*object_items(board, "downgrade_gaps"), "not-a-gap"]
@@ -207,25 +170,13 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
         self.assertIn("metric_providers[1] must be an object", errors)
         self.assertIn("provider_adapters[0] must be an object", errors)
-        self.assertIn("downgrade_gaps[", errors)
-        self.assertIn("must be an object", errors)
+        assert_contains(self, errors, "downgrade_gaps[", "must be an object")
 
     def test_board_validation_rejects_missing_or_non_list_top_level_lists(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                source_refs=("prometheus://api/v1/query",),
-            )
+            _prometheus_export(source_refs=("prometheus://api/v1/query",))
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Malformed list board",
-                providers=(provider,),
-                created_at="2026-07-02T10:09:00Z",
-            )
-        )
+        board = _single_provider_board("Malformed list board", provider, created_at="2026-07-02T10:09:00Z")
 
         missing = dict(board)
         del missing["provider_adapters"]
@@ -246,19 +197,13 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_provider_validation_rejects_malformed_metric_items(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                metrics=(MetricObservationInput("availability", "99.9", "%", "promql:up"),),
-            )
+            _prometheus_export(metrics=(MetricObservationInput("availability", "99.9", "%", "promql:up"),))
         )
         provider["metrics"] = [{"value": "99.9"}, "not-a-metric"]
 
         errors = "; ".join(validate_external_metric_provider(provider))
 
-        self.assertIn("metrics[0].name is required", errors)
-        self.assertIn("metrics[1] must be an object", errors)
+        assert_contains(self, errors, "metrics[0].name is required", "metrics[1] must be an object")
 
 
 if __name__ == "__main__":

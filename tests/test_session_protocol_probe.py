@@ -24,9 +24,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_readiness import negotiate_session_capability
 from omh.coding.fanout_executor_sessions import (

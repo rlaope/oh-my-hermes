@@ -29,11 +29,10 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 from omh.coding.action_gate import (  # noqa: E402
     START_EVIDENCE_BLOCKER,
     build_task_authority_envelope,
@@ -178,8 +177,7 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
     """AC1: the whole history, rebuilt offline and verified link by link."""
 
     def test_a_full_run_reconstructs_in_order_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             appended = _full_chain(paths)
 
             # Nothing from the append call is reused: the reconstruction reads
@@ -191,15 +189,12 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
             self.assertEqual(report["checkpoint_count"], len(LINEAGE_TRANSITIONS))
             self.assertEqual(report["intact_checkpoint_count"], len(LINEAGE_TRANSITIONS))
             self.assertEqual(report["transitions"], list(LINEAGE_TRANSITIONS))
-            self.assertEqual(report["head_transition"], "merge_observed")
-            self.assertEqual(report["head_evidence_class"], "merge_observed")
+            assert_fields(self, report, head_transition="merge_observed", head_evidence_class="merge_observed")
             self.assertEqual(report["head_digest"], appended[-1]["digest"])
-            self.assertEqual(report["break_code"], "")
-            self.assertEqual(report["break_sequence"], -1)
+            assert_fields(self, report, break_code="", break_sequence=-1)
 
     def test_the_reconstruction_answers_what_the_run_continued_from(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _full_chain(paths)
 
             report = read_run_lineage(paths, run_id=_RUN_ID)
@@ -211,13 +206,11 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
             self.assertEqual(report["owner"], _OWNER)
             self.assertEqual(report["safety_profile_revision"], _PROFILE)
             self.assertEqual(report["evidence_classes"][0], "prepared_not_observed")
-            self.assertIn("dispatch_observed", report["evidence_classes"])
-            self.assertIn("verification_observed", report["evidence_classes"])
+            assert_contains_at(self, report, ("evidence_classes",), "dispatch_observed", "verification_observed")
             self.assertEqual(report["evidence_classes"][-1], "merge_observed")
 
     def test_every_link_names_its_predecessors_own_digest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
 
             self.assertEqual(chain[0]["parent_digest"], "")
@@ -229,20 +222,17 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
                         self.assertEqual(record["parent_digest"], chain[index - 1]["digest"])
 
     def test_the_store_validates_clean_and_names_one_lineage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _full_chain(paths)
 
             report = validate_run_lineage_checkpoint_store(paths.runtime_run_lineage_checkpoints_path)
 
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(report["checkpoint_count"], len(LINEAGE_TRANSITIONS))
-            self.assertEqual(report["lineage_count"], 1)
-            self.assertEqual(report["broken_lineage_count"], 0)
+            assert_fields(self, report, lineage_count=1, broken_lineage_count=0)
 
     def test_two_runs_keep_separate_chains(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _append(paths, "plan_accepted")
             other = append_run_lineage_checkpoint(
                 paths,
@@ -253,8 +243,7 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
                 plan_digest="plan-other",
             )
 
-            self.assertEqual(other["sequence"], 0)
-            self.assertEqual(other["parent_digest"], "")
+            assert_fields(self, other, sequence=0, parent_digest="")
             self.assertNotEqual(other["lineage_id"], lineage_id(_RUN_ID))
             self.assertTrue(read_run_lineage(paths, run_id="run-20260809-beta")["ok"])
             self.assertTrue(read_run_lineage(paths, run_id=_RUN_ID)["ok"])
@@ -273,8 +262,7 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
         )
 
     def test_a_continuation_must_name_the_lineage_head(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             genesis = _append(paths, "plan_accepted")
 
             with self.assertRaises(RunLineageError):
@@ -290,8 +278,7 @@ class ChangingHistoryBreaksTheChain(unittest.TestCase):
     """AC2, first half: editing an earlier record's field fails validation."""
 
     def test_editing_an_earlier_checkpoints_field_is_reported_at_that_checkpoint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             store = paths.runtime_run_lineage_checkpoints_path
             tampered = [dict(record) for record in chain]
@@ -312,8 +299,7 @@ class ChangingHistoryBreaksTheChain(unittest.TestCase):
             self.assertIn("was changed after it was written", report["break_reason"])
 
     def test_editing_an_earlier_checkpoint_fails_omh_runtime_validate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             store = paths.runtime_run_lineage_checkpoints_path
             tampered = [dict(record) for record in chain]
@@ -330,8 +316,7 @@ class ChangingHistoryBreaksTheChain(unittest.TestCase):
             self.assertFalse(runtime_report["run_lineage_checkpoints"]["ok"])
 
     def test_deleting_a_checkpoint_from_the_middle_is_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             _write_store(paths.runtime_run_lineage_checkpoints_path, [*chain[:3], *chain[4:]])
 
@@ -344,8 +329,7 @@ class ChangingHistoryBreaksTheChain(unittest.TestCase):
             self.assertEqual(report["break_record_id"], chain[4]["record_id"])
 
     def test_a_checkpoint_grafted_from_another_run_is_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_run_lineage_checkpoints_path
             chain = _full_chain(paths)
             tampered = [dict(record) for record in chain]
@@ -385,8 +369,7 @@ class ChangingAReferencedDigestBreaksTheChain(unittest.TestCase):
     """
 
     def test_repointing_a_parent_digest_is_reported_at_that_checkpoint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             tampered = [dict(record) for record in chain]
             # Point checkpoint 3 back at checkpoint 0 and reseal it, so the
@@ -407,8 +390,7 @@ class ChangingAReferencedDigestBreaksTheChain(unittest.TestCase):
             self.assertIn("does not continue from the history it claims", report["break_reason"])
 
     def test_a_repointed_parent_digest_fails_omh_runtime_validate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             tampered = [dict(record) for record in chain]
             tampered[4]["parent_digest"] = chain[1]["digest"]
@@ -424,8 +406,7 @@ class ChangingAReferencedDigestBreaksTheChain(unittest.TestCase):
             )
 
     def test_a_parent_digest_naming_no_checkpoint_at_all_is_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             tampered = [dict(record) for record in chain]
             tampered[2]["parent_digest"] = "b" * 64
@@ -447,8 +428,7 @@ class ChangingAReferencedDigestBreaksTheChain(unittest.TestCase):
             self.assertEqual(read_run_lineage(paths, run_id=_RUN_ID)["break_code"], BREAK_PARENT_MISMATCH)
 
     def test_a_second_checkpoint_claiming_one_predecessor_forks_the_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             chain = _full_chain(paths)
             fork = dict(chain[2])
             fork["record_id"] = "run-lineage-forked-000000"
@@ -528,8 +508,7 @@ class APreparedCheckpointImpliesNoObservedClass(unittest.TestCase):
         for transition in _PREPARED_TRANSITIONS:
             with self.subTest(transition=transition):
                 record = _checkpoint(transition=transition, handoff_digest=_HANDOFF)
-                self.assertEqual(record["evidence_class"], "prepared_not_observed")
-                self.assertEqual(record["state"], "prepared")
+                assert_fields(self, record, evidence_class="prepared_not_observed", state="prepared")
                 self.assertNotIn("evidence_class", build_run_lineage_checkpoint.__kwdefaults__ or {})
 
     def test_a_hand_edited_prepared_checkpoint_claiming_a_later_class_is_refused(self) -> None:
@@ -565,12 +544,11 @@ class APreparedCheckpointImpliesNoObservedClass(unittest.TestCase):
     def test_the_claim_boundary_denies_every_later_evidence_class_on_every_record(self) -> None:
         record = _checkpoint()
         self.assertEqual(record["claim_boundary"], CLAIM_BOUNDARY)
-        self.assertIn("It is not that evidence", CLAIM_BOUNDARY)
-        self.assertIn(
+        assert_contains(self, CLAIM_BOUNDARY,
+            "It is not that evidence",
             "never dispatch, execution, verification, review, CI, merge-readiness, or merge evidence",
-            CLAIM_BOUNDARY,
+            "a prepared checkpoint states no observed class at all",
         )
-        self.assertIn("a prepared checkpoint states no observed class at all", CLAIM_BOUNDARY)
 
     def test_a_record_cannot_be_constructed_in_a_shape_that_claims_execution(self) -> None:
         record = _checkpoint()
@@ -598,8 +576,7 @@ class TheChainOrdersTheObservedStart(unittest.TestCase):
     """The fact the `start_evidence` boundary's new statement rests on."""
 
     def test_a_dispatch_checkpoint_requires_an_observed_start_in_the_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _append(paths, "plan_accepted")
             _append(paths, "handoff_prepared")
 
@@ -610,8 +587,7 @@ class TheChainOrdersTheObservedStart(unittest.TestCase):
             self.assertEqual(len(read_run_lineage_checkpoints(paths, run_id=_RUN_ID)), 2)
 
     def test_a_hand_written_chain_that_skips_the_start_is_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             plan = _checkpoint(sequence=0)
             handoff = _checkpoint(
                 transition="handoff_prepared",
@@ -642,16 +618,13 @@ class TheChainOrdersTheObservedStart(unittest.TestCase):
         # a ticket and becomes the reason nothing further can close it here.
         boundary = _contract_boundary("start_evidence")
 
-        self.assertEqual(boundary["enforcement"], "declared_not_enforced")
-        self.assertEqual(boundary["enforced_by"], [])
+        assert_fields(self, boundary, enforcement="declared_not_enforced", enforced_by=[])
         self.assertEqual(boundary["blocked_by"], START_EVIDENCE_BLOCKER)
         self.assertNotEqual(boundary["blocked_by"], "#826")
-        self.assertIn("run_lineage_checkpoint/v1", boundary["statement"])
-        self.assertIn("no observed start", boundary["statement"])
+        assert_contains_at(self, boundary, ("statement",), "run_lineage_checkpoint/v1", "no observed start")
 
     def test_every_other_prerequisite_mirrors_the_journals_lifecycle_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _append(paths, "plan_accepted")
             _append(paths, "handoff_prepared")
             _append(paths, "runtime_start_observed")
@@ -678,8 +651,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
         self.assertEqual(RUN_LINEAGE_CHECKPOINT_RECORD_KEYS, RUN_LINEAGE_CHECKPOINT_KEYS)
 
     def test_the_store_lives_beside_its_siblings_and_not_inside_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(
                 paths.runtime_run_lineage_checkpoints_path.parent,
                 paths.runtime_workspace_bindings_path.parent,
@@ -690,8 +662,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             )
 
     def test_the_store_report_reaches_omh_runtime_validate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_run_lineage_checkpoints_path
             store.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(store, json.dumps({"schema_version": "nonsense"}) + "\n")
@@ -703,8 +674,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             self.assertFalse(report["ok"])
 
     def test_an_absent_store_is_not_a_fault(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_run_lineage_checkpoints_path
             self.assertFalse(store.exists())
 
@@ -712,8 +682,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             scoped = validate_run_lineage_checkpoint_store(store, run_id=_RUN_ID)
 
             self.assertTrue(report["ok"], report["errors"])
-            self.assertEqual(report["checkpoint_count"], 0)
-            self.assertEqual(report["lineage_count"], 0)
+            assert_fields(self, report, checkpoint_count=0, lineage_count=0)
             # A run with no checkpoints has no chain, scoped or not.
             self.assertTrue(scoped["ok"], scoped["errors"])
             self.assertEqual(scoped["lineage_count"], 0)
@@ -801,16 +770,12 @@ class TheRecordShapeIsClosed(unittest.TestCase):
 
         hand_edited = {**record, "transition": "invented", "digest": "/etc/passwd", "state": "whatever"}
         rendered = compact_run_lineage_checkpoint(hand_edited)
-        self.assertEqual(rendered["transition"], "")
-        self.assertEqual(rendered["state"], "")
-        self.assertEqual(rendered["digest"], "")
+        assert_fields(self, rendered, transition="", state="", digest="")
 
     def test_a_reconstruction_of_a_run_with_no_chain_is_empty_and_whole(self) -> None:
         report = reconstruct_run_lineage([], run_id=_RUN_ID)
         self.assertTrue(report["ok"])
-        self.assertEqual(report["checkpoint_count"], 0)
-        self.assertEqual(report["transitions"], [])
-        self.assertEqual(report["head_digest"], "")
+        assert_fields(self, report, checkpoint_count=0, transitions=[], head_digest="")
         self.assertEqual(report["claim_boundary"], CLAIM_BOUNDARY)
 
 

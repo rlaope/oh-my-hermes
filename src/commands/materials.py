@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
 from ..materials import (
     MATERIAL_FORMATS,
     MATERIAL_KINDS,
@@ -15,7 +14,7 @@ from ..materials import (
     validate_materials_store,
     write_material_artifact,
 )
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json, add_command, add_flag, add_group, command_errors
 
 
 DEFAULT_MATERIALS_LIST_LIMIT = 20
@@ -23,7 +22,7 @@ DEFAULT_MATERIALS_EXPORT_LIMIT = 20
 
 
 def cmd_materials_plan(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         artifact = build_material_artifact(
             kind=args.kind,
@@ -42,9 +41,7 @@ def cmd_materials_plan(args: argparse.Namespace) -> int:
             approvals=args.approval or [],
         )
         written = write_material_artifact(paths, artifact)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_plan_result/v1",
             "artifact": written,
@@ -62,19 +59,16 @@ def cmd_materials_plan(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_materials_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         kind = args.kind or None
         limit = _limit_from_args(args, default=DEFAULT_MATERIALS_LIST_LIMIT)
         all_records = list_material_artifacts(paths, kind=kind)
         records = all_records if limit is None else all_records[-limit:]
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_list/v1",
             "kind": args.kind or "all",
@@ -87,16 +81,12 @@ def cmd_materials_list(args: argparse.Namespace) -> int:
             "artifacts": [summarize_material_artifact(record) for record in records],
         }
     )
-    return 0
 
 
 def cmd_materials_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         artifact = show_material_artifact(_paths(args), args.material_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_materials_show/v1", "artifact": artifact})
-    return 0
+    return _json_ok({"schema_version": "omh_materials_show/v1", "artifact": artifact})
 
 
 def cmd_materials_validate(args: argparse.Namespace) -> int:
@@ -106,15 +96,13 @@ def cmd_materials_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_materials_export(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         kind = args.kind or None
         limit = _limit_from_args(args, default=DEFAULT_MATERIALS_EXPORT_LIMIT)
         total_count = len(list_material_artifacts(paths, kind=kind))
         exported = export_materials_bundle(paths, kind=kind, format=args.format, limit=limit)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_export_result/v1",
             "format": args.format,
@@ -127,14 +115,11 @@ def cmd_materials_export(args: argparse.Namespace) -> int:
             "export": exported,
         }
     )
-    return 0
 
 
 def cmd_materials_qa_ladder(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(material_qa_ladder(args.format or None))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
@@ -165,15 +150,11 @@ def _limit_from_args(args: argparse.Namespace, *, default: int) -> int | None:
 
 
 def _add_materials_commands(sub) -> None:
-    materials = sub.add_parser(
-        "materials",
-        help="Create, inspect, validate, and export material-processing artifacts.",
-    )
-    materials_sub = materials.add_subparsers(dest="materials_command", required=True)
+    materials_sub = add_group(sub, "materials", help="Create, inspect, validate, and export material-processing artifacts.")
 
-    plan = materials_sub.add_parser(
-        "plan",
-        help="Create a material_artifact/v1 plan for decks, documents, spreadsheets, PDFs, HWP, or upload packages.",
+    plan = add_command(
+        materials_sub, "plan", cmd_materials_plan,
+        "Create a material_artifact/v1 plan for decks, documents, spreadsheets, PDFs, HWP, or upload packages.",
     )
     plan.add_argument("--kind", choices=MATERIAL_KINDS, default="document")
     plan.add_argument("--title", required=True)
@@ -194,35 +175,29 @@ def _add_materials_commands(sub) -> None:
     )
     plan.add_argument("--approval", action="append")
     export_status = plan.add_mutually_exclusive_group()
-    export_status.add_argument("--not-requested", action="store_true")
-    export_status.add_argument("--handoff-prepared", action="store_true")
-    export_status.add_argument("--observed", action="store_true")
-    export_status.add_argument("--blocked", action="store_true")
-    plan.set_defaults(func=cmd_materials_plan)
+    add_flag(export_status, "--not-requested")
+    add_flag(export_status, "--handoff-prepared")
+    add_flag(export_status, "--observed")
+    add_flag(export_status, "--blocked")
 
-    list_cmd = materials_sub.add_parser("list", help="List local material artifacts.")
+    list_cmd = add_command(materials_sub, "list", cmd_materials_list, "List local material artifacts.")
     list_cmd.add_argument("--kind", choices=MATERIAL_KINDS, default="")
     list_cmd.add_argument("--limit", type=int, default=None)
-    list_cmd.add_argument("--all", action="store_true", help="Return all artifact summaries.")
-    list_cmd.set_defaults(func=cmd_materials_list)
+    add_flag(list_cmd, "--all", "Return all artifact summaries.")
 
-    show = materials_sub.add_parser("show", help="Show one material artifact by id.")
+    show = add_command(materials_sub, "show", cmd_materials_show, "Show one material artifact by id.")
     show.add_argument("material_id")
-    show.set_defaults(func=cmd_materials_show)
 
-    validate = materials_sub.add_parser("validate", help="Validate material artifacts and cache metadata.")
-    validate.set_defaults(func=cmd_materials_validate)
+    add_command(materials_sub, "validate", cmd_materials_validate, "Validate material artifacts and cache metadata.")
 
-    export = materials_sub.add_parser("export", help="Export material artifacts as JSON or Markdown content.")
+    export = add_command(materials_sub, "export", cmd_materials_export, "Export material artifacts as JSON or Markdown content.")
     export.add_argument("--kind", choices=MATERIAL_KINDS, default="")
     export.add_argument("--format", choices=("json", "markdown"), default="json")
     export.add_argument("--limit", type=int, default=None)
-    export.add_argument("--all", action="store_true", help="Export all matching artifacts.")
-    export.set_defaults(func=cmd_materials_export)
+    add_flag(export, "--all", "Export all matching artifacts.")
 
-    qa = materials_sub.add_parser("qa-ladder", help="Show planned QA checks by target format.")
+    qa = add_command(materials_sub, "qa-ladder", cmd_materials_qa_ladder, "Show planned QA checks by target format.")
     qa.add_argument("--format", action="append", choices=MATERIAL_FORMATS)
-    qa.set_defaults(func=cmd_materials_qa_ladder)
 
 
 def _qa_checks_from_args(args: argparse.Namespace) -> list[dict[str, str]] | None:

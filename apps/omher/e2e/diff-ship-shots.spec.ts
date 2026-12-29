@@ -1,30 +1,16 @@
 // Shots of the Diff tab with its ship row (ko, dark/light, 1440x900, Retina): DIFF_SHIP_SHOTS=<dir>, DIFF_SHIP_TAG=before|after.
 // Skipped unless DIFF_SHIP_SHOTS is set.
 import { expect, test } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const DIR = process.env.DIFF_SHIP_SHOTS || "";
 const TAG = process.env.DIFF_SHIP_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
+const mock = mockReply(mockPort(), "x1", "result");
 
 test.describe("diff ship shots", () => {
   test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 900 } });
@@ -37,9 +23,7 @@ test.describe("diff ship shots", () => {
         localStorage.setItem("omher.theme", t);
         localStorage.setItem("omher.lang", "ko");
       }, [theme]);
-      await page.goto("/");
-      await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-      await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+      await openKamiWithHistory(page);
       await page.getByTestId("places").click();
       await dockPanel(page);
       await page.getByTestId("panel-tab-diff").click();

@@ -14,9 +14,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import awareness as awareness_module
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
 from omh.plugin_bundle.omh.degradation import DEGRADATION_CHAT_NOTE
@@ -33,6 +31,7 @@ from omh.skills.catalog import (
 )
 from omh.wrapper.contract import build_chat_interaction_payload
 from omh.wrapper.route_hints import build_chat_route_hint_payload
+from _assertions import assert_contains, assert_excludes
 from _route_owner import route_owner
 
 # Rows re-pinned to a clarify by shortlist-first routing (dispatch only on
@@ -73,8 +72,7 @@ class DisplayNamesInBodiesTests(unittest.TestCase):
         # A family card also lists capability phrases that are not installable
         # skills. Those must not collect a prefix.
         self.assertIn("omh-idea-to-deploy", body)
-        self.assertNotIn("omh-dynamic-workflow", body)
-        self.assertNotIn("omh-coding runtime handoff", body)
+        assert_excludes(self, body, "omh-dynamic-workflow", "omh-coding runtime handoff")
 
     def test_catalog_question_picker_body_uses_display_names(self) -> None:
         body = build_chat_interaction_payload("what omh workflows are available?", source="discord")["chat_response"][
@@ -82,9 +80,7 @@ class DisplayNamesInBodiesTests(unittest.TestCase):
         ]
 
         self.assertTrue(body.strip())
-        self.assertIn("Capability families:", body)
-        self.assertIn("omh-source-finder", body)
-        self.assertIn("omh-doctor", body)
+        assert_contains(self, body, "Capability families:", "omh-source-finder", "omh-doctor")
 
     def test_route_hint_body_and_headline_offer_the_display_name(self) -> None:
         response = build_chat_route_hint_payload("run visual qa on the login page", source="discord")["chat_response"]
@@ -378,8 +374,7 @@ class UltraperfDisplayNameTests(unittest.TestCase):
     def test_ultraperf_display_name_and_historical_labels(self) -> None:
         self.assertEqual(omh_skill_display_name("ultraperf"), "ulw-perf")
         historical = historical_skill_display_names("ultraperf")
-        self.assertIn("omh-ultraperf", historical)
-        self.assertIn("ulw-ultraperf", historical)
+        assert_contains(self, historical, "omh-ultraperf", "ulw-ultraperf")
 
     def test_ultraperf_display_and_historical_labels_route_to_the_workflow(self) -> None:
         mapping = {label: "ultraperf" for label in ("ulw-perf", "omh-ultraperf", "ulw-ultraperf")}

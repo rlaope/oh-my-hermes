@@ -7,6 +7,7 @@ import io
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
+import json
 
 from omh.commands.main import main
 from omh.skills.catalog import builtin_definitions
@@ -61,8 +62,6 @@ class SkillStructureLintCliTests(unittest.TestCase):
         return code, buffer.getvalue()
 
     def test_pass_exits_zero_with_json_payload(self) -> None:
-        import json
-
         code, stdout = self._run(["docs", "skill-lint", "--format", "json"])
 
         self.assertEqual(code, 0)
@@ -85,8 +84,6 @@ class SkillStructureLintCliTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_violations_exit_one(self) -> None:
-        import json
-
         broken = list(builtin_definitions())
         for index, skill_definition in enumerate(broken):
             if skill_definition.name == "skill-health":
@@ -112,8 +109,6 @@ class SkillStructureLintCliTests(unittest.TestCase):
         both collide with the violation code and print a traceback carrying
         whatever the message happened to hold.
         """
-        import json
-
         secret = "tok_D0NOTLEAK_9f3a"
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -180,8 +175,6 @@ class SkillStructureLintCliTests(unittest.TestCase):
 
     def test_internal_error_does_not_suppress_a_real_violation_verdict(self) -> None:
         """The new boundary must not turn violations into internal errors."""
-        import json
-
         broken = list(builtin_definitions())
         for index, skill_definition in enumerate(broken):
             if skill_definition.name == "skill-health":

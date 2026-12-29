@@ -2,6 +2,7 @@
 // Hermes Kanban tasks, and member /dag run nodes into five compact columns:
 //   To do · Working · Checking · Needs you · Done (the board draws Needs you first while something is in it)
 // Strictly observed data only: never fabricates cross-model checks, recall hits, or verification badges.
+import { readPreference, saveIfAvailable } from "../../lib/localPrefs";
 import type { OpMap } from "../../lib/protocol";
 import type { KanbanBoard, KanbanTask } from "../../lib/kanbanBoard";
 import type { AgentRun, RunNode, RunOrigin } from "../../lib/runs";
@@ -102,39 +103,19 @@ export function writeRoomBoardSlug(roomId: string, slug: string | null): void {
 }
 
 export function readRoomSplitPref(): boolean {
-  try {
-    if (typeof localStorage === "undefined") return true;
-    const raw = localStorage.getItem(ROOM_SPLIT_KEY);
-    return raw === null ? true : raw === "1";
-  } catch {
-    return true;
-  }
+  return readPreference(ROOM_SPLIT_KEY, (raw) => raw === null || raw === "1", () => true);
 }
 
 export function writeRoomSplitPref(open: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(ROOM_SPLIT_KEY, open ? "1" : "0");
-  } catch {
-    /* storage unavailable */
-  }
+  saveIfAvailable(ROOM_SPLIT_KEY, () => (open ? "1" : "0"));
 }
 
 export function readWorkbenchesOpen(): boolean {
-  try {
-    if (typeof localStorage === "undefined") return true;
-    const raw = localStorage.getItem(ROOM_WORKBENCH_KEY);
-    return raw === null ? true : raw === "1";
-  } catch {
-    return true;
-  }
+  return readPreference(ROOM_WORKBENCH_KEY, (raw) => raw === null || raw === "1", () => true);
 }
 
 export function writeWorkbenchesOpen(open: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(ROOM_WORKBENCH_KEY, open ? "1" : "0");
-  } catch {
-    /* storage unavailable */
-  }
+  saveIfAvailable(ROOM_WORKBENCH_KEY, () => (open ? "1" : "0"));
 }
 
 function modelFamily(model: string): string {

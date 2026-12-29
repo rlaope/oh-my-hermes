@@ -3,7 +3,7 @@
 // the tab clears it; a file dropped on a panel pane is saved under the shell's own folder
 // (`~/.omher/session-files/s0<shell id>/`) and its path typed at the prompt, shell-quoted, as a TERMINALS drop is.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Call = { op: string; id?: number; data?: string; session?: string; name?: string; path?: string };
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: Call[] }).__omherShellCalls ?? []) as Call[]);
@@ -22,9 +22,7 @@ async function twoTabs(page: Page): Promise<[number, number]> {
   return [a, b];
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a shell in a tab that is not in front rings: its tab gets a dot until it is picked; a progress report does not ring", async ({ page }) => {
   const [a, b] = await twoTabs(page);

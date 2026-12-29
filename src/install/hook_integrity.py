@@ -134,107 +134,79 @@ HOOK_INTEGRITY_CLAIM_BOUNDARY = (
 # change in a hook's expected cost is a reviewable change to this table rather
 # than an invisible one. 2000 for the hooks that assemble context and write a
 # local record, 1000 for the ones that only classify their input.
+# Each reviewed hook is scoped to its own event. Name the event once so a
+# new row cannot accidentally inherit the preceding hook's scope.
 HOOK_REVIEWS: dict[str, dict[str, Any]] = {
-    "on_session_end": {
-        "source_path": "hooks/session_hooks.py",
-        "event_scope": ("on_session_end",),
-        "reviewed_timeout_ms": 2000,
-        "capability": "the OMH end-of-session summary record",
-    },
-    "on_session_finalize": {
-        "source_path": "local_middleware.py",
-        "event_scope": ("on_session_finalize",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+    name: {
+        "source_path": source,
+        "event_scope": (name,),
+        "reviewed_timeout_ms": timeout_ms,
+        "capability": capability,
+    }
+    for name, source, timeout_ms, capability in (
+        (
+            "on_session_end", "hooks/session_hooks.py", 2000,
+            "the OMH end-of-session summary record",
+        ),
+        (
+            "on_session_finalize", "local_middleware.py", 1000,
             "dropping one finished session's in-memory local-model guard state (repeat-loop and "
-            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files"
+            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files",
         ),
-    },
-    "on_session_reset": {
-        "source_path": "local_middleware.py",
-        "event_scope": ("on_session_reset",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "on_session_reset", "local_middleware.py", 1000,
             "dropping one reset session's in-memory local-model guard state (repeat-loop and "
-            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files"
+            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files",
         ),
-    },
-    "on_session_start": {
-        "source_path": "hooks/session_hooks.py",
-        "event_scope": ("on_session_start",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "on_session_start", "hooks/session_hooks.py", 2000,
             "restoring the delegation.* keys a killed session left in "
             "config.yaml back to the baseline OMH recorded before it first "
             "wrote them, and only when the recorded writer is not live and "
-            "the keys still hold what OMH wrote"
+            "the keys still hold what OMH wrote",
         ),
-    },
-    "pre_llm_call": {
-        "source_path": "hooks/llm_hooks.py",
-        "event_scope": ("pre_llm_call",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "pre_llm_call", "hooks/llm_hooks.py", 2000,
             "OMH awareness, context brief, and route hint injection before a Hermes LLM call, "
             "the debugging method block once per session on a request to fix a code defect, "
             "and, in a Slack or Discord room where Hermes lets a silence marker stand, a short "
-            "instruction to answer [SHUTUP] to be quiet or [SILENT] when a message is not for the bot"
+            "instruction to answer [SHUTUP] to be quiet or [SILENT] when a message is not for the bot",
         ),
-    },
-    "pre_tool_call": {
-        "source_path": "hooks/tool_hooks.py",
-        "event_scope": ("pre_tool_call",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "pre_tool_call", "hooks/tool_hooks.py", 1000,
             "user-authored toolcall-rule block directives, the refusal of a "
             "skill_manage edit to an OMH-managed skill, the refusal of a "
             "write_file or patch into OMH's own evidence stores or outside a "
             "dag-ulw node's write scope, the OMH "
             "repeat-call guard and its human-approval escalation, before "
-            "a Hermes tool call"
+            "a Hermes tool call",
         ),
-    },
-    "post_api_request": {
-        "source_path": "hooks/verify_hooks.py",
-        "event_scope": ("post_api_request",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "post_api_request", "hooks/verify_hooks.py", 1000,
             "keeping the tool-call ids of the model's latest message (ids and "
             "tool names only) so the shell round end looks at a message's "
             "commands only after its last one, and appending one bounded "
             "metadata-only cache-break row (hashes, counts, timestamps, cause) "
-            "when an interactive session's cache reads drop sharply"
+            "when an interactive session's cache reads drop sharply",
         ),
-    },
-    "pre_api_request": {
-        "source_path": "hooks/verify_hooks.py",
-        "event_scope": ("pre_api_request",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "pre_api_request", "hooks/verify_hooks.py", 1000,
             "observing per-session model, provider, system-prompt hash (skipped "
             "when string identity and length are unchanged), and tool-list "
             "signature in memory so post_api_request can classify interactive "
-            "cache breaks without persisting prompt, message, or tool text"
+            "cache breaks without persisting prompt, message, or tool text",
         ),
-    },
-    "post_llm_call": {
-        "source_path": "memory_flush.py",
-        "event_scope": ("post_llm_call",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "post_llm_call", "memory_flush.py", 1000,
             "the pre-boundary memory flush: once per Hermes memory-review window, on a messenger "
             "platform with at least two unreviewed user turns, starting one background fork of the "
             "session through ctx.fork_session (capability llm.session_fork) that may call only "
             "omh_memory to save lasting facts or answer NO_REPLY; never waits on the fork, stands "
             "down when the person asked for Jev, writes nothing itself, logs no user text, and is "
-            "off under memory_flush: off"
+            "off under memory_flush: off",
         ),
-    },
-    "post_tool_call": {
-        "source_path": "hooks/tool_hooks.py",
-        "event_scope": ("post_tool_call",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "post_tool_call", "hooks/tool_hooks.py", 2000,
             "closing the in-flight tool-call ledger entry that backs the OMH "
             "HUD's liveness signal (open-call count, stalled-todo warning, "
             "parallel-shot lifetime), mirroring Hermes' native todo_list "
@@ -244,14 +216,10 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "no page text, title or arguments), and, for a delegate_task "
             "Hermes did not block, tying each child to its call, task index and "
             "delegation in the delegation ledger (ids only, from the dispatch "
-            "handle; no goal text)"
+            "handle; no goal text)",
         ),
-    },
-    "pre_gateway_dispatch": {
-        "source_path": "hooks/gateway_hooks.py",
-        "event_scope": ("pre_gateway_dispatch",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "pre_gateway_dispatch", "hooks/gateway_hooks.py", 1000,
             "skipping a Slack or Discord group message before it opens a turn: "
             "a whole-message quiet word aimed at the bot mutes that thread "
             "(a saluting-face reaction, no text), a muted thread stays silent "
@@ -263,23 +231,15 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "marker stand the quiet words and name calls are left to the model; "
             "mutes and a bounded skip log (ids and "
             "the first 120 characters) are kept in the OMH home; never writes "
-            "a reply and fails open"
+            "a reply and fails open",
         ),
-    },
-    "pre_verify": {
-        "source_path": "hooks/verify_hooks.py",
-        "event_scope": ("pre_verify",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "pre_verify", "hooks/verify_hooks.py", 1000,
             "the OMH served-surface verification nudge and the open-plan "
-            "continuation directive before a Hermes coding verification"
+            "continuation directive before a Hermes coding verification",
         ),
-    },
-    "subagent_start": {
-        "source_path": "hooks/session_hooks.py",
-        "event_scope": ("subagent_start",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "subagent_start", "hooks/session_hooks.py", 2000,
             "recording the delegated child's session id in process memory so "
             "the engagement nudges can tell a subagent from the session that "
             "spawned it, and "
@@ -287,33 +247,21 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "role, turn, time and the route OMH had recorded, and the dag run "
             "and node ids the last [dag:<run>/<node>] marker in its goal names; its "
             "goal only as a title held in process memory, never written); never "
-            "blocks a spawn"
+            "blocks a spawn",
         ),
-    },
-    "subagent_stop": {
-        "source_path": "hooks/session_hooks.py",
-        "event_scope": ("subagent_stop",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "subagent_stop", "hooks/session_hooks.py", 2000,
             "keeping the child's status word "
             "and duration in the delegation ledger; reads no child summary "
-            "and never blocks"
+            "and never blocks",
         ),
-    },
-    "transform_api_error_classification": {
-        "source_path": "delegated_fast.py",
-        "event_scope": ("transform_api_error_classification",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "transform_api_error_classification", "delegated_fast.py", 2000,
             "allowing Hermes to retry an OMH child's initial speed-only validation refusal once "
-            "without priority, rotation or fallback; never starting another child"
+            "without priority, rotation or fallback; never starting another child",
         ),
-    },
-    "transform_llm_output": {
-        "source_path": "hooks/result_transforms.py",
-        "event_scope": ("transform_llm_output",),
-        "reviewed_timeout_ms": 2000,
-        "capability": (
+        (
+            "transform_llm_output", "hooks/result_transforms.py", 2000,
             "one appended sentence on a turn's final response telling the "
             "person the session has stopped, only when that turn started "
             "remote work, received the unarmed-wait directive, and the live "
@@ -330,79 +278,51 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "(not muted when the turn ran a tool first), a "
             "wrapped silence marker cleaned, a marker at the edge of a real "
             "answer removed with no mute, and one skip-log line per marker "
-            "(every other response passes through untouched)"
+            "(every other response passes through untouched)",
         ),
-    },
-    "transform_tool_result": {
-        "source_path": "hooks/result_transforms.py",
-        "event_scope": ("transform_tool_result",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "transform_tool_result", "hooks/result_transforms.py", 1000,
             "once-per-session code-mode discipline annotation of execute_code "
             "results, bounded self-latching plan and delegation nudges on "
             "file-mutating and search/read results, plus full-width diff band "
             "padding of tool-result diffs (non-matching results pass through "
-            "untouched)"
+            "untouched)",
         ),
-    },
-    "on_skill_lifecycle": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("on_skill_lifecycle",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "on_skill_lifecycle", "hooks/ecosystem_hooks.py", 1000,
             "recording bounded metadata-only skill lifecycle events (name, "
             "action, source, timestamp; no prompts or secrets) in process "
-            "memory and optional telemetry JSONL"
+            "memory and optional telemetry JSONL",
         ),
-    },
-    "kanban_task_claimed": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("kanban_task_claimed",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "kanban_task_claimed", "hooks/ecosystem_hooks.py", 1000,
             "tracking claimed Kanban task ids and worker names in bounded "
             "process memory and emitting plugin.omh.kanban.changed to the "
-            "owning session when available"
+            "owning session when available",
         ),
-    },
-    "kanban_task_completed": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("kanban_task_completed",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "kanban_task_completed", "hooks/ecosystem_hooks.py", 1000,
             "tracking completed Kanban task ids and worker names in bounded "
             "process memory and emitting plugin.omh.kanban.changed to the "
-            "owning session when available"
+            "owning session when available",
         ),
-    },
-    "kanban_task_blocked": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("kanban_task_blocked",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "kanban_task_blocked", "hooks/ecosystem_hooks.py", 1000,
             "tracking blocked Kanban task ids and worker names in bounded "
             "process memory and emitting plugin.omh.kanban.changed to the "
-            "owning session when available"
+            "owning session when available",
         ),
-    },
-    "on_human_input_request": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("on_human_input_request",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "on_human_input_request", "hooks/ecosystem_hooks.py", 1000,
             "counting human-input wait events with timestamps in process "
-            "memory without storing user prompt or response text"
+            "memory without storing user prompt or response text",
         ),
-    },
-    "post_compaction": {
-        "source_path": "hooks/ecosystem_hooks.py",
-        "event_scope": ("post_compaction",),
-        "reviewed_timeout_ms": 1000,
-        "capability": (
+        (
+            "post_compaction", "hooks/ecosystem_hooks.py", 1000,
             "counting context compaction events with timestamps in process "
-            "memory for OMH HUD and RPC diagnostics"
+            "memory for OMH HUD and RPC diagnostics",
         ),
-    },
+    )
 }
 
 # An operator-written reason can be any length; the doctor line that quotes it
@@ -503,16 +423,21 @@ def build_hook_integrity_status(paths: OmhPaths) -> dict[str, Any]:
     }
 
 
+def _check_keys(value: dict[str, Any], keys: tuple[str, ...], label: str, errors: list[str]) -> None:
+    expected = set(keys)
+    extra = set(value) - expected
+    if extra:
+        errors.append(f"{label} has unsupported keys: {sorted(extra)}")
+    missing = expected - set(value)
+    if missing:
+        errors.append(f"{label} is missing keys: {sorted(missing)}")
+
+
 def validate_hook_integrity_status(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return ["hook_integrity_status must be an object"]
     errors: list[str] = []
-    extra = sorted(set(payload) - set(HOOK_INTEGRITY_STATUS_KEYS))
-    if extra:
-        errors.append(f"hook_integrity_status has unsupported keys: {extra}")
-    missing = sorted(set(HOOK_INTEGRITY_STATUS_KEYS) - set(payload))
-    if missing:
-        errors.append(f"hook_integrity_status is missing keys: {missing}")
+    _check_keys(payload, HOOK_INTEGRITY_STATUS_KEYS, "hook_integrity_status", errors)
     if payload.get("schema_version") != HOOK_INTEGRITY_SCHEMA_VERSION:
         errors.append(f"hook_integrity_status schema_version must be {HOOK_INTEGRITY_SCHEMA_VERSION}")
     if payload.get("hook_manifest_schema_version") != HOOK_EVENT_CAPABILITY_SCHEMA_VERSION:
@@ -554,12 +479,7 @@ def _record_errors(records: list[Any], *, managed: list[str]) -> list[str]:
             errors.append(f"{label} must be an object")
             continue
         name = str(record.get("name", ""))
-        extra = sorted(set(record) - set(HOOK_INTEGRITY_RECORD_KEYS))
-        if extra:
-            errors.append(f"{label} has unsupported keys: {extra}")
-        missing = sorted(set(HOOK_INTEGRITY_RECORD_KEYS) - set(record))
-        if missing:
-            errors.append(f"{label} is missing keys: {missing}")
+        _check_keys(record, HOOK_INTEGRITY_RECORD_KEYS, label, errors)
         for key, vocabulary in (
             ("digest", HOOK_DIGEST_STATES),
             ("review", HOOK_REVIEW_STATES),

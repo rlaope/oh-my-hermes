@@ -11,9 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from _fanout_host_fence import host_cannot_fence_fanout
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.diagnostic_execution import DiagnosticExecutionRequest  # noqa: E402
 from omh.coding.local_diagnostic_process import WorkspaceGitFences  # noqa: E402
@@ -21,6 +19,13 @@ from omh.coding.local_diagnostic_engine import (  # noqa: E402
     LocalDiagnosticProviderRunner,
     build_local_diagnostic_engine,
 )
+
+
+def _wrapper_request(baseline, end, repo):
+    return DiagnosticExecutionRequest(
+        owner="wrapper", workspace_id="fanout-1:core", baseline_revision=baseline,
+        end_revision=end, workspace_path=str(repo),
+    )
 
 
 class LocalDiagnosticEngineTests(unittest.TestCase):
@@ -42,13 +47,7 @@ class LocalDiagnosticEngineTests(unittest.TestCase):
 
             with patch.dict(os.environ, {"OMH_DIAGNOSTIC_SECRET": "top-secret"}):
                 result = engine.execute(
-                    DiagnosticExecutionRequest(
-                        owner="wrapper",
-                        workspace_id="fanout-1:core",
-                        baseline_revision=baseline,
-                        end_revision=end,
-                        workspace_path=str(repo),
-                    )
+                    _wrapper_request(baseline, end, repo)
                 )
 
             self.assertEqual(result.status, "ok")
@@ -78,13 +77,7 @@ class LocalDiagnosticEngineTests(unittest.TestCase):
                 allow_unconfined=host_cannot_fence_fanout(),
                 executable_lookup=lambda _provider: None
             ).execute(
-                DiagnosticExecutionRequest(
-                    owner="wrapper",
-                    workspace_id="fanout-1:core",
-                    baseline_revision=baseline,
-                    end_revision=end,
-                    workspace_path=str(repo),
-                )
+                _wrapper_request(baseline, end, repo)
             )
 
         self.assertEqual(result.status, "unsupported")
@@ -179,13 +172,7 @@ class LocalDiagnosticEngineTests(unittest.TestCase):
             )
 
             result = engine.execute(
-                DiagnosticExecutionRequest(
-                    owner="wrapper",
-                    workspace_id="fanout-1:core",
-                    baseline_revision=baseline,
-                    end_revision=end,
-                    workspace_path=str(repo),
-                )
+                _wrapper_request(baseline, end, repo)
             )
 
         self.assertEqual(result.status, "partial")

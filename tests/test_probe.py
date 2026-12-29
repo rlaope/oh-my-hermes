@@ -3,17 +3,16 @@ from __future__ import annotations
 import json
 import os
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 
 
 class ProbeCliTests(unittest.TestCase):
     def test_read_only_probe_does_not_execute_configured_buzz_cli(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             hermes_home.mkdir()
             marker = root / "buzz-executed"
@@ -32,35 +31,25 @@ class ProbeCliTests(unittest.TestCase):
 
             with patch.dict(os.environ, {"BUZZ_CLI_PATH": ""}):
                 status, stdout, stderr = run_cli(
-                    ["--omh-home", str(root / ".omh"), "--hermes-home", str(hermes_home), "probe"]
+                    [*cli_homes(root / ".omh", hermes_home), "probe"]
                 )
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             self.assertFalse(marker.exists())
             buzz = json.loads(stdout)["buzz"]
-            self.assertTrue(buzz["read_only"])
-            self.assertTrue(buzz["configured"])
-            self.assertTrue(buzz["installed"])
-            self.assertEqual(buzz["status"], "unverified")
-            self.assertEqual(buzz["reason_code"], "buzz_cli_present_not_executed")
+            assert_each_field(self.assertTrue, buzz, "read_only", "configured", "installed")
+            assert_fields(self, buzz, status="unverified", reason_code="buzz_cli_present_not_executed")
             self.assertEqual(buzz["executable"], str(executable.resolve()))
-            self.assertIsNone(buzz["version"])
-            self.assertFalse(buzz["observed"])
+            assert_field_checks(self, buzz, version=IS_NONE, observed=FALSY)
             capability = next(
                 item for item in json.loads(stdout)["capabilities"] if item["name"] == "buzz_platform_diagnostics"
             )
-            self.assertEqual(capability["status"], "unverified")
-            self.assertEqual(capability["evidence"], "buzz_cli_present_not_executed")
+            assert_fields(self, capability, status="unverified", evidence="buzz_cli_present_not_executed")
 
     def test_probe_reports_unknown_and_missing_without_install(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, stdout, stderr = run_cli(["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+        with temporary_root() as root:
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(root / ".omh", root / ".hermes"), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["external_skill_dirs"]["status"], "unknown")
             self.assertEqual(caps["managed_skills"]["status"], "missing")
@@ -73,21 +62,14 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(caps["target_registry"]["status"], "missing")
             self.assertEqual(caps["buzz_platform_diagnostics"]["status"], "missing")
             self.assertEqual(payload["buzz"]["schema_version"], "omh_buzz_probe/v1")
-            self.assertEqual(payload["buzz"]["reason_code"], "buzz_cli_missing")
-            self.assertTrue(payload["buzz"]["read_only"])
+            assert_field_checks(self, payload, "buzz", reason_code="buzz_cli_missing", read_only=TRUTHY)
             self.assertEqual(payload["target_topology"]["mode"], "unknown")
-            self.assertFalse(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_distribution_ready=FALSY, native_integration_claim_ready=FALSY)
 
     def test_probe_roadmap_separates_product_setup_from_runtime_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             roadmap = json.loads(stdout)["capability_gap_roadmap"]
             self.assertEqual(roadmap["schema_version"], "omh_capability_gap_roadmap/v1")
             self.assertGreaterEqual(roadmap["summary"]["baseline_product_gaps"], 2)
@@ -97,31 +79,22 @@ class ProbeCliTests(unittest.TestCase):
             self.assertIn("not workflow execution evidence", roadmap["next_actions"][0]["boundary"])
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
-            status, stdout, stderr = run_cli(base + ["probe", "--parity", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"]))
             roadmap = payload["capability_gap_roadmap"]
-            self.assertTrue(roadmap["summary"]["baseline_ready"])
-            self.assertEqual(roadmap["summary"]["baseline_product_gaps"], 0)
+            assert_field_checks(self, roadmap, "summary", baseline_ready=TRUTHY, baseline_product_gaps=0)
             self.assertGreaterEqual(roadmap["summary"]["evidence_gaps"], 1)
             self.assertIn("parity_matrix", payload)
             actions = {action["id"]: action for action in roadmap["next_actions"]}
-            self.assertIn("observe_plugin_runtime", actions)
-            self.assertIn("record_wrapper_usage", actions)
+            assert_contains(self, actions, "observe_plugin_runtime", "record_wrapper_usage")
             self.assertIn("not coding execution", actions["observe_plugin_runtime"]["boundary"])
             self.assertNotIn("command", actions["record_wrapper_usage"])
             self.assertIn("operator_instruction", actions["record_wrapper_usage"])
 
     def test_probe_reports_available_local_evidence_after_install_and_wrapper_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "install"])[0], 0)
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "apply"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "install"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "apply"])[0], 0)
             status, stdout, _ = run_cli(
                 [
                     "--omh-home",
@@ -138,10 +111,7 @@ class ProbeCliTests(unittest.TestCase):
             run_id = json.loads(stdout)["run"]["run_id"]
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "runtime", "wrapper", "--run", run_id, "--prompt-dispatched"])[0], 0)
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in json.loads(stdout)["capabilities"]}
             self.assertEqual(caps["external_skill_dirs"]["status"], "available")
             self.assertEqual(caps["managed_skills"]["status"], "available")
@@ -150,55 +120,35 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(caps["target_registry"]["status"], "missing")
             self.assertFalse(json.loads(stdout)["plugin_distribution_ready"])
 
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "probe"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["target_registry"]["status"], "available")
             self.assertEqual(payload["target_topology"]["mode"], "single_agent_target")
 
     def test_probe_counts_wrapper_sessions_as_wrapper_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+        with temporary_homes() as (root, omh_home, hermes_home):
+            base = cli_homes(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + ["chat", "session", "start", "--source", "discord", "I want to safely add a feature"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             session = json.loads(stdout)["session"]
             self.assertTrue((omh_home / "runtime" / "wrapper_sessions" / session["session_id"] / "session.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["wrapper_metadata"]["status"], "available")
             actions = {action["id"] for action in payload["capability_gap_roadmap"]["next_actions"]}
             self.assertNotIn("record_wrapper_usage", actions)
 
     def test_probe_separates_mcp_preference_from_host_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-mcp"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-mcp"])[0], 0)
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["mcp_preference"]["status"], "unverified")
             self.assertIn("bridge preference was requested", caps["mcp_preference"]["message"])
@@ -212,10 +162,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertFalse(payload["native_integration_claim_ready"])
 
             (hermes_home / ".mcp.json").write_text("{}", encoding="utf-8")
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in json.loads(stdout)["capabilities"]}
             self.assertEqual(caps["mcp_preference"]["status"], "unverified")
             self.assertEqual(caps["mcp_host_config"]["status"], "unverified")
@@ -223,18 +170,11 @@ class ProbeCliTests(unittest.TestCase):
             self.assertNotIn("mcp", {capability["name"] for capability in json.loads(stdout)["capabilities"]})
 
     def test_probe_reports_plugin_distribution_without_native_runtime_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertIn("dedicated plugin capabilities", caps["plugin_bundles"]["message"])
             self.assertNotIn("no stable Hermes plugin bundle contract", caps["plugin_bundles"]["message"])
@@ -242,24 +182,16 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(caps["plugin_import_smoke"]["status"], "available")
             self.assertEqual(caps["plugin_register_smoke"]["status"], "available")
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
-            self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_distribution_ready=TRUTHY, native_integration_claim_ready=FALSY)
 
     def test_probe_roadmap_points_to_repair_for_broken_plugin_bridge(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+        with temporary_homes() as (root, omh_home, hermes_home):
+            base = cli_homes(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             (hermes_home / "plugins" / "omh" / "__init__.py").write_text("definitely not python: nope\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["omh_plugin_bundle"]["status"], "available")
             self.assertEqual(caps["plugin_import_smoke"]["status"], "missing")

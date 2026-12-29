@@ -7,9 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
@@ -129,8 +128,7 @@ def _observe(paths: OmhPaths, run_ref: str, event: str, observed_at: str, *, sta
 
 class CriticalPathHealthSourceTests(unittest.TestCase):
     def test_legacy_dispatch_events_do_not_invent_zero_queue_time(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             contract = _contract(paths)
             write_fanout_run_journal(
                 fanout_run_journal_path(paths, str(contract["fanout_id"])),
@@ -164,8 +162,7 @@ class CriticalPathHealthSourceTests(unittest.TestCase):
             self.assertIn(("tests", "queue_evidence_unavailable"), result.evidence_gaps)
 
     def test_projects_only_observed_started_and_finished_events_from_legacy_journals(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             contract = _contract(paths)
             write_fanout_run_journal(fanout_run_journal_path(paths, str(contract["fanout_id"])), _journal(contract))
             refs = _refs(contract)
@@ -202,8 +199,7 @@ class CriticalPathHealthSourceTests(unittest.TestCase):
                 result = project_fanout_critical_path_health(paths, str(contract["fanout_id"]))
                 self.assertIsNone(result.record.metrics)
                 self.assertIn(("core", expected_gap), result.evidence_gaps)
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             contract = _contract(paths)
             journal = _journal(contract)
             journal_units = _objects(journal.get("units"), "journal units")
@@ -239,8 +235,7 @@ class CriticalPathHealthSourceTests(unittest.TestCase):
 
             self.assertIsNone(result.record.metrics)
             self.assertIn(("core", "terminal_mismatch"), result.evidence_gaps)
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             contract = _contract(paths)
             write_fanout_run_journal(fanout_run_journal_path(paths, str(contract["fanout_id"])), _journal(contract))
             paths.runtime_journal_events_path.parent.mkdir(parents=True)
@@ -252,8 +247,7 @@ class CriticalPathHealthSourceTests(unittest.TestCase):
             self.assertIn(("", "observation_journal_invalid"), result.evidence_gaps)
 
     def test_verification_and_review_receipts_do_not_substitute_for_worker_results(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             contract = _contract(paths)
             write_fanout_run_journal(fanout_run_journal_path(paths, str(contract["fanout_id"])), _journal(contract))
             core_ref = _unit_ref(contract, 0)

@@ -1,20 +1,19 @@
 // Files in a SESSIONS chat: the pure helpers (which pictures go to the agent as its image input, the message that
 // names the other files, the shell quoting of a dropped path, the restart book), and the sessions store sending
 // files with the mock host, in a running chat and in a draft, failing without sending, and closing removing them.
+import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { bytesOf, inlinePicture, INLINE_MAX, parseSentFiles, pathsTyped, putSentFiles, shellQuote, wireText } from "./attach";
-import { MockHost, type MockCall } from "./host";
+import { mockSession, wait } from "./__fixtures__/mockSession";
 import { createSessions } from "./sessions";
-import { createStore, type BridgeLike, type OutFile } from "../state/store";
+import type { OutFile } from "../state/store";
 
 describe("attach helpers", () => {
   it("pictures the agents read themselves, up to 5 MB; everything else is named by path", () => {
     expect(inlinePicture("a.PNG", 10)).toBe(true);
     expect(inlinePicture("shot.jpeg", INLINE_MAX)).toBe(true);
     expect(inlinePicture("shot.jpeg", INLINE_MAX + 1)).toBe(false);
-    expect(inlinePicture("logo.svg", 10)).toBe(false);
-    expect(inlinePicture("notes.txt", 10)).toBe(false);
-    expect(inlinePicture("scan.pdf", 10)).toBe(false);
+    for (const name of ["logo.svg", "notes.txt", "scan.pdf"]) expect(inlinePicture(name, 10)).toBe(false);
   });
 
   it("the message names each saved copy after the text, in plain words", () => {
@@ -57,28 +56,8 @@ describe("attach helpers", () => {
 
 // ---- the sessions store with the mock host ------------------------------------------------------
 
-function bridgeStub(): BridgeLike {
-  return {
-    connect: async () => undefined,
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
-
 function setup() {
-  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omo", "omh"] };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>();
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => (g.__omherSessionCalls as MockCall[] | undefined) ?? [];
-  return { ss, store, calls, storage, g, host };
+  return mockSession({ __omherMockAgents: ["claude", "codex", "omo", "omh"] }, bridgeStub);
 }
 
 const out = (name: string, text: string, kind: OutFile["kind"] = "file"): OutFile => ({
@@ -89,8 +68,6 @@ const out = (name: string, text: string, kind: OutFile["kind"] = "file"): OutFil
   attach: kind === "image" ? "image" : "file",
   read: async () => btoa(text),
 });
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function running(ss: ReturnType<typeof setup>["ss"], agent: "claude" | "codex" | "omo" = "claude", store?: ReturnType<typeof setup>["store"]) {
   await ss.loadAgents();

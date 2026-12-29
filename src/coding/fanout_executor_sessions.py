@@ -33,8 +33,9 @@ from uuid import NAMESPACE_URL, uuid5
 import re
 import shlex
 
+from ..core.record_values import is_mapping as _is_mapping
 from ._hermes_child_process import MAX_CAPTURE_BYTES
-from typing import TYPE_CHECKING, Literal, TypeGuard, TypedDict
+from typing import TYPE_CHECKING, Literal, TypeGuard as TypeGuard, TypedDict
 
 if TYPE_CHECKING:
     from .fanout_confinement import FanoutFilesystemConfinement
@@ -454,10 +455,6 @@ def _integer(value: object) -> int:
     if type(value) is not int or value < 0 or value > 2**64 - 1:
         raise ValueError('invalid_filesystem_identity')
     return value
-
-
-def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
-    return isinstance(value, Mapping)
 
 
 def _object(value: object, keys: Collection[str]) -> Mapping[str, object]:

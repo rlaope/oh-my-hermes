@@ -87,9 +87,7 @@ def _reserve_wave(
     shared_key: str | None,
 ) -> int:
     for index, (global_used, executor_used, provider_used, shared_keys) in enumerate(usage):
-        if global_used >= global_limit:
-            continue
-        if executor_used.get(executor, 0) >= executor_limit:
+        if global_used >= global_limit or executor_used.get(executor, 0) >= executor_limit:
             continue
         if provider_used.get(provider, 0) >= provider_limit:
             continue

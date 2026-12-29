@@ -5,9 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_profile_workspace, temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_auth_signals import (  # noqa: E402
     EXECUTOR_AUTH_SIGNALS_SCHEMA_VERSION,
@@ -35,8 +34,7 @@ class AuthSignalMarkerTests(unittest.TestCase):
             self.assertIn("not subscription tier", signals["claim_boundary"])
 
     def test_present_markers_read_shape_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"x": 1}}), encoding="utf-8")
             (home / ".codex").mkdir()
             (home / ".codex" / "auth.json").write_text("{\"tokens\": \"sk-SECRET-VALUE-12345\"}", encoding="utf-8")
@@ -47,15 +45,13 @@ class AuthSignalMarkerTests(unittest.TestCase):
             self.assertNotIn("sk-SECRET-VALUE-12345", json.dumps(signals))
 
     def test_unreadable_claude_config_is_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / ".claude.json").write_text("not json at all {", encoding="utf-8")
             signals = executor_auth_signals(home=home)
             self.assertEqual(signals["profiles"]["claude-code"]["login_marker"], "unknown")
 
     def test_claude_config_without_login_key_is_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / ".claude.json").write_text(json.dumps({"projects": {}}), encoding="utf-8")
             signals = executor_auth_signals(home=home)
             self.assertEqual(signals["profiles"]["claude-code"]["login_marker"], "absent")
@@ -68,8 +64,7 @@ class AuthSignalMarkerTests(unittest.TestCase):
         """pi-family-runtime's marker is the first pi-family host credential store found
         (pi, its distribution host, then opencode): present iff a non-empty JSON object
         exists; provider names and values never read."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self.assertEqual(executor_auth_signals(home=home)["profiles"]["pi-family-runtime"]["login_marker"], "absent")
             pi_distribution_dir = home / PI_DISTRIBUTION_HOME / "agent"
             pi_distribution_dir.mkdir(parents=True)
@@ -89,8 +84,7 @@ class AuthSignalMarkerTests(unittest.TestCase):
         """An opencode-hosted pi-family login is a first-class marker: the opencode
         auth store alone flips pi-family-runtime to present, so it no longer ranks
         below logged-in codex/claude-code in executor_choice_context."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             auth_dir = home / ".local" / "share" / "opencode"
             auth_dir.mkdir(parents=True)
             (auth_dir / "auth.json").write_text(
@@ -107,15 +101,11 @@ class AuthSignalMarkerTests(unittest.TestCase):
 
 class LimitSignalReadTests(unittest.TestCase):
     def test_missing_state_reads_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             self.assertEqual(last_limit_signal_for_profile(paths, "codex"), {})
 
     def test_recorded_signal_round_trips(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             atomic_write_json(
                 paths.executor_limit_signals_path,
                 {
@@ -130,9 +120,7 @@ class LimitSignalReadTests(unittest.TestCase):
 
 class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
     def test_advisories_refresh_while_probe_stays_cached(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             # Seed a cached observed_once probe result so no subprocess runs.
             # `updated_at` and `readiness_binding` are part of the fixture as of
             # #837: `observed_once` alone no longer keeps a decision usable, so
@@ -174,9 +162,7 @@ class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
             self.assertEqual(second["last_limit_signal"]["pattern_label"], "quota")
 
     def test_advisories_are_not_persisted_into_the_cache(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             probe_executor_readiness(paths, "omx-runtime", force=True)
             stored = json.loads(paths.executor_readiness_path.read_text(encoding="utf-8"))
             profile_entry = stored["profiles"]["omx-runtime"]
@@ -186,9 +172,7 @@ class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
 
 class ExecutorChoiceContextTests(unittest.TestCase):
     def test_choice_context_lists_every_cli_candidate_without_probing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             context = executor_choice_context(paths)
             profiles = [entry["profile"] for entry in context["candidates"]]
             # Ranking may reorder by live local login markers; membership and
@@ -205,9 +189,7 @@ class ExecutorChoiceContextTests(unittest.TestCase):
         actually has: the compact inventory hint rides the context, and the
         full report stays behind the named command. Structure-only assertions
         — hint content varies with the local machine by design."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             hint = executor_choice_context(paths)["model_inventory_hint"]
         self.assertEqual(hint["full_report_command"], "omh coding model-inventory")
         self.assertIsInstance(hint["families_present"], list)

@@ -227,9 +227,7 @@ def read_safety_rule_trust_state(trust_state_path: str | Path) -> dict[str, obje
     cannot be fully believed cannot be partially applied.
     """
     record, error = read_json_object_result(Path(str(trust_state_path)))
-    if error is not None or not isinstance(record, dict):
-        return None
-    if set(record) != _TRUST_STATE_FIELDS:
+    if (error is not None or not isinstance(record, dict)) or set(record) != _TRUST_STATE_FIELDS:
         return None
     if record.get("schema_version") != SAFETY_RULE_TRUST_STATE_SCHEMA_VERSION:
         return None

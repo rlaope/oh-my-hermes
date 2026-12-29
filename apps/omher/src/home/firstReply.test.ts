@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { describe, expect, it } from "vitest";
 import type { BridgeClient, BridgeStatus, OwnerScopeAttestation } from "../lib/bridge";
 import type { BridgeEvent } from "../lib/protocol";
@@ -64,21 +65,15 @@ describe("phone first reply", () => {
     expect(greetingOwnerScope(null)).toBeNull();
     expect(greetingOwnerScope({ bridge: "real", version: "1.0.0", hermes: { home: "/home/alice" } })).toBeNull();
     expect(greetingOwnerScope({ owner_scope: "a".repeat(64) })).toBeNull();
-    expect(greetingOwnerScope("short")).toBeNull();
-    expect(greetingOwnerScope("has spaces in owner scope")).toBeNull();
-    expect(greetingOwnerScope("owner-verified-alpha-1234567890")).toBeNull();
-    expect(greetingOwnerScope("alice@example.com")).toBeNull();
+    for (const owner of ["short", "has spaces in owner scope", "owner-verified-alpha-1234567890", "alice@example.com"])
+      expect(greetingOwnerScope(owner)).toBeNull();
     const opaque = "a".repeat(64);
     expect(greetingOwnerScope(opaque)).toBe(opaque);
   });
 
   it("restores drafts and review markers only for the exact verified owner and fails closed on mismatch, absence, or secrets", () => {
     const backing = new Map<string, string>();
-    const storage = {
-      getItem: (k: string) => backing.get(k) ?? null,
-      setItem: (k: string, v: string) => { backing.set(k, v); },
-      removeItem: (k: string) => { backing.delete(k); },
-    };
+    const storage = mapStorage(backing);
     const ownerA = "a".repeat(64);
     const ownerB = "b".repeat(64);
 

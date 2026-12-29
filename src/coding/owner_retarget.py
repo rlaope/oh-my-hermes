@@ -69,6 +69,7 @@ from .executors import EXECUTOR_PROFILES, canonical_executor_profile, executor_l
 from .owner_fit import (
     OWNER_FIT_CLASSIFICATIONS,
     OWNER_FIT_VERDICTS,
+    _closed_key_errors,
     accepted_plan_from_delegation,
     derive_plan_capability_requirements,
     evaluate_owner_fit,
@@ -656,19 +657,6 @@ def _capability_delta_errors(delta: Any) -> tuple[list[str], Mapping[str, Any] |
             entry_errors.append("capability change must record a classification that actually moved")
         errors.extend(entry_errors)
     return errors, delta
-
-
-def _closed_key_errors(label: str, value: Mapping[str, Any], keys: Sequence[str]) -> list[str]:
-    expected = set(keys)
-    present = {str(key) for key in value}
-    errors: list[str] = []
-    missing = expected - present
-    if missing:
-        errors.append(f"{label} is missing required keys: {', '.join(sorted(missing))}")
-    unexpected = present - expected
-    if unexpected:
-        errors.append(f"{label} contains unsupported keys: {', '.join(sorted(unexpected))}")
-    return errors
 
 
 def _text_list_errors(label: str, value: Any, *, required: bool) -> list[str]:

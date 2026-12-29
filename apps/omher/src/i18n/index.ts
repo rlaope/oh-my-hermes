@@ -1,16 +1,16 @@
-// UI strings by key, in English, Korean, Japanese and Chinese. English is the source: every key lives in `en`, and
-// the other three carry the same keys with the same `{slots}` (i18n.test.ts). On a first run (no `omher.lang` and
+// UI strings by key, in English, Korean, Japanese and Chinese. Each key has one row of messages in en.ts and
+// all four translations carry the same `{slots}` (i18n.test.ts). On a first run (no `omher.lang` and
 // not onboarded yet) the language comes from the system's preferred languages and is saved; after that it comes
 // from `omher.lang`, which Settings › General › Language (and the first-run card) writes through the store's
 // setLanguage, so the app re-renders without a restart. literals.test.ts fails on new hard-coded English.
 import { Fragment, createElement, type ReactNode } from "react";
-import { en } from "./en";
+import { en, type Key } from "./en";
 import { ja } from "./ja";
 import { ko } from "./ko";
 import { zh } from "./zh";
 
 export type Lang = "en" | "ko" | "ja" | "zh";
-export type Key = keyof typeof en;
+export type { Key };
 export const LANGS: readonly Lang[] = ["en", "ko", "ja", "zh"];
 export const DICT: Record<Lang, Record<Key, string>> = { en, ko, ja, zh };
 export const LANG_KEY = "omher.lang";

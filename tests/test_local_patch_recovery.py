@@ -45,9 +45,7 @@ class PatchMismatchDetectionTests(unittest.TestCase):
 
 class ClosestSnippetTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.dir = Path(self._tmp.name)
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_finds_numbered_region_with_context(self) -> None:
         path = self.dir / "mod.py"
