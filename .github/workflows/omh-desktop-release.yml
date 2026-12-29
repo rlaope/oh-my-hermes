@@ -105,48 +105,106 @@ jobs:
             python apps/omh-desktop/scripts/release.py prepare --app "$bundle/macos/Oh-My-Hermes.app" \
               --arch "$BUILD_ARCH" --commit "$GITHUB_SHA" --output release-artifacts
           else
+            options=()
+            if [ "$BUILD_PLATFORM" = windows ]; then
+              options+=(--windows-install "$RUNNER_TEMP/desktop-smoke/app")
+            fi
             python apps/omh-desktop/scripts/release.py collect --bundle "$bundle" \
-              --platform "$BUILD_PLATFORM" --commit "$GITHUB_SHA" --output release-artifacts
+              --platform "$BUILD_PLATFORM" --commit "$GITHUB_SHA" --output release-artifacts "${options[@]}"
           fi
-      - name: Launch the AppImage with a clean home and the local OMH package
+      - name: Launch the inspected NSIS installation with the local OMH package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'desktop-smoke'
+          $env:USERPROFILE = $env:HOME = Join-Path $root 'home'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          $env:OMH_DESKTOP_UPDATE_CHECK = '0'
+          $env:OMH_HOME = $env:HERMES_HOME = $env:OMH_DESKTOP_PYTHON = $null
+          $env:OMH_VENV_DIR = $env:XDG_DATA_HOME = $null
+          $venv = Join-Path $env:LOCALAPPDATA 'omh\venv'
+          python -m venv $venv
+          if ($LASTEXITCODE) { throw 'Could not prepare the local OMH environment' }
+          & "$venv\Scripts\python.exe" -m pip install --no-deps .
+          if ($LASTEXITCODE) { throw 'Could not install the local OMH package' }
+          $bridge = Join-Path $root 'app\adapter\bridge.py'
+          $app = Start-Process "$root\app\omh-desktop.exe" -WorkingDirectory $env:USERPROFILE -PassThru
+          try {
+            function Test-Desktop {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Desktop exited with code $($app.ExitCode)" }
+              if ($app.MainWindowHandle -eq [IntPtr]::Zero -or $app.MainWindowTitle -ne 'Oh-My-Hermes') { return $false }
+              $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='python.exe'"
+              foreach ($child in $children) {
+                if ($child.CommandLine.Replace('/', '\').Contains($bridge, [StringComparison]::OrdinalIgnoreCase)) {
+                  return $true
+                }
+              }
+              return $false
+            }
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            while (!(Test-Desktop)) {
+              if ([DateTime]::UtcNow -ge $deadline) { throw 'Desktop window or bundled bridge did not start' }
+              Start-Sleep -Seconds 1
+            }
+            Start-Sleep -Seconds 5
+            if (!(Test-Desktop)) { throw 'Desktop window or bundled bridge stopped' }
+            Write-Host 'NSIS window and bundled OMH bridge stayed up'
+          } finally {
+            if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
+            $app.Dispose()
+          }
+      - name: Launch the AppImage and Debian payloads with a clean home and the local OMH package
         if: runner.os == 'Linux'
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
           export APPIMAGE="$PWD/release-artifacts/Oh-My-Hermes-linux-x86_64.AppImage"
           export HOME="$RUNNER_TEMP/desktop-smoke"
           unset OMH_HOME HERMES_HOME OMH_DESKTOP_PYTHON XDG_DATA_HOME
           python -m venv "$HOME/.local/share/omh/venv"
           "$HOME/.local/share/omh/venv/bin/python" -m pip install --no-deps .
+          dpkg-deb -x release-artifacts/Oh-My-Hermes-linux-x86_64.deb "$HOME/debian"
           cd "$HOME"
           "$APPIMAGE" --appimage-extract >/dev/null
-          export APPDIR="$HOME/squashfs-root"
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
           export OMH_DESKTOP_UPDATE_CHECK=0
-          xvfb-run -a -s '-screen 0 1600x900x24' bash <<'SMOKE'
+          for package in AppImage Debian; do
+            xvfb-run -a -s '-screen 0 1600x900x24' bash -s "$package" <<'SMOKE'
           set -eu
-          cd "$APPDIR"
-          setsid ./AppRun &
+          if [ "$1" = AppImage ]; then
+            export APPDIR="$HOME/squashfs-root"
+            cd "$APPDIR"
+            setsid ./AppRun &
+          else
+            unset APPIMAGE APPDIR
+            cd "$HOME/debian"
+            setsid ./usr/bin/omh-desktop &
+          fi
           pid=$!
           trap 'kill -TERM -- "-$pid" 2>/dev/null || true' EXIT
           # A static window alone can mask a failure to start the bundled Python bridge.
           healthy() {
             kill -0 "$pid" &&
             xdotool search --onlyvisible --name '^Oh-My-Hermes$' >/dev/null &&
-            pgrep -f "$APPDIR/usr/lib/[^/]+/adapter/bridge[.]py" >/dev/null
+            pgrep -f "$PWD/usr/lib/[^/]+/adapter/bridge[.]py" >/dev/null
           }
           for _ in {1..40}; do
             if healthy; then
               sleep 5
               healthy || exit 1
-              echo 'AppImage window and bundled OMH bridge stayed up'
+              echo "$1 window and bundled OMH bridge stayed up"
               exit 0
             fi
             kill -0 "$pid"
             sleep 1
           done
-          echo 'AppImage did not open a visible window and a live bridge' >&2
+          echo "$1 did not open a visible window and a live bridge" >&2
           exit 1
           SMOKE
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omh-desktop-native-${{ matrix.platform }}-${{ matrix.arch }}
