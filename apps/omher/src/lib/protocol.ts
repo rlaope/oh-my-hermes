@@ -1217,7 +1217,7 @@ export interface ModelOptions {
 export interface ComponentUpdate {
   installed: string | null;
   available: string | null;
-  source: "installer" | "npm" | "source" | "bundled" | "unknown";
+  source: "installer" | "npm" | "source" | "bundled" | "standalone" | "unknown";
   status: "missing" | "unsupported" | "disabled" | "failed" | "unchecked" | "current" | "available";
 }
 

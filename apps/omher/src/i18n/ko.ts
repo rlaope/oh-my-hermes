@@ -3531,6 +3531,8 @@ export const ko: Record<Key, string> = {
   "upd.current": "최신 버전이에요",
   "upd.disabled": "이 설치에서는 업데이트 확인이 꺼져 있어요.",
   "upd.missing": "이 컴퓨터에 설치되어 있지 않아요",
+  "upd.omhUnverified": "OMH 설치 여부를 확인할 수 없어요. 터미널에서 omh --version을 실행해 보세요.",
+  "upd.omhStandalone": "기본 Hermes 프로필에서 OMH 플러그인 등록을 확인할 수 없어 앱에서 업데이트를 조회할 수 없어요.",
   "upd.unsupported": "이 설치 방식에서는 업데이트를 확인할 수 없어요.",
   "upd.failedCheck": "업데이트를 확인하지 못했어요.",
   "upd.stale": "지난번에 확인한 정보가 오래됐을 수 있어요.",

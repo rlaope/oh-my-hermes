@@ -136,6 +136,41 @@ async function toReady(page: Page) {
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
 }
 
+test("OMH settings distinguish a Windows command install from an unverified install", async ({ page }) => {
+  await stub(page, { version: null });
+  await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
+  let found = false;
+  await page.routeWebSocket((url) => url.port === (process.env.OMHER_MOCK_PORT || "5308"), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op !== "updates.component" || msg.component !== "omh") return server.send(raw);
+      const result = found
+        ? { installed: "7.0.0", source: "standalone", status: "unsupported", available: null }
+        : { installed: null, source: "unknown", status: "missing", available: null };
+      ws.send(JSON.stringify({ id: msg.id, ok: true, result }));
+    });
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  const row = page.getByTestId("set-update-omh");
+  await expect(row).toContainText("OMH 설치 여부를 확인할 수 없어요");
+  await expect(row).not.toContainText("설치되어 있지 않아요");
+  found = true;
+  await page.getByTestId("set-update-check-omh").click();
+  await expect(row).toContainText("설치된 버전 7.0.0");
+  await expect(row).toContainText("기본 Hermes 프로필");
+  await expect(row).not.toContainText("설치 경로가 확실하지 않아요");
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await row.screenshot({ path: join(SHOTS, `omh-standalone-${colorScheme}.png`), animations: "disabled" });
+    }
+  }
+  await expect(page.getByTestId("component-updates")).toHaveCount(0);
+});
+
 test("local component checks share one notice and leave the current draft focused", async ({ page }) => {
   await stub(page, { version: null });
   await page.goto("/");

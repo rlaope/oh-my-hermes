@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher distinguishes an installed OMH command from a missing plugin record.**
+  Settings can show the version from the installer's virtual environment even
+  without a default Hermes plugin manifest. An inconclusive check no longer
+  reports that OMH is absent from the computer.
+
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside

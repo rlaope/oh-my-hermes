@@ -3531,6 +3531,8 @@ export const zh: Record<Key, string> = {
   "upd.current": "已是最新版本",
   "upd.disabled": "此安装已禁用更新检查。",
   "upd.missing": "此电脑上未安装",
+  "upd.omhUnverified": "无法确认 OMH 是否已安装。请在终端运行 omh --version。",
+  "upd.omhStandalone": "无法在默认 Hermes 配置中确认 OMH 插件的注册信息，因此无法在应用中检查更新。",
   "upd.unsupported": "此安装方式不支持检查更新。",
   "upd.failedCheck": "无法检查更新。",
   "upd.stale": "上次检查的结果可能已过期。",

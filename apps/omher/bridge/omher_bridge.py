@@ -3845,16 +3845,41 @@ def _component_json(path: Path) -> dict:
     return data
 
 
-def _omh_update_source(site: Path, version: str) -> str:
-    """Only a matching managed release or the npm/Bun launcher's versioned wheel cache."""
+def _omh_package_matches(site: Path, version: str) -> bool:
     if not site.is_absolute() or not (site / "omh" / "__init__.py").is_file():
-        return "unknown"
+        return False
     metadata = site / f"oh_my_hermes-{version}.dist-info" / "METADATA"
     if not stat.S_ISREG(metadata.lstat().st_mode):
-        return "unknown"
+        return False
     with metadata.open("rb") as stream:
         headers = stream.read(16384).decode("utf-8", errors="replace").replace("\r\n", "\n").partition("\n\n")[0].splitlines()
-    if "Name: oh-my-hermes" not in headers or f"Version: {version}" not in headers:
+    return "Name: oh-my-hermes" in headers and f"Version: {version}" in headers
+
+
+def _standalone_omh_version() -> str | None:
+    """Inspect only the installer's active package. No command lookup, imports or feed access."""
+    explicit = os.environ.get("OMH_VENV_DIR")
+    data = os.environ.get("XDG_DATA_HOME") or (os.environ.get("LOCALAPPDATA") if os.name == "nt" else None)
+    base = Path(data) if data else Path.home() / ".local" / "share"
+    legacy = Path(explicit) if explicit else base / "omh" / "venv"
+    if not legacy.is_absolute():
+        return None
+    current = legacy.parent / "current"
+    venv = current / "venv" if current.exists() or current.is_symlink() else legacy
+    if not (venv / "pyvenv.cfg").is_file():
+        return None
+    versions = set()
+    for site in _venv_site_packages(venv):
+        for dist in site.glob("oh_my_hermes-*.dist-info"):
+            version = dist.name.removeprefix("oh_my_hermes-").removesuffix(".dist-info")
+            if _COMPONENT_RELEASE.fullmatch(version) and _omh_package_matches(site, version):
+                versions.add(version)
+    return versions.pop() if len(versions) == 1 else None
+
+
+def _omh_update_source(site: Path, version: str) -> str:
+    """Only a matching managed release or the npm/Bun launcher's versioned wheel cache."""
+    if not _omh_package_matches(site, version):
         return "unknown"
     if site.name == "site":
         ready = _component_json(site.parent / "ready.json")
@@ -3880,7 +3905,8 @@ def _omh_update_install(home: Path) -> tuple[str | None, str, bool]:
     # The default profile's installed plugin pins the package it actually imports. Do not search PATH.
     path = home / "plugins" / "omh" / ".omh-plugin-manifest.json"
     if not path.exists():
-        return None, "unknown", False
+        version = _standalone_omh_version()
+        return version, "standalone" if version else "unknown", False
     manifest = _component_json(path)
     version = manifest.get("version")
     if (manifest.get("schema_version") != "plugin_distribution/v1" or manifest.get("package") != "oh-my-hermes"
@@ -3945,7 +3971,7 @@ def component_update(home: Path, component: str, mode: str) -> dict:
     result.update(installed=installed, source=source)
     if off:
         return {**result, "status": "disabled"}
-    if source in ("unknown", "bundled"):
+    if source not in ("installer", "npm", "source"):
         return result
     if mode == "inspect":
         return {**result, "status": "unchecked"}

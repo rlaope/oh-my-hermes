@@ -3531,6 +3531,8 @@ export const ja: Record<Key, string> = {
   "upd.current": "最新です",
   "upd.disabled": "このインストールでは更新の確認が無効です。",
   "upd.missing": "このコンピュータにはインストールされていません",
+  "upd.omhUnverified": "OMH のインストールを確認できません。ターミナルで omh --version を実行してください。",
+  "upd.omhStandalone": "既定の Hermes プロファイルで OMH プラグインの登録を確認できないため、アプリで更新を確認できません。",
   "upd.unsupported": "このインストール方法では更新を確認できません。",
   "upd.failedCheck": "更新を確認できませんでした。",
   "upd.stale": "前回の結果は古い可能性があります。",

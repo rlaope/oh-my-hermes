@@ -31,7 +31,9 @@ class ComponentUpdates(unittest.IsolatedAsyncioTestCase):
         self.home = self.root / "hermes"
         self.store = self.root / "omh"
         self.manifest = self.home / "plugins" / "omh" / ".omh-plugin-manifest.json"
-        self.enterContext(mock.patch.dict(os.environ, {"OMH_HOME": str(self.store)}))
+        self.enterContext(mock.patch.dict(os.environ, {
+            "OMH_HOME": str(self.store), "OMH_VENV_DIR": str(self.root / "managed" / "venv"),
+        }))
         for key in ("OMH_TUI_UPDATE_CHECK", "HERMES_UPDATE_CHECK"):
             os.environ.pop(key, None)
         self.https = self.enterContext(mock.patch("http.client.HTTPSConnection"))
@@ -134,6 +136,29 @@ class ComponentUpdates(unittest.IsolatedAsyncioTestCase):
         write_json(self.state, state)
         write_json(self.dist / "direct_url.json", {"url": f"https://example.org/archive/refs/tags/v{VERSION}.zip"})
         self.assertEqual(self.check("omh")["status"], "unsupported")
+        self.https.assert_not_called()
+
+    def test_windows_command_install_without_a_default_plugin_is_not_missing(self):
+        local = self.root / "Local AppData"
+        self.home = local / "hermes"
+        venv = local / "omh" / "venv"
+        site = venv / "Lib" / "site-packages"
+        dist = site / f"oh_my_hermes-{VERSION}.dist-info"
+        dist.mkdir(parents=True)
+        (venv / "pyvenv.cfg").touch()
+        (site / "omh").mkdir()
+        (site / "omh" / "__init__.py").touch()
+        metadata = dist / "METADATA"
+        metadata.write_bytes(f"Name: oh-my-hermes\r\nVersion: {VERSION}\r\n".encode())
+        with mock.patch.object(ob, "os", wraps=os) as win, mock.patch.dict(os.environ, {
+            "LOCALAPPDATA": str(local), "XDG_DATA_HOME": "", "OMH_VENV_DIR": "",
+        }):
+            win.name, win.environ = "nt", os.environ
+            for mode in ("inspect", "manual", "background"):
+                self.assertEqual(self.check("omh", mode), {
+                    "installed": VERSION, "source": "standalone", "available": None, "status": "unsupported"})
+            metadata.write_bytes(b"Name: another\r\nVersion: 1.9.9\r\n")
+            self.assertIsNone(self.check("omh")["installed"])
         self.https.assert_not_called()
 
     def test_a_manifest_or_cache_record_alone_does_not_prove_the_installation(self):

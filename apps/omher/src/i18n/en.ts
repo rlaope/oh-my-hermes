@@ -3536,6 +3536,8 @@ export const en = {
   "upd.current": "Up to date",
   "upd.disabled": "Update checks are disabled for this installation.",
   "upd.missing": "Not installed on this computer",
+  "upd.omhUnverified": "Could not verify the OMH installation. Run omh --version in a terminal to check.",
+  "upd.omhStandalone": "OMH is installed, but the app needs a verified plugin in the default Hermes profile to check for updates.",
   "upd.unsupported": "Update checks are unavailable for this installation.",
   "upd.failedCheck": "Could not check for updates.",
   "upd.stale": "The last result may be out of date.",
