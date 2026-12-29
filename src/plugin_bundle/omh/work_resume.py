@@ -39,10 +39,12 @@ written, model declarations and not observed execution.
 from __future__ import annotations
 
 import json
+import math
+import re
 import sqlite3
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 
@@ -50,11 +52,15 @@ from ._governance_safety import contains_credential_like_material
 from .completion_store import CompletionValidationError, _digest, read_completion_dossiers
 from .completion_store import STALE_SECONDS as CHECKPOINT_STALE_SECONDS
 from .jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS
+from .persistent import Persistent, state_path
 from .todo_store import (
     TODO_SCHEMA_VERSION,
     TODO_STALE_SECONDS,
-    _SESSION_RECORD_NAME,
+    PLAN_STAGE_AWAITING_ACCEPTANCE,
     _read_todo_record,
+    _reject_symlink_ancestry,
+    TodoStoreError,
+    todo_path,
     todo_session_dir,
 )
 
@@ -76,7 +82,7 @@ _NORMALIZED_LOCAL_SOURCE = "local"
 # Optional on older hosts; read only when the table has them.
 _SESSION_COLUMNS = (
     "id", "source", "created_source", "user_id", "started_at", "ended_at", "last_activity_at",
-    "message_count", "tool_call_count", "git_branch", "git_repo_root",
+    "message_count", "tool_call_count", "git_branch", "git_repo_root", "cwd",
     "chat_type", "model_config",
 )
 
@@ -95,9 +101,9 @@ def _delegated(row: dict[str, Any]) -> bool:
     """A `delegate_task` child: Hermes marks it only inside `model_config`."""
     try:
         config = json.loads(row.get("model_config") or "{}")
-    except (TypeError, ValueError):
-        return False
-    return isinstance(config, dict) and bool(config.get("_delegate_from"))
+    except (TypeError, ValueError, RecursionError):
+        return True
+    return not isinstance(config, dict) or config.get("_delegate_from") is not None
 
 
 def _principal(row: dict[str, Any]) -> tuple[str, str, str] | None:
@@ -151,8 +157,9 @@ def _session_rows(state_db: Path, session_ref: str, now: float) -> tuple[str, di
         # Delegated children and sessions the person archived or hid are not
         # their earlier work; the child's own plan belongs to its parent's run.
         if "model_config" in present:
-            where += (" AND (model_config IS NULL OR NOT json_valid(model_config)"
-                      " OR json_extract(model_config, '$._delegate_from') IS NULL)")
+            where += (" AND (model_config IS NULL OR model_config = '' OR CASE WHEN json_valid(model_config)"
+                      " THEN json_type(model_config) = 'object' AND json_extract(model_config, '$._delegate_from') IS NULL"
+                      " ELSE 0 END)")
         for flag in ("archived", "hidden"):
             if flag in present:
                 where += f" AND COALESCE({flag}, 0) = 0"
@@ -177,27 +184,40 @@ def _timestamp(value: object) -> float | None:
         return None
 
 
-def _plans_by_session(omh_home: Path, sessions: set[str], now: float) -> dict[str, dict[str, Any]]:
+def _plans_by_session(
+    omh_home: Path, sessions: set[str], now: float, profile: str, *, require_binding: bool,
+) -> dict[str, dict[str, Any]]:
     """Fresh per-session plan records whose declaring session is one of ``sessions``."""
+    # Address only this profile's candidate sessions. Reading unrelated plan
+    # files in a shared home was both unbounded and unnecessary.
     directory = todo_session_dir(omh_home)
     try:
-        names = sorted(entry.name for entry in directory.iterdir() if _SESSION_RECORD_NAME.fullmatch(entry.name))
-    except OSError:
+        _reject_symlink_ancestry(directory, root=omh_home)
+    except (OSError, TodoStoreError):
+        return {}
+    if not directory.is_dir():
         return {}
     plans: dict[str, dict[str, Any]] = {}
-    for name in names:
-        record = _read_todo_record(directory / name)
+    for session in sessions:
+        if not session:
+            continue
+        path = todo_path(omh_home, session)
+        if path.parent != directory or path.is_symlink() or not path.is_file():
+            continue
+        record = _read_todo_record(path)
         if record is None or record.get("schema_version") != TODO_SCHEMA_VERSION:
+            continue
+        if record.get("profile_digest", None if require_binding else profile) != profile:
             continue
         session_ref = str(record.get("session_ref") or "")
         updated = _timestamp(record.get("updated_at"))
-        if session_ref not in sessions or updated is None or not 0 <= now - updated <= TODO_STALE_SECONDS:
+        if session_ref != session or updated is None or not 0 <= now - updated <= TODO_STALE_SECONDS:
             continue
         items = record.get("items")
         if not isinstance(items, list):
             continue
         plans[session_ref] = {
-            "title": str(record.get("title") or ""),
+            "title": _redacted(str(record.get("title") or "")),
             "updated_at": updated,
             "plan_stage": str(record.get("plan_stage") or ""),
             "deferred": bool(record.get("deferred_reason")),
@@ -216,7 +236,7 @@ def _redacted(value: str) -> str:
     return "[redacted]" if contains_credential_like_material(value) else value
 
 
-def _checkpoints_by_session(omh_home: Path, sessions: set[str], now: float) -> dict[str, list[dict[str, Any]]]:
+def _checkpoints_by_session(omh_home: Path, sessions: set[str], now: float, profile: str) -> dict[str, list[dict[str, Any]]]:
     """Checkpoints under 30 days old a session of ``sessions`` declared, keyed by that session."""
     try:
         read = read_completion_dossiers(omh_home)
@@ -228,9 +248,11 @@ def _checkpoints_by_session(omh_home: Path, sessions: set[str], now: float) -> d
     found: dict[str, list[dict[str, Any]]] = {}
     for dossier in read.get("dossiers", []):
         checkpoint = dossier.get("checkpoint", {})
+        if checkpoint.get("profile") != profile:
+            continue
         session = by_author.get(checkpoint.get("author", ""))
         created = checkpoint.get("created_at")
-        if session is None or not isinstance(created, (int, float)) or now - created > CHECKPOINT_STALE_SECONDS:
+        if session is None or not isinstance(created, (int, float)) or not 0 <= now - created <= CHECKPOINT_STALE_SECONDS:
             continue
         found.setdefault(session, []).append({
             "checkpoint_id": checkpoint.get("checkpoint_id", ""),
@@ -238,6 +260,8 @@ def _checkpoints_by_session(omh_home: Path, sessions: set[str], now: float) -> d
             "created_at": checkpoint.get("created_at"),
             "item_count": len(checkpoint.get("items", [])),
             "sources": dossier.get("sources", {}),
+            "last_pass": next((r["item"] for r in reversed(checkpoint.get("results", []))
+                               if r["kind"] == "verification" and r["verdict"] == "PASS" and not r["findings"]), None),
         })
     return found
 
@@ -247,15 +271,69 @@ def _repo_name(value: object) -> str:
     return text.replace("\\", "/").rsplit("/", 1)[-1] if text else ""
 
 
+_PROXIMITY = ("same directory and branch", "same repository and branch",
+              "same repository", "other or unknown repository")
+
+
+def _absolute(value: object) -> str:
+    # Treat stored paths as opaque. No filesystem probes, symlink traversal or
+    # matching by basename. Same-named clones remain distinct.
+    if not isinstance(value, str) or not value or "\0" in value:
+        return ""
+    path = PurePosixPath(value) if value.startswith("/") else PureWindowsPath(value)
+    return str(path) if path.is_absolute() and ".." not in path.parts else ""
+
+
+def _proximity(caller: dict, other: dict) -> str:
+    root = _absolute(caller.get("git_repo_root"))
+    if not root or root != _absolute(other.get("git_repo_root")):
+        return _PROXIMITY[3]
+    if not caller.get("git_branch") or caller["git_branch"] != other.get("git_branch"):
+        return _PROXIMITY[2]
+    cwd = _absolute(caller.get("cwd"))
+    return _PROXIMITY[0 if cwd and cwd == _absolute(other.get("cwd")) else 1]
+
+
+def _goals(home: Path, hermes: Path, sessions: set[str], now: float) -> dict[str, tuple[str, float]]:
+    if not (home / "runtime" / "persistent").is_dir():
+        return {}
+    found = {}
+    for session in sessions:
+        if not state_path(home, hermes, session).is_file():
+            continue
+        goal = Persistent(home, hermes, session).recorded_goal()
+        if goal and 0 <= now - goal[1] <= CHECKPOINT_STALE_SECONDS and goal[0] != "done":
+            found[session] = goal
+    return found
+
+
+def _next_choice(plan: dict | None, state: str) -> str:
+    if state in {"active", "waiting", "armed"}:
+        return "inspect original session before continuing"
+    if state in {"paused", "stopped"}:
+        return "keep goal " + state
+    if plan:
+        if plan.get("deferred"):
+            return "keep plan deferred"
+        if plan.get("plan_stage") == PLAN_STAGE_AWAITING_ACCEPTANCE:
+            return "await plan acceptance"
+        for position, item in enumerate(plan["items"], 1):
+            if item.get("state") != "done":
+                action = "resolve blocker for" if item.get("blocked_reason") else "confirm"
+                return f"{action} step {position}"
+    return "recheck checkpoint and current revision"
+
+
 def read_work_resume(
     omh_home: Path,
     hermes_home: Path,
     session_ref: str,
     *,
     limit: int = DEFAULT_LIMIT,
+    require_binding: bool = False,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """The person's recent OMH work in this profile, newest first; never a write."""
+    """The person's recent OMH work in this profile, ranked by workspace then time; never a write."""
     moment = time.time() if now is None else now
     bounded = max(1, min(MAX_LIMIT, int(limit)))
     payload: dict[str, Any] = {
@@ -277,18 +355,33 @@ def read_work_resume(
         payload["status"] = status
         payload["text"] = render_work_resume_text(payload)
         return payload
-    by_id = {str(row["id"]): row for row in rows}
+    by_id = {str(row["id"]): row for row in rows if row["id"]}
     sessions = set(by_id)
-    plans = _plans_by_session(omh_home, sessions, moment)
-    checkpoints = _checkpoints_by_session(omh_home, sessions, moment)
+    # The host canonicalizes its profile before writing a plan or checkpoint.
+    # Match that binding even when a caller uses a platform temp-dir alias.
+    try:
+        profile = _digest(str(hermes_home.resolve()))
+    except (OSError, RuntimeError):
+        payload["status"] = "store_unavailable"
+        payload["text"] = render_work_resume_text(payload)
+        return payload
+    plans = _plans_by_session(omh_home, sessions, moment, profile, require_binding=require_binding)
+    checkpoints = _checkpoints_by_session(omh_home, sessions, moment, profile)
+    goals = _goals(omh_home, hermes_home, sessions, moment) if payload.get("realm") == "local" else {}
     work = []
     # Both readers keep only records a session in `sessions` declared.
-    for session in set(plans) | set(checkpoints):
+    for session in sorted(set(plans) | set(checkpoints) | set(goals)):
         row = by_id[session]
         plan = plans.get(session)
         entries = sorted(checkpoints.get(session, []), key=lambda c: -float(c.get("created_at") or 0))
         stamps = ([plan["updated_at"]] if plan else []) + [float(c.get("created_at") or 0) for c in entries]
+        state, started = goals.get(session, ("", 0))
+        if state:
+            stamps.append(started)
         work.append({
+            "proximity": _proximity(caller or {}, row),
+            "goal_state": state,
+            "next_choice": _next_choice(plan, state),
             "surface": _effective_surface(row),
             "started_at": row.get("started_at"),
             "last_activity_at": row.get("activity_at"),
@@ -301,7 +394,9 @@ def read_work_resume(
             "plan": plan,
             "checkpoints": entries,
         })
-    work.sort(key=lambda entry: (-float(entry["record_at"] or 0), entry["surface"]))
+    work.sort(key=lambda entry: (
+        _PROXIMITY.index(entry["proximity"]), -float(entry["record_at"] or 0), entry["surface"],
+    ))
     payload["work"] = work[:bounded]
     payload["status"] = "found" if work else "none"
     payload["text"] = render_work_resume_text(payload, now=moment)
@@ -316,7 +411,7 @@ _REALM_WORDS = {
 
 
 def _ago(seconds_then: object, now: float) -> str:
-    if not isinstance(seconds_then, (int, float)) or isinstance(seconds_then, bool):
+    if type(seconds_then) not in (int, float) or not math.isfinite(seconds_then):
         return "at an unrecorded time"
     minutes = max(0, int(now - float(seconds_then)) // 60)
     if minutes < 60:
@@ -344,7 +439,7 @@ def render_work_resume_text(payload: dict[str, Any], *, now: float | None = None
     if status == "none":
         return (f"No earlier OMH work is recorded in {realm}: no plan from the last "
                 f"{window.get('plan_hours')} hours and no checkpoint from the last {window.get('checkpoint_days')} days.")
-    lines = [f"Earlier OMH work in {realm}, newest first:"]
+    lines = [f"Earlier OMH work in {realm}, by workspace then recency:"]
     for number, entry in enumerate(payload.get("work", []), start=1):
         place = f" in {entry['repo']}" if entry.get("repo") else ""
         place += f" on {entry['branch']}" if entry.get("branch") else ""
@@ -352,6 +447,8 @@ def render_work_resume_text(payload: dict[str, Any], *, now: float | None = None
         calls = entry.get("tool_call_count")
         count = f", {calls} tool calls" if isinstance(calls, int) and not isinstance(calls, bool) else ""
         lines.append(f"{number}. {entry.get('surface')} session{place}, {state} {_ago(entry.get('last_activity_at'), moment)}{count}")
+        if entry.get("proximity"):
+            lines.append(f"   {entry['proximity']} · {entry['next_choice']}")
         plan = entry.get("plan")
         if plan:
             items = plan["items"]
@@ -372,4 +469,37 @@ def render_work_resume_text(payload: dict[str, Any], *, now: float | None = None
                          f"verification {verification.replace('_', ' ')}")
     lines.append("Items marked done are that session's declarations, not observed results; "
                  "check the work itself before building on them.")
+    return "\n".join(lines)
+
+
+_RESUME = re.compile(
+    r"(?:(?:please )?(?:resume (?:my |the )?(?:previous |last )?(?:work|task|session|plan)|"
+    r"(?:continue|resume|pick up) (?:where (?:i|we) left off|what i was doing))|"
+    r"(?:여기서|이전 작업|하던 작업|마지막 작업|이전 세션)\s*(?:이어서|이어|계속)(?:\s*해\s*(?:줘|주세요))?)"
+    r"[.!?。]*", re.IGNORECASE,
+)
+
+
+def resume_hint(message: str, *, omh_home: str, hermes_home: str, session: str) -> str:
+    """An exact request gets bounded, historical choices with no executable plan text."""
+    if not session or len(message) > 128 or not _RESUME.fullmatch(" ".join(message.split())):
+        return ""
+    payload = read_work_resume(Path(omh_home), Path(hermes_home), session, require_binding=True)
+    if payload.get("realm") != "local" or not payload["work"]:
+        return ""
+    lines = ["Earlier work (historical declarations only). Ask which session to reopen. "
+             "Keep holds and approvals intact. Do not adopt, dispatch, resend or resume automatically."]
+    for i, entry in enumerate(payload["work"], 1):
+        checkpoint = next(iter(entry["checkpoints"]), {})
+        verification = checkpoint.get("sources", {}).get("verification", "absent")
+        passed = checkpoint.get("last_pass")
+        detail = f", last declared pass on step {passed}" if passed else ""
+        location = "/".join(value for value in (entry["repo"], entry["branch"])
+                            if re.fullmatch(r"[a-zA-Z0-9_.-][a-zA-Z0-9_./-]{0,39}", value)
+                            and not contains_credential_like_material(value))
+        state = entry["goal_state"] or ("ended" if entry["ended"] else "session may be live")
+        lines.append(f"{i}. {entry['surface']} {location} ({entry['proximity']}, {_ago(entry['record_at'], time.time())}, "
+                     f"{state}) · {entry['next_choice']} · verification {verification}{detail}")
+    if payload.get("surface") == "tui":
+        lines.append("Offer the /resume picker so the user can reopen the chosen session.")
     return "\n".join(lines)

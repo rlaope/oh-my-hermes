@@ -16,6 +16,7 @@ from ..local_store import atomic_write_json, atomic_write_text, utc_now
 from ..memory import validate_handoff_context_pack
 from ..observation_journal import append_observation_event
 from ..paths import OmhPaths, ensure_project_store_ignored, project_artifact_dir, project_identity
+from ..routing.coding_shape import is_coding_shaped_task
 from ..routing.recommend import recommend_skills
 from ..skills.catalog import (
     DEEP_INTERVIEW_CLARITY_DIMENSIONS,
@@ -1082,7 +1083,7 @@ def _plan_for(task: str, top: dict[str, object]) -> HermesPlan:
     weak = len(task.split()) <= 2 and (score == 0 or any(term in lowered for term in _CLARIFY_TERMS))
     review_shaped = any(term in lowered for term in _REVIEW_TERMS)
     reviewed_plan_shaped = review_shaped or top_skill == "ralplan"
-    coding_shaped = _is_coding_shaped(task)
+    coding_shaped = is_coding_shaped_task(task)
 
     if weak:
         return HermesPlan(
@@ -1285,7 +1286,7 @@ def _wrapper_contract(
     source_metadata: dict[str, str],
     executor_target: str,
 ) -> dict[str, object]:
-    coding_available = plan.status == "draft" and _is_coding_shaped(plan.task_statement)
+    coding_available = plan.status == "draft" and is_coding_shaped_task(plan.task_statement)
     metadata_args = _source_metadata_argv(source_metadata)
     executor_handoff = executor_handoff_metadata_for_target(executor_target)
     contract: dict[str, object] = {
@@ -1489,43 +1490,6 @@ def _clarification_question(task: str) -> str:
     if any(term in task.lower() for term in ("fix", "bug", "debug", "실패", "버그", "장애", "재현")):
         return "What exact failure should Hermes plan around, and what result would prove it is fixed?"
     return "What outcome should Hermes plan for, and what would make the result acceptable?"
-
-
-def _is_coding_shaped(task: str) -> bool:
-    lowered = task.lower()
-    return bool(
-        re.search(
-            r"\b(code|coding|implement|implementation|fix|fixed|fixes|debug|debugging|test|tests|testing|refactor|refactoring|bug)\b",
-            lowered,
-        )
-        or re.search(
-            r"\b(add|change|modify)\s+(?:a\s+)?(?:new\s+)?(feature|code|test|tests|endpoint|api|command|cli|workflow|harness|module|function)\b",
-            lowered,
-        )
-        or any(
-            term in lowered
-            for term in (
-                "구현",
-                "수정",
-                "추가",
-                "변경",
-                "고쳐",
-                "만들",
-                "결제 실패",
-                "버그",
-                "장애",
-                "재현",
-                "리팩터링",
-                "리팩토링",
-                "기능 요청",
-                "구현 handoff",
-            )
-        )
-    )
-
-
-def is_coding_shaped_task(task: str) -> bool:
-    return _is_coding_shaped(task)
 
 
 def _markdown_list(values: object) -> list[str]:

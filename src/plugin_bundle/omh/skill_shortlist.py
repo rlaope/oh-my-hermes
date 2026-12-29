@@ -41,6 +41,7 @@ import re
 import threading
 import unicodedata
 
+from . import runtime_paths
 from .hermes_session_commands import NATIVE_LOOP_CADENCE_HINT_KEY
 from .pi_family_names import SCORING_ONLY_LEXICAL_TERMS
 from .plain_question_cues import plain_question, session_followup_question
@@ -392,8 +393,44 @@ def hangul_ranking(message: str) -> tuple[tuple[str, float], ...]:
     return tuple(scored)
 
 
+_REFUSE_SKILLS = re.compile(
+    r"\b(?:no|without|skip|avoid|(?:do not|don['’]t|never)\s+(?:use|load|suggest|recommend))\s+"
+    r"(?:(?:any|the|omh)\s+)*skills?\b|스킬(?:들)?(?:은|는|을|이|도)?\s*(?:없이|"
+    r"(?:(?:추천|사용|호출)\s*)?(?:쓰지|하지|불러오지)\s*(?:마|말|않))",
+    re.IGNORECASE,
+)
+
+
+def declines_skills(message: str) -> bool:
+    """Only the person's own instruction can opt out of candidate guidance."""
+    return bool(_REFUSE_SKILLS.search(executable_routing_text(message)))
+
+
+def profile_suggestions(hermes_home: str | Path) -> str:
+    """An optional profile scalar. Never put raw setting text on the line."""
+    try:
+        with (Path(hermes_home) / "config.yaml").open("rb") as stream:
+            data = stream.read(1048577)
+        if len(data) <= 1048576 and b"skill_suggestions" in data:
+            return runtime_paths.plugin_setting_text(data.decode("utf-8"), "skill_suggestions") or ""
+    except (OSError, UnicodeError, runtime_paths.RuntimeBindingError):
+        pass
+    return ""
+
+
+def _prioritize(
+    listed: list[tuple[str, str]], pins: tuple[str, ...],
+) -> tuple[tuple[str, str], ...]:
+    """Promote only relevant candidates, keeping the existing line cap."""
+    if pins:
+        rank = {label: i for i, label in enumerate(pins)}
+        listed.sort(key=lambda pair: rank.get(pair[0], len(rank)))
+        listed = [(label, "profile pin, " + reason if label in rank else reason) for label, reason in listed]
+    return tuple(listed[:MAX_CANDIDATES])
+
+
 def hangul_skill_candidates(
-    message: str, *, installed: frozenset[str] | None = None
+    message: str, *, installed: frozenset[str] | None = None, pins: tuple[str, ...] = (),
 ) -> tuple[tuple[str, str], ...]:
     """Up to three (skill label, situation) pairs from the Hangul ranking, or none.
 
@@ -442,7 +479,7 @@ def hangul_skill_candidates(
         for name, score in ranking
         if score >= HANGUL_ADMISSION_SCORE_FLOOR and anchored(name) and _installed(by_name[name], installed)
     ]
-    return tuple(listed[:MAX_CANDIDATES])
+    return _prioritize(listed, pins)
 
 
 def _conversational(message: str) -> bool:
@@ -459,7 +496,9 @@ def _conversational(message: str) -> bool:
     )
 
 
-def skill_candidates(message: str, *, installed: frozenset[str] | None = None) -> tuple[tuple[str, str], ...]:
+def skill_candidates(
+    message: str, *, installed: frozenset[str] | None = None, pins: tuple[str, ...] = (),
+) -> tuple[tuple[str, str], ...]:
     """Up to three (skill label, situation) pairs for a request that reads as work.
 
     Admission, all of it read from the catalog: the message must share an
@@ -501,14 +540,24 @@ def skill_candidates(message: str, *, installed: frozenset[str] | None = None) -
         )
         for name, score in ranking[:ADMISSION_HEAD]
     )
+    # An explicit profile preference can supply the missing rare-word
+    # signal only for the strongest match. Require three distinct catalog
+    # terms and the high single-anchor score. It cannot admit any neighbors.
+    head, score = ranking[0]
+    match = by_name[head]
+    profile_match = (
+        installed is not None and match.label in pins and _installed(match, installed)
+        and score >= ADMISSION_SINGLE_ANCHOR_SCORE and len(terms.intersection(match.weights)) >= 3
+    )
     if not admitted:
-        return ()
+        return _prioritize([(match.label, match.situation)], pins) if profile_match else ()
     listed = [
         (by_name[name].label, by_name[name].situation)
         for name, score in ranking
-        if score >= index.score_floor and anchored(name) and _installed(by_name[name], installed)
+        if score >= index.score_floor and (anchored(name) or (profile_match and name == head))
+        and _installed(by_name[name], installed)
     ]
-    return tuple(listed[:MAX_CANDIDATES])
+    return _prioritize(listed, pins)
 
 
 def skill_candidates_for_turn(
@@ -518,8 +567,13 @@ def skill_candidates_for_turn(
     installed: frozenset[str] | None = None,
     allow_session_followup: bool = False,
     decided_workflows: tuple[str, ...] = (),
+    suggestions: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """The candidates this turn's line names, or none.
+
+    An explicit request to avoid skills suppresses the line. Profile
+    preferences affect the search results only when installation is known.
+    An off setting leaves decisions alone and disables search suggestions.
 
     `decided_workflows` are the workflows the hook's route decided for this
     turn, its primary first, then each further hint's (the rendered hint's
@@ -542,9 +596,11 @@ def skill_candidates_for_turn(
     hint read the message as a loop on a timer (`NATIVE_LOOP_CADENCE_HINT_KEY`),
     the goal loop stays off the line, as it stays out of the hint.
     """
-    if not message.strip():
+    if not message.strip() or declines_skills(message):
         return ()
     decided = decided_candidates(decided_workflows, installed)
+    if suggestions.strip().lower() in {"off", "false", "no", "0"}:
+        return decided
     hints = (route_hint_payload or {}).get("hints")
     if isinstance(hints, list) and any(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
@@ -553,9 +609,15 @@ def skill_candidates_for_turn(
     if plain_question(message) or (allow_session_followup and session_followup_question(message)):
         return decided
     text = executable_routing_text(message)
-    candidates = () if _conversational(text) else skill_candidates(text, installed=installed)
+    pins: tuple[str, ...] = ()
+    if installed and suggestions and len(suggestions) <= 512:
+        # Canonical names and installation labels are aliases. A setting cannot
+        # bypass either ranking's exclusions, anchors or admission threshold.
+        names = tuple(name.strip() for name in suggestions.split(",")[:MAX_CANDIDATES])
+        pins = tuple(label for label, _ in decided_candidates(names, installed))
+    candidates = () if _conversational(text) else skill_candidates(text, installed=installed, pins=pins)
     if not candidates:
-        candidates = hangul_skill_candidates(text, installed=installed)
+        candidates = hangul_skill_candidates(text, installed=installed, pins=pins)
     if (route_hint_payload or {}).get(NATIVE_LOOP_CADENCE_HINT_KEY) is True:
         index = _index()
         loop_labels = {skill.label for skill in index.skills if skill.name == _GOAL_LOOP_SKILL} if index else set()
@@ -602,7 +664,7 @@ def claim_candidate_line(session_id: str, candidates: tuple[tuple[str, str], ...
         return False
     if not session_id:
         return True
-    shown = "\n".join(label for label, _ in candidates) + f"\ndecided={decided}"
+    shown = "\n".join(label + ("*" if reason.startswith("profile pin, ") else "") for label, reason in candidates) + f"\ndecided={decided}"
     fingerprint = hashlib.sha256(shown.encode("utf-8")).hexdigest()
     with _shown_lock:
         if _shown_by_session.get(session_id) == fingerprint:

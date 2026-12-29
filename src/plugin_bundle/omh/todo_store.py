@@ -856,6 +856,14 @@ def write_todo(
     # before the session directory existed, so a link planted in between
     # would otherwise be followed by the write.
     _reject_symlink_ancestry(destination, root=omh_home)
+    if session_ref and hermes_home:
+        # Session IDs are profile-local. A shared OMH directory alone does
+        # not authorize surfacing a prior plan in another profile's chat.
+        try:
+            profile = str(Path(hermes_home).resolve())
+        except (OSError, RuntimeError) as error:
+            raise TodoStoreError("Cannot resolve the plan profile") from error
+        record = {**record, "profile_digest": hashlib.sha256(profile.encode("utf-8")).hexdigest()}
     with _todo_record_lock(destination, root=omh_home):
         _replace_todo_record(destination)(record)
     if session_ref:
@@ -1177,6 +1185,8 @@ def advance_todo_item(
             )
         except TodoValidationError as error:
             raise _advance_template_error(stored_template, error) from error
+        if "profile_digest" in record:
+            advanced["profile_digest"] = record["profile_digest"]
         if _same_apart_from_stamp(advanced, record):
             return record
         _replace_todo_record(destination)(advanced)

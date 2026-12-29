@@ -648,10 +648,10 @@ window.OMH_I18N = {
       zh: "入门指南"
     },
     "hero.badge": {
-      en: "For Hermes Agent · v7.0.0",
-      ko: "Hermes Agent 전용 · v7.0.0",
-      ja: "Hermes Agent のための · v7.0.0",
-      zh: "为 Hermes Agent 打造 · v7.0.0"
+      en: "For Hermes Agent · v7.0.1",
+      ko: "Hermes Agent 전용 · v7.0.1",
+      ja: "Hermes Agent のための · v7.0.1",
+      zh: "为 Hermes Agent 打造 · v7.0.1"
     },
     "hero.copy": {
       en: "Copy",

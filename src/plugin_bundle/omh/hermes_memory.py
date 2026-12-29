@@ -535,7 +535,7 @@ def count_record_expiry(
     due: list[tuple[dict[str, Any], str, str]] = []
     unreadable: list[str] = []
     decoded = _window.decoded if stamp is not None and _window is not None else None
-    records = decoded.complete_records(home, stamp) if stamp is not None and decoded is not None else None
+    records = decoded.complete_records(home, stamp, _borrow=True) if stamp is not None and decoded is not None else None
     for record in records if records is not None else _record_objects(home, unreadable=unreadable):
         legacy = _legacy_approved(record)
         if not legacy and record.get("schema_version") not in (
@@ -573,7 +573,7 @@ def count_record_expiry(
             # once from canonical files without consulting either window.
             return count_record_expiry(omh_home, now=now, window_days=window_days)
     if due:
-        reviews = decoded.current_reviews(home) if decoded is not None else None
+        reviews = decoded.current_reviews(home, _borrow=True) if decoded is not None else None
         if reviews is None:
             reviews = _read_reviews(home / "reviews")
         for record, review_id, key in due:

@@ -8,9 +8,11 @@ from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
+from importlib.util import find_spec
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import threading
 from typing import NamedTuple
 
@@ -30,6 +32,8 @@ from ..awareness import (
 )
 from ..memory_admission import read_project_memory_policy
 from ..metadata import MEMORY_PROVIDER_NAME
+from ..codegraph_hint import pre_edit_hint
+from ..work_resume import resume_hint
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
 from ..degradation import (
@@ -75,6 +79,7 @@ from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
 from ..plain_question_cues import plain_question, session_followup_question
+from ..reference_regions import executable_routing_text
 from ..omh_identities import (
     extract_identity_marker,
     identity_catalog_context,
@@ -85,6 +90,8 @@ from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status
 from ..defect_fix_method import METHOD_BLOCK, asks_to_fix_code, claim_method_block
 from ..skill_shortlist import (
     decided_candidates,
+    declines_skills,
+    profile_suggestions,
     claim_candidate_line,
     decided_skill_line,
     skill_candidate_line,
@@ -97,7 +104,7 @@ from ..test_expectation_check import note_request as note_test_request
 from ..local_session_status import note_request as note_local_request
 from .nudge_budget import session_is_delegated, take_settlement
 from ..remote_wait_nudge import failed_wait_context
-from ..jev_consent import MESSAGING_ATTENDED_PLATFORMS
+from ..jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import turn_instruction
 from ..jev_consent import clear_turn as clear_jev_turn
@@ -358,6 +365,11 @@ _LOCAL_FILE_PRIMER = (
     "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
 )
 _FILE_TOOLS = frozenset({"read_file", "search_files", "patch", "write_file"})
+_LOCAL_FILE_METHOD = (
+    "[OMH Debugging Method] Trace the defect to its source within the user's scope. "
+    "Reason through valid variants and boundaries. Inspect the diff. "
+    "State what remains unverified. Never claim test execution from inspection."
+)
 _TERMINAL_TOOLS = _FILE_TOOLS | {"terminal"}
 _TERMINAL_WITH_DISCOVERY = _TERMINAL_TOOLS | {"tool_search", "tool_describe", "tool_call"}
 _LOCAL_TERMINAL_PRIMER = (
@@ -765,12 +777,36 @@ def _reset_board_card_state() -> None:
 _import_warmup: threading.Thread | None = None
 
 
-def _warm_imports() -> None:
-    try:
-        from omh.capabilities.families import capability_family_cards  # noqa: F401
-        from omh.routing.chat import trigger_pack_route_hint  # noqa: F401
-    except Exception:  # noqa: BLE001 - the call sites import again and report the failure themselves
+def _warm_host_patterns() -> None:
+    """Compile Hermes' static command patterns while the host finishes discovery.
+
+    Only use the static pattern package from this native host's own tree.
+    Importing the approval gate itself would freeze launch and session state
+    too early. The hook still asks the host for the live decision on every turn.
+    """
+    if not runtime_paths._NATIVE_REGISTERED or "approval.gate" in sys.modules:
         return
+    host = getattr(sys.modules.get("hermes_cli"), "__file__", None)
+    if not host:
+        return
+    spec = find_spec("approval")
+    root = Path(host).resolve().parent.parent / "approval"
+    if spec is None or not spec.origin or Path(spec.origin).resolve() != root / "__init__.py":
+        return
+    from approval.detection import patterns, remote_vcs  # noqa: F401
+
+
+def _warm_package_imports() -> None:
+    from omh.capabilities.families import capability_family_cards  # noqa: F401
+    from omh.routing.chat import trigger_pack_route_hint  # noqa: F401
+
+
+def _warm_imports() -> None:
+    for warm in (_warm_host_patterns, _warm_package_imports):
+        try:
+            warm()
+        except Exception:  # noqa: BLE001 - the call sites import again and report the failure themselves
+            continue
 
 
 def start_import_warmup() -> None:
@@ -856,6 +892,18 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
 def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: Mapping) -> bool:
     """Require a known file-only tool list before consulting the local profile."""
     return bool(tool_names and tool_names <= _FILE_TOOLS and _lean_local_profile(kwargs))
+
+
+_DECLINES_TERMINAL = re.compile(
+    r"\b(?:no|(?:without|avoid)(?:\s+(?:running|executing|using|calling|invoking|making))?"
+    r"|(?:do\s+not|don['’]t|never)\s+(?:run|execute|use|call|invoke|make))\s+"
+    # Short lists of excluded items, staying inside the same clause.
+    r"(?:(?:[\w-]+[ \t]+){0,3}[\w-]+(?:,[ \t]*(?:(?:or|and)[ \t]+)?|[ \t]+or[ \t]+)){0,4}"
+    r"(?:(?:any|the|a)\s+)?(?:shell|terminal|commands?|tools?|tool\s+calls?)\b"
+    r"|(?:(?:셸|쉘|터미널)(?:\s*명령어?)?|도구(?:\s*호출)?)(?:은|는|을|를|도)?\s*"
+    r"(?:없이|(?:(?:실행|사용|호출)\s*)?(?:쓰지|하지)\s*(?:마|말|않))",
+    re.IGNORECASE,
+)
 
 
 def _lean_local_profile(kwargs: Mapping) -> bool:
@@ -1103,6 +1151,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         if policy_error:
             # Routing goes ahead as though every family were on; say so.
             degraded.append((COMPONENT_CAPABILITY_POLICY_READ, safe_error_type(policy_error)))
+    install_known = installed_skills is not None
     installed_skills = routable_skill_names(installed_skills, disabled_skills)
     # One router pass decides. A request it answers "this family is off"
     # gets that block and nothing else; one it asks openly about because its
@@ -1267,6 +1316,14 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # notice gets none. A session is shown a given candidate set once; the
     # line comes back only when the set changes.
     session_tools = hermes_session_tool_names(kwargs.get("tool_names")) if include_awareness else None
+    # Only specialize guidance when the file inventory belongs to this
+    # session. Hermes may bind a different agent while starting a child.
+    local_file_guidance = bool(
+        session_id and not delegated and not fork_of and kwargs.get("platform") in ("cli", "oneshot")
+        and session_tools and session_tools <= _FILE_TOOLS
+        and hermes_session_tool_names(kwargs.get("tool_names"), session_id=session_id) == session_tools
+        and _lean_local_profile(kwargs)
+    )
     if capability_off_context:
         # The person asked for work whose family this home turned off: the
         # turn says so, and lists no other skill in its place.
@@ -1277,20 +1334,27 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
         decided_workflows = _decided_workflows(rendered_route_hint)
+        preference = profile_suggestions(hermes_home).strip().lower()
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
             # F7 injects no route block, so the line carries the route's decisions, first.
             decided_workflows=decided_workflows,
+            suggestions=preference if install_known or preference in {"off", "false", "no", "0"} else "",
         )
         # Counted as shown: a decided workflow with no installed skill is not on the line (as in the branch below).
         shown_decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, candidates, decided=len(shown_decided)):
             context_parts.append(skill_candidate_line(candidates))
-    elif include_awareness and not capability_verdict:
+    elif include_awareness and not capability_verdict and not declines_skills(request_message):
         # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
         # so the decided skills alone are named, without a loading instruction, gates with their first step.
         decided_workflows = _decided_workflows(rendered_route_hint)
+        # A prohibition can itself match the command router. Remove only the
+        # contradictory suggestion, leaving the brief and approval gates intact.
+        if (local_file_guidance and "command-operator" in decided_workflows
+                and _DECLINES_TERMINAL.search(executable_routing_text(request_message))):
+            decided_workflows = tuple(name for name in decided_workflows if name != "command-operator")
         decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, decided, decided=len(decided)):
             context_parts.append(decided_skill_line(decided, decided_workflows))
@@ -1300,7 +1364,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # this turn (`defect_fix_method`). Every other turn gets nothing here.
     if include_awareness and not capability_off_context and asks_to_fix_code(request_message):
         if claim_method_block(session_id):
-            context_parts.append(METHOD_BLOCK)
+            context_parts.append(_LOCAL_FILE_METHOD if local_file_guidance else METHOD_BLOCK)
 
     # The person's own text, so a marker inside a quoted reply or backfill is
     # someone else's and sets nothing. A host turn keeps its frame here, as it
@@ -1417,6 +1481,13 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             )
             if follow_on:
                 context_parts.append(follow_on)
+        if (not delegated and not fork_of and request_message and not worker
+                and str(kwargs.get("platform") or "").strip().casefold() in LOCAL_ATTENDED_PLATFORMS):
+            if not todo_reminder.text and not workflow_context and len(request_message) <= 128:
+                if prior := resume_hint(request_message, omh_home=omh_home, hermes_home=hermes_home, session=session_id):
+                    context_parts.append(prior)
+            if impact := pre_edit_hint(request_message, omh_home=omh_home):
+                context_parts.append(impact)
         # In a console session, a choice the reply stops on goes through
         # Hermes' `clarify` picker rather than a prose list: on the session's
         # first turn, and on the person's next turn after a clarify timed out
@@ -1432,7 +1503,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # Keep timeout re-asks and recovery after a later compaction intact.
             if console_choices and not (
                 is_first_turn and console_choices == CONSOLE_CHOICES_LINE
-                and _lean_file_only_turn(session_tools, kwargs)
+                and (local_file_guidance or _lean_file_only_turn(session_tools, kwargs))
             ):
                 context_parts.append(console_choices)
             visuals = visuals_line(

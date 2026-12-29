@@ -87,8 +87,8 @@ from ..delegation_backend_mode import (
     is_local_option,
     read_backend_mode,
 )
-from ..delegation_routing import _config_path, _read_config_snapshot, read_delegation_settings
-from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes
+from ..delegation_routing import _config_path, _read_config_snapshot, read_delegation_settings, read_session_provider
+from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes, resolve_provider_model
 from ..host_observation import host_session_id
 from ..host_process import process_alive
 from .. import kanban_dag_evidence
@@ -231,6 +231,7 @@ OMH_DAG_SCHEMA = {
                 "check": {"type": "string", "description": (
                     "One allowlisted command. During verify, run omh_gather_evidence(commands=[check]) "
                     "at workspace root and require a pass before settle.")},
+                "control": {"type": "string", "description": "Pair check via omh_gather_evidence.behavior."},
                 "waived": {"type": "string", "description": "Instead of check, explain why no command can prove it."}}},
                 "description": "define/extend: the state the person asked for, not that a check ran or was reported."},
             "nodes": {
@@ -858,9 +859,18 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     path = dag_run.record_path(omh_home, durable, run)
     with dag_run.admission_lock(path.parent) as admission, dag_run.locked(path):
         _require_unused_destination(path, durable)
+        scheduling_history = _children(omh_home, segments, hermes_home)
         retiring, history = dag_run.make_room(
-            omh_home, durable, _children(omh_home, segments, hermes_home), now, admission, base)
+            omh_home, durable, scheduling_history, now, admission, base)
         _require_unused_destination(path, durable)
+        if limits.invalid_native_budget or (limits.verify_handouts and limits.native_handouts is None):
+            raise dag_run.DagRefusal(
+                "invalid_native_budget", "Check config.yaml is readable and use block-style settings with "
+                "a nonnegative dag_native_handouts limit and optional dag_verify_handouts reserve.")
+        if limits.native_handouts is not None:
+            if limits.verify_handouts > limits.native_handouts:
+                raise dag_run.DagRefusal("invalid_native_budget", "The verify reserve exceeds the native handout limit.")
+            record["native_budget"] = {"limit": limits.native_handouts, "verify_reserve": limits.verify_handouts}
         backend = terminal_backend()
         if backend:
             record["backend"] = backend  # where the children's handoff files land; `settle` reads them there
@@ -902,7 +912,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         dag_run.publish_run(path, record, retiring)
         admission.close()  # Only the new run's own lock is needed to hand out its first wave.
         derived = dag_run.derive(record, [], now)
-        return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live, budget=budget,
+        return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live,
+                      budget=budget, scheduling_history=scheduling_history,
                       limits=limits, ignored=ignored, carry=carry, say=fast_note, joined=joined)
 
 
@@ -1563,6 +1574,7 @@ def _ready(
     settled: Mapping[str, Any] | Sequence[Mapping[str, str]] | None = None, budget: Mapping[str, int] | None = None,
     limits: dag_run.Limits = dag_run.DEFAULT_LIMITS, ignored: tuple[str, ...] = (), note: str = "",
     carry: Mapping[str, Any] | None = None, joined: bool = False,
+    scheduling_history: list[dict[str, Any]] | None = None,
 ) -> str:
     """``note`` is appended after every instruction the reply builds, so it never stands in for one of them.
     ``carry``: what a define's ``carry_forward`` carried and did not (`dag_run.carry_forward`). ``settled``: the one
@@ -1598,10 +1610,15 @@ def _ready(
     read_workspace = dag_workspace.reader(record, omh_home, kanban_dag_evidence)
     # A joined turn (a card) runs its calls one after the other: only tasks of one call run at the same time.
     together = (backend or {}).get("backend") == "omh" and _joined_turn()
+    scheduling: dict[str, Any] = {}
+    budget_held: list[str] = []
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
         task_budget=task_budget, backend=backend, limits=limits, read_workspace=read_workspace,
-        separate=not slots["independent_completions"] and not together, together=together)
+        separate=not slots["independent_completions"] and not together, together=together,
+        children=children if scheduling_history is None else scheduling_history, scheduling=scheduling,
+        held_for_budget=budget_held,
+        duration_routes=_duration_routes(omh_home, hermes_home) if limits.schedule in ("shadow", "duration") else None)
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1657,6 +1674,13 @@ def _ready(
         dag_run.write_run(path, record)
         derived = derive_for_dispatch(record, children, now, omh_home)
     extra: dict[str, Any] = {"calls": calls, "slots": slots}
+    if scheduling:
+        extra["scheduling"] = scheduling
+    if budget_held:
+        extra["held_for_budget"] = budget_held
+        say = " ".join(part for part in (say, (
+            f"Native handout budget holds {', '.join(budget_held)}. Keep these nodes pending. "
+            "Do not dispatch them or substitute another executor.")) if part)
     backend_say = _backend_say(calls)
     if backend_say:
         say = " ".join(part for part in (say, backend_say) if part)
@@ -2005,8 +2029,32 @@ def delegation_backend(omh_home: Path, hermes_home: Path) -> dict[str, Any] | No
             "identity_local_options": category_options(local_mode, identity_chains, routes)}
 
 
-# The profile settings that move `dag_run.Limits`: `plugins.entries.omh.settings.<name>`, in seconds or a count.
-DAG_LIMIT_SETTINGS = ("dag_stale_after_s", "dag_stuck_after_s", "dag_max_lost_reoffers")
+def _duration_routes(omh_home: Path, hermes_home: Path) -> dict[str, dag_run.DurationRoute]:
+    """Model identities comparable to observed child times. A dynamic or unreadable route stays unknown."""
+    mode = read_backend_mode(hermes_home)
+    if mode["status"] != "read":
+        return {}
+    if mode["backend"] == "model_map":
+        return {item["name"]: (item["provider"], item["model"], item.get("reasoning_effort") or "")
+                for item in mode["options"] if item.get("provider") and item.get("model")}
+    if mode["backend"] != DEFAULT_BACKEND:
+        return {}
+    provider = read_session_provider(hermes_home)
+    routes, _ = load_model_provider_routes(omh_home)
+    result = {}
+    for category, chain in effective_mixture_category_chains(omh_home, hermes_home).items():
+        if chain:
+            alias, effort = chain[0]
+            model, owner = resolve_provider_model(alias, routes=routes)
+            if model and (owner or provider):
+                result[category] = (owner or provider, model, effort)
+    return result
+
+
+# Profile settings under `plugins.entries.omh.settings.<name>`.
+_BUDGET_SETTINGS = ("dag_native_handouts", "dag_verify_handouts")
+DAG_LIMIT_SETTINGS = ("dag_stale_after_s", "dag_stuck_after_s", "dag_max_lost_reoffers", "dag_schedule",
+                      *_BUDGET_SETTINGS)
 
 
 def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
@@ -2019,21 +2067,46 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
     mark under `dag_run.MIN_MARK_SECONDS` is raised to it, a count above
     `dag_run.MAX_LOST_REOFFERS_LIMIT` lowered to it; a value that is not a
     number, or a config this cannot read, keeps the default and is named.
+    ``dag_schedule`` is off, shadow or duration. Native handout limits are
+    frozen for new runs at definition, with a separate verify reserve.
     """
+    config = Path(hermes_home) / "config.yaml"
     try:
-        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+        text = config.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return dag_run.DEFAULT_LIMITS, ()
+        if not config.is_symlink():
+            return dag_run.DEFAULT_LIMITS, ()
+        return dag_run.Limits(invalid_native_budget=True), DAG_LIMIT_SETTINGS
     except (OSError, UnicodeDecodeError):
-        return dag_run.DEFAULT_LIMITS, DAG_LIMIT_SETTINGS
+        return dag_run.Limits(invalid_native_budget=True), DAG_LIMIT_SETTINGS
+    # A host may load flow mappings or aliases that the block reader cannot
+    # interpret. Never turn an unreadable declaration into unlimited work.
+    declared = {key for key in _BUDGET_SETTINGS if key in text and any(
+        re.search(rf"""(?<![\w-]){key}['"]?\s*:""", line)
+        for line in text.splitlines() if not line.lstrip().startswith("#")
+    )}
     values: dict[str, Any] = {}
     ignored: list[str] = []
     for name in DAG_LIMIT_SETTINGS:
         try:
             raw = runtime_paths.plugin_setting_text(text, name)
         except runtime_paths.RuntimeBindingError:
-            return dag_run.DEFAULT_LIMITS, DAG_LIMIT_SETTINGS
-        if raw is None:
+            return dag_run.Limits(invalid_native_budget=bool(declared)), DAG_LIMIT_SETTINGS
+        if raw is None and name not in declared:
+            continue
+        if name in _BUDGET_SETTINGS:
+            if raw is not None and re.fullmatch(r"[0-9]{1,9}", raw.strip()):
+                values[name.removeprefix("dag_")] = int(raw)
+            else:
+                values["invalid_native_budget"] = True
+                ignored.append(name)
+            continue
+        if name == "dag_schedule":
+            mode = raw.strip().lower()
+            if mode in ("off", "shadow", "duration"):
+                values["schedule"] = mode
+            else:
+                ignored.append(name)
             continue
         try:
             number = float(raw.strip())
@@ -2169,6 +2242,11 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     criteria = dag_run.criteria_view(record, derived)
     if criteria is not None:
         payload["criteria"] = criteria
+        if any(item.get("control") for item in criteria["items"]) and not record.get("backend"):
+            payload["behavior_checks"] = (
+                "Before edits, use omh_gather_evidence for each defect with commands=[check,control], "
+                'behavior={"phase":"before","ids":[id]}. During verification use after. '
+                "On reopening, use status to check freshness without rerunning tests. Settled results are historical.")
     carried = dag_run.carried_nodes(record, derived)
     if carried:
         payload["carried"] = carried  # every view lists them, with the run each came from and why
@@ -2286,6 +2364,8 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
         # Added to whatever else the reply says, on every action: a silent child gives no other signal.
         payload["stuck"] = [{"id": node_id, "open_for_s": int(age)} for node_id, age in found]
         say = " ".join(part for part in (say, dag_run.stuck_say(record, derived, found, limits)) if part)
+    if native := dag_run.native_budget(record):
+        payload["native_budget"] = native
     if limits != dag_run.DEFAULT_LIMITS or ignored:
         payload["limits"] = {"stale_after_s": limits.stale_after_s, "stuck_after_s": limits.stuck_after_s,
                              "max_lost_reoffers": limits.max_lost_reoffers}

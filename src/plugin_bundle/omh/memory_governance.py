@@ -99,10 +99,10 @@ def canonical_memory_scope(scope: dict[str, object]) -> dict[str, object]:
     if not isinstance(scope, dict):
         raise ValueError("scope must be a dict")
     
-    allowed_keys = {"kind", "ref"}
-    actual_keys = set(scope.keys())
-    
-    if actual_keys != allowed_keys:
+    # Keep the detailed diagnostics off the common two-key JSON path.
+    if type(scope) is not dict or len(scope) != 2 or "kind" not in scope or "ref" not in scope:
+        allowed_keys = {"kind", "ref"}
+        actual_keys = set(scope.keys())
         unexpected = actual_keys - allowed_keys
         missing = allowed_keys - actual_keys
         if unexpected:
@@ -192,6 +192,11 @@ def build_retention(
     return retention
 
 
+# The encoder's options are constant. Each encode still gets its own
+# recursion markers and walks the complete, current payload.
+_PAYLOAD_ENCODER = json.JSONEncoder(sort_keys=True, separators=(",", ":"))
+
+
 def canonical_payload_digest(artifact: dict[str, object]) -> str:
     """Compute canonical digest of artifact payload (excluding metadata).
     
@@ -228,7 +233,7 @@ def canonical_payload_digest(artifact: dict[str, object]) -> str:
     if "label" in artifact:
         payload["label"] = artifact["label"]
     
-    canonical_json = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+    canonical_json = _PAYLOAD_ENCODER.encode(payload)
     digest = hashlib.sha256(canonical_json.encode('utf-8')).hexdigest()
     
     return digest
