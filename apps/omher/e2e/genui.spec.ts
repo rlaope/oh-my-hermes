@@ -65,5 +65,7 @@ test("a missing local card explains where to view it without showing its key", a
   await page.getByTestId("composer").fill("Show the missing card");
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByText("Open this conversation in Hermes Desktop to view the GenUI card.")).toBeVisible();
+  await expect(page.getByTestId("bot-kami")).toContainText("GenUI");
+  await expect(page.getByTestId("bot-kami")).not.toHaveAccessibleName(new RegExp(key));
   await expect(page.getByText(directive, { exact: true })).toHaveCount(0);
 });

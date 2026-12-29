@@ -86,6 +86,8 @@ export const plain = (raw: string) => {
 const flat = (t: string) =>
   t
     .replace(/```[\s\S]*?```/g, " ")
+    // One-line previews also form the bot button's accessible name. Do not read out a card key.
+    .replace(/^ {0,3}::genui\{id="[a-f0-9]{16}"\}[ \t]*$/gm, "GenUI")
     // list markers at a line's start ("- Fix PR", "* a", "+ b", "1. c", "- [ ] task"): the preview read "…work: - Fi…"
     .replace(/^[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
     .replace(/[`*_>#]/g, "")
