@@ -348,8 +348,8 @@ class KanbanClient:
         text = reason or (latest[0] if latest else None) or result or failure or body or ""
         return replace(ticket, detail=text, updates=updates)
 
-    def list(self, board: str) -> list[Ticket]:
-        return self._read(board)
+    def list(self, board: str, *, details: bool = False) -> list[Ticket]:
+        return self._read(board, details=details)
 
     def boards(self) -> list[BoardInfo]:
         if self.fenced:
