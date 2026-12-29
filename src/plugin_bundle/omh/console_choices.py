@@ -44,6 +44,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
+import sys
 from collections.abc import Mapping
 import json
 from typing import Final
@@ -198,9 +200,30 @@ def session_graphics_marker(omh_home: str, session_id: str, pid: int | None = No
     return os.path.join(omh_home, "runtime", GRAPHICS_DIRNAME, f"s-{graphics_session_key(session_id)}.{owner}")
 
 
+def _windows_pid_alive(pid: int) -> bool:
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return getattr(ctypes, "get_last_error")() != 87  # ERROR_INVALID_PARAMETER
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, ImportError, ValueError):
+        return True
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        return _windows_pid_alive(pid)
     if os.name != "posix":
         return True
     try:
@@ -212,10 +235,37 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _regular_non_link(path: str) -> bool:
+    """True only when `path` is a regular file and neither it nor its parent directories up to `runtime` are symlinks."""
+    if not path:
+        return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    parent = os.path.dirname(path)
+    if parent:
+        try:
+            pinfo = os.lstat(parent)
+            if not stat.S_ISDIR(pinfo.st_mode):
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def _session_has_graphics(omh_home: str, session_id: str) -> bool:
     if not omh_home or not session_id:
         return False
-    folder = os.path.join(omh_home, "runtime", GRAPHICS_DIRNAME)
+    runtime_dir = os.path.join(omh_home, "runtime")
+    folder = os.path.join(runtime_dir, GRAPHICS_DIRNAME)
+    try:
+        if not stat.S_ISDIR(os.lstat(runtime_dir).st_mode) or not stat.S_ISDIR(os.lstat(folder).st_mode):
+            return False
+    except OSError:
+        return False
     prefix = f"s-{graphics_session_key(session_id)}."
     try:
         with os.scandir(folder) as entries:
@@ -224,7 +274,11 @@ def _session_has_graphics(omh_home: str, session_id: str) -> bool:
                 if not name.startswith(prefix):
                     continue
                 suffix = name[len(prefix):]
-                if suffix.isdigit() and _pid_alive(int(suffix)):
+                try:
+                    is_reg = entry.is_file(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_reg and suffix.isdigit() and _pid_alive(int(suffix)):
                     return True
     except OSError:
         return False
@@ -239,12 +293,17 @@ def visuals_line(
     omh_home: str = "",
     session_id: str = "",
 ) -> str:
-    """The show-don't-tell line for a session whose screen draws pictures, else "": on its first turn, and again
-    when a compaction dropped it."""
-    if str(platform or "").strip().casefold() != "tui":
+    """The show-don't-tell line for an attended TUI session whose screen draws pictures, else "": on its first turn,
+    and again when a compaction dropped it."""
+    platform_id = str(platform or "").strip().casefold()
+    if platform_id != "tui" or not attended_turn(platform_id):
         return ""
-    marker = os.environ.get(GRAPHICS_FILE_ENV, "")
-    has_graphics = (bool(marker) and os.path.exists(marker)) or _session_has_graphics(omh_home, session_id)
+    # When a session id and OMH home are known (both shared gateways and direct gateways), rely solely on the
+    # per-session marker so a launching TUI's inherited OMH_GRAPHICS_FILE cannot leak onto another session.
+    if omh_home and session_id:
+        has_graphics = _session_has_graphics(omh_home, session_id)
+    else:
+        has_graphics = _regular_non_link(os.environ.get(GRAPHICS_FILE_ENV, ""))
     if not has_graphics:
         return ""
     return VISUALS_LINE if is_first_turn or _line_dropped(history, VISUALS_LINE) else ""

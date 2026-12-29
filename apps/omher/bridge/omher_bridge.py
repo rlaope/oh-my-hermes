@@ -18148,6 +18148,8 @@ PEER_REFUSED = {
     "apps.keys": "The keys of {label}'s bots are set in omher on {label} itself.",
     "apps.add": "The apps of {label}'s bots are added in omher on {label} itself.",
     "apps.key_set": "The keys of {label}'s bots are set in omher on {label} itself.",
+    # rule 129: GenUI task cards are read from the profile on the computer the bot runs on
+    "genui.component": "GenUI task cards are read on the computer the bot runs on; {label}'s bots run on another one.",
 }
 
 

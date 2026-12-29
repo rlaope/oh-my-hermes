@@ -5,7 +5,6 @@ import type { Bot } from "../../lib/protocol";
 import { useReadAloud } from "../voice/ReadAloud";
 import { Avatar, LiveRing, SourceIcon } from "../../ui";
 import { Markdown } from "./Markdown";
-import { phonePage } from "../../app/remote";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
@@ -151,6 +150,7 @@ export const Bubble = memo(function Bubble({
   onQueueDrop,
   speak,
   speakFallback,
+  genuiBot,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting">
     | { kind: "progress"; text: string };
@@ -197,6 +197,8 @@ export const Bubble = memo(function Bubble({
   speak?: Bot;
   /** Allow browser speechSynthesis fallback when server TTS is unavailable. */
   speakFallback?: boolean;
+  /** Local desktop bot name for read-only GenUI task cards (BOUNDARY rule 129); unset for peers, servers, phones and SESSIONS. */
+  genuiBot?: string;
 }) {
   const narrow = useNarrow();
   if (item.kind === "user") {
@@ -387,7 +389,7 @@ export const Bubble = memo(function Bubble({
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} genuiBot={!passive && speak && !speak.host && !phonePage() ? speak.name : undefined} />
+          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} genuiBot={!passive && !streaming ? genuiBot : undefined} />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}

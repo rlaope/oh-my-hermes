@@ -1442,7 +1442,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 omh_home=omh_home,
                 session_id=session_id,
             )
-            if visuals:
+            if visuals and not (is_first_turn and _lean_file_only_turn(session_tools, kwargs)):
                 context_parts.append(visuals)
         budget_context = context_budget_continuation(
             omh_home, session_id, str(kwargs.get("model", "") or "")

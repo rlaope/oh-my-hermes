@@ -1899,6 +1899,28 @@ class DocPins(unittest.TestCase):
         phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
         self.assertNotIn('"chat.speed"', phone_ops)
 
+    def test_genui_is_local_read_only_and_bounded(self) -> None:
+        self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("genui.component", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text, _tree, fns = _bridge_ast()
+        for block in ("GUARDED_READ_OPS = frozenset(", "PHONE_OPS = frozenset(", "PEER_FORWARD = frozenset("):
+            section = bridge_text.split(block, 1)[1].split(")", 1)[0]
+            self.assertNotIn('"genui.component"', section)
+        peer_refused = bridge_text.split("PEER_REFUSED = {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('"genui.component"', peer_refused)
+        op_src = ast.unparse(fns["op_genui_component"])
+        self.assertIn("self._profile_bot(p)", op_src)
+        self.assertIn("read_genui_task_card", op_src)
+        self.assertNotIn("_call(", op_src)
+        reader_src = ast.unparse(fns["read_genui_task_card"])
+        self.assertIn("read_page_file(home, 'plugin-data', 'genui', 'components'", reader_src)
+        remote_ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"genui.component": { send: "never"', remote_ops)
+        card_src = (UI_SRC / "chat" / "parts" / "GenuiCard.tsx").read_text(encoding="utf-8")
+        for forbidden in ("dangerouslySetInnerHTML", "<iframe", "eval(", "new Function"):
+            self.assertNotIn(forbidden, card_src)
+
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
         self.assertIn('await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,', bridge)
@@ -5280,7 +5302,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
                           "bots.routes_set", "secure.respond", "secure.hold", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
                           "managers.set", "managers.unlock", "managers.lock", "keys.models", "keys.model_set", "keys.model_remove",
-                          "apps.keys", "apps.add", "apps.key_set"])
+                          "apps.keys", "apps.add", "apps.key_set", "genui.component"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mock, usePlatform } from "./term-find-helpers";
 
+const MOCK = String(process.env.OMHER_MOCK_PORT || 5308);
 const key = "0123456789abcdef";
 const directive = `::genui{id="${key}"}`;
 
@@ -9,7 +10,7 @@ test("the Live Ops show_component directive mounts a card and updates it in plac
   await usePlatform(page);
   let rev = 1;
   const reads: Array<{ bot: string; key: string }> = [];
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+  await page.routeWebSocket((url) => url.port === MOCK, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));

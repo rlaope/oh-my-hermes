@@ -31,7 +31,7 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
   const connection = useBridgeConnection();
   useEffect(() => {
     const el = container.current;
-    if (!el) return;
+    if (!el || connection === null || typeof IntersectionObserver === "undefined") return;
     let disposed = false;
     let visible = false;
     let pending = false;
@@ -56,7 +56,9 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
         pending = false;
       }
     };
-    const observer = new IntersectionObserver(([entry]) => {
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
       visible = entry.isIntersecting;
       void refresh();
     });

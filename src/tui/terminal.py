@@ -83,6 +83,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import errno
+import math
 import os
 import re
 import select
@@ -456,7 +457,7 @@ class Terminal:
         self._name_query = XTVERSION_QUERY if self._push_on_answer and name == environ.get("TERM", "") else ""
         # True while the richer key reports are asked for. Asked, not reported: see the module docstring.
         # tmux and screen do not pass the query on, and Terminal.app prints what it does not know.
-        quiet = environ.get("TMUX") or environ.get("STY") or environ.get("TERM_PROGRAM") == "Apple_Terminal"
+        quiet = environ.get("TMUX") or environ.get("STY") or environ.get("TERM_PROGRAM", "").lower() == "apple_terminal"
         self._graphics_query = "" if quiet or environ.get("HERMES_PTY_HOST") == "dashboard" else KITTY_GRAPHICS_QUERY
         self.kitty_graphics = False  # the terminal answered the graphics query `OK`
         self.keyboard_protocol = False
@@ -597,7 +598,7 @@ class Terminal:
             + DEVICE_ATTRIBUTES_QUERY
         )
         data = self._read_answers(timeout)
-        graphics = _KITTY_GRAPHICS_REPLY.search(data)
+        graphics = _KITTY_GRAPHICS_REPLY.search(data) if self._graphics_query else None
         if graphics is not None:  # an answer to a query, never a key
             self.kitty_graphics = graphics.group(1) == b"OK"
             data = data[: graphics.start()] + data[graphics.end() :]
@@ -715,7 +716,8 @@ class Terminal:
             return 2.0
         try:
             rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(self._output, termios.TIOCGWINSZ, bytes(8)))
-            return (height / rows) / (width / cols) or 2.0
+            ratio = (height / rows) / (width / cols)
+            return ratio if math.isfinite(ratio) and 0.5 <= ratio <= 4.0 else 2.0
         except (OSError, ZeroDivisionError):
             return 2.0
 

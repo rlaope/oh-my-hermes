@@ -158,7 +158,7 @@ from .markdown import (
     wrap_prefixed,
 )
 from .motion import ENTER_SECONDS, ENTER_STAGGER, entered, entering
-from .style import NO_COLOR, Line, Span, Style, fill, media_mark
+from .style import NO_COLOR, Line, Span, Style, fill, media_mark, media_of
 from .slash import slash_spans, slash_token_ranges
 from .theme import TOOL_FAMILIES, Theme, agent_style, kind_style, on_band
 from .ui_chart import ChartSnapshot, ChartView
@@ -1235,7 +1235,10 @@ def _user_rows(
     for index, label in enumerate(block.images):
         rows.append((*_output_leads(theme)[0], Span(label, theme.muted)))
         preview = block.previews[index] if index < len(block.previews) else None
-        if preview is not None and (kitty_previews or preview.mode not in (MODE_KITTY, MODE_DIRECT)):
+        if preview is not None and (
+            (kitty_previews and not (pending and preview.mode == MODE_DIRECT))
+            or preview.mode not in (MODE_KITTY, MODE_DIRECT)
+        ):
             indent = _output_leads(theme)[1]
             previewed.update(range(len(rows), len(rows) + len(preview.lines)))
             rows.extend((*indent, *line) for line in preview.lines)
@@ -1651,7 +1654,11 @@ def _rail(style: Style, faint: bool = False) -> Line:
 
 def _within(row: Line, width: int) -> Line:
     """`row` as it is, or cut to `width` on a terminal too narrow for the rail and what hangs on it."""
-    return row if line_width(row) <= width else truncate_line(row, width)
+    if line_width(row) <= width:
+        return row
+    media = media_of(row)
+    trimmed = truncate_line(row, width)
+    return (*trimmed, media_mark(media)) if media is not None else trimmed
 
 
 def _state_style(status: str, theme: Theme, dim: bool = False) -> Style:

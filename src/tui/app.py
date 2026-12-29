@@ -162,7 +162,7 @@ from .inline_image import (
     MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, placed, preview_from,
 )
 from .history import SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_HINTS, HistorySearch, append_entry, history_path, load_history
-from ..plugin_bundle.omh.console_choices import session_graphics_marker
+from ..plugin_bundle.omh.console_choices import _pid_alive, session_graphics_marker
 from .gateway import (
     graphics_marker,
     CANCEL_POLL_SECONDS,
@@ -2326,9 +2326,93 @@ def could_be_drop(text: str) -> bool:
 def unescaped_drop(text: str) -> str:
     """A dropped POSIX path without the shell escapes the terminal put on it (`shot\\ \\(1\\).png`): Hermes reads only
     `\\ `. Anything else, a Windows path included, is returned as it is."""
-    if not text.lstrip().startswith(("/", "~")):
+    if not text.lstrip().startswith(("/", "~", "./", "../")):
         return text
     return re.sub(r"\\([^\w\n])", r"\1", text)
+
+
+_SHOWN_IMAGES_CAP = 256
+
+
+def _safe_graphics_dir(folder: str, *, create: bool) -> bool:
+    """True only when `folder` (`<omh_home>/runtime/tui-graphics`) and its `runtime` parent are real directories."""
+    if not folder:
+        return False
+    runtime_dir = os.path.dirname(folder)
+    if not runtime_dir:
+        return False
+    try:
+        if create:
+            if os.path.lexists(runtime_dir):
+                if not stat.S_ISDIR(os.lstat(runtime_dir).st_mode):
+                    return False
+            else:
+                os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
+            if os.path.lexists(folder):
+                if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    return False
+            else:
+                os.mkdir(folder, 0o700)
+        return stat.S_ISDIR(os.lstat(runtime_dir).st_mode) and stat.S_ISDIR(os.lstat(folder).st_mode)
+    except OSError:
+        return False
+
+
+def _touch_graphics_marker(path: str) -> bool:
+    """Create a graphics marker file with owner-only permissions, refusing symlinked directories or files."""
+    if not path or not _safe_graphics_dir(os.path.dirname(path), create=True):
+        return False
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+            return False
+        fd = os.open(path, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return False
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
+
+
+def _unlink_graphics_marker(path: str) -> None:
+    """Remove a graphics marker only when it is a regular file inside a non-symlinked `tui-graphics` directory."""
+    if not path or not _safe_graphics_dir(os.path.dirname(path), create=False):
+        return
+    try:
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def _sweep_dead_graphics_markers(folder: str, limit: int = 64) -> None:
+    """Best-effort cleanup of stale graphics markers whose owning TUI PID is no longer alive."""
+    if not _safe_graphics_dir(folder, create=False):
+        return
+    checked = 0
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if checked >= limit:
+                    break
+                checked += 1
+                name = entry.name
+                pid_text = name.rpartition(".")[2] if name.startswith("s-") else name
+                if not pid_text.isdigit():
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                if not _pid_alive(int(pid_text)):
+                    with contextlib.suppress(OSError):
+                        os.unlink(entry.path)
+    except OSError:
+        pass
 
 
 def with_label(text: str, label: str) -> str:
@@ -3104,7 +3188,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The preview of each attached image Hermes rendered (`_request_preview`), by its `[Image #N]` label, at most
         # PREVIEW_KEEP of the newest, without the transmit; and the kitty image ids already sent to the terminal.
         self.previews: dict[str, Preview] = {}
-        self.shown_images: set[tuple[str, int, int]] = set()  # tool images drawn, by file revision
+        self.shown_images: dict[tuple[str, int, int], None] = {}  # tool images drawn, by file revision (bounded)
         self.inline_placed: set[int] = set()  # sent to the main screen's image store, the one its placeholders show
         self.rendering: set[str] = set()  # the labels whose `image.render` is still out
         # Echoes of prompts sent with an image still rendering, each with the transcript it is in and the time it is
@@ -3864,6 +3948,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._cancel_dag_resume()
         self._invalidate_diff_pager("session changed")
         self._record_live(left)
+        self.shown_images.clear()
         self._sync_graphics_session_marker()
         self._forget_waits()  # the waits and their end line were the session being left
         write_active_session(self.environ.get("HERMES_TUI_ACTIVE_SESSION_FILE", ""), stored)
@@ -7488,6 +7573,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """
         if isinstance(event, Paste):
             if not event.text:
+                if self.slot is not None:
+                    return True
                 self.composer._clear_visual()
                 self.composer._invalidate_reselection()
                 self._paste("")
@@ -12139,12 +12226,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if preview.mode != MODE_KITTY:
             return preview
         if asked == INLINE_DIRECT:
-            return placed(preview, column, getattr(self.terminal, "cell_ratio", lambda: 2.0)())
+            max_cols = max(1, self.size[0] - column)
+            return placed(preview, column, getattr(self.terminal, "cell_ratio", lambda: 2.0)(), max_cols=max_cols)
         self._send_transmit(preview.image_id, preview.transmit)
         return replace(preview, transmit="")
 
     def _show_tool_image(self, payload: Mapping[str, Any]) -> None:
         """The image a tool call made or looked at (`image_path`), under the call; once per revision of the file."""
+        if payload.get("is_error"):
+            return
         path = payload.get("image_path")
         if not isinstance(path, str) or not path or self.color_depth == NO_COLOR or not self.sid:
             return
@@ -12152,10 +12242,14 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             found = os.stat(path)
         except (OSError, ValueError):
             return
+        if not stat.S_ISREG(found.st_mode):
+            return
         revision = (path, found.st_mtime_ns, found.st_size)
         if revision in self.shown_images:
             return
-        self.shown_images.add(revision)
+        self.shown_images[revision] = None
+        while len(self.shown_images) > _SHOWN_IMAGES_CAP:
+            del self.shown_images[next(iter(self.shown_images))]
         epoch = self.image_epoch
 
         def answer(asked: str, result: dict[str, Any]) -> None:
@@ -12163,7 +12257,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 return
             preview = self._preview_of(asked, result, len(OUTPUT_INDENT) + len(OUTPUT_MARK))
             if preview is not None:
-                self.transcript.add_aside(ImageBlock(os.path.basename(path), preview))
+                caption = clean_text(os.path.basename(path)) or "image"
+                self.transcript.add_aside(ImageBlock(caption, preview))
                 self.dirty = True
 
         self._render_image(path, answer)
@@ -12177,28 +12272,22 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _sync_graphics_session_marker(self) -> None:
         target = ""
-        if self._graphics_announced and self._draws_images() and self.stored_id:
+        session_key = self.stored_id or getattr(self, "sid", "")
+        if self._graphics_announced and self._draws_images() and session_key:
             home = self._omh_home()
             if home is not None:
-                target = session_graphics_marker(str(home), self.stored_id, os.getpid())
+                target = session_graphics_marker(str(home), session_key, os.getpid())
         if self._graphics_session_marker and self._graphics_session_marker != target:
-            with contextlib.suppress(OSError):
-                os.unlink(self._graphics_session_marker)
+            _unlink_graphics_marker(self._graphics_session_marker)
             self._graphics_session_marker = ""
         if target and target != self._graphics_session_marker:
-            try:
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with open(target, "w", encoding="utf-8"):
-                    pass
+            if _touch_graphics_marker(target):
                 self._graphics_session_marker = target
-            except OSError:
-                pass
 
     def clear_graphics(self) -> None:
         """Remove this TUI's per-session graphics marker on exit."""
         if self._graphics_session_marker:
-            with contextlib.suppress(OSError):
-                os.unlink(self._graphics_session_marker)
+            _unlink_graphics_marker(self._graphics_session_marker)
             self._graphics_session_marker = ""
 
     def announce_graphics(self, path: str) -> None:
@@ -12208,12 +12297,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not self._draws_images():
             return
         if path:
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w", encoding="utf-8"):
-                    pass
-            except OSError:
-                pass
+            _sweep_dead_graphics_markers(os.path.dirname(path))
+            _touch_graphics_marker(path)
         self._sync_graphics_session_marker()
 
     def _preview_over(self, label: str) -> bool:
@@ -16329,8 +16414,7 @@ def main(
         _say(stderr, attach_message(environ))
         return 1
     marker = graphics_marker(environ)
-    with contextlib.suppress(OSError):
-        os.unlink(marker)  # an earlier process with this pid
+    _unlink_graphics_marker(marker)  # an earlier process with this pid
     try:
         client = make_client(gateway_spawn(environ))
     except GatewayUnavailable as error:
@@ -16362,8 +16446,7 @@ def main(
             client.close(grace=CLOSE_GRACE_SECONDS, terminate_grace=TERMINATE_GRACE_SECONDS)
         finally:
             _restore_signals(previous_handlers)
-            with contextlib.suppress(OSError):
-                os.unlink(marker)
+            _unlink_graphics_marker(marker)
             if built and hasattr(built[-1], "clear_graphics"):
                 built[-1].clear_graphics()
             _record_session_end(environ, built, code, signalled)

@@ -129,6 +129,59 @@ class VisualsLineTests(unittest.TestCase):
             stub._sync_graphics_session_marker()
             self.assertFalse(os.path.exists(second))
 
+    def test_placed_clamps_width_and_preserves_media_mark_on_narrow_redraw(self) -> None:
+        preview = placed(Preview(MODE_KITTY, 64, 3, (), TRANSMIT, 42), 7, 2.5, max_cols=40)
+        self.assertEqual(preview.cols, 40)
+        self.assertIn("c=40,r=3", media_of(preview.lines[2]) or "")
+        # Narrowing the transcript below the preview width still preserves the media mark.
+        transcript = Transcript()
+        transcript.add_aside(UserBlock("look", images=("[Image #1]",), previews=(preview,)))
+        lines = transcript.take_stable_lines(20, DEFAULT_THEME, final=True)
+        self.assertEqual(sum(media_of(line) is not None for line in lines), 1)
+
+    def test_symlinked_graphics_marker_is_refused_and_shared_gateway_isolates_env(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            # A shared gateway that inherited TUI 1's OMH_GRAPHICS_FILE must not leak visuals onto sess-b.
+            inherited = os.path.join(home, "runtime", "tui-graphics", str(os.getpid()))
+            os.makedirs(os.path.dirname(inherited), exist_ok=True)
+            with open(inherited, "w", encoding="utf-8"):
+                pass
+            with patch.dict(os.environ, {GRAPHICS_FILE_ENV: inherited}):
+                self.assertEqual(visuals_line("tui", [], is_first_turn=True, omh_home=home, session_id="sess-b"), "")
+            victim = os.path.join(home, "keep.txt")
+            with open(victim, "w", encoding="utf-8") as handle:
+                handle.write("important")
+            link = session_graphics_marker(home, "sess-link", os.getpid())
+            try:
+                os.symlink(victim, link)
+            except OSError as exc:
+                self.skipTest(f"symlinks unavailable: {exc}")
+            # Reader refuses symlinked marker and writer refuses to truncate target.
+            with patch.dict(os.environ, {GRAPHICS_FILE_ENV: link}):
+                self.assertEqual(visuals_line("tui", [], is_first_turn=True, omh_home=home, session_id="sess-link"), "")
+                self.assertEqual(visuals_line("tui", [], is_first_turn=True), "")
+            stub = object.__new__(App)
+            stub.environ = {"OMH_HOME": home}
+            stub.terminal = type("Term", (), {"kitty_graphics": True})()
+            stub.color_depth = TRUECOLOR
+            stub.stored_id = "sess-link"
+            stub._graphics_announced = False
+            stub._graphics_session_marker = ""
+            stub.announce_graphics(link)
+            with open(victim, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "important")
+
+    def test_unattended_tui_gets_no_visuals_line_and_relative_drops_unescape(self) -> None:
+        from omh.tui.app import unescaped_drop
+
+        self.assertEqual(unescaped_drop("./shot\\ \\(1\\).png"), "./shot (1).png")
+        self.assertEqual(unescaped_drop("../shot\\ \\&\\ 2.png"), "../shot & 2.png")
+        self.assertEqual(unescaped_drop("C:\\Users\\a\\shot.png"), "C:\\Users\\a\\shot.png")
+        with tempfile.NamedTemporaryFile() as marker, patch.dict(
+            os.environ, {GRAPHICS_FILE_ENV: marker.name, "HERMES_SINGLE_QUERY_SESSION": "1"}
+        ):
+            self.assertEqual(visuals_line("tui", [], is_first_turn=True), "")
+
 
 if __name__ == "__main__":
     unittest.main()

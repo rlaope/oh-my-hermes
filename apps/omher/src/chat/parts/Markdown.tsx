@@ -60,10 +60,10 @@ export const Markdown = memo(function Markdown({ text, allowImages = true, genui
     const base = resolve ? [...plain, [remarkMentions, { resolve }] as const] : plain;
     return genui ? [...base, remarkGenui] : base;
   }, [resolve, genui]);
-  const paragraph = useMemo<Components["p"]>(() => genuiBot ? ({ node, ...p }) => {
+  const paragraph = useMemo<Components["p"]>(() => genui && genuiBot ? ({ node, ...p }) => {
     const key = node?.properties["data-genui-key"];
     return typeof key === "string" ? <GenuiCard key={`${genuiBot}:${key}`} bot={genuiBot} componentKey={key} /> : <p {...p} />;
-  } : undefined, [genuiBot]);
+  } : undefined, [genui, genuiBot]);
   const simple = genui ? null : simpleParagraph(text);
   if (simple) return simple;
   return (
