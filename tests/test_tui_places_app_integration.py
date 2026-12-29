@@ -71,6 +71,38 @@ class PlacesAppTests(unittest.TestCase):
                 self.assertEqual(self.app.pager.place, place)
                 self.key("q")
 
+    def test_board_preview_shows_the_ticket_body_and_comments(self):
+        with sqlite3.connect(self.home / "kanban.db") as db:
+            db.executescript("""
+                CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, block_kind TEXT,
+                    claim_lock TEXT, worker_pid INTEGER, current_run_id INTEGER, model_override TEXT,
+                    provider_override TEXT, priority INTEGER, created_at INTEGER, body TEXT, result TEXT,
+                    last_failure_error TEXT);
+                CREATE TABLE task_runs (id INTEGER, task_id TEXT, summary TEXT, started_at INTEGER,
+                    ended_at INTEGER, metadata TEXT);
+                CREATE TABLE task_comments (id INTEGER, task_id TEXT, author TEXT, body TEXT, created_at INTEGER);
+                CREATE TABLE task_events (id INTEGER, task_id TEXT, kind TEXT, payload TEXT, run_id INTEGER);
+                INSERT INTO tasks (id, title, status, body) VALUES
+                    ('t_1234abcd', 'Plan the release', 'todo', 'Ship the changelog first');
+                INSERT INTO task_comments VALUES (1, 't_1234abcd', 'writer', 'Draft is ready', 1);
+            """)
+        db.close()
+        for cols, keys in ((120, ()), (80, (ENTER,))):  # split previews at once; narrow after Enter
+            with self.subTest(cols=cols):
+                self.app, self.client = make_app(cols=cols, environ={"HERMES_HOME": str(self.home),
+                                                                    "OMH_HOME": str(self.home)})
+                self.addCleanup(self.app._stop_places)
+                send(self.app, "/places board")
+
+                def screen():
+                    self.app._render()
+                    return "\n".join(self.app.terminal.screen.lines())
+
+                self.until(lambda: "Plan the release" in screen())
+                for key in keys:
+                    self.app._on_input(Key(key, ""))
+                assert_contains(self, screen(), "Ship the changelog first", "writer: Draft is ready")
+
     def test_ctrl_s_ranks_unread_and_preserves_composer(self):
         self.app.composer.replace(0, 0, "unsent draft")
         self.app.composer.caret = 3
