@@ -251,6 +251,10 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
             self.assertEqual(index["entries"][0]["tree_sha"], TREE)
 
 
+def _verify_bundle(path):
+    return run_cli(_versioned_bundle_args("--verify", path, "--json"), output_json=False)
+
+
 class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
     def test_cli_default_home_resolves_missing_relative_omh_verify_path(self) -> None:
         with temporary_root() as root:
@@ -277,10 +281,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                     self.assertFalse((repo / ".omh").exists())
 
                     os.chdir(repo)
-                    status, stdout, stderr = run_cli(
-                        _versioned_bundle_args("--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"),
-                        output_json=False,
-                    )
+                    status, stdout, stderr = _verify_bundle(".omh/runtime/release-evidence/0.0.0.json")
                     self.assertEqual(status, 0, stderr)
                     self.assertEqual(json.loads(stdout)["verification"], "matching")
 
@@ -290,17 +291,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                         json.dumps({"schema_version": "omh_release_evidence_bundle/v1", "version": "0.0.0"}),
                         encoding="utf-8",
                     )
-                    status, stdout, _ = run_cli(
-                        _versioned_bundle_args("--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"),
-                        output_json=False,
-                    )
+                    status, stdout, _ = _verify_bundle(".omh/runtime/release-evidence/0.0.0.json")
                     self.assertEqual(status, 1)
                     self.assertEqual(json.loads(stdout)["verification"], "legacy_schema")
 
-                    status, stdout, _ = run_cli(
-                        _versioned_bundle_args("--verify", "runtime/release-evidence/0.0.0.json", "--json"),
-                        output_json=False,
-                    )
+                    status, stdout, _ = _verify_bundle("runtime/release-evidence/0.0.0.json")
                     self.assertEqual(status, 1)
                     self.assertEqual(json.loads(stdout)["verification"], "missing")
             finally:

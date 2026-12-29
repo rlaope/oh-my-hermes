@@ -89,6 +89,10 @@ def _discord_refactor(**options):
     )
 
 
+def _forbid_route_plan(chat_module, reason):
+    return _forbid_call(chat_module, "build_workflow_route_plan", reason)
+
+
 class EfficiencyContractTests(unittest.TestCase):
     def _assert_cache_reused(self, cache_info) -> None:
         self.assertEqual(cache_info.misses, 1)
@@ -1583,10 +1587,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with _forbid_call(
             chat_module, "recommend_skills", "feedback-triage fast path should skip scoring",
-        ), _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "feedback-triage fast path should not build route plans",
-        ):
+        ), _forbid_route_plan(chat_module, "feedback-triage fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1607,10 +1608,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with _forbid_call(
             chat_module, "recommend_skills", "product-shaping fast path should skip scoring",
-        ), _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "product-shaping fast path should not build route plans",
-        ):
+        ), _forbid_route_plan(chat_module, "product-shaping fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1689,10 +1687,7 @@ class EfficiencyContractTests(unittest.TestCase):
             ("project-scoped instincts with promotion review", "instinct-ledger"),
         )
 
-        with _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "single-workflow fast paths should not build route plans",
-        ):
+        with _forbid_route_plan(chat_module, "single-workflow fast paths should not build route plans"):
             for message, expected_skill in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1755,10 +1750,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with _forbid_call(
             chat_module, "recommend_skills", "guarded operator fast paths should skip scoring",
-        ), _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "guarded operator fast paths should not build route plans",
-        ):
+        ), _forbid_route_plan(chat_module, "guarded operator fast paths should not build route plans"):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1792,10 +1784,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with _forbid_call(
             chat_module, "recommend_skills", "agent-ops status fast path should skip scoring",
-        ), _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "agent-ops status fast path should not build route plans",
-        ):
+        ), _forbid_route_plan(chat_module, "agent-ops status fast path should not build route plans"):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
@@ -1849,10 +1838,7 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with _forbid_call(
             chat_module, "recommend_skills", "natural single-workflow fast paths should skip scoring",
-        ), _forbid_call(
-            chat_module, "build_workflow_route_plan",
-            "natural single-workflow fast paths should not build route plans",
-        ):
+        ), _forbid_route_plan(chat_module, "natural single-workflow fast paths should not build route plans"):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):

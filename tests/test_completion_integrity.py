@@ -415,6 +415,10 @@ class CompletionIntegrityGuardDeletionTests(unittest.TestCase):
         self.assertFalse(verdict["refused"])
 
 
+def _record_checkpoint(paths, goal, summary, evidence):
+    return record_goal_checkpoint(paths, goal, summary, criteria_refs=["AC001"], evidence_refs=[evidence])
+
+
 class CompletionIntegrityGuardDeletionGateIntegrationTests(unittest.TestCase):
     _GUARD_DIFF = (
         "@@\n"
@@ -427,12 +431,9 @@ class CompletionIntegrityGuardDeletionGateIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             create_goal_ledger(paths, "Simplify the gate", ["Criterion one"], goal_id="goal-guard-deletion")
-            record_goal_checkpoint(
-                paths,
-                "goal-guard-deletion",
-                "Simplified the permission gate",
-                criteria_refs=["AC001"],
-                evidence_refs=["uv run python -m unittest tests/test_gate.py"],
+            _record_checkpoint(
+                paths, "goal-guard-deletion", "Simplified the permission gate",
+                "uv run python -m unittest tests/test_gate.py",
             )
 
             gate = build_goal_completion_gate(paths, "goal-guard-deletion")
@@ -466,9 +467,7 @@ class CompletionGateIntegrityIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             create_goal_ledger(paths, "Ship the retry path", ["Criterion one"], goal_id="goal-placeholder")
-            record_goal_checkpoint(
-                paths, "goal-placeholder", "Wired the retry path", criteria_refs=["AC001"], evidence_refs=["TBD"]
-            )
+            _record_checkpoint(paths, "goal-placeholder", "Wired the retry path", "TBD")
 
             gate = build_goal_completion_gate(paths, "goal-placeholder")
 
@@ -482,13 +481,7 @@ class CompletionGateIntegrityIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             create_goal_ledger(paths, "Ship the retry path", ["Criterion one"], goal_id="goal-unproven")
-            record_goal_checkpoint(
-                paths,
-                "goal-unproven",
-                "Fixed and verified the retry path",
-                criteria_refs=["AC001"],
-                evidence_refs=["notes/handoff.md"],
-            )
+            _record_checkpoint(paths, "goal-unproven", "Fixed and verified the retry path", "notes/handoff.md")
 
             gate = build_goal_completion_gate(paths, "goal-unproven")
 
@@ -499,12 +492,9 @@ class CompletionGateIntegrityIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             create_goal_ledger(paths, "Ship the retry path", ["Criterion one"], goal_id="goal-clean")
-            record_goal_checkpoint(
-                paths,
-                "goal-clean",
-                "Fixed and verified the retry path",
-                criteria_refs=["AC001"],
-                evidence_refs=["uv run python -m unittest tests/test_retry.py"],
+            _record_checkpoint(
+                paths, "goal-clean", "Fixed and verified the retry path",
+                "uv run python -m unittest tests/test_retry.py",
             )
 
             gate = build_goal_completion_gate(paths, "goal-clean")

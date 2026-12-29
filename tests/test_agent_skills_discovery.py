@@ -942,6 +942,13 @@ def _probe_repo_opencode(case, version_probe):
     return evidence(case.project, case.home, scopes=("repo",), probe_opencode=True, version_probe=version_probe)
 
 
+def _assert_discovery_status(case, receipt, outcome, reason, cleanup):
+    return case.assertEqual(
+        (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
+        (outcome, reason, cleanup),
+    )
+
+
 class OpencodeDiscoveryProbeTests(Roots):
     """`opencode debug skill`: the parse, the child run, and the receipt that carries it."""
 
@@ -1095,20 +1102,14 @@ class OpencodeDiscoveryProbeTests(Roots):
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(asd.shutil, "which", return_value=None):
             payload = _probe_repo_opencode(self, lambda host: ("observed", "1.19.0"))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "executable_missing", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "executable_missing", "nothing_created")
         self.assertEqual(payload["unobserved_probes"], [])
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(
             asd.shutil, "which", return_value=self.executable
         ):
             payload = _probe_repo_opencode(self, lambda host: ("executable_missing", None))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "host_version_unobserved", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "host_version_unobserved", "nothing_created")
         bare = Path(self.project.parent) / "bare-project"
         bare.mkdir()
         with patch.object(probe, "run_listing", side_effect=spawned), patch.object(
@@ -1116,10 +1117,7 @@ class OpencodeDiscoveryProbeTests(Roots):
         ):
             payload = evidence(bare, self.home, scopes=("repo",), probe_opencode=True, version_probe=lambda host: ("observed", "1.19.0"))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("not_observed", "pack_not_installed", "nothing_created"),
-        )
+        _assert_discovery_status(self, receipt, "not_observed", "pack_not_installed", "nothing_created")
 
     def test_a_failed_cleanup_holds_and_is_named(self):
         created: list[str] = []
@@ -1136,10 +1134,7 @@ class OpencodeDiscoveryProbeTests(Roots):
         ):
             payload = self.run_observed(Mock(return_value=self.completed(self.listing())))
         receipt = receipt_of(payload, "opencode", "repo")
-        self.assertEqual(
-            (receipt["stages"][1]["outcome"], receipt["stages"][1]["reason"], receipt["cleanup"]),
-            ("hold", "probe_failed", "probe_temp_roots_left"),
-        )
+        _assert_discovery_status(self, receipt, "hold", "probe_failed", "probe_temp_roots_left")
         self.assertEqual(
             payload["unobserved_probes"], [{"host": "opencode", "scope": "repo", "reason": "probe_failed"}]
         )

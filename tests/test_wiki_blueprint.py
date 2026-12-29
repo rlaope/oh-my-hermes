@@ -36,13 +36,13 @@ class AudienceTests(unittest.TestCase):
         self.assertEqual(normalize_audience("a handful of robots"), UNKNOWN_AUDIENCE)
 
 
+def _models_for_knowledge(audience, knowledge_type, destination):
+    return select_models(audience=audience, knowledge_types=(knowledge_type,), destination_kind=destination)
+
+
 class ModelSelectionTests(unittest.TestCase):
     def test_knowledge_type_outranks_audience_default(self) -> None:
-        primary, _ = select_models(
-            audience="team",
-            knowledge_types=("decisions we keep relitigating",),
-            destination_kind="notion_knowledge_base",
-        )
+        primary, _ = _models_for_knowledge("team", "decisions we keep relitigating", "notion_knowledge_base")
         self.assertEqual(primary.name, "Decision log (ADR)")
 
     def test_audience_default_applies_without_knowledge_types(self) -> None:
@@ -52,11 +52,7 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertEqual(team.name, "Diátaxis")
 
     def test_repo_destination_pulls_in_docs_as_code(self) -> None:
-        _, alternative = select_models(
-            audience="team",
-            knowledge_types=("onboarding",),
-            destination_kind="markdown_folder",
-        )
+        _, alternative = _models_for_knowledge("team", "onboarding", "markdown_folder")
         self.assertEqual(alternative.name, "Docs-as-code")
 
     def test_unstated_destination_is_not_a_repository_signal(self) -> None:
@@ -71,21 +67,13 @@ class ModelSelectionTests(unittest.TestCase):
 
     def test_audience_outranks_knowledge_type_when_the_model_does_not_fit(self) -> None:
         """A solo developer documenting a repo matches docs-as-code on content, not on audience."""
-        primary, alternative = select_models(
-            audience="personal",
-            knowledge_types=("code",),
-            destination_kind="markdown_folder",
-        )
+        primary, alternative = _models_for_knowledge("personal", "code", "markdown_folder")
         self.assertNotEqual(primary.name, "Docs-as-code")
         # Demoted, not dropped: its audience note explains what it would cost.
         self.assertEqual(alternative.name, "Docs-as-code")
 
     def test_fallback_alternative_fits_the_audience(self) -> None:
-        _, alternative = select_models(
-            audience="organization",
-            knowledge_types=("procedures",),
-            destination_kind="local_markdown_folder",
-        )
+        _, alternative = _models_for_knowledge("organization", "procedures", "local_markdown_folder")
         self.assertNotEqual(alternative.name, "PARA")
         self.assertIn("organization", wiki_pattern(alternative.name).suits_audiences)
 

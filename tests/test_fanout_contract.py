@@ -431,6 +431,10 @@ def _run_dry_args(owner: str, repo: Path, goal: tuple[str, ...], *options: str) 
     return ["coding", "run", "--owner", owner, "--goal", *goal, "--repo-root", str(repo), *options, "--dry-run"]
 
 
+def _forbid_git_resolution():
+    return mock.patch("subprocess.run", side_effect=AssertionError("git resolution ran"))
+
+
 class FanoutCliTests(unittest.TestCase):
     def _record_split(self, base: list[str], root: Path) -> str:
         result = run_cli(
@@ -566,10 +570,7 @@ class FanoutCliTests(unittest.TestCase):
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
+            with _forbid_git_resolution():
                 status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
@@ -588,10 +589,7 @@ class FanoutCliTests(unittest.TestCase):
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
+            with _forbid_git_resolution():
                 status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
@@ -737,10 +735,7 @@ class FanoutCliTests(unittest.TestCase):
             goal = root / "goal.txt"
             goal.write_text("different goal", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
+            with _forbid_git_resolution():
                 status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
@@ -805,10 +800,7 @@ class FanoutCliTests(unittest.TestCase):
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
+            with _forbid_git_resolution():
                 status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)

@@ -270,6 +270,14 @@ def _capture_glossary(paths, *, stage):
     return project_terms_capture.capture_project_terms_file(paths, from_file="PROJECT_TERMS.md", stage=stage)
 
 
+def _invalid_document_case(name, old, new, error):
+    return (name, _VALID_DOCUMENT.replace(old, new), error)
+
+
+def _read_project_terms(root):
+    return project_terms_capture._read_repository_project_terms(root, "PROJECT_TERMS.md")
+
+
 class ProjectTermsCaptureTests(unittest.TestCase):
     def test_windows_cross_api_snapshots_ignore_only_incompatible_ctime(self) -> None:
         before = SimpleNamespace(
@@ -647,10 +655,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_repository_root_must_not_be_symlink",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    linked_root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(linked_root)
 
             target = base / "outside-project-terms.md"
             target.write_bytes(_VALID_DOCUMENT)
@@ -663,10 +668,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_source_must_not_be_symlink",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
     def test_identity_checked_fallback_preserves_over_budget_and_unsafe_refusals(self) -> None:
         cases = (
@@ -675,12 +677,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 _VALID_DOCUMENT + b" " * (65_537 - len(_VALID_DOCUMENT)),
                 "project_terms_source_too_large",
             ),
-            (
-                "unsafe",
-                _VALID_DOCUMENT.replace(
-                    b"A quarterly account review.",
-                    b"password=hunter2",
-                ),
+            _invalid_document_case(
+                "unsafe", b"A quarterly account review.", b"password=hunter2",
                 "unsafe_project_terms_value",
             ),
         )
@@ -730,10 +728,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_source_changed_while_reading",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
             self.assertTrue(swapped)
 
@@ -765,10 +760,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     "project_terms_repository_root_changed_while_reading",
                 ),
             ):
-                project_terms_capture._read_repository_project_terms(
-                    root,
-                    "PROJECT_TERMS.md",
-                )
+                _read_project_terms(root)
 
             self.assertTrue(swapped)
 
@@ -1426,29 +1418,19 @@ class ProjectTermsParserTests(unittest.TestCase):
             ("metadata_without_term", preamble + b"  definition: Detached.\n", "project_terms_metadata_without_term"),
             ("unknown_locale", _VALID_DOCUMENT.replace(b"localized[ko]", b"localized[not_a_locale]"), "unknown_project_terms_locale"),
             ("duplicate_domain", _VALID_DOCUMENT.replace(b"## domain: sales", b"## domain: delivery"), "duplicate_project_terms_domain"),
-            (
-                "duplicate_metadata",
-                _VALID_DOCUMENT.replace(
-                    b"  say-instead: handoff",
-                    b"  definition: Duplicate.\n  say-instead: handoff",
-                ),
-                "duplicate_project_terms_metadata",
+            _invalid_document_case(
+                "duplicate_metadata", b"  say-instead: handoff",
+                b"  definition: Duplicate.\n  say-instead: handoff", "duplicate_project_terms_metadata",
             ),
-            (
-                "duplicate_mapping",
-                _VALID_DOCUMENT.replace(
-                    b"- workflow-hint: `ralplan`",
-                    b"- term: `dispatch packet` = `handoff`\n- workflow-hint: `ralplan`",
-                ),
+            _invalid_document_case(
+                "duplicate_mapping", b"- workflow-hint: `ralplan`",
+                b"- term: `dispatch packet` = `handoff`\n- workflow-hint: `ralplan`",
                 "duplicate_project_terms_mapping",
             ),
             ("mapping_conflict", conflict, "conflicting_project_terms_mapping"),
-            (
-                "duplicate_hint",
-                _VALID_DOCUMENT.replace(
-                    b"- workflow-hint: `ralplan`",
-                    b"- workflow-hint: `ralplan`\n- workflow-hint: `ralplan`",
-                ),
+            _invalid_document_case(
+                "duplicate_hint", b"- workflow-hint: `ralplan`",
+                b"- workflow-hint: `ralplan`\n- workflow-hint: `ralplan`",
                 "duplicate_project_terms_workflow_hint",
             ),
             (
@@ -1457,19 +1439,14 @@ class ProjectTermsParserTests(unittest.TestCase):
                 "unknown_project_terms_workflow_hint",
             ),
             *(
-                (
-                    f"unsafe_{index}",
-                    _VALID_DOCUMENT.replace(b"A quarterly account review.", value),
+                _invalid_document_case(
+                    f"unsafe_{index}", b"A quarterly account review.", value,
                     "unsafe_project_terms_value",
                 )
                 for index, value in enumerate(unsafe_values)
             ),
-            (
-                "long_definition",
-                _VALID_DOCUMENT.replace(
-                    b"A quarterly account review.",
-                    b"x" * 241,
-                ),
+            _invalid_document_case(
+                "long_definition", b"A quarterly account review.", b"x" * 241,
                 "invalid_project_terms_value_length",
             ),
             ("mapping_limit", preamble + repeated_mappings, "too_many_project_terms_mappings"),

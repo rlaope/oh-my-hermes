@@ -210,6 +210,18 @@ class CanonicalUlwWorkflowNameTests(unittest.TestCase):
         self.assertEqual(selected, "ulw-qa")
 
 
+def _policy_contract(category, phase, quality_tier, *, output, ladder, action, template):
+    return {
+        "category": category,
+        "phase": phase,
+        "quality_tier": quality_tier,
+        "output": output,
+        "ladder": ladder,
+        "action": action,
+        "template": template,
+    }
+
+
 class RouterContentTests(unittest.TestCase):
     def test_ulw_context_is_a_workflow_engine(self) -> None:
         definitions = {definition.name: definition for definition in builtin_definitions()}
@@ -2595,141 +2607,83 @@ class RouterContentTests(unittest.TestCase):
         harnesses = {harness.name: harness for harness in builtin_harnesses()}
         templates = {template.name: template for template in builtin_skill_templates()}
         expected = {
-            "workspace-audit": {
-                "category": "operations",
-                "phase": "workspace-audit",
-                "quality_tier": "workspace-audit-gated",
-                "output": "surface_inventory/v1",
-                "ladder": "capability_gap_matrix_prepared",
-                "action": "prepare_workspace_audit",
-                "template": "config_security_findings/v1",
-            },
-            "production-audit": {
-                "category": "review",
-                "phase": "production-readiness",
-                "quality_tier": "production-readiness-gated",
-                "output": "readiness_matrix/v1",
-                "ladder": "release_gate_verdict_recorded",
-                "action": "prepare_production_audit",
-                "template": "rollback_and_monitoring_plan/v1",
-            },
-            "verification-gate": {
-                "category": "verification",
-                "phase": "verification-gate",
-                "quality_tier": "verification-gated",
-                "output": "verification_matrix/v1",
-                "ladder": "claim_verdict_recorded",
-                "action": "prepare_verification_gate",
-                "template": "observed_check_results/v1",
-            },
-            "build-failure-triage": {
-                "category": "verification",
-                "phase": "build-failure-triage",
-                "quality_tier": "build-failure-triage-gated",
-                "output": "failure_log_digest/v1",
-                "ladder": "failure_cluster_matrix_prepared",
-                "action": "prepare_build_failure_triage",
-                "template": "minimal_fix_handoff/v1",
-            },
-            "agent-evaluation": {
-                "category": "operations",
-                "phase": "agent-evaluation",
-                "quality_tier": "agent-eval-gated",
-                "output": "paired_run_decision/v2",
-                "ladder": "selection_recommendation_recorded",
-                "action": "prepare_agent_evaluation",
-                "template": "paired_run_decision/v2",
-            },
-            "rules-distill": {
-                "category": "knowledge",
-                "phase": "rules-distillation",
-                "quality_tier": "rules-distillation-gated",
-                "output": "principle_candidate_set/v1",
-                "ladder": "review_state_recorded",
-                "action": "prepare_rules_distillation",
-                "template": "duplication_conflict_report/v1",
-            },
-            "codebase-onboarding": {
-                "category": "planning",
-                "phase": "codebase-onboarding",
-                "quality_tier": "onboarding-gated",
-                "output": "repo_map/v1",
-                "ladder": "first_task_runway_prepared",
-                "action": "prepare_codebase_onboarding",
-                "template": "first_task_runway/v1",
-            },
-            "codegraph-refresh": {
-                "category": "planning",
-                "phase": "codegraph-refresh",
-                "quality_tier": "codegraph-gated",
-                "output": "codegraph_command_plan/v1",
-                "ladder": "codegraph_handoff_observed_when_available",
-                "action": "prepare_codegraph_refresh",
-                "template": ".omh/codegraph/codegraph.json",
-            },
-            "skill-scout": {
-                "category": "operations",
-                "phase": "skill-scout",
-                "quality_tier": "workflow-surface-gated",
-                "output": "skill_scout_recommendation/v1",
-                "ladder": "external_candidates_reviewed_when_observed",
-                "action": "prepare_skill_scout",
-                "template": "skill_adoption_decision_matrix/v1",
-            },
-            "agent-debug": {
-                "category": "operations",
-                "phase": "agent-debug",
-                "quality_tier": "workflow-surface-gated",
-                "output": "agent_debug_report/v1",
-                "ladder": "failure_state_captured",
-                "action": "prepare_agent_debug",
-                "template": "contained_recovery_action/v1",
-            },
-            "failure-signal-audit": {
-                "category": "review",
-                "phase": "failure-signal-audit",
-                "quality_tier": "workflow-surface-gated",
-                "output": "failure_signal_audit_plan/v1",
-                "ladder": "fallback_risk_matrix_prepared",
-                "action": "prepare_failure_signal_audit",
-                "template": "false_green_status_review/v1",
-            },
-            "accessibility-audit": {
-                "category": "accessibility",
-                "phase": "accessibility-audit",
-                "quality_tier": "accessibility-audit-gated",
-                "output": "wcag_success_criteria_matrix/v1",
-                "ladder": "focus_keyboard_trace_recorded_when_available",
-                "action": "prepare_accessibility_audit",
-                "template": "screen_reader_announcement_map/v1",
-            },
-            "instinct-ledger": {
-                "category": "optimization",
-                "phase": "instinct-ledger",
-                "quality_tier": "workflow-surface-gated",
-                "output": "instinct_ledger_plan/v1",
-                "ladder": "atomic_instinct_candidates_prepared",
-                "action": "prepare_instinct_ledger",
-                "template": "instinct_candidate/v1",
-            },
-            "context-budget-review": {
-                "category": "observability",
-                "phase": "context-budget-review",
-                "quality_tier": "context-budget-gated",
-                "output": "must_keep_context_pack/v1",
-                "ladder": "overflow_recovery_route_prepared",
-                "action": "prepare_context_budget_review",
-                "template": "budget_risk_register/v1",
-            },
-            "security-safety-review": {
-                "category": "review",
-                "phase": "security-safety-review",
-                "quality_tier": "security-safety-gated",
-                "output": "threat_surface_map/v1",
-                "ladder": "safe_action_policy_recorded",
-                "action": "prepare_security_safety_review",
-                "template": "prompt_injection_risk_review/v1",
-            },
+            "workspace-audit": _policy_contract(
+                "operations", "workspace-audit", "workspace-audit-gated", output="surface_inventory/v1",
+                ladder="capability_gap_matrix_prepared", action="prepare_workspace_audit",
+                template="config_security_findings/v1",
+            ),
+            "production-audit": _policy_contract(
+                "review", "production-readiness", "production-readiness-gated",
+                output="readiness_matrix/v1", ladder="release_gate_verdict_recorded",
+                action="prepare_production_audit", template="rollback_and_monitoring_plan/v1",
+            ),
+            "verification-gate": _policy_contract(
+                "verification", "verification-gate", "verification-gated",
+                output="verification_matrix/v1", ladder="claim_verdict_recorded",
+                action="prepare_verification_gate", template="observed_check_results/v1",
+            ),
+            "build-failure-triage": _policy_contract(
+                "verification", "build-failure-triage", "build-failure-triage-gated",
+                output="failure_log_digest/v1", ladder="failure_cluster_matrix_prepared",
+                action="prepare_build_failure_triage", template="minimal_fix_handoff/v1",
+            ),
+            "agent-evaluation": _policy_contract(
+                "operations", "agent-evaluation", "agent-eval-gated", output="paired_run_decision/v2",
+                ladder="selection_recommendation_recorded", action="prepare_agent_evaluation",
+                template="paired_run_decision/v2",
+            ),
+            "rules-distill": _policy_contract(
+                "knowledge", "rules-distillation", "rules-distillation-gated",
+                output="principle_candidate_set/v1", ladder="review_state_recorded",
+                action="prepare_rules_distillation", template="duplication_conflict_report/v1",
+            ),
+            "codebase-onboarding": _policy_contract(
+                "planning", "codebase-onboarding", "onboarding-gated", output="repo_map/v1",
+                ladder="first_task_runway_prepared", action="prepare_codebase_onboarding",
+                template="first_task_runway/v1",
+            ),
+            "codegraph-refresh": _policy_contract(
+                "planning", "codegraph-refresh", "codegraph-gated", output="codegraph_command_plan/v1",
+                ladder="codegraph_handoff_observed_when_available", action="prepare_codegraph_refresh",
+                template=".omh/codegraph/codegraph.json",
+            ),
+            "skill-scout": _policy_contract(
+                "operations", "skill-scout", "workflow-surface-gated",
+                output="skill_scout_recommendation/v1",
+                ladder="external_candidates_reviewed_when_observed", action="prepare_skill_scout",
+                template="skill_adoption_decision_matrix/v1",
+            ),
+            "agent-debug": _policy_contract(
+                "operations", "agent-debug", "workflow-surface-gated", output="agent_debug_report/v1",
+                ladder="failure_state_captured", action="prepare_agent_debug",
+                template="contained_recovery_action/v1",
+            ),
+            "failure-signal-audit": _policy_contract(
+                "review", "failure-signal-audit", "workflow-surface-gated",
+                output="failure_signal_audit_plan/v1", ladder="fallback_risk_matrix_prepared",
+                action="prepare_failure_signal_audit", template="false_green_status_review/v1",
+            ),
+            "accessibility-audit": _policy_contract(
+                "accessibility", "accessibility-audit", "accessibility-audit-gated",
+                output="wcag_success_criteria_matrix/v1",
+                ladder="focus_keyboard_trace_recorded_when_available",
+                action="prepare_accessibility_audit", template="screen_reader_announcement_map/v1",
+            ),
+            "instinct-ledger": _policy_contract(
+                "optimization", "instinct-ledger", "workflow-surface-gated",
+                output="instinct_ledger_plan/v1", ladder="atomic_instinct_candidates_prepared",
+                action="prepare_instinct_ledger", template="instinct_candidate/v1",
+            ),
+            "context-budget-review": _policy_contract(
+                "observability", "context-budget-review", "context-budget-gated",
+                output="must_keep_context_pack/v1", ladder="overflow_recovery_route_prepared",
+                action="prepare_context_budget_review", template="budget_risk_register/v1",
+            ),
+            "security-safety-review": _policy_contract(
+                "review", "security-safety-review", "security-safety-gated",
+                output="threat_surface_map/v1", ladder="safe_action_policy_recorded",
+                action="prepare_security_safety_review", template="prompt_injection_risk_review/v1",
+            ),
         }
 
         for name, contract in expected.items():

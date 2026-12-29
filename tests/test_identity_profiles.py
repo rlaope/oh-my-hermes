@@ -57,6 +57,10 @@ _VALID = {
 }
 
 
+def _identity_profile(prompt, model):
+    return {"prompt": prompt, "model_chain": [{"model_id": model}]}
+
+
 class IdentityProfileLoaderTests(unittest.TestCase):
     def test_missing_file_reads_as_absent(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -119,14 +123,8 @@ class IdentityProfileLoaderTests(unittest.TestCase):
         with temporary_root() as home:
             _write_profiles(home, {
                 **_VALID,
-                "empty-prompt": {
-                    "prompt": "   ",
-                    "model_chain": [{"model_id": "m"}],
-                },
-                "huge-prompt": {
-                    "prompt": "x" * 4001,
-                    "model_chain": [{"model_id": "m"}],
-                },
+                "empty-prompt": _identity_profile("   ", "m"),
+                "huge-prompt": _identity_profile("x" * 4001, "m"),
             })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
@@ -145,22 +143,13 @@ class IdentityProfileLoaderTests(unittest.TestCase):
                     "prompt": "x",
                     "model_chain": [{"model_id": f"m{i}"} for i in range(9)],
                 },
-                "bad-model": {
-                    "prompt": "x",
-                    "model_chain": [{"model_id": "has space"}],
-                },
-                "flag-model": {
-                    "prompt": "x",
-                    "model_chain": [{"model_id": "--danger"}],
-                },
+                "bad-model": _identity_profile("x", "has space"),
+                "flag-model": _identity_profile("x", "--danger"),
                 "bad-effort": {
                     "prompt": "x",
                     "model_chain": [{"model_id": "m", "reasoning_effort": "Bad Effort"}],
                 },
-                "non-generative": {
-                    "prompt": "x",
-                    "model_chain": [{"model_id": "jev-1.13.0"}],
-                },
+                "non-generative": _identity_profile("x", "jev-1.13.0"),
             })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)

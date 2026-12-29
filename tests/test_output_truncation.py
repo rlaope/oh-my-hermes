@@ -30,6 +30,12 @@ from omh.system.output_truncation import (  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 
 
+def _truncate_with_spill(case, content, limit, source):
+    return truncate_output(
+        content, limit_bytes=limit, source=source, spill_dir=case.paths.runtime_output_spills_dir
+    )
+
+
 class OutputTruncationContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-output-truncation-")))
@@ -68,12 +74,7 @@ class OutputTruncationContractTests(unittest.TestCase):
 
     def test_spill_file_digest_and_length_match_the_back_reference(self) -> None:
         full = "line\n" * 4000
-        bounded = truncate_output(
-            full,
-            limit_bytes=200,
-            source="spill digest",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, full, 200, "spill digest")
         spill = bounded.record["spill"]
         self.assertEqual(spill["schema_version"], OUTPUT_SPILL_REF_SCHEMA_VERSION)
         self.assertEqual(spill["sha256"], sha256(full.encode("utf-8")).hexdigest())
@@ -120,12 +121,7 @@ class OutputTruncationContractTests(unittest.TestCase):
             resolve_spill_reference(spill)
 
     def test_resolution_refuses_a_reference_whose_file_changed(self) -> None:
-        bounded = truncate_output(
-            "z" * 4000,
-            limit_bytes=50,
-            source="tamper",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "z" * 4000, 50, "tamper")
         spill = dict(bounded.record["spill"])
         Path(spill["path"]).write_text("z" * 3999, encoding="utf-8")
         with self.assertRaises(ValueError):
@@ -142,12 +138,7 @@ class OutputTruncationContractTests(unittest.TestCase):
         self.assertIn("not recoverable", bounded.record["continuation_hint"])
 
     def test_notices_are_ellipsis_free_and_name_the_recovery_path(self) -> None:
-        bounded = truncate_output(
-            "e" * 9000,
-            limit_bytes=64,
-            source="ellipsis guarantee",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "e" * 9000, 64, "ellipsis guarantee")
         self.assertNotIn("...", bounded.text)
         self.assertNotIn("…", bounded.text)
         notice = truncation_notice(bounded.record)
@@ -158,12 +149,7 @@ class OutputTruncationContractTests(unittest.TestCase):
         self.assertIn(bounded.record["spill"]["sha256"], notice)
 
     def test_compact_notice_defers_the_pointer_to_evidence_refs(self) -> None:
-        bounded = truncate_output(
-            "c" * 9000,
-            limit_bytes=64,
-            source="compact",
-            spill_dir=self.paths.runtime_output_spills_dir,
-        )
+        bounded = _truncate_with_spill(self, "c" * 9000, 64, "compact")
         compact = truncation_notice(bounded.record, compact=True)
         self.assertIn("continuation=evidence_refs", compact)
         self.assertNotIn(bounded.record["spill"]["path"], compact)

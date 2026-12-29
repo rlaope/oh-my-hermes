@@ -602,6 +602,12 @@ class ProviderPluginTests(unittest.TestCase):
             )
 
 
+def _assert_ultra_provider(case, providers, provider_id, source, evidence):
+    return case.assertEqual(
+        providers, ({"id": provider_id, "kind": "google-ai-ultra", "source": source, "evidence": evidence},)
+    )
+
+
 class LinkedEntitlementTests(unittest.TestCase):
     """`effective_provider_entitlements`: detection is the baseline, the record wins."""
 
@@ -668,10 +674,7 @@ class LinkedEntitlementTests(unittest.TestCase):
             entitlements, _status, providers = effective_provider_entitlements(omh_home, hermes_home)
             chains = effective_mixture_category_chains(omh_home, hermes_home)
         self.assertEqual(entitlements, {"providers": {"google-ai-ultra": "google-ai-ultra"}, "subscription_clis": []})
-        self.assertEqual(
-            providers,
-            ({"id": "google-ai-ultra", "kind": "google-ai-ultra", "source": "login", "evidence": "auth.json"},),
-        )
+        _assert_ultra_provider(self, providers, "google-ai-ultra", "login", "auth.json")
         for alias in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"):
             self.assertTrue(alias_is_served(alias, entitlements), alias)
         self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
@@ -848,16 +851,8 @@ class SurfaceTests(unittest.TestCase):
             )
             entitlements, _status, providers = effective_provider_entitlements(omh_home, hermes_home)
             self.assertEqual(entitlements, {"providers": {"antigravity-acp": "google-ai-ultra"}, "subscription_clis": []})
-            self.assertEqual(
-                providers,
-                (
-                    {
-                        "id": "antigravity-acp",
-                        "kind": "google-ai-ultra",
-                        "source": "plugin",
-                        "evidence": "plugins/model-providers/antigravity-acp",
-                    },
-                ),
+            _assert_ultra_provider(
+                self, providers, "antigravity-acp", "plugin", "plugins/model-providers/antigravity-acp",
             )
             self.assertTrue(alias_is_served("gemini-4-neon", entitlements))
             self.assertTrue(alias_is_served("gemini-4-carbon", entitlements))

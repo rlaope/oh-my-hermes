@@ -358,6 +358,18 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
         self.assertNotIn("requested", RECEIPT_RESULTS)
 
 
+def _record_observation(paths, effect_id, action, *, surface, result, run_id, external_ref):
+    return record_external_effect(
+        paths,
+        effect_id=effect_id,
+        action=action,
+        acting_surface=surface,
+        observed_result=result,
+        run_id=run_id,
+        external_ref=external_ref,
+    )
+
+
 class ExternalEffectStateReportingTests(unittest.TestCase):
     """AC1: five reportable states, each reachable, each distinct."""
 
@@ -372,14 +384,9 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
             # The two message deliveries are minted the way the adapter surface
             # mints them: one named, one that reached a terminal state nobody
             # could name.
-            record_external_effect(
-                paths,
-                effect_id="delivery:prep-named",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                run_id=run_id,
-                external_ref="slack:message-1",
+            _record_observation(
+                paths, "delivery:prep-named", "message_sent", surface="adapter_quality_delivery",
+                result="succeeded", run_id=run_id, external_ref="slack:message-1",
             )
             record_external_effect(
                 paths,
@@ -1098,14 +1105,9 @@ class ReceiptHistoryTests(unittest.TestCase):
             def retry(index: int) -> None:
                 barrier.wait()
                 try:
-                    record_external_effect(
-                        paths,
-                        effect_id="ci:run-shared",
-                        action="ci_run",
-                        acting_surface="runtime_ci_record",
-                        observed_result="failed",
-                        run_id="run-shared",
-                        external_ref=f"github-actions-{index}",
+                    _record_observation(
+                        paths, "ci:run-shared", "ci_run", surface="runtime_ci_record", result="failed",
+                        run_id="run-shared", external_ref=f"github-actions-{index}",
                     )
                 except Exception as exc:  # reported on the main thread, never silently dropped
                     failures.append(exc)
@@ -1380,13 +1382,8 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
 
     def test_a_torn_last_line_cannot_swallow_the_next_append(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            record_external_effect(
-                paths,
-                effect_id="ci:run-1",
-                action="ci_run",
-                acting_surface="runtime_ci_record",
-                observed_result="failed",
-                run_id="run-1",
+            _record_observation(
+                paths, "ci:run-1", "ci_run", surface="runtime_ci_record", result="failed", run_id="run-1",
                 external_ref="github-actions",
             )
             path = paths.runtime_external_effect_receipts_path
@@ -1395,14 +1392,9 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             with path.open("a", encoding="utf-8") as handle:
                 handle.write('{"schema_version": "external_effect_re')
 
-            record_external_effect(
-                paths,
-                effect_id="ci:run-2",
-                action="ci_run",
-                acting_surface="runtime_ci_record",
-                observed_result="succeeded",
-                run_id="run-2",
-                external_ref="github-actions",
+            _record_observation(
+                paths, "ci:run-2", "ci_run", surface="runtime_ci_record", result="succeeded",
+                run_id="run-2", external_ref="github-actions",
             )
 
             lines = path.read_text(encoding="utf-8").splitlines()
@@ -1607,14 +1599,9 @@ class ReceiptIdempotencyTests(unittest.TestCase):
                 observed_result="failed",
                 external_ref="slack:message-1",
             )
-            second = record_external_effect(
-                paths,
-                effect_id="delivery:prep-1",
-                action="message_sent",
-                acting_surface="adapter_quality_delivery",
-                observed_result="succeeded",
-                run_id="run-1",
-                external_ref="slack:message-2",
+            second = _record_observation(
+                paths, "delivery:prep-1", "message_sent", surface="adapter_quality_delivery",
+                result="succeeded", run_id="run-1", external_ref="slack:message-2",
             )
 
             self.assertEqual(second["supersedes_receipt_ref"], first["receipt_id"])

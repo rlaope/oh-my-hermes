@@ -96,6 +96,12 @@ def _review_artifact(paths: OmhPaths, artifact: dict, *, review_id: str, identif
     return review_id
 
 
+def _reactivate_reviewed_artifact(paths, artifact, review_id, kind):
+    return reactivate_memory_artifact(
+        paths, artifact, review_id=review_id, artifact_kind=kind, apply=True, now=NOW
+    )
+
+
 class MemoryMigrationTests(unittest.TestCase):
     def test_invalid_utf8_journal_is_reported_without_mutation(self) -> None:
         with temporary_project_from_name(_paths) as paths:
@@ -220,14 +226,7 @@ class MemoryMigrationTests(unittest.TestCase):
                 identifier="legacy-scope",
                 id_key="item_id",
             )
-            scope_result = reactivate_memory_artifact(
-                paths,
-                "legacy-scope",
-                review_id=scope_review,
-                artifact_kind="scope_item",
-                apply=True,
-                now=NOW,
-            )
+            scope_result = _reactivate_reviewed_artifact(paths, "legacy-scope", scope_review, "scope_item")
             scope_after = read_json_object(paths.memory_dir / "scopes" / "project.json")
             assert scope_after is not None
             migrated_scope = next(iter(scope_after["items"].values()))
@@ -244,14 +243,7 @@ class MemoryMigrationTests(unittest.TestCase):
                 identifier="legacy-system",
                 id_key="block_id",
             )
-            block_result = reactivate_memory_artifact(
-                paths,
-                "legacy-system",
-                review_id=block_review,
-                artifact_kind="block",
-                apply=True,
-                now=NOW,
-            )
+            block_result = _reactivate_reviewed_artifact(paths, "legacy-system", block_review, "block")
             block_after = read_json_object(paths.memory_dir / "blocks" / "system" / "legacy-system.json")
             assert block_after is not None
             self.assertTrue(block_result["applied"])

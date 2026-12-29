@@ -636,6 +636,10 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
         self.assertEqual(retry_same["status"], "ok")
 
 
+def _extend_one_node(run, node_id, scope, prompt):
+    return call(action="extend", run=run, nodes=[node(node_id, scope=(scope,), prompt=_prompt(prompt))])
+
+
 class PostExhaustionContinuationTests(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -696,11 +700,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual((dep_refused["status"], dep_refused["reason"]), ("refused", "extend_depends_on_open_node"))
 
             # Scope overlap with blocked sibling or exhausted repair is refused.
-            scope_refused = call(
-                action="extend",
-                run="cont",
-                nodes=[node("clash", scope=("src/after.py",), prompt=_prompt("touches blocked sibling scope"))],
-            )
+            scope_refused = _extend_one_node("cont", "clash", "src/after.py", "touches blocked sibling scope")
             self.assertEqual((scope_refused["status"], scope_refused["reason"]), ("refused", "write_scope_overlap"))
 
             # A distinct scope is genuinely new work, even with a similar prompt.
@@ -745,11 +745,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             assert_field_checks(self, after, "continuation", available=FALSY, reason="continuation_limit_reached")
 
             # A second continuation round is refused with an actionable reason.
-            second = call(
-                action="extend",
-                run="cont2",
-                nodes=[node("indep-2", scope=("docs/more.md",), prompt=_prompt("second independent task"))],
-            )
+            second = _extend_one_node("cont2", "indep-2", "docs/more.md", "second independent task")
             self.assertEqual((second["status"], second["reason"]), ("refused", "continuation_limit_reached"))
             self.assertIn("continuation round", second["say"])
 
@@ -772,11 +768,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual(len(record_of(home, "avail")["nodes"]), before_count)
 
             # Only an explicit parent `extend` call dispatches the continuation node.
-            dispatched = call(
-                action="extend",
-                run="avail",
-                nodes=[node("indep", scope=("docs/out.md",), prompt=_prompt("independent doc update"))],
-            )
+            dispatched = _extend_one_node("avail", "indep", "docs/out.md", "independent doc update")
             self.assertEqual(dispatched["status"], "ok")
             self.assertIn("indep", calls_by_node(dispatched))
             self.assertEqual(len(record_of(home, "avail")["nodes"]), before_count + 1)

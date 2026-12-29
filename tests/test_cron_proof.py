@@ -122,6 +122,13 @@ def _enabled_job(job_id, *, last_status, **details):
     return {"id": job_id, "enabled": True, "last_status": last_status, **details}
 
 
+def _insert_execution(exec_conn, execution_id, job_id, status, claimed_at):
+    return exec_conn.execute(
+        "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
+        (execution_id, job_id, status, claimed_at),
+    )
+
+
 class CronProofTests(unittest.TestCase):
     def test_no_subprocess_or_network_imports(self) -> None:
         src = Path(__file__).resolve().parents[1] / "src" / "maintenance" / "cron_proof.py"
@@ -184,10 +191,7 @@ class CronProofTests(unittest.TestCase):
             (bot / "config.yaml").write_text("model: test\n", encoding="utf-8")
             _write_jobs(bot, [{"id": "bot_job", "name": "Bot job", "enabled": True, "last_status": "ok"}])
             bot_exec = _create_executions_db(bot / "cron" / "executions.db")
-            bot_exec.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("bx_1", "bot_job", "completed", "2026-12-09T08:00:00Z"),
-            )
+            _insert_execution(bot_exec, "bx_1", "bot_job", "completed", "2026-12-09T08:00:00Z")
             bot_exec.commit()
             bot_exec.close()
 
@@ -216,10 +220,7 @@ class CronProofTests(unittest.TestCase):
             _write_jobs(root, [{"id": "wal_job", "enabled": True, "last_status": "ok"}])
             exec_conn = _create_executions_db(root / "cron" / "executions.db", wal=True)
             # Keep an open write transaction / uncheckpointed WAL frame.
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("wal_ex_1", "wal_job", "running", "2026-12-09T08:05:00Z"),
-            )
+            _insert_execution(exec_conn, "wal_ex_1", "wal_job", "running", "2026-12-09T08:05:00Z")
             exec_conn.commit()
             try:
                 payload = cron_proof_payload(root, now=1796803200.0)
@@ -300,14 +301,8 @@ class CronProofTests(unittest.TestCase):
                 ],
             )
             exec_conn = _create_executions_db(root / "cron" / "executions.db")
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("e1", "silent_err", "completed", "2026-12-09T08:00:00Z"),
-            )
-            exec_conn.execute(
-                "INSERT INTO executions (id, job_id, status, claimed_at) VALUES (?, ?, ?, ?)",
-                ("e2", "silent_stop", "completed", "2026-12-09T08:00:00Z"),
-            )
+            _insert_execution(exec_conn, "e1", "silent_err", "completed", "2026-12-09T08:00:00Z")
+            _insert_execution(exec_conn, "e2", "silent_stop", "completed", "2026-12-09T08:00:00Z")
             exec_conn.execute(
                 "INSERT INTO executions (id, job_id, status, claimed_at, error) VALUES (?, ?, ?, ?, ?)",
                 ("e3", "retry_job", "failed", "2026-12-09T08:00:00Z", "HTTP 503"),

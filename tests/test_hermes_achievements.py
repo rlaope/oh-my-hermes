@@ -629,6 +629,13 @@ class AchievementsCliTests(HermesAchievementsTestCase):
         self.assertEqual(payload["summary"]["unlocked_count"], 2)
 
 
+def _assert_achievements(case, payload, *, unlocked, total, status):
+    return case.assertEqual(
+        payload["achievements"],
+        {"observed": True, "unlocked_count": unlocked, "total_count": total, "total_status": status},
+    )
+
+
 class AchievementsHudTests(HermesAchievementsTestCase):
     def test_full_preset_hud_includes_achievements_segment(self) -> None:
         self._write_list_shaped_artifacts()
@@ -642,10 +649,7 @@ class AchievementsHudTests(HermesAchievementsTestCase):
         self._write_plugin_data_artifacts()
 
         payload = assert_cli_json(self, run_cli([*self._base_args(), "hud", "--preset", "full", "--json"]))
-        self.assertEqual(
-            payload["achievements"],
-            {"observed": True, "unlocked_count": 2, "total_count": 3, "total_status": "observed"},
-        )
+        _assert_achievements(self, payload, unlocked=2, total=3, status="observed")
         self.assertIn("ach:2/3", payload["display"]["segments"])
 
     def _write_oversized_snapshot(self, *, sessions_first: bool) -> None:
@@ -680,10 +684,7 @@ class AchievementsHudTests(HermesAchievementsTestCase):
 
         stdout = assert_cli_ok(self, run_cli([*self._base_args(), "hud", "--preset", "full", "--json"]))
         payload = json.loads(stdout)
-        self.assertEqual(
-            payload["achievements"],
-            {"observed": True, "unlocked_count": 2, "total_count": 3, "total_status": "observed"},
-        )
+        _assert_achievements(self, payload, unlocked=2, total=3, status="observed")
         self.assertIn("ach:2/3", payload["display"]["segments"])
         self.assertNotIn("s-00001", stdout)
 
@@ -691,10 +692,7 @@ class AchievementsHudTests(HermesAchievementsTestCase):
         self._write_oversized_snapshot(sessions_first=True)
 
         payload = assert_cli_json(self, run_cli([*self._base_args(), "hud", "--preset", "full", "--json"]))
-        self.assertEqual(
-            payload["achievements"],
-            {"observed": True, "unlocked_count": 2, "total_count": None, "total_status": "not_observed"},
-        )
+        _assert_achievements(self, payload, unlocked=2, total=None, status="not_observed")
         self.assertIn("ach:2", payload["display"]["segments"])
         self.assertFalse(any(segment.startswith("ach:2/") for segment in payload["display"]["segments"]))
 
@@ -788,10 +786,7 @@ class AchievementsHudTests(HermesAchievementsTestCase):
         self._write_plugin_file("state.json", {"unlocks": {"only": {"unlocked_at": 1_760_000_000}}}, directory=self.data_dir)
 
         payload = assert_cli_json(self, run_cli([*self._base_args(), "hud", "--preset", "full", "--json"]))
-        self.assertEqual(
-            payload["achievements"],
-            {"observed": True, "unlocked_count": 1, "total_count": 1, "total_status": "observed"},
-        )
+        _assert_achievements(self, payload, unlocked=1, total=1, status="observed")
         self.assertIn("ach:1/1", payload["display"]["segments"])
 
     def test_focused_preset_hud_omits_achievements_segment(self) -> None:

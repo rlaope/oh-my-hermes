@@ -227,6 +227,12 @@ class PlanStageEscalationTest(_PlanStageHomeTest):
         self.assertIn("denying stops at the reviewed plan", PLAN_STAGE_APPROVAL_MESSAGE)
 
 
+def _complete_options(case):
+    return advance_todo_item(
+        case.home, item=2, item_text="options", state="done", source="omh_todo", session_ref=SESSION
+    )
+
+
 class PlanStageFieldDecidesTest(_PlanStageHomeTest):
     """Only the field decides. Mutated, not asserted against today's wording."""
 
@@ -306,14 +312,7 @@ class PlanStageFieldDecidesTest(_PlanStageHomeTest):
         call proving the run is still planning.
         """
         _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
-        advanced = advance_todo_item(
-            self.home,
-            item=2,
-            item_text="options",
-            state="done",
-            source="omh_todo",
-            session_ref=SESSION,
-        )
+        advanced = _complete_options(self)
         self.assertEqual(advanced["plan_stage"], PLAN_STAGE_AWAITING_ACCEPTANCE)
         self.assertIsNotNone(self.directive())
 
@@ -418,14 +417,7 @@ class PlanStageUnknownIsSilentTest(_PlanStageHomeTest):
         hand_edited = dict(record)
         hand_edited["plan_stage"] = "unaccepted"
         self.rewrite(hand_edited)
-        advanced = advance_todo_item(
-            self.home,
-            item=2,
-            item_text="options",
-            state="done",
-            source="omh_todo",
-            session_ref=SESSION,
-        )
+        advanced = _complete_options(self)
         self.assertNotIn("plan_stage", advanced)
 
     def test_a_call_the_host_named_no_session_for(self):

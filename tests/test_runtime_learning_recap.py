@@ -59,6 +59,12 @@ def _observation(run_id: str, event_type: str, status: str, **extra) -> dict:
     return observation
 
 
+def _observe_merge(case, paths, run_id, status):
+    return case._observe(
+        paths, run_id, "merge", status, updated_at="2026-09-15T03:13:42Z", evidence_refs=[f"merge-{status}"]
+    )
+
+
 class RuntimeLearningRecapTest(unittest.TestCase):
     def _paths(self, root: Path):
         return resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
@@ -154,14 +160,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             with self.subTest(order=order):
                 with temporary_project(self._paths_with_run) as (paths, run_id):
                     for status in order:
-                        self._observe(
-                            paths,
-                            run_id,
-                            "merge",
-                            status,
-                            updated_at="2026-09-15T03:13:42Z",
-                            evidence_refs=[f"merge-{status}"],
-                        )
+                        _observe_merge(self, paths, run_id, status)
                     recap = build_runtime_learning_recap(paths, run_id)
                     cell = recap["evidence_cells"]["merge"]
                     self.assertEqual(cell["observation_status"], expected)
@@ -183,14 +182,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """
         with temporary_project(self._paths_with_run) as (paths, run_id):
             for status in ("observed", "failed"):
-                self._observe(
-                    paths,
-                    run_id,
-                    "merge",
-                    status,
-                    updated_at="2026-09-15T03:13:42Z",
-                    evidence_refs=[f"merge-{status}"],
-                )
+                _observe_merge(self, paths, run_id, status)
             builds = {json.dumps(build_runtime_learning_recap(paths, run_id), sort_keys=True) for _ in range(10)}
             self.assertEqual(len(builds), 1)
             self.assertEqual(json.loads(builds.pop())["evidence_cells"]["merge"]["state"], "failed")

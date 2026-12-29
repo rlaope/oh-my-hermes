@@ -35,6 +35,19 @@ def _launch_arguments(executable, omh_home, hermes_home):
     ]
 
 
+def _write_launch_agent(app_paths, paths):
+    return app_paths["launch_agent"].write_bytes(
+        plistlib.dumps(
+            {
+                "Label": menubar_app_module.MENUBAR_LABEL,
+                "ProgramArguments": _launch_arguments(
+                    str(app_paths["executable"]), paths.omh_home, paths.hermes_home
+                ),
+            }
+        )
+    )
+
+
 class MenubarAppTests(unittest.TestCase):
     def test_embedded_character_icon_is_a_non_empty_36_pixel_png(self) -> None:
         icon_bytes = base64.b64decode(menubar_app_module.MENUBAR_ICON_BASE64, validate=True)
@@ -99,16 +112,7 @@ class MenubarAppTests(unittest.TestCase):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 app_paths["launch_agent"].parent.mkdir(parents=True)
-                app_paths["launch_agent"].write_bytes(
-                    plistlib.dumps(
-                        {
-                            "Label": menubar_app_module.MENUBAR_LABEL,
-                            "ProgramArguments": _launch_arguments(
-                                str(app_paths["executable"]), paths.omh_home, paths.hermes_home,
-                            ),
-                        }
-                    )
-                )
+                _write_launch_agent(app_paths, paths)
 
                 managed = menubar_app_module.is_managed_menubar_install(paths)
 
@@ -135,16 +139,7 @@ class MenubarAppTests(unittest.TestCase):
                 target_dir.mkdir()
                 app_paths["app_dir"].symlink_to(target_dir, target_is_directory=True)
                 app_paths["launch_agent"].parent.mkdir(parents=True)
-                app_paths["launch_agent"].write_bytes(
-                    plistlib.dumps(
-                        {
-                            "Label": menubar_app_module.MENUBAR_LABEL,
-                            "ProgramArguments": _launch_arguments(
-                                str(app_paths["executable"]), paths.omh_home, paths.hermes_home,
-                            ),
-                        }
-                    )
-                )
+                _write_launch_agent(app_paths, paths)
 
                 managed = menubar_app_module.is_managed_menubar_install(paths)
 

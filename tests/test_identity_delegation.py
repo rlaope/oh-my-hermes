@@ -726,6 +726,10 @@ class DelegateRouteIdentityPerConversationTest(unittest.TestCase):
         self.assertNotEqual(by_session["A"]["alias"], by_session["B"]["alias"])
 
 
+def _assert_hermes_config(case, expected):
+    return case.assertEqual((case.homes.hermes / "config.yaml").read_text(encoding="utf-8"), expected)
+
+
 class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
     """Under `model_map`, identity chains are matched onto the user's options."""
 
@@ -748,10 +752,7 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
         assert_fields(self, result, delegation_backend="model_map", identity="script-coding", option="fast-flash")
         self.assertEqual(result["option_chain"][0]["option"], "fast-flash")
         self.assertNotIn("config.yaml", json.dumps(result))
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            MODEL_MAP_CONFIG,
-        )
+        _assert_hermes_config(self, MODEL_MAP_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.homes.omh), [])
 
     def test_identity_without_matching_option_is_not_applied(self):
@@ -781,10 +782,7 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
     def test_unknown_identity_under_model_map_is_choice_required(self):
         result = self._call(action="set", identity="ghost")
         assert_fields(self, result, status="choice_required", reason="unknown_identity")
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            MODEL_MAP_CONFIG,
-        )
+        _assert_hermes_config(self, MODEL_MAP_CONFIG)
 
     def test_explicit_model_no_option_serves_is_not_replaced_by_identity(self):
         # The explicit model outranks the identity; with no option serving it,
@@ -820,10 +818,7 @@ class DelegateRouteIdentityProfileRoutesBackendTest(unittest.TestCase):
         )
         assert_fields(self, result, status="not_applied", reason="profile_routes_backend", identity="review")
         self.assertEqual(result["profiles"], ["coder", "researcher"])
-        self.assertEqual(
-            (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),
-            PROFILE_ROUTES_CONFIG,
-        )
+        _assert_hermes_config(self, PROFILE_ROUTES_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.homes.omh), [])
 
 

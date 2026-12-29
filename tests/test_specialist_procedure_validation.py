@@ -10,6 +10,10 @@ from omh.skills.procedure_validation import procedure_violation_ids
 from omh.skills.validation import validate_skill_definition_contract
 
 
+def _assert_violation(case, mutated, expected):
+    return case.assertEqual(procedure_violation_ids(mutated), [expected])
+
+
 class SpecialistProcedureInputValidationTests(unittest.TestCase):
     finance: SkillDefinition
 
@@ -41,10 +45,7 @@ class SpecialistProcedureInputValidationTests(unittest.TestCase):
                         *self.finance.procedure_checks[1:],
                     ),
                 )
-                self.assertEqual(
-                    procedure_violation_ids(mutated),
-                    ["procedure_placeholder_check_instruction"],
-                )
+                _assert_violation(self, mutated, "procedure_placeholder_check_instruction")
 
             with self.subTest(value=value, target="step"):
                 mutated = replace(
@@ -54,10 +55,7 @@ class SpecialistProcedureInputValidationTests(unittest.TestCase):
                         *self.finance.procedure_steps[1:],
                     ),
                 )
-                self.assertEqual(
-                    procedure_violation_ids(mutated),
-                    ["procedure_placeholder_step_instruction"],
-                )
+                _assert_violation(self, mutated, "procedure_placeholder_step_instruction")
 
         field_values = (
             "ＴＯＤＯ_status",
@@ -74,10 +72,7 @@ class SpecialistProcedureInputValidationTests(unittest.TestCase):
                         *self.finance.procedure_checks[1:],
                     ),
                 )
-                self.assertEqual(
-                    procedure_violation_ids(mutated),
-                    ["procedure_placeholder_check_result_field"],
-                )
+                _assert_violation(self, mutated, "procedure_placeholder_check_result_field")
 
     def test_malformed_procedure_members_return_stable_violations(self) -> None:
         first_check = replace(self.finance.procedure_checks[0])

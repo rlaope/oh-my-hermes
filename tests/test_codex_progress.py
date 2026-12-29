@@ -31,6 +31,10 @@ def _running_codex_signal(summary):
     )
 
 
+def _assistant_message(content):
+    return json.dumps({"role": "assistant", "content": content})
+
+
 class CodexProgressTests(unittest.TestCase):
     def test_background_process_and_usage_noise_do_not_become_user_facing_progress(self) -> None:
         raw = "\n".join(
@@ -62,12 +66,7 @@ class CodexProgressTests(unittest.TestCase):
                         ),
                     }
                 ),
-                json.dumps(
-                    {
-                        "role": "assistant",
-                        "content": "Here's the final output: Targeted tests passed: tests/test_codex_progress.py.",
-                    }
-                ),
+                _assistant_message("Here's the final output: Targeted tests passed: tests/test_codex_progress.py."),
                 json.dumps(
                     {
                         "type": "turn.completed",
@@ -254,17 +253,11 @@ class CodexProgressTests(unittest.TestCase):
         raw = "\n".join(
             [
                 json.dumps({"role": "assistant", "content": f"Bug discovered: delegate mode ignored the setup default. {raw_noise}"}),
-                json.dumps(
-                    {
-                        "role": "assistant",
-                        "content": "Root cause identified in src/omh/wrapper/contract.py: default executor was not propagated.",
-                    }
+                _assistant_message(
+                    "Root cause identified in src/omh/wrapper/contract.py: default executor was not propagated.",
                 ),
-                json.dumps(
-                    {
-                        "role": "assistant",
-                        "content": "Fix strategy selected: carry setup_profile.default_executor into the delegate handoff.",
-                    }
+                _assistant_message(
+                    "Fix strategy selected: carry setup_profile.default_executor into the delegate handoff.",
                 ),
                 json.dumps({"role": "assistant", "content": "Targeted tests passed: tests/test_wrapper_contract.py."}),
             ]

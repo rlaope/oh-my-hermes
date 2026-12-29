@@ -282,6 +282,15 @@ def _claude_progress(status, summary, **options):
     )
 
 
+def _completed_claude_signal(status):
+    return build_safe_progress_signal(
+        executor_profile="claude_code",
+        process_status="completed",
+        profile_progress_summary={"status": status, "observable_activity": ["Codex changed files."]},
+        git_status_short="",
+    )
+
+
 class ClaimMismatchDetectionTests(unittest.TestCase):
     """The exemption list is worthless if nothing ever emits the exempt types."""
 
@@ -370,27 +379,11 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
 
     def test_a_blocker_outranks_the_mismatch(self) -> None:
         """Blocked text that also mentions a patch is a blocker, not a lie."""
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={
-                "status": "blocked",
-                "observable_activity": ["Codex changed files."],
-            },
-            git_status_short="",
-        )
+        signal = _completed_claude_signal("blocked")
         self.assertEqual(infer_progress_event_type(signal), "executor_blocked")
 
     def test_a_failure_outranks_the_mismatch(self) -> None:
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={
-                "status": "failed_or_error_observed",
-                "observable_activity": ["Codex changed files."],
-            },
-            git_status_short="",
-        )
+        signal = _completed_claude_signal("failed_or_error_observed")
         self.assertEqual(infer_progress_event_type(signal), "executor_failed")
 
     def test_an_explicit_event_type_still_wins(self) -> None:

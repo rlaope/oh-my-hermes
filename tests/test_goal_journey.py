@@ -88,6 +88,12 @@ def _checkpoint_first_criterion(paths, goal_id, summary, *, evidence_refs, **opt
     )
 
 
+def _create_linked_goal(paths, run_id, description, criterion, *, goal_id):
+    return create_goal_ledger(
+        paths, description, [criterion], goal_id=goal_id, linked_runtime_runs=[run_id]
+    )
+
+
 class GoalJourneyProjectionTests(unittest.TestCase):
     def test_a_later_session_reconstructs_the_journey_from_local_metadata(self) -> None:
         # Acceptance criterion 1. Nothing is handed in but the goal id: the
@@ -96,12 +102,9 @@ class GoalJourneyProjectionTests(unittest.TestCase):
         with temporary_root() as root:
             paths = _paths(root)
             session_id, run_id = _prepared_handoff_run(paths)
-            create_goal_ledger(
-                paths,
-                "Carry an evidence-backed goal across conversations",
-                ["Journey links the work that advanced the goal"],
-                goal_id="goal-journey",
-                linked_runtime_runs=[run_id],
+            _create_linked_goal(
+                paths, run_id, "Carry an evidence-backed goal across conversations",
+                "Journey links the work that advanced the goal", goal_id="goal-journey",
             )
             _checkpoint_first_criterion(
                 paths, "goal-journey", "Projection landed", evidence_refs=["tests/test_goal_journey.py"],
@@ -134,12 +137,8 @@ class GoalJourneyProjectionTests(unittest.TestCase):
         with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
             objective = "Finish the long goal, private detail SECRET-JOURNEY-1"
-            goal = create_goal_ledger(
-                paths,
-                objective,
-                ["Journey stays metadata only"],
-                goal_id="goal-private",
-                linked_runtime_runs=[run_id],
+            goal = _create_linked_goal(
+                paths, run_id, objective, "Journey stays metadata only", goal_id="goal-private",
             )
 
             journey = build_goal_journey(paths, "goal-private", now=PINNED_NOW)
@@ -187,12 +186,8 @@ class GoalJourneyProjectionTests(unittest.TestCase):
         # runtime run carries no observed evidence.
         with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
-            create_goal_ledger(
-                paths,
-                "Finish the delegated goal",
-                ["Criterion one"],
-                goal_id="goal-runtime-gate",
-                linked_runtime_runs=[run_id],
+            _create_linked_goal(
+                paths, run_id, "Finish the delegated goal", "Criterion one", goal_id="goal-runtime-gate",
             )
             _checkpoint_first_criterion(paths, "goal-runtime-gate", "Implementation landed", evidence_refs=["unit"])
 
@@ -257,9 +252,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(build_goal_journey(paths, "goal-intent")["stage"], "intent")
 
             _session_id, run_id = _prepared_handoff_run(paths)
-            create_goal_ledger(
-                paths, "Prepared goal", ["Criterion one"], goal_id="goal-prep", linked_runtime_runs=[run_id]
-            )
+            _create_linked_goal(paths, run_id, "Prepared goal", "Criterion one", goal_id="goal-prep")
             self.assertEqual(build_goal_journey(paths, "goal-prep")["stage"], "preparation")
 
             record_goal_checkpoint(paths, "goal-prep", "Started", status="in_progress")
@@ -282,13 +275,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
     def test_building_the_journey_writes_nothing_to_the_local_store(self) -> None:
         with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
-            create_goal_ledger(
-                paths,
-                "Read-only projection",
-                ["Criterion one"],
-                goal_id="goal-readonly",
-                linked_runtime_runs=[run_id],
-            )
+            _create_linked_goal(paths, run_id, "Read-only projection", "Criterion one", goal_id="goal-readonly")
             _checkpoint_first_criterion(paths, "goal-readonly", "Landed", evidence_refs=["unit"])
             before = _tree_snapshot(paths.omh_home)
 
@@ -360,12 +347,9 @@ class GoalJourneyProjectionTests(unittest.TestCase):
 
     def test_a_deleted_linked_run_is_a_missing_edge_not_a_crash(self) -> None:
         with temporary_project(_paths) as paths:
-            create_goal_ledger(
-                paths,
-                "Goal with a vanished run",
-                ["Criterion one"],
+            _create_linked_goal(
+                paths, "missing-run", "Goal with a vanished run", "Criterion one",
                 goal_id="goal-missing-run",
-                linked_runtime_runs=["missing-run"],
             )
 
             journey = build_goal_journey(paths, "goal-missing-run", now=PINNED_NOW)

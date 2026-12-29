@@ -274,6 +274,10 @@ def launched(
     yield recorded, stdout.getvalue(), status
 
 
+def _assert_resumable_session(case, db, expected):
+    return case.assertEqual(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT), expected)
+
+
 class SessionSelectionTests(unittest.TestCase):
     """Which session, if any, the launch names after the child exits."""
 
@@ -281,10 +285,7 @@ class SessionSelectionTests(unittest.TestCase):
         with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_an_empty_table_names_nothing(self) -> None:
         with temporary_path("state.db") as db:
@@ -327,10 +328,7 @@ class SessionSelectionTests(unittest.TestCase):
                 ],
             )
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_a_session_with_no_messages_names_nothing(self) -> None:
         with temporary_path("state.db") as db:
@@ -396,10 +394,7 @@ class SessionSelectionTests(unittest.TestCase):
                 ],
             )
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-alpha",
-            )
+            _assert_resumable_session(self, db, "sess-alpha")
 
     def test_a_missing_database_names_nothing_and_raises_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -455,10 +450,7 @@ class SessionSelectionTests(unittest.TestCase):
         with temporary_path("state.db") as db:
             write_sessions(db, [("sess-moved", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 4)])
 
-            self.assertEqual(
-                resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT),
-                "sess-moved",
-            )
+            _assert_resumable_session(self, db, "sess-moved")
 
 
 class StateDatabasePathTests(unittest.TestCase):

@@ -525,6 +525,13 @@ class UnifiedIdentityResolutionTest(IdentityHookTest):
         assert_fields(self, legacy, schema_version="omh_role_context/v1", role="planner")
 
 
+def _qa_identities(prompt):
+    return {
+        "schema_version": "omh_identity_profiles/v1",
+        "identities": {"qa": {"prompt": prompt, "model_chain": [{"model_id": "m1"}]}},
+    }
+
+
 class BoundIdentityHookTest(IdentityHookTest):
     """The verified node binding selects the prompt before any text marker."""
 
@@ -577,10 +584,7 @@ class BoundIdentityHookTest(IdentityHookTest):
     def test_disabled_selection_blocks_delivery(self):
         from _delegation_state import homes, start
 
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {"qa": {"prompt": "P", "model_chain": [{"model_id": "m1"}]}},
-        }
+        document = _qa_identities("P")
         with homes() as home:
             self._bound_run(home, document, "custom:qa")
             start(home, "child-a", "sa-a", "Node n0 [dag:feat/n0]", now=time.time())
@@ -595,10 +599,7 @@ class BoundIdentityHookTest(IdentityHookTest):
     def test_a_selection_changed_since_dispatch_blocks_delivery(self):
         from _delegation_state import homes, start
 
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {"qa": {"prompt": "v1", "model_chain": [{"model_id": "m1"}]}},
-        }
+        document = _qa_identities("v1")
         with homes() as home:
             self._bound_run(home, document, "custom:qa")
             start(home, "child-a", "sa-a", "Node n0 [dag:feat/n0]", now=time.time())
@@ -613,10 +614,7 @@ class BoundIdentityHookTest(IdentityHookTest):
     def test_a_grandchild_inherits_no_identity(self):
         from _delegation_state import homes, start
 
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {"qa": {"prompt": "P", "model_chain": [{"model_id": "m1"}]}},
-        }
+        document = _qa_identities("P")
         with homes() as home:
             self._bound_run(home, document, "custom:qa")
             start(home, "child-a", "sa-a", "Node n0 [dag:feat/n0]", now=time.time())
@@ -631,10 +629,7 @@ class BoundIdentityHookTest(IdentityHookTest):
     def test_a_marker_only_child_keeps_the_legacy_path(self):
         from _delegation_state import homes
 
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {"qa": {"prompt": "LEGACY MARKER PROMPT", "model_chain": [{"model_id": "m1"}]}},
-        }
+        document = _qa_identities("LEGACY MARKER PROMPT")
         with homes() as home:
             (home.omh / "routing").mkdir(parents=True, exist_ok=True)
             (home.omh / "routing" / "identities.json").write_text(

@@ -682,6 +682,14 @@ class _ConsentedCase(unittest.TestCase):
         self.assertTrue(_observed("ask jev whether the readme covers install"))
 
 
+def _typesafe_environment(url):
+    return {"TYPESAFE_API_KEY": SENTINEL, "TYPESAFE_BASE_URL": url}
+
+
+def _assert_typesafe_route(case, url, expected):
+    return case.assertEqual(client.route_url("typesafe", {"TYPESAFE_BASE_URL": url}), expected)
+
+
 class StatusTableTests(_ConsentedCase):
     CASES = (
         (TransportReply(400, {}, b'{"error":"bad"}'), "rejected_by_api"),
@@ -734,10 +742,7 @@ class StatusTableTests(_ConsentedCase):
 
     def test_custom_typesafe_endpoint_uses_the_typesafe_base_url_setting(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://gateway.example/jev/v1/",
-            })
+            home = _Home(tmp, _typesafe_environment("https://gateway.example/jev/v1/"))
             transport = _Recorder(
                 TransportReply(
                     200,
@@ -757,10 +762,7 @@ class StatusTableTests(_ConsentedCase):
     def test_the_sdk_style_root_reaches_the_default_endpoint_and_list_price(self) -> None:
         # TypeSafe's SDKs read TYPESAFE_BASE_URL as the API root, without /v1.
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://api.typesafe.ai/",
-            })
+            home = _Home(tmp, _typesafe_environment("https://api.typesafe.ai/"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "answered")
@@ -769,10 +771,7 @@ class StatusTableTests(_ConsentedCase):
 
     def test_a_custom_endpoint_without_a_reported_cost_is_unpriced(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://gateway.example",
-            })
+            home = _Home(tmp, _typesafe_environment("https://gateway.example"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "answered")
@@ -781,10 +780,7 @@ class StatusTableTests(_ConsentedCase):
 
     def test_invalid_custom_endpoint_is_reported_without_opening_transport(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "http://gateway.example/v1",
-            })
+            home = _Home(tmp, _typesafe_environment("http://gateway.example/v1"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "invalid_request")
@@ -1014,24 +1010,15 @@ class TransportSafetyTests(unittest.TestCase):
             client.build_request_body("jev-latest", "x" * (client.MAX_REQUEST_BYTES + 1), QUESTION)
 
     def test_base_url_setting_is_normalized_and_https_only(self) -> None:
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/v1/"}),
-            "https://gateway.example/v1/systemone",
-        )
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/v1/systemone"}),
-            "https://gateway.example/v1/systemone",
-        )
+        _assert_typesafe_route(self, "https://gateway.example/v1/", "https://gateway.example/v1/systemone")
+        _assert_typesafe_route(self, "https://gateway.example/v1/systemone", "https://gateway.example/v1/systemone")
         # The SDK form: an API root without the version segment.
         for value in ("https://api.typesafe.ai", "https://api.typesafe.ai/"):
             with self.subTest(value=value):
                 self.assertEqual(
                     client.route_url("typesafe", {"TYPESAFE_BASE_URL": value}), client.ROUTES["typesafe"][0]
                 )
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/jev"}),
-            "https://gateway.example/jev/v1/systemone",
-        )
+        _assert_typesafe_route(self, "https://gateway.example/jev", "https://gateway.example/jev/v1/systemone")
         self.assertEqual(client.route_url("typesafe", {"TYPESAFE_BASE_URL": "  "}), client.ROUTES["typesafe"][0])
         self.assertEqual(client.route_url("typesafe", {}), client.ROUTES["typesafe"][0])
         self.assertEqual(

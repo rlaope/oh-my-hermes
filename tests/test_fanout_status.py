@@ -376,16 +376,17 @@ class FanoutStatusAgainstRealDispatchTests(unittest.TestCase):
             self.assertEqual(roster["integration_ready_units"], [])
 
 
+def _fanout_status(base):
+    return run_cli(base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID], output_json=False)
+
+
 class FanoutStatusCliTests(unittest.TestCase):
     def test_cli_renders_roster_rows(self) -> None:
         with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            stdout = assert_cli_ok(self, run_cli(
-                base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
-                output_json=False,
-            ))
+            stdout = assert_cli_ok(self, _fanout_status(base))
             assert_contains(self, stdout, "core", "unit_verification_observed", "process_succeeded")
 
     def test_cli_json_output_carries_schema_version(self) -> None:
@@ -409,10 +410,7 @@ class FanoutStatusCliTests(unittest.TestCase):
             )
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            _stdout = assert_cli_ok(self, run_cli(
-                base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
-                output_json=False,
-            ))
+            _stdout = assert_cli_ok(self, _fanout_status(base))
             after = sorted(
                 (str(path.relative_to(root)), path.stat().st_mtime_ns)
                 for path in (root / ".omh").rglob("*")
@@ -528,10 +526,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self._stalled_marker(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            stdout = assert_cli_ok(self, run_cli(
-                base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
-                output_json=False,
-            ))
+            stdout = assert_cli_ok(self, _fanout_status(base))
             assert_contains(self, stdout,
                 "progress_stalled", "1920s since new output", "not terminal", "Stuck, needs intervention: core",
             )

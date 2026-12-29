@@ -249,14 +249,17 @@ class AcceptanceCriterionOneCrossOwnerTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
 
+def _codex_timing_summary(event, duration, next_event, next_duration):
+    return _summary(
+        "codex", [("dispatch_to_executor", 1000), (event, duration), (next_event, next_duration)]
+    )
+
+
 class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
     """AC2: unavailable metrics are shown as unavailable rather than estimated."""
 
     def test_unknown_unavailable_and_zero_are_three_distinguishable_states(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 1_000), ("progress_observed", None)],
-        )
+        summary = _codex_timing_summary("diff_started", 1_000, "progress_observed", None)
 
         genuine_zero = _metric(summary, "dispatch_phase_duration_ms")
         never_observed = _metric(summary, "verification_phase_duration_ms")
@@ -300,10 +303,7 @@ class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
         self.assertEqual(_metric(late, "idle_duration_ms")["value"], 898_000)
 
     def test_a_missing_phase_never_leaks_its_time_into_a_neighbour(self) -> None:
-        closed = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 2_000), ("tests_started", 5_000)],
-        )
+        closed = _codex_timing_summary("diff_started", 2_000, "tests_started", 5_000)
         unclosed = _summary("codex", [("dispatch_to_executor", 1_000), ("diff_started", 2_000)])
 
         self.assertEqual(_metric(closed, "execution_phase_duration_ms")["value"], 3_000)
@@ -368,10 +368,7 @@ class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
         self.assertTrue(any("not a declared unknown reason" in error for error in errors), errors)
 
     def test_the_text_surface_names_the_absence_instead_of_printing_a_blank(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 1_000), ("progress_observed", None)],
-        )
+        summary = _codex_timing_summary("diff_started", 1_000, "progress_observed", None)
         text = render_run_health_summary_text(summary)
 
         assert_contains(self, text, "- dispatch: 0 ms", "- verification: unknown (phase_not_observed)")
@@ -468,10 +465,7 @@ class RunHealthDerivationTests(unittest.TestCase):
         self.assertEqual(_metric(summary, "unobserved_phase_count")["value"], 1)
 
     def test_an_unmapped_word_neither_retries_nor_closes_a_phase(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("workflow_started", 2_000), ("diff_started", 3_000)],
-        )
+        summary = _codex_timing_summary("workflow_started", 2_000, "diff_started", 3_000)
 
         self.assertEqual(summary["observations"][1]["normalized_event"], UNMAPPED_NORMALIZED_EVENT)  # type: ignore[index]
         self.assertEqual(_metric(summary, "retry_count")["value"], 0)

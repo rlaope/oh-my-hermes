@@ -196,6 +196,12 @@ class AcceptanceCriterionOneTests(_WorkspaceCase):
             self.assertNotIn("\\", ref)
 
 
+def _build_file_and_selection(case, path, kind, selector, value):
+    return case.build(
+        selections=[ManifestSelection("file", "path", path), ManifestSelection(kind, selector, value)]
+    )
+
+
 class AcceptanceCriterionTwoTests(_WorkspaceCase):
     """AC2: one test per exclusion reason the implementation can produce."""
 
@@ -242,23 +248,13 @@ class AcceptanceCriterionTwoTests(_WorkspaceCase):
         self.assertIn("workspace", str(row["detail"]))
 
     def test_reason_unreadable_source(self) -> None:
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/absent.py"),
-                ManifestSelection("diff", "revision_range", "HEAD~1..HEAD"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/absent.py", "diff", "revision_range", "HEAD~1..HEAD")
         reasons = sorted({str(row["reason"]) for row in manifest["excluded_items"]})  # type: ignore[index]
         self.assertEqual(reasons, ["unreadable_source"])
         self.assertEqual(len(manifest["excluded_items"]), 2)  # type: ignore[arg-type]
 
     def test_reason_duplicate_item(self) -> None:
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/client.py"),
-                ManifestSelection("file", "path_glob", "src/client.py"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/client.py", "file", "path_glob", "src/client.py")
         row = self.only_exclusion(manifest, "duplicate_item")
         self.assertEqual(row["item_id"], "file:src/client.py")
         self.assertEqual(len(manifest["items"]), 1)  # type: ignore[arg-type]
@@ -381,12 +377,7 @@ class DeterminismTests(_WorkspaceCase):
 class SafetyGuardTests(_WorkspaceCase):
     def test_an_unsafe_item_is_never_included(self) -> None:
         self.workspace.write("src/creds.py", 'password = "hunter2"\n')
-        manifest = self.build(
-            selections=[
-                ManifestSelection("file", "path", "src/creds.py"),
-                ManifestSelection("file", "path", "src/client.py"),
-            ]
-        )
+        manifest = _build_file_and_selection(self, "src/creds.py", "file", "path", "src/client.py")
         included = [str(item["item_id"]) for item in manifest["items"]]  # type: ignore[index]
         self.assertEqual(included, ["file:src/client.py"])
         self.assertEqual(self.only_exclusion(manifest, "unsafe_content")["item_id"], "file:src/creds.py")

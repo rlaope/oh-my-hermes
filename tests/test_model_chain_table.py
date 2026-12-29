@@ -77,6 +77,10 @@ def _documented_chain(order_cell: str) -> list[tuple[str, str]]:
     return entries
 
 
+def _assert_documented_chain(case, rows, row_id, section, key):
+    return case.assertEqual(_documented_chain(rows[row_id].order), _catalog_chain(section, key))
+
+
 class GeneratedChainTableTests(unittest.TestCase):
     def test_checked_in_region_is_current(self) -> None:
         text = _installation_text()
@@ -103,25 +107,13 @@ class GeneratedChainTableTests(unittest.TestCase):
         renderer equals the catalog, alias and effort included."""
         by_id = {row.row_id: row for row in chain_table_rows()}
         for slot in HERMES_MODEL_SETUP_ROLE_SLOTS:
-            self.assertEqual(
-                _documented_chain(by_id[f"role.{slot}"].order),
-                _catalog_chain("role_suggestions", slot),
-            )
+            _assert_documented_chain(self, by_id, f"role.{slot}", "role_suggestions", slot)
         for category in MODEL_CATEGORIES:
-            self.assertEqual(
-                _documented_chain(by_id[category].order),
-                _catalog_chain("categories", category),
-            )
+            _assert_documented_chain(self, by_id, category, "categories", category)
         for domain in MODEL_RECOMMENDATION_DOMAINS:
-            self.assertEqual(
-                _documented_chain(by_id[f"domain.{domain}"].order),
-                _catalog_chain("domain_affinities", domain),
-            )
+            _assert_documented_chain(self, by_id, f"domain.{domain}", "domain_affinities", domain)
         for slot in MODEL_RECOMMENDATION_LAST_RESORT_SLOTS:
-            self.assertEqual(
-                _documented_chain(by_id[f"last_resort.{slot}"].order),
-                _catalog_chain("last_resort", slot),
-            )
+            _assert_documented_chain(self, by_id, f"last_resort.{slot}", "last_resort", slot)
 
     def test_undeclared_effort_prints_no_token(self) -> None:
         """`role.main` mixes declared and undeclared effort, which is exactly

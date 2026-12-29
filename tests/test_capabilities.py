@@ -23,6 +23,10 @@ LEGACY_ROLE_ALIASES = {
 }
 
 
+def _inspect_capability(name, section):
+    return run_cli(["capabilities", "inspect", name, "--section", section, "--json"], output_json=False)
+
+
 class CapabilityManifestTests(unittest.TestCase):
     def test_capabilities_root_defaults_to_summary_for_operator_smoke_checks(self) -> None:
         payload = assert_cli_clean_json(self, run_cli(["capabilities", "--json"], output_json=False))
@@ -430,10 +434,7 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(inspected["section"], "orchestration_patterns")
         self.assertEqual(inspected["capability"]["owner_role"], "handoff-guide")
 
-        role = assert_cli_json(self, run_cli(
-            ["capabilities", "inspect", "handoff-guide", "--section", "roles", "--json"],
-            output_json=False,
-        ))
+        role = assert_cli_json(self, _inspect_capability("handoff-guide", "roles"))
         assert_fields(self, role, section="agent_roles", resolved_id="handoff-guide")
 
         status, stdout, stderr = run_cli(["capabilities", "list", "--section", "agents", "--json"], output_json=False)
@@ -443,10 +444,7 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(role_list["sections"][0]["section"], "agent_roles")
         self.assertIn("planner", role_list["sections"][0]["ids"])
 
-        status, stdout, stderr = run_cli(
-            ["capabilities", "inspect", "request-to-handoff", "--section", "playbooks", "--json"],
-            output_json=False,
-        )
+        status, stdout, stderr = _inspect_capability("request-to-handoff", "playbooks")
 
         self.assertEqual(status, 0, stderr)
         playbook = json.loads(stdout)
@@ -457,10 +455,7 @@ class CapabilityManifestTests(unittest.TestCase):
 
         for alias, expected_role in LEGACY_ROLE_ALIASES.items():
             with self.subTest(alias=alias):
-                status, stdout, stderr = run_cli(
-                    ["capabilities", "inspect", alias, "--section", "agent_roles", "--json"],
-                    output_json=False,
-                )
+                status, stdout, stderr = _inspect_capability(alias, "agent_roles")
 
                 self.assertEqual(status, 0, stderr)
                 legacy = json.loads(stdout)
@@ -468,10 +463,7 @@ class CapabilityManifestTests(unittest.TestCase):
                 self.assertEqual(legacy["resolved_id"], expected_role)
                 self.assertEqual(legacy["capability"]["id"], expected_role)
 
-        stderr = assert_cli_error(self, run_cli(
-            ["capabilities", "inspect", "retained-cognition", "--section", "agent_roles", "--json"],
-            output_json=False,
-        ))
+        stderr = assert_cli_error(self, _inspect_capability("retained-cognition", "agent_roles"))
         self.assertIn("capability not found: retained-cognition", stderr)
 
     def test_package_metadata_includes_capabilities_package(self) -> None:

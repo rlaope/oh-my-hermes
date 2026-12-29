@@ -13,15 +13,19 @@ from _cli_harness import run_cli
 UnsafeProviderLabel = Literal["traversal", "absolute", "secret_like"]
 
 
+def _retained_context(omh_home, hermes_home):
+    return run_cli(
+        ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
+        output_json=False,
+    )
+
+
 class HermesRetainedContextCliTests(unittest.TestCase):
     def test_reports_hermes_and_omh_retained_context_channels(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
             _write_retained_context_fixture(omh_home, hermes_home)
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
@@ -58,10 +62,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
     def test_empty_environment_reports_missing_setup_without_memory_claims(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
@@ -83,10 +84,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
                 config_text='memory:\n  provider: "custom.mem0" # default provider\n',
             )
 
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                output_json=False,
-            )
+            status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
@@ -111,10 +109,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
                     config_text=f"memory:\n  provider: {unsafe_value}\n",
                 )
 
-                status, stdout, stderr = run_cli(
-                    ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
-                    output_json=False,
-                )
+                status, stdout, stderr = _retained_context(omh_home, hermes_home)
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)

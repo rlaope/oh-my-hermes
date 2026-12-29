@@ -273,6 +273,19 @@ class _ConfinedSpawnContract:
             self.assertFalse(outside.exists())
 
 
+def _confinement_context(worktree, label):
+    return ChildContext(
+        worktree, worktree, worktree, worktree, worktree, worktree / "request", worktree / "artifact", label
+    )
+
+
+def _mock_confinement_process(code, stdout, stderr):
+    return mock.patch(
+        "omh.coding.fanout_confinement.subprocess.run",
+        return_value=subprocess.CompletedProcess((), code, stdout, stderr),
+    )
+
+
 @requires_posix
 class FanoutConfinementPolicyTests(unittest.TestCase):
     """Backend-independent policy; nothing here needs a working sandbox."""
@@ -391,20 +404,13 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             second_state = root / "second-state"
             first_state.mkdir()
             second_state.mkdir()
-            child = ChildContext(
-                worktree, worktree, worktree, worktree, worktree,
-                worktree / "request", worktree / "artifact", "confinement-probe",
-            )
+            child = _confinement_context(worktree, "confinement-probe")
             with (
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=lambda argv, *_args, **_kwargs: argv),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess(
-                        (),
-                        0,
-                        "owner_state_exit=0\nowner_state_exit=0\ninside_exit=0 owner_state_exit=0 outside_exit=1\n",
-                        "",
-                    ),
+                _mock_confinement_process(
+                    0,
+                    "owner_state_exit=0\nowner_state_exit=0\ninside_exit=0 owner_state_exit=0 outside_exit=1\n",
+                    "",
                 ),
             ):
                 receipt = _probe("sandbox-exec", (), (worktree, first_state, second_state), (), child, {}, "digest")
@@ -456,10 +462,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                             "omh.coding.fanout_confinement.sandbox_command",
                             side_effect=lambda argv, *_args, **_kwargs: argv,
                         ),
-                        mock.patch(
-                            "omh.coding.fanout_confinement.subprocess.run",
-                            return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                        ),
+                        _mock_confinement_process(1, "", "refused"),
                     ):
                         confinement = prepare_fanout_filesystem_confinement(
                             worktree, {}, ((str(executable),),)
@@ -512,10 +515,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.trusted_bwrap", return_value=object()),
                 mock.patch("omh.coding.fanout_confinement.preflight", return_value=(True, "digest")) as preflight_call,
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=record_probe),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                ),
+                _mock_confinement_process(1, "", "refused"),
             ):
                 confinement = _shell_confinement(worktree)
 
@@ -543,10 +543,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.backend_available", return_value=True),
                 mock.patch("omh.coding.fanout_confinement.preflight", return_value=(True, "digest")) as preflight_call,
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=record_probe),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                ),
+                _mock_confinement_process(1, "", "refused"),
             ):
                 _shell_confinement(worktree)
 
@@ -560,10 +557,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
 
     def test_bwrap_command_environment_keeps_toolchain_scratch_in_the_worktree(self) -> None:
         worktree = Path("/tmp/fanout-bwrap-worktree")
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         confinement = FanoutFilesystemConfinement(
             selected="bwrap",
             roots=(worktree,),
@@ -592,10 +586,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         )
 
     def _scratch_confinement(self, worktree: Path, *, enforced: bool = True) -> FanoutFilesystemConfinement:
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         return FanoutFilesystemConfinement(
             selected="sandbox-exec",
             roots=(worktree,),
@@ -665,9 +656,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
 
     def test_macos_broad_reads_exclude_terminal_devices(self) -> None:
         root = Path("/tmp/fanout-seatbelt-worktree")
-        child = ChildContext(
-            root, root, root, root, root, root / "request", root / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(root, "fanout-filesystem-confinement")
         command = sandbox_command(
             ("/bin/sh", "-c", "exit 0"), "sandbox-exec", (root,), child, False, {},
             allow_broad_file_read=True, macos_write_data_literals=(Path("/dev/null"),),
@@ -682,10 +671,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         # shared memory, and the profile is otherwise byte-identical.
         worktree = Path("/tmp/fanout-seatbelt-worktree")
         state = Path("/tmp/fanout-seatbelt-state")
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         confinement = FanoutFilesystemConfinement(
             selected="sandbox-exec",
             roots=(worktree, Path("/bin")),
@@ -905,10 +891,7 @@ print("write_synchronize=%s" % cf.CFPreferencesAppSynchronize(domain))
             worktree.mkdir()
             literal = root / "state-file"
             literal.write_text("state", encoding="utf-8")
-            child = ChildContext(
-                worktree, worktree, worktree, worktree, worktree,
-                worktree / "request", worktree / "artifact", "literal-replacement",
-            )
+            child = _confinement_context(worktree, "literal-replacement")
             literal.unlink()
             literal.mkdir()
             script = (

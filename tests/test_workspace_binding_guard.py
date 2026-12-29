@@ -596,16 +596,19 @@ class EveryRefusalCarriesAWayOut(unittest.TestCase):
                 assert_excludes(self, text, "{", "%s")
 
 
+def _release_terminal_claim(paths, workspace, handoff, owner):
+    return _release_claim(
+        paths, workspace, handoff=handoff, owner=owner, reason="observed_terminal_state", now=_later(60)
+    )
+
+
 class ReleaseFreesTheWorkspace(unittest.TestCase):
     """Release only after an observed terminal state or an explicit safe release."""
 
     def test_a_released_binding_can_be_re_acquired(self) -> None:
         with _workspace(bound=True) as (paths, workspace):
 
-            released = _release_claim(
-                paths, workspace, handoff="handoff-alpha", owner="codex",
-                reason="observed_terminal_state", now=_later(60),
-            )
+            released = _release_terminal_claim(paths, workspace, "handoff-alpha", "codex")
             retaken = _claim_workspace(
                 paths, workspace, handoff_ref="handoff-beta", owner="claude-code", now=_later(120),
             )
@@ -624,10 +627,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = _paths(Path(tmp))
             _claim_workspace(paths, Path(tmp) / "one")
-            _release_claim(
-                paths, Path(tmp) / "one", handoff="handoff-alpha", owner="codex",
-                reason="observed_terminal_state", now=_later(60),
-            )
+            _release_terminal_claim(paths, Path(tmp) / "one", "handoff-alpha", "codex")
 
             elsewhere = _claim_workspace(paths, Path(tmp) / "two", handoff_ref="handoff-beta", now=_later(120))
 
@@ -636,10 +636,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
     def test_a_terminal_state_release_is_accepted_only_from_the_holder(self) -> None:
         with _workspace(bound=True) as (paths, workspace):
 
-            refusal = _release_claim(
-                paths, workspace, handoff="handoff-beta", owner="claude-code",
-                reason="observed_terminal_state", now=_later(60),
-            )
+            refusal = _release_terminal_claim(paths, workspace, "handoff-beta", "claude-code")
 
             self.assertEqual(refusal["outcome"], OUTCOME_REFUSED)
             self.assertEqual(refusal["reason_code"], REFUSAL_NOT_HELD)
@@ -649,10 +646,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
         with _workspace() as (paths, workspace):
             _claim_workspace(paths, workspace, release_condition="explicit_safe_release")
 
-            refusal = _release_claim(
-                paths, workspace, handoff="handoff-alpha", owner="codex",
-                reason="observed_terminal_state", now=_later(60),
-            )
+            refusal = _release_terminal_claim(paths, workspace, "handoff-alpha", "codex")
 
             self.assertEqual(refusal["reason_code"], REFUSAL_CONDITION_UNMET)
             self.assertEqual(refusal["recovery_action"], RECOVERY_EXPLICIT_RELEASE)
@@ -687,10 +681,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
     def test_a_release_never_rewrites_the_terms_it_ends(self) -> None:
         """The branch and revision come off the record, never off the caller."""
         with _workspace(bound=True) as (paths, workspace):
-            _release_claim(
-                paths, workspace, handoff="handoff-alpha", owner="codex",
-                reason="observed_terminal_state", now=_later(60),
-            )
+            _release_terminal_claim(paths, workspace, "handoff-alpha", "codex")
 
             held, released = read_workspace_bindings(paths)
 

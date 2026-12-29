@@ -320,6 +320,10 @@ class CliArtifactShapeTests(_LoopHome):
         self.assertEqual(str(payload["queue_item"]["queue_id"]), queue_id)
 
 
+def _run_loop_once(case):
+    return tool(action="run_once", loop_id=_TOOL_LOOP, expected_revision=case.revision(_TOOL_LOOP))
+
+
 class ToolCliParityTests(_LoopHome):
     """The same action through both adapters reaches the same loop state."""
 
@@ -393,11 +397,7 @@ class ToolCliParityTests(_LoopHome):
     def test_run_once_advances_both_the_same_way(self) -> None:
         self.start_both()
         cli_run = self.cli("loop", "run-once", "--loop", _CLI_LOOP)
-        tool_run = tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        tool_run = _run_loop_once(self)
         self.assertEqual(cli_run["run_once"]["outcome"], "created_tick")
         self.assertEqual(scrub(cli_run["run_once"]), scrub(tool_run["run_once"]))
         self.assert_card_parity(cli_run, tool_run)
@@ -407,11 +407,7 @@ class ToolCliParityTests(_LoopHome):
         self.cli("loop", "run-once", "--loop", _CLI_LOOP)
         tool(action="run_once", loop_id=_TOOL_LOOP, expected_revision=self.revision(_TOOL_LOOP))
         cli_again = self.cli("loop", "run-once", "--loop", _CLI_LOOP)
-        tool_again = tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        tool_again = _run_loop_once(self)
         self.assertEqual(cli_again["run_once"]["outcome"], "pending_queue_exists")
         self.assertEqual(scrub(cli_again["run_once"]), scrub(tool_again["run_once"]))
 
@@ -947,11 +943,7 @@ class SessionBindingBoundaryTests(_LoopHome):
                 internal_gap="QA gate missing",
                 expected_revision=self.revision(_TOOL_LOOP),
             )
-        tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        _run_loop_once(self)
         # The session id is checked and echoed, never stored. If a later
         # change persists it, this fails and the comment in `loop_bridge` that
         # says it is not an attribution record has to move with it.

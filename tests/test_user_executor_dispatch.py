@@ -759,6 +759,10 @@ def _dispatch_in_environment(paths, contract, repo, sha, env):
     return dispatch_fanout(paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, env=env)
 
 
+def _binary_environment(binaries):
+    return {**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
 class ExternalDispatchTests(unittest.TestCase):
     """Real spawns of a fake CLI on a temporary PATH, judged from git."""
 
@@ -771,10 +775,7 @@ class ExternalDispatchTests(unittest.TestCase):
         contract = write_fanout_contract(
             paths, build_fanout_contract(_GOAL, [_unit(executor_id)], registry=registry)
         )
-        environment = {
-            **os.environ,
-            "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-        }
+        environment = _binary_environment(binaries)
         with mock.patch.dict(os.environ, environment):
             summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
         unit = summary["units"][0]
@@ -848,10 +849,7 @@ class ExternalDispatchTests(unittest.TestCase):
             contract = write_fanout_contract(
                 paths, build_fanout_contract(_GOAL, [_unit("my-agent")], registry=registry)
             )
-            environment = {
-                **os.environ,
-                "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-            }
+            environment = _binary_environment(binaries)
             with mock.patch.dict(os.environ, environment):
                 summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]
@@ -886,10 +884,7 @@ class ExternalDispatchTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            environment = {
-                **os.environ,
-                "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-            }
+            environment = _binary_environment(binaries)
             with mock.patch.dict(os.environ, environment):
                 summary = _dispatch_in_environment(paths, contract, repo, sha, environment)
             unit = summary["units"][0]

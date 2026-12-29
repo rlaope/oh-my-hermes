@@ -168,6 +168,10 @@ class OwnerInvariantCorpusTests(unittest.TestCase):
         self.assertTrue(external_owner_violation(payload, empty_owner_preference_state()))
 
 
+def _assert_choice_provenance(case, source, expected):
+    return case.assertEqual(explicit_choice_provenance(source, route_family=ROUTE_FAMILY), expected)
+
+
 class InMessageNamingTests(unittest.TestCase):
     def test_named_delivery_request_records_in_message_provenance(self) -> None:
         """Naming is choosing (§5.3.1): a delivery request naming Codex
@@ -179,10 +183,7 @@ class InMessageNamingTests(unittest.TestCase):
             self.assertEqual(delegation.get("selected_executor_profile"), "codex")
             self.assertIs(_selection(payload).get("choice_required"), False)
             state = read_owner_preference(paths)
-            self.assertEqual(
-                explicit_choice_provenance(state, route_family=ROUTE_FAMILY),
-                "in_message_naming",
-            )
+            _assert_choice_provenance(self, state, "in_message_naming")
             route = state["routes"][ROUTE_FAMILY]
             self.assertEqual(route["naming_cue"], "named_executor:codex")
             self.assertFalse(external_owner_violation(payload, state))
@@ -280,10 +281,7 @@ class ProvenanceTests(unittest.TestCase):
             selected_owner="codex",
             occurred_at=TS,
         )
-        self.assertEqual(
-            explicit_choice_provenance(accepted, route_family=ROUTE_FAMILY),
-            "accepted_explicit_choice",
-        )
+        _assert_choice_provenance(self, accepted, "accepted_explicit_choice")
         named = record_in_message_explicit_naming(
             empty_owner_preference_state(),
             route_family=ROUTE_FAMILY,
@@ -291,10 +289,7 @@ class ProvenanceTests(unittest.TestCase):
             naming_cue="named_executor:claude-code",
             occurred_at=TS,
         )
-        self.assertEqual(
-            explicit_choice_provenance(named, route_family=ROUTE_FAMILY),
-            "in_message_naming",
-        )
+        _assert_choice_provenance(self, named, "in_message_naming")
 
     def test_raw_state_writer_mutant_fails_provenance(self) -> None:
         """A raw write bypassing both explicit-choice writers must be rejected.
