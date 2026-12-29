@@ -10,7 +10,7 @@ import { TermLinkChip } from "./TermLinkChip";
 import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
-import { GenuiCard, remarkGenui } from "./GenuiCard";
+import { GenuiCard, GENUI_FALLBACK, remarkGenui } from "./GenuiCard";
 
 // One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
 // between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
@@ -34,7 +34,7 @@ function remarkGenuiFallback() {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       if (start === undefined || end === undefined || !GENUI.test(file.value.slice(start, end))) continue;
-      node.children = [{ type: "text", value: "Open this conversation in Hermes Desktop to view the GenUI card." }];
+      node.children = [{ type: "text", value: GENUI_FALLBACK }];
     }
   };
 }
