@@ -113,7 +113,7 @@ Elige un modelo para la conversación y abre el DAG para ver qué hace cada agen
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="De un chat nuevo en OMH Desktop a un DAG verificado con ocho nodos y cuatro modelos" width="100%"></a>
 
-[Descargar para macOS, Windows o Linux →](https://omher.app/#desktop) · [Guía de la aplicación](apps/omh-desktop/DESKTOP.md) · [Ver la demo (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Descargar para macOS, Windows o Linux →](https://omher.app/#desktop) · [Guía de la aplicación](apps/omh-desktop/DESKTOP.md) · [Ver la demo (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

@@ -22,6 +22,7 @@ SESSION_READS = frozenset({
     "approval.pending", "subagent.list", "session.control.read",
 })
 EXTRA = {
+    "usage.bars": set(), "session.account_usage": {"session_id"},
     **{method: {"session_id"} for method in SESSION_READS},
     "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
@@ -52,12 +53,19 @@ class DesktopClient(GatewayClient):
     """
 
     def _send_call(self, method, params, waiting):
-        if method not in EXTRA:
+        if method == "model.options" and "picker_usage" in params:
+            if params["picker_usage"] is not True or set(params) - {"session_id", "picker_usage"}:
+                raise ValueError("Only a read of picker usage is supported.")
+            if "session_id" in params:
+                text(params["session_id"], 512)
+        elif method not in EXTRA:
             return super()._send_call(method, params, waiting)
-        if set(params) - EXTRA[method]:
+        elif set(params) - EXTRA[method]:
             raise ValueError("Unsupported parameters for this desktop action.")
-        if "session_id" in EXTRA[method] and not params.get("session_id"):
+        elif "session_id" in EXTRA[method] and not params.get("session_id"):
             raise ValueError("A live session is required.")
+        if method == "session.account_usage":
+            text(params.get("session_id"), 512)
         if method == "plugins.manage" and params.get("action") != "list":
             raise ValueError("Plugin management is read-only.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
