@@ -82,9 +82,10 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         start = self.position()
-        require(len(dict(attrs)) == len(attrs), f"duplicate HTML attribute: {tag}")
+        attributes = dict(attrs)
+        require(len(attributes) == len(attrs), f"duplicate HTML attribute: {tag}")
         end = start + len(self.get_starttag_text())
-        node = Node(tag, dict(attrs), start, end, end, end, self.stack[-1] if self.stack else None)
+        node = Node(tag, attributes, start, end, end, end, self.stack[-1] if self.stack else None)
         self.nodes.append(node)
         if node.parent:
             node.parent.children.append(node)
@@ -111,7 +112,7 @@ class Document(HTMLParser):
         return self.source[node.start:node.end]
 
     def text(self, node):
-        return normalized(''.join(Text(self.contents(node), blocks=False).parts))
+        return plain(self.contents(node), blocks=False)
 
     def select(self, selector):
         tokens = selector_tokens(selector)
@@ -157,8 +158,10 @@ class Text(HTMLParser):
             self.parts.append(" ")
 
 
-def plain(value):
-    return normalized("".join(Text(value).parts))
+def plain(value, *, blocks=True):
+    if type(value) is str and '<' not in value and '&' not in value:
+        return normalized(value)
+    return normalized("".join(Text(value, blocks=blocks).parts))
 
 
 SIMPLE = r'(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+|\[[\w-]+="[^"\[\]]*"\])*'
@@ -720,17 +723,15 @@ def semantic_source(source, path):
     for n in doc.nodes:
         attrs = n.attrs.copy()
         content = None
-        if any(key in attrs for key in ['data-stars', 'data-star-count', 'data-skn']):
-            for key in ['data-stars', 'data-star-count', 'data-skn']:
-                if key in attrs:
-                    attrs[key] = '{generated}'
-            content = '{generated}'
+        for key in ('data-stars', 'data-star-count', 'data-skn'):
+            if key in attrs:
+                attrs[key] = content = '{generated}'
         if attrs.get('data-i18n') == 'hero.badge':
             content = re.sub(r'v\d+\.\d+\.\d+(?:[-+][\w.-]+)?', 'v{version}', doc.contents(n))
         if 'data-tw' in attrs:
             attrs['data-tw'] = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', attrs['data-tw'])
-        if n.tag not in {'script', 'style'} and 'skills.' in doc.text(n) and 'data-tw' in n.attrs:
-            content = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', doc.contents(n))
+            if n.tag not in {'script', 'style'} and 'skills.' in doc.text(n):
+                content = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', doc.contents(n))
         if attrs != n.attrs:
             changes.append((n.start, n.inner, start_tag(doc, n, attrs)))
         if content is not None:
@@ -1088,8 +1089,8 @@ def translate_chrome(source, locale, common, dictionary, chrome=None, *, path=No
             attrs = {k: mapping[v] for k, v in node.attrs.items() if k in ('aria-label', 'title') and v in mapping}
             if attrs:
                 changes.append((node.start, node.inner, start_tag(doc, node, attrs)))
-            if 'skip-link' in node.attrs.get('class', '').split() and doc.text(node) in mapping:
-                changes.append((node.inner, node.end_inner, escape(mapping[doc.text(node)])))
+            if 'skip-link' in node.attrs.get('class', '').split() and (text := doc.text(node)) in mapping:
+                changes.append((node.inner, node.end_inner, escape(mapping[text])))
                 continue
         if node.children or node.tag in {'script', 'style', 'title'}:
             continue
@@ -1398,10 +1399,7 @@ def render_all(root=ROOT, site=None):
             strings[key][locale] = value
         for path, entry in catalog['pages'].items():
             source = strip_owned(checked_file(site, english_rel(path)).read_text(encoding='utf-8'), path)
-            if entry['mode'] == 'partial':
-                result = partial_main(root, locale, path, entry, source)
-            else:
-                result = source
+            result = partial_main(root, locale, path, entry, source) if entry['mode'] == 'partial' else source
             require(semantic_source(source, path) == semantic_source(model_reference(checked_file(root, 'site/' + english_rel(path)).read_text(encoding='utf-8'), path), path), f'{locale}{path}: built English semantic drift')
             result = bake_i18n(result, strings, locale)
             if entry['mode'] == 'existing_i18n':
