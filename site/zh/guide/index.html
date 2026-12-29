@@ -555,11 +555,9 @@ button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
   <article class="g-cat rv">
     <header><code>quick</code><span data-i18n="guide.route.cat.quick">短任务</span></header>
     <ol class="g-chain">
-      <li><b>1</b><span class="g-model"><img src="/assets/models/zhipu-color.svg" alt="" width="20" height="20"><span>GLM 5.3 Flash</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 3.5 Flash-Lite</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>4</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>5</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>1</b><span class="g-model"><img src="/assets/models/deepseek-color.svg" alt="" width="20" height="20"><span>DeepSeek V4.1 Flash</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Sonnet 5.6</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini Helium</span><em class="g-eff g-eff--low">low</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
@@ -575,10 +573,9 @@ button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
   <article class="g-cat rv">
     <header><code>visual-engineering</code><span data-i18n="guide.route.cat.visual">界面与前端</span></header>
     <ol class="g-chain">
-      <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Fable 5.2</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Hydrogen</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.6</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>4</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.6</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.3 Astra</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
 </div>
@@ -726,7 +723,7 @@ button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。","dag.graph.done":"七个工作分支全部被接受","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>

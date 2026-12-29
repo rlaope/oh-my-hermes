@@ -7,23 +7,20 @@
   /* ---- header: the colour of the section behind it, an underline for the product */
   const head = $("#head");
   const sectionStart = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 84) + 1;
-  const PARTS = [["#omher", "her", "#ec8fba", "#2a0f2c"], ["#products", "", "#170c1c", "#ffd3e8"], ["#faces", "her", "#170c1c", "#ffd3e8"],
-    ["#desktop", "desk", "", "#fbeaff"], ["#omh", "omh", "#e6bdf2", "#2a0f2c"], ["#workflows", "omh", "#f4c9ee", "#2a0f2c"], ["#skills", "omh", "#2a0f2c", "#e6bdf2"],
+  const PARTS = [["#desktop", "desk", "", "#fbeaff"], ["#products", "", "#170c1c", "#ffd3e8"],
+    ["#omher", "her", "#ec8fba", "#2a0f2c"], ["#faces", "her", "#170c1c", "#ffd3e8"], ["#omh", "omh", "#e6bdf2", "#2a0f2c"], ["#workflows", "omh", "#f4c9ee", "#2a0f2c"], ["#skills", "omh", "#2a0f2c", "#e6bdf2"],
     ["#install", "omh", "#e6bdf2", "#2a0f2c"], ["#mobile", "mob", "#f4c9ee", "#2a0f2c"], ["#community", "", "#ec8fba", "#2a0f2c"], [".foot", "", "#170c1c", "#ffd3e8"]]
     .map(p => [$(p[0]), ...p.slice(1)]);
-  const SKY = [[0, 23, 12, 28], [.3, 42, 15, 44], [.72, 92, 44, 99], [.88, 168, 107, 171], [1, 230, 189, 242]];
+  const SKY = [[0, 23, 12, 28], [.3, 42, 15, 44], [.6, 92, 44, 99], [1, 23, 12, 28]];
   function tint() {
     let part = PARTS[0];
     for (const p of PARTS) if (p[0].getBoundingClientRect().top <= sectionStart) part = p;
     let [el, product, back, text] = part;
     if (product === "desk") {
-      const r = el.getBoundingClientRect(), v = Math.min(1, Math.max(0, (36 - r.top) / r.height));
-      // Mid purple reads badly with light and with dark text, so the header steps over it.
-      const u = v <= .84 ? Math.min(v, .74) : Math.max(v, .95);
-      let i = 0; while (i < 3 && u > SKY[i + 1][0]) i++;
+      const r = el.getBoundingClientRect(), u = Math.min(1, Math.max(0, (36 - r.top) / r.height));
+      let i = 0; while (i < SKY.length - 2 && u > SKY[i + 1][0]) i++;
       const f = (u - SKY[i][0]) / (SKY[i + 1][0] - SKY[i][0]);
       back = "rgb(" + [1, 2, 3].map(n => Math.round(SKY[i][n] + (SKY[i + 1][n] - SKY[i][n]) * f)) + ")";
-      if (u > .84) text = "#2a0f2c";
     }
     head.style.setProperty("--hb", back); head.style.setProperty("--hc", text);
     head.style.transitionDuration = product === "desk" ? "0s" : "";

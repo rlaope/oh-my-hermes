@@ -317,9 +317,7 @@ class EffortFloorTests(unittest.TestCase):
         assert_fields(self, route, selected_model="gpt-6.3-astra", selected_reasoning_effort="low")
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
         # A model without a contract keeps the previous behavior byte for byte.
-        # (GPT-5.6 Sol, Kimi K3 and GLM 5.3 Flash, the earlier subjects here,
-        # left the shipped chains on 2026-09-23 and 2026-10-24 or gained a
-        # contract; GLM 5.3 has no contract and heads `unspecified-low`.)
+        # GLM 5.3 has no contract and heads `unspecified-low`.
         route = resolve_model_route(
             "hermes",
             role="brain",
@@ -935,9 +933,8 @@ class Gpt6LunaContractTests(unittest.TestCase):
         _assert_effort_floor(self, route, "low")
 
     def test_hermes_recommendation_chain_head_keeps_none(self) -> None:
-        # No named model: Luna is reached as the chain head of the
-        # categories that ship it.
-        for category in ("simple-work", "quick"):
+        # With only Luna active, it leads both filtered chains.
+        for category in ("simple-work", "swarm"):
             for effort, kind in (("none", None), ("off", "vendor_spelling")):
                 route = resolve_model_route(
                     "hermes",
@@ -2213,6 +2210,40 @@ class KimiK31ProContractTests(unittest.TestCase):
                 self.assertEqual(composition_calibration_for_model(model), MAIN_AGENT_COMPOSITION_CALIBRATIONS["kimi"])
 
 
+class GeminiHeliumContractTests(unittest.TestCase):
+    def test_helium_has_its_own_floor_and_uses_the_gemini_family_calibration(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
+
+        contract = model_contract("gemini-helium")
+        assert contract is not None
+        self.assertEqual(contract["reasoning_efforts"], ("minimal", "low", "medium", "high", "xhigh"))
+        self.assertEqual((contract["effort_floor"], contract["effort_default"]), ("minimal", "high"))
+        self.assertEqual(set(contract["unsupported_efforts"]), {"off"})
+        self.assertNotIn("google_ai_ultra", contract["served_ids"])
+        price = contract["pricing_usd_per_mtok"]
+        self.assertEqual(APPROX_PRICE_PER_MTOK["gemini-helium"], (price["input"], price["output"]))
+        self.assertAlmostEqual(price["input"] * APPROX_CACHE_READ_RATIO["gemini-helium"], price["cached_input"])
+        for model in ("gemini-helium", "google/gemini-helium", "google/gemini-helium-2026-12-18"):
+            with self.subTest(model=model):
+                self.assertIs(model_contract(model), contract)
+                self.assertEqual(model_family(model), "gemini")
+                self.assertEqual(composition_calibration_for_model(model), MAIN_AGENT_COMPOSITION_CALIBRATIONS["gemini"])
+                for effort in contract["reasoning_efforts"]:
+                    route = resolve_model_route("hermes", requested_model=model, requested_effort=effort)
+                    self.assertEqual(route["selected_reasoning_effort"], effort)
+                    if effort == "high":
+                        self.assertEqual(calibration_for_route(route), HIGH_EFFORT_CALIBRATIONS["gemini"])
+                off = resolve_model_route("hermes", requested_model=model, requested_effort="off")
+                self.assertEqual(off["selected_reasoning_effort"], "minimal")
+                self.assertEqual(off["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+        self.assertIsNone(model_contract("gemini-helium-preview"))
+
+    def test_quick_with_only_helium_active_keeps_low(self) -> None:
+        route = resolve_model_route("hermes", requested_category="quick", active_models=("gemini-helium",))
+        self.assertEqual(route["selected_model"], "gemini-helium")
+        self.assertEqual(route["selected_reasoning_effort"], "low")
+
+
 class GeminiArgonContractTests(unittest.TestCase):
     """Gemini 4 Argon (GA 2026-10-13): the first Gemini exact contract. A
     `low`/`medium`/`high` ladder with no off switch, so the rungs below it are
@@ -2451,19 +2482,16 @@ class FableTwoContractTests(unittest.TestCase):
         route = resolve_model_route("claude-code", requested_model="claude-mythos-5-2", requested_effort="xhigh")
         assert_fields(self, route, status="routed", selected_model="claude-mythos-5-2", model_family="claude")
 
-    def test_fable_52_heads_ultrabrain_and_takes_every_fable_51_slot(self) -> None:
+    def test_fable_52_follows_astra_on_ultrabrain_and_opus_on_maestro(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
         from omh.coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
 
         ultrabrain = SHIPPED_MODEL_RECOMMENDATIONS["categories"]["ultrabrain"]
-        # GPT-6.3 Astra holds the GPT slot since 2026-12-12 (after GPT-6.2 Astra
-        # on 2026-11-18); Gemini 4 Carbon sits before the Claude tail since
-        # 2026-12-10.
         self.assertEqual(
             [(entry["model_alias"], entry["reasoning_effort"]) for entry in ultrabrain],
             [
-                ("claude-fable-5-2", "xhigh"),
                 ("gpt-6.3-astra", "xhigh"),
+                ("claude-fable-5-2", "xhigh"),
                 ("gemini-4-carbon", "high"),
                 ("claude-opus-5-6", "xhigh"),
             ],

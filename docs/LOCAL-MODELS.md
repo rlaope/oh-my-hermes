@@ -559,7 +559,7 @@ the ones in [Measured Local Model Tiers](#measured-local-model-tiers-2026-12-14-
 | 64 GB (Mac Studio, 2×32 GB GPU) | Dense heavy + MoE fast, both resident | `omh model-chains preset local-only --local-model gemma4:31b --fast-model qwen4:35b-a3b` | `gemma-4-31b-it` 12/12, `qwen4-35b-a3b` 9/9 at `low`. |
 | 96–128 GB (Mac Studio / workstation) | `gpt-oss-120b` heavy, `qwen4-35b-a3b` fast | `omh model-chains preset local-only --local-model gpt-oss:120b --fast-model qwen4:35b-a3b` | `gpt-oss-120b` 11/12 with calibration + middleware; keep `local_middleware=on`. |
 | 96–128 GB, faster heavy lane | `nemotron-3-super` heavy (capped at `medium`), `qwen4-35b-a3b` fast | `omh model-chains preset local-only --local-model nemotron-3-super:120b --fast-model qwen4:35b-a3b` | `nemotron-3-super-120b-a12b` 7/9 at `medium`. The preset clamps its heavy lanes to `medium`, never `high`. |
-| Multi-GPU server or a hosted open-weight endpoint | Open-weight fanout at server scale | `omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model glm-5.3-flash` | `minimax-m3.1-flash` 9/9 (fastest median), `glm-5.3-flash` 11/12 with calibration at 49.7K median tokens. |
+| Multi-GPU server or a hosted open-weight endpoint | Open-weight fanout at server scale | `omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model deepseek-v4.1-flash` | `minimax-m3.1-flash` 9/9 (fastest median), `deepseek-v4.1-flash` 8/9 baseline. |
 
 Use the model id your engine actually serves (`ollama list`, the vLLM
 `--served-model-name`, the LM Studio id); the ids above are Ollama-style
@@ -634,7 +634,7 @@ GGUF/MLX builds may differ slightly from hosted BF16/FP8 weights.
 | `minimax-m3.1-flash` | 23B / 428B MoE | 9/9 (100%) baseline, 18.8–24.5s median (fastest); `omh` passed `PR-912` on `product-ab` | Fastest high-accuracy open-weight fanout worker |
 | `deepseek-v4.1-flash` | MoE | 8/9 baseline | Low-cost general coding lane |
 | `xiaomi/mimo-v2.6-flash` | 15B / 309B MoE | 8/9 baseline, 63.5K median tokens | Low-token open-weight worker |
-| `glm-5.3-flash` | 18B / 320B MoE | 8/12 (66.7%) baseline -> **11/12 (91.7%)** with updated calibration (`invalid_final_json` 3 -> 0, 49.7K median tokens) | Ultra-lean token budget lane |
+| `glm-5.3-flash` | 18B / 320B MoE | 8/12 (66.7%) baseline -> **11/12 (91.7%)** with updated calibration (`invalid_final_json` 3 -> 0, 49.7K median tokens) | Historical result only. This model has left the default chains. |
 
 ### Local-main calibration A/B (2026-12-15, Nous Portal)
 

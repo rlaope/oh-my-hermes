@@ -5,6 +5,7 @@ const labels = { both: "Update both", hermes: "Update Hermes", omh: "Update OMH"
 const reconnect = "Desktop reconnects automatically. Shared gateways keep running and may need a restart later."
 
 const offlineNotice = "Offline history cannot check active work. Verify your sessions are idle before updating. Desktop will reopen local history."
+const manualDesktop = s => s.setupAvailable === false || s.canUpdateDesktop === false
 
 function activeChat(c) {
   const { dag, persistent, background } = c.tasks || {}
@@ -28,7 +29,7 @@ function updateBlock(s) {
 function versionRow(s, target, title, version, disabled) {
   const step = s.updateSteps?.find(item => item.target === target)
   const newer = availableUpdates(s).find(item => item.target === target)
-  const manual = target === "desktop" && newer && (s.setupAvailable === false || s.canUpdateDesktop === false)
+  const manual = target === "desktop" && newer && manualDesktop(s)
   const status = s.updating === target ? spin + "Updating…" :
     step?.ok === true ? icon("tick", "green") + "Finished" :
     step?.activated ? icon("refresh", "amber") + "Needs repair" :
@@ -68,7 +69,7 @@ export function versionsPage(s) {
       (drafts ? "On" : "Off") + '</span><i aria-hidden="true" class="settingSwitch' +
       (drafts ? " active" : "") + '"></i>', "wide preferenceAction", "Keep drafts after quitting",
       !!(s.restoring || s.updating || s.offline), drafts) +
-    '<p>Desktop saves open session IDs to reopen tabs automatically. Turn this on to save unsent text ' +
+    '<p>Desktop saves open session IDs to reopen conversations automatically. Turn this on to save unsent text ' +
     'in plaintext on this device for this profile. Attachments are never saved and drafts are never sent automatically.</p>' +
     btn("toggleRecovery", icon("clock") + 'Keep interrupted prompts after quitting<span class="end">' +
       (recovery ? "On" : "Off") + '</span><i aria-hidden="true" class="settingSwitch' +
@@ -79,7 +80,7 @@ export function versionsPage(s) {
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {
-  if (target === "desktop" && (s.setupAvailable === false || s.canUpdateDesktop === false))
+  if (target === "desktop" && manualDesktop(s))
     return notify("Open Downloads to get Desktop for this computer.")
   if (typeof target !== "string" || !Object.hasOwn(labels, target)) return notify("Choose Hermes, OMH, both, or Desktop.")
   const block = updateBlock(s)
@@ -93,8 +94,9 @@ export function requestUpdate(s, target, { confirmAction, render, notify, invoke
   const command = target === "desktop" ? "omh desktop install" : order.map(tool => tool + " update").join(", then ")
   const label = labels[target]
   let used = false
-  return confirmAction(label + "?", "Run " + command + " for the installed tools on this device?\n\n" +
-    (offline ? offlineNotice : reconnect), label, async () => {
+  const advice = offline ? offlineNotice : target === "desktop" ?
+    "You’ll choose when to restart Desktop after installation." : reconnect
+  return confirmAction(label + "?", "Run " + command + " on this device?\n\n" + advice, label, async () => {
       if (used) return
       used = true
       if (epoch !== s.epoch || profile !== s.profile || offline !== !!s.offline) return notify("The connection changed. Review the update again.")
@@ -157,16 +159,54 @@ export function isNewer(latest, installed) {
   }
   return false
 }
+function installedVersions(s) {
+  return { hermes: s.env?.hermes_version, omh: s.env?.version, desktop: s.desktopVersion }
+}
 export function availableUpdates(s) {
-  const current = { hermes: s.env?.hermes_version, omh: s.env?.version, desktop: s.desktopVersion }
+  const current = installedVersions(s)
   return Object.keys(names).filter(target => isNewer(s.updateAvailable?.[target], current[target]))
     .map(target => ({ target, name: names[target], version: s.updateAvailable[target] }))
 }
 export function updateNotice(s) {
   const updates = availableUpdates(s)
-  if (!updates.length) return ""
-  return btn("versions", icon("arrow") + '<span class="space">Update available</span>' + icon("right"),
-    "sidebarUpdate", updates.map(item => item.name + " " + item.version).join(" · "), !!s.updating)
+  if (!updates.length && !s.restartReady) return ""
+  const label = s.restartReady ? "Restart Desktop to finish updating" :
+    "Update available · " + updates.map(item => item.name + " " + item.version).join(" · ")
+  return btn("showUpdatePrompt", icon(s.restartReady ? "refresh" : "arrow"), "sidebarUpdate", label,
+    !!(s.updating || s.restarting || s.restoring))
+}
+
+export function showUpdatePrompt(s, actions) {
+  if (s.restartReady) return actions.restartPrompt()
+  const updates = availableUpdates(s)
+  if (!updates.length) return actions.notify("No newer version is available.")
+  // Desktop installs separately. "Update both" always means Hermes and OMH.
+  const desktop = updates.find(item => item.target === "desktop")
+  const selected = desktop ? [desktop] : updates
+  const target = selected.length === 2 ? "both" : selected[0].target
+  const current = installedVersions(s)
+  const rows = selected.map(item => '<div class="row updateRelease"><b class="space">' + item.name +
+    '</b><span class="mono">' + esc(current[item.target]) + '</span>' + icon("right") +
+    '<strong class="mono">' + esc(item.version) + "</strong></div>").join("")
+  const manual = desktop && manualDesktop(s)
+  const block = manual ? "" : updateBlock(s)
+  const prompt = (title, text, label, confirm) => actions.modal(title,
+    rows + '<p class="updateAdvice">' + esc(text) + "</p>" +
+    (block ? '<p class="updateHold" role="status">' + esc(block) + "</p>" : "") +
+    '<div class="row">' + btn("versions", "All updates", "releaseLink") +
+    btn("close", "Later", "soft end") + btn(manual ? "desktopDownloads" : "confirm", label, "primary", "", !!block) +
+    "</div>", { updatePrompt: true, confirm })
+  if (manual) return prompt("Desktop update available", "Get the latest installer for this computer.", "Downloads")
+  if (block) return prompt(labels[target] + "?", "Your current work will stay open.", labels[target])
+  return requestUpdate(s, target, {
+    ...actions,
+    confirmAction: (title, text, label, accept) => prompt(title, text, label, () => {
+      const latest = availableUpdates(s)
+      if (selected.some(item => !latest.some(next => next.target === item.target && next.version === item.version)) ||
+        (desktop && manualDesktop(s))) return actions.notify("Available updates changed. Review the update again.")
+      return accept()
+    }),
+  })
 }
 export async function checkUpdates(s, { invoke, render, now = Date.now }, refresh = false) {
   if (!s.connected || s.offline || s.updating || s.restoring || s.restarting || s.updateChecking) return
@@ -229,7 +269,7 @@ function restartContent(s, gatewayOnly) {
   const scope = gatewayOnly ? "gateway" : s.restartGateway ? "both" : "app"
   const blocked = restartBlock(s, scope)
   return '<p>' + (gatewayOnly ? "Restart the shared Hermes gateway and reconnect this app?" :
-    "Restart Desktop now? Your saved conversation tabs will reopen. Persistent work may need Resume.") + "</p>" +
+    (s.restartReady ? "Update installed. " : "") + "Your saved conversations will reopen. Persistent work may need Resume.") + "</p>" +
     (!gatewayOnly ? btn("restartGateway", icon(s.restartGateway ? "tick" : "box") +
       '<span class="space">Also restart the shared Hermes gateway</span>', "restartChoice wide",
       "Also restart the shared Hermes gateway", false, !!s.restartGateway) : "") +

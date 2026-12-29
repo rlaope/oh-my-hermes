@@ -1,5 +1,6 @@
 const $ = (x) => document.querySelector(x)
 const paths = {
+  share: "M12 15V3m-5 5 5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6",
   pencil: "M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M4 15l5 5",
   bolt: "M14 2 4 14h7l-1 8 10-12h-7z",
   verified: "M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6",

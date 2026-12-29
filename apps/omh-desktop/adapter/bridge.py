@@ -422,7 +422,7 @@ class Connection:
             return self._slash(sid, p)
         if method == "prompt.submit":
             return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True,
-                            p.get("attachments", []), self.media)
+                            p.get("attachments", []), self.media, display_name=p.get("display_name"))
         raise ValueError("Unsupported desktop action.")
 
     def poll(self):
@@ -452,6 +452,8 @@ class Connection:
                     for key in item.payload.get("request_ids") or [item.payload.get("id")]:
                         self.pending.pop(key, None)
                 payload = {**item.payload, "session_id": sid}
+                if item.type == "session.title" and "title" in payload:
+                    payload["title"] = rpc.session_label(payload["title"])
                 if item.type == "message.reaction":
                     if (reaction := rpc.reaction_event(payload)) is not None:
                         self.emit(item.type, reaction)

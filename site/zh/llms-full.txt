@@ -1,39 +1,65 @@
 # 完整简体中文正文
 
-> Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。
+> Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。OMH Desktop 可以查看本机对话和并行任务。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。
 
 OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。
 
 ---
 
-# Oh-My-Hermes：Hermes Agent 的 omher、OMH Desktop 与 OMH
+# Oh-My-Hermes：Hermes Agent 的 OMH Desktop、omher 与 OMH
 
 URL: https://omher.app/zh/
 
-# omher
+# OMH Desktop
 
-你的 Hermes 机器人和编码智能体，尽在一个窗口。
+在一个窗口中管理本机的 Hermes 对话、模型和项目。
 
-下载 Mac 版
-Windows
-Linux
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+安装程序 (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+在 Windows 和 Linux 上，请先安装 Hermes Agent 和 OMH。 设置 OMH
+
+Mac 版使用临时签名，Windows 安装程序未签名。 SHA-256 校验值
+
+### 按项目整理
+
+为每段对话选一个文件夹，下次就在那里找到它。
+
+### 不会错过任何对话
+
+哪些对话在等你、正在处理或有新内容，一看便知。
+
+### 沿用你现有的设置
+
+它打开的就是你已安装的 Hermes 和 OMH。
 
 ## 哪一个适合你？
 
-omher 和 OMH Desktop 是两款不同的电脑应用。OMH 是为 Hermes Agent 增添技能的插件。手机应用也在准备中。
-
-### omher
-
-管理所有智能体的应用
-
-如果你同时使用多个 Hermes 机器人，或想把它们和 Claude Code、Codex、终端放在一起，就选它。
-下载
+OMH Desktop 和 omher 是两款不同的电脑应用。OMH 是为 Hermes Agent 增添技能的插件。手机应用也在准备中。
 
 ### OMH Desktop
 
 OMH 对话应用
 
 继续之前的 Hermes 对话，选择模型，通过实时图表跟踪并行任务。
+下载
+
+### omher
+
+管理所有智能体的应用
+
+如果你同时使用多个 Hermes 机器人，或想把它们和 Claude Code、Codex、终端放在一起，就选它。
 下载
 
 ### OMH
@@ -49,6 +75,14 @@ Hermes Agent 插件
 
 如果你想在离开电脑时向机器人提问，或回答它的问题，就选它。
 即将推出
+
+## omher
+
+你的 Hermes 机器人和编码智能体，尽在一个窗口。
+
+下载 Mac 版
+Windows
+Linux
 
 ## 所有智能体，并排工作。
 
@@ -88,40 +122,6 @@ omher 自带八个主题。选一个看看吧。
 
 查看全部八个主题的大图 (英文参考文档)
 
-## OMH Desktop
-
-在一个窗口中管理本机的 Hermes 对话、模型和项目。
-
-### macOS
-
-Apple silicon
-Intel
-
-### Windows x64
-
-安装程序 (.exe)
-
-### Linux x64
-
-.deb
-AppImage
-
-在 Windows 和 Linux 上，请先安装 Hermes Agent 和 OMH。 设置 OMH
-
-Mac 版使用临时签名，Windows 安装程序未签名。 SHA-256 校验值
-
-### 按项目整理
-
-为每段对话选一个文件夹，下次就在那里找到它。
-
-### 不会错过任何对话
-
-哪些对话在等你、正在处理或有新内容，一看便知。
-
-### 沿用你现有的设置
-
-它打开的就是你已安装的 Hermes 和 OMH。
-
 ## 一个目标。
 一支智能体团队。
 
@@ -156,9 +156,9 @@ OMH 从第一个模型开始。如果它拒绝，就由下一个接手。每个�
 
 最深度的推理
 
-- Claude Fable 5.2
-
 - GPT-6.3 Astra
+
+- Claude Fable 5.2
 
 - Gemini 4 Carbon
 
@@ -166,19 +166,19 @@ OMH 从第一个模型开始。如果它拒绝，就由下一个接手。每个�
 
 前端与视觉
 
-- Claude Fable 5.2
-
-- Gemini 4 Hydrogen
-
 - Claude Opus 5.6
+
+- Gemini 4 Neon
+
+- GPT-6.3 Astra
 
 ### 写作
 
 文案与文档
 
-- Claude Opus 5.6
+- Gemini 4 Neon
 
-- Claude Sonnet 5.6
+- Claude Opus 5.6
 
 - Kimi K3.1 Pro
 
@@ -186,11 +186,11 @@ OMH 从第一个模型开始。如果它拒绝，就由下一个接手。每个�
 
 短任务
 
-- GLM 5.3 Flash
+- DeepSeek V4.1 Flash
 
-- Gemini 3.5 Flash-Lite
+- Claude Sonnet 5.6
 
-- GPT-6 Luna
+- Gemini Helium
 
 内置模型链及其顺序
 
@@ -199,7 +199,7 @@ OMH 从第一个模型开始。如果它拒绝，就由下一个接手。每个�
 内置顺序
 推理强度
 
-ultrabrain 最深度的推理 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
+ultrabrain 最深度的推理 GPT-6.3 Astra Claude Fable 5.2 Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
 
 deep 强力默认档 Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.6 GPT-6.2 Sol Kimi K3.1 Pro high
 
@@ -209,11 +209,11 @@ unspecified-high 默认工作模型 GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5.
 
 unspecified-low 更省钱的回退 GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.6 low
 
-quick 短任务 GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 短任务 DeepSeek V4.1 Flash Claude Sonnet 5.6 Gemini Helium low
 
-writing 文案与文档 Claude Opus 5.6 Claude Sonnet 5.6 Kimi K3.1 Pro Gemini 4 Argon medium
+writing 文案与文档 Gemini 4 Neon Claude Opus 5.6 Kimi K3.1 Pro medium
 
-visual-engineering 前端与视觉 Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.6 Kimi K3.1 Pro high
+visual-engineering 前端与视觉 Claude Opus 5.6 Gemini 4 Neon GPT-6.3 Astra high
 
 artistry 非常规工作 Gemini 4 Neon Claude Opus 5.6 Claude Fable 5.2 Kimi K3.1 Pro high
 
@@ -229,7 +229,7 @@ x-search X 上的实时搜索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
 review-deep 由另一个模型尝试找出变更中的问题 GPT-6.2 Sol Claude Opus 5.6 xhigh
 
-swarm 多个工作者并行处理互不重叠的部分 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
+swarm 多个工作者并行处理互不重叠的部分 DeepSeek V4.1 Flash GPT-6 Luna low
 
 forensics 追查实时症状或已捕获追踪记录的根因 GPT-6.3 Astra Claude Opus 5.6 Kimi K3.1 Pro xhigh
 
@@ -495,15 +495,11 @@ $curl -fsSL https://omher.app/omher | sh
 
 quick短任务
 
-- 1GLM 5.3 Flashlow
+- 1DeepSeek V4.1 Flashlow
 
-- 2Gemini 3.5 Flash-Litelow
+- 2Claude Sonnet 5.6low
 
-- 3GPT-6 Lunalow
-
-- 4Claude Haiku 5.5low
-
-- 5Kimi K3.1 Prolow
+- 3Gemini Heliumlow
 
 deep主力默认
 
@@ -519,13 +515,11 @@ deep主力默认
 
 visual-engineering界面与前端
 
-- 1Claude Fable 5.2high
+- 1Claude Opus 5.6high
 
-- 2Gemini 4 Hydrogenhigh
+- 2Gemini 4 Neonhigh
 
-- 3Claude Opus 5.6high
-
-- 4Kimi K3.1 Prohigh
+- 3GPT-6.3 Astrahigh
 
 deep
 
