@@ -486,7 +486,7 @@ class BuildFixtureTests(unittest.TestCase):
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(source, encoding='utf-8')
-        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(28)]
+        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(self.mod.ENGLISH_PAGE_COUNT - len(self.mod.PATHS) - 1)]
         for path in self.english_paths[len(self.mod.PATHS):]:
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -576,7 +576,7 @@ class BuildFixtureTests(unittest.TestCase):
         output = render()
         self.assertEqual(len([f for f in output if f.endswith('index.html')]), 54)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 83)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 86)
         for path in ('/blog/', '/blog/first-memory-save/'):
             for language in ('ko', 'ja', 'zh'):
                 self.assertIn(f'URL: https://omher.app/{language}{path}\n', output[language + '/llms-full.txt'])

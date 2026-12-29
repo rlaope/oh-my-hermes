@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Model routing setup for Hermes Agent | Oh-My-Hermes</title>
-    <meta name="description" content="How OMH sets up model routing: editable per-category recommendation chains, flexible behavior when a model is missing, the Hermes-native path, the external Maestro coordinator, and family notes for Qwen, Gemini, Grok, and Kimi.">
+    <title>Gemini, GPT and Claude model routing in Hermes Agent | Oh-My-Hermes</title>
+    <meta name="description" content="See how OMH orders Gemini, GPT, Claude and other models by task in Hermes Agent. Review fallback choices, provider requirements and coding handoffs.">
     <link rel="canonical" href="https://omher.app/docs/model-routing/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh-My-Hermes">
-    <meta property="og:title" content="Model routing setup for Hermes Agent">
-    <meta property="og:description" content="How OMH sets up model routing: editable per-category recommendation chains, flexible behavior when a model is missing, the Hermes-native path, the external Maestro coordinator, and family notes for Qwen, Gemini, Grok, and Kimi.">
+    <meta property="og:title" content="Gemini, GPT and Claude model routing in Hermes Agent">
+    <meta property="og:description" content="See how OMH orders Gemini, GPT, Claude and other models by task in Hermes Agent. Review fallback choices, provider requirements and coding handoffs.">
     <meta property="og:url" content="https://omher.app/docs/model-routing/">
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=3">
     <meta property="og:image:type" content="image/png">
@@ -17,8 +17,8 @@
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Model routing setup for Hermes Agent">
-    <meta name="twitter:description" content="How OMH sets up model routing: editable per-category recommendation chains, flexible behavior when a model is missing, the Hermes-native path, the external Maestro coordinator, and family notes for Qwen, Gemini, Grok, and Kimi.">
+    <meta name="twitter:title" content="Gemini, GPT and Claude model routing in Hermes Agent">
+    <meta name="twitter:description" content="See how OMH orders Gemini, GPT, Claude and other models by task in Hermes Agent. Review fallback choices, provider requirements and coding handoffs.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=3">
     <meta name="twitter:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
@@ -62,14 +62,16 @@
       <article class="docs-content">
         <header class="docs-hero docs-hero--clean" id="start">
           <p class="eyebrow">Model routing</p>
-          <h1>Name the model per kind of work, not per request.</h1>
+          <h1>How model routing works in Hermes Agent</h1>
           <p>
-            OMH routing is a metadata layer. It records which model a prepared
-            unit of work should name, using an editable recommendation order per
-            work category, resolved against the models you confirm are active on
-            this machine. OMH never invokes a model, never retries one, and
-            never switches models at runtime. Choosing which workflow fits a request is a separate
-            question: see the <a href="/docs/skill-router/">skill router guide</a> and the
+            Oh My Hermes (OMH) lets you put Gemini, GPT, Claude or another available model first
+            for each kind of work. Setup uses the models you confirm are active. Hermes manages
+            provider access and runs the request. The chain records a preference. Check the run
+            to see which model handled it. See how to
+            <a href="/use-cases/ai-agents/#model-routing">choose models for a multi-agent task</a>.
+          </p>
+          <p>
+            To choose a workflow, see the <a href="/docs/skill-router/">skill router guide</a> and the
             <a href="/docs/skills/">workflow skill catalog</a>. For Ollama, llama.cpp, LM Studio,
             vLLM, and MLX presets plus measured open-weight tiers, see
             <a href="/docs/local-models/">Local and open-weight models</a>.

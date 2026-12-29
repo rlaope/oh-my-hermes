@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+from html import unescape
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,13 +168,51 @@ class SiteCategoryHubTests(unittest.TestCase):
                 for name in names:
                     self.assertTrue((ROOT / "skills" / name / "SKILL.md").is_file(), name)
 
+    def test_ai_questions_are_discoverable_from_docs_and_their_skill_cards(self) -> None:
+        docs = (SITE / "docs/index.html").read_text(encoding="utf-8")
+        hub = self.case_pages[self.cases.OUT / "index.html"]
+        expected = {"ai-agents", "llm-apps", "local-llms"}
+        self.assertEqual({w.slug for w in self.cases.WORKFLOWS}, expected)
+        pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+        self.assertIn('"tools/site_ai_workflows.py"', pages)
+        by_name = {r["name"]: r for r in self.records}
+        for guide in self.cases.WORKFLOWS:
+            route = f"/use-cases/{guide.slug}/"
+            for index in (docs, hub):
+                self.assertIn(f'href="{route}"', index)
+            text = self.case_pages[self.cases.OUT / guide.slug / "index.html"]
+            blocks = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S)]
+            [listing] = [b for b in blocks if b["@type"] == "ItemList"]
+            self.assertEqual(listing["numberOfItems"], len(guide.questions))
+            for i, (q, item) in enumerate(zip(guide.questions, listing["itemListElement"], strict=True), 1):
+                source = f"{route}#{q.anchor}"
+                with self.subTest(question=source):
+                    self.assertEqual((item["position"], item["url"], item["name"]), (i, ORIGIN + source, q.title))
+                    self.assertEqual(text.count(f'id="{q.anchor}"'), 1)
+                    section = text.split(f'id="{q.anchor}">', 1)[1].split("</section>", 1)[0]
+                    visible = unescape(re.sub(r"<[^>]+>", "", section))
+                    for phrase in (q.title, q.answer.replace("`", ""), q.prompt):
+                        self.assertIn(phrase, visible)
+                    self.assertTrue(q.skills)
+                    for name in q.skills:
+                        rec = by_name[name]
+                        self.assertIn(f'href="{self.skills.skill_path(rec)}"', section)
+                        lane = self.skills.lane_file(self.skills.lane_key(rec))
+                        for page in (self.skills.PAGE, lane):
+                            card = self.skill_pages[page].split(f'id="{name}"', 1)[1].split("</details>", 1)[0]
+                            self.assertIn(f'href="{source}"', card)
+
+    def test_ai_guides_refuse_a_stale_skill_reference(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown public skill omh-llm-app-dev"):
+            self.cases.pages([r for r in self.records if r["name"] != "omh-llm-app-dev"])
+
     def test_use_case_examples_are_the_skills_own_prompts(self) -> None:
         for slug, case in self.cases.USE_CASES.items():
             text = self.case_pages[self.cases.OUT / slug / "index.html"]
             with self.subTest(case=slug):
                 self.assertIn(len(case["examples"]), (2, 3))
                 for name in case["examples"]:
-                    prompt = self.cases.example_prompt(name)
+                    prompt = self.cases.example_prompt(next(r for r in self.records if r["name"] == name))
                     sources = [ROOT / "skills" / name / "SKILL.md", ROOT / "skills" / name / "references" / "full-contract.md"]
                     shipped = "".join(p.read_text(encoding="utf-8") for p in sources if p.is_file())
                     self.assertIn(f"- Prompt: {prompt}", shipped)

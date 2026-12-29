@@ -1,8 +1,8 @@
 """Render the public skill guide at site/docs/skills/index.html, plus one
 page per workflow lane at site/docs/skills/<lane-slug>/index.html.
 
-The pages are built from the generated tap pack (`skills/*/SKILL.md`), so they
-never state anything a skill body does not. The ULW engine (`ulw-*`,
+The pages are built from the generated tap pack (`skills/*/SKILL.md` and
+`skills/*/references/full-contract.md`). The ULW engine (`ulw-*`,
 `dag-ulw`) has its own section on the home page and is left out here.
 
     uv run python tools/render_site_skills.py --write
@@ -17,6 +17,11 @@ from pathlib import Path
 import re
 
 from omh.catalogs.skill_display_names import workflow_title
+
+try:
+    from site_ai_workflows import WORKFLOWS
+except ModuleNotFoundError:  # Loaded from the repository root by tests and other renderers.
+    from tools.site_ai_workflows import WORKFLOWS
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -50,7 +55,7 @@ LANE_PAGES = {
     "code": (
         "coding-handoff",
         "Coding handoff",
-        "prepare coding work for an owner such as Codex or Claude Code and cover debugging, review, CI, release, and merge evidence",
+        "prepare work for a coding owner such as Codex, Claude Code, or Hermes and cover debugging, review, CI, release, and merge evidence",
         ("/docs/executor-handoff/", "Executor handoff"),
     ),
     "research": (
@@ -169,6 +174,14 @@ def skill_record(path: Path) -> dict:
     when = when[:1].upper() + when[1:]
     steps = _bullets(sections.get("Procedure", "")) or _bullets(sections.get("Default Behavior", ""))
     prompt, expected = _example(sections.get("Examples", ""))
+    # Compact skills move examples out of the main body. Keep the prompt
+    # and its expected result together, with a link to the file they came from.
+    contract = path.parent / "references" / "full-contract.md"
+    contract_example = False
+    if not prompt and contract.is_file():
+        extra = _sections(contract.read_text(encoding="utf-8"))
+        prompt, expected = _example(extra.get("Examples", ""))
+        contract_example = bool(prompt)
     return {
         "name": front.get("name") or path.parent.name,
         "role": front.get("role", ""),
@@ -183,6 +196,7 @@ def skill_record(path: Path) -> dict:
         "avoid": _bullets(sections.get("Do Not Use When", ""))[:MAX_BULLETS],
         "prompt": prompt,
         "expected": expected,
+        "contract_example": contract_example,
         "done": _bullets(sections.get("Completion Checklist", "")),
     }
 
@@ -222,6 +236,12 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
     blocks: list[str] = []
     if rec["summary"]:
         blocks.append(f'<p class="skill-card__lead">{_inline(rec["summary"], names, href)}</p>')
+    guides = [
+        f'<li><a href="/use-cases/{workflow.slug}/#{q.anchor}">{html.escape(q.title)}</a></li>'
+        for workflow in WORKFLOWS for q in workflow.questions if rec["name"] in q.skills
+    ]
+    if guides:
+        blocks.append(f'<h4>Related workflows</h4><ul class="skill-workflows">{"".join(guides)}</ul>')
     if rec["why"]:
         blocks.append(f'<h4>Why it exists</h4><p>{_inline(rec["why"], names, href)}</p>')
     if rec["when"]:
@@ -244,11 +264,16 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
     if rec["triggers"]:
         chips = "".join(f"<code>{html.escape(t)}</code>" for t in rec["triggers"])
         blocks.append(f'<p class="skill-card__say"><span>Say</span>{chips}</p>')
-    source = f"https://github.com/rlaope/oh-my-hermes/blob/main/skills/{name}/SKILL.md"
-    blocks.append(f'<p class="skill-card__source"><a href="{source}">Read the full SKILL.md</a></p>')
-    search = html.escape(" ".join([rec["name"], rec["hook"], rec["summary"], *rec["triggers"]]).lower())
+    source = f"https://github.com/rlaope/oh-my-hermes/blob/main/skills/{name}"
+    links = [
+        f'<a href="{html.escape(skill_path(rec))}">Link to {name}</a>',
+        f'<a href="{source}/SKILL.md">Skill instructions</a>',
+    ]
+    if rec["contract_example"]:
+        links.append(f'<a href="{source}/references/full-contract.md#examples">Example source</a>')
+    blocks.append(f'<p class="skill-card__source">{" · ".join(links)}</p>')
     return (
-        f'<details class="skill-card" id="{name}" data-lane="{lane_key}" data-search="{search}">'
+        f'<details class="skill-card" id="{name}" data-lane="{lane_key}">'
         f'<summary><span class="skill-card__name">{name}</span>'
         f'<span class="skill-card__hook">{_inline(rec["hook"], names, href)}</span></summary>'
         f'<div class="skill-card__body">{"".join(blocks)}</div></details>'
@@ -261,7 +286,7 @@ def page_head(title: str, social_title: str, description: str, url: str, up: str
     social = html.escape(social_title)
     blocks = "".join(
         '    <script type="application/ld+json">\n'
-        + "\n".join("      " + line for line in json.dumps(obj, indent=2, ensure_ascii=False).splitlines())
+        + "\n".join("      " + line for line in json.dumps(obj, indent=2, ensure_ascii=False).replace("<", r"\u003c").splitlines())
         + "\n    </script>\n"
         for obj in jsonld or []
     )
@@ -312,6 +337,20 @@ def breadcrumb(trail: list[tuple[str, str]]) -> dict:
     }
 
 
+def item_list(name: str, links: list[tuple[str, str]]) -> dict:
+    """Mirror the visible lane links or skill cards in their display order."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": name,
+        "numberOfItems": len(links),
+        "itemListElement": [
+            {"@type": "ListItem", "position": position, "name": label, "url": ORIGIN + path}
+            for position, (label, path) in enumerate(links, 1)
+        ],
+    }
+
+
 GITHUB_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>'
 )
@@ -342,6 +381,11 @@ SCRIPT = """
         const input = document.getElementById("skill-search");
         const chips = [...document.querySelectorAll("[data-lane-filter]")];
         const cards = [...document.querySelectorAll(".skill-card")];
+        const searchable = new Map(cards.map((card) => {
+          const parts = card.querySelectorAll("summary span, .skill-card__lead, .skill-example p, .skill-card__say code, .skill-workflows a");
+          const text = [...parts].map((part) => part.textContent).join(" ").toLowerCase();
+          return [card, {text, prefixes: " " + text.replace(/[^a-z0-9]+/g, " ")}];
+        }));
         const groups = [...document.querySelectorAll(".skill-lane")];
         const count = document.getElementById("skill-count");
         let lane = "all";
@@ -349,8 +393,10 @@ SCRIPT = """
           const words = input.value.trim().toLowerCase().split(/\\s+/).filter(Boolean);
           let shown = 0;
           for (const card of cards) {
+            const {text, prefixes} = searchable.get(card);
+            // Match short terms like RAG and AI at word starts, never inside "average" or "email".
             const hit = (lane === "all" || card.dataset.lane === lane)
-              && words.every((w) => card.dataset.search.includes(w));
+              && words.every((w) => /^[a-z0-9]{1,3}$/.test(w) ? prefixes.includes(" " + w) : text.includes(w));
             card.hidden = !hit;
             if (hit) shown += 1;
           }
@@ -376,7 +422,10 @@ SCRIPT = """
         const openFromHash = () => {
           const card = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
           if (!card || !card.classList.contains("skill-card")) return;
-          card.hidden = false;
+          if (card.hidden) {
+            input.value = "";
+            chips.find((chip) => chip.dataset.laneFilter === "all").click();
+          }
           card.open = true;
           card.scrollIntoView({ block: "start", behavior: "instant" });
         };
@@ -411,6 +460,10 @@ def lane_path(key: str) -> str:
     return f"/docs/skills/{LANE_PAGES[key][0]}/"
 
 
+def skill_path(rec: dict) -> str:
+    return f"{lane_path(lane_key(rec))}#{rec['name']}"
+
+
 def lane_file(key: str) -> Path:
     return PAGE.parent / LANE_PAGES[key][0] / "index.html"
 
@@ -419,8 +472,8 @@ def render(recs: list[dict]) -> str:
     names = {r["name"] for r in recs}
     total = len(recs)
     description = (
-        f"All {total} OMH skills outside the ULW engine, grouped by work lane: what each one does, "
-        "when to use it, an example request, and what done looks like."
+        f"Search {total} {SITE_NAME} skills for Hermes Agent by task. "
+        "Browse example prompts, expected results and links to the original skill instructions."
     )
     by_lane: dict[str, list[dict]] = {full: [] for full, _, _ in LANES}
     for rec in recs:
@@ -430,6 +483,7 @@ def render(recs: list[dict]) -> str:
     toc = []
     groups = []
     lane_links = []
+    lane_items = []
     for full, key, label in LANES:
         members = by_lane[full]
         if not members:
@@ -439,6 +493,7 @@ def render(recs: list[dict]) -> str:
             f"{html.escape(label)} <span>{len(members)}</span></button>"
         )
         lane_links.append(f'<a href="{LANE_PAGES[key][0]}/">{html.escape(LANE_PAGES[key][1])}</a>')
+        lane_items.append((LANE_PAGES[key][1], lane_path(key)))
         toc.append(f'<a href="#lane-{key}">{html.escape(label)}</a>')
         cards = "\n".join("          " + _card(r, names, key) for r in members)
         groups.append(
@@ -452,14 +507,15 @@ def render(recs: list[dict]) -> str:
     toc_html = "\n        ".join(toc)
     return (
         page_head(
-            f"OMH skills · What each skill does | {SITE_NAME}",
-            "OMH skills · What each skill does",
+            f"Hermes Agent skills and example prompts | {SITE_NAME}",
+            "Hermes Agent skills and example prompts",
             description,
             f"{ORIGIN}/docs/skills/",
             "../../",
+            [item_list("Oh My Hermes skill lanes", lane_items)],
         )
         + f"""  <body class="docs-page skills-page">
-    <!-- generated: uv run python tools/render_site_skills.py --write; source: skills/*/SKILL.md -->
+    <!-- generated: uv run python tools/render_site_skills.py --write; sources: skills/*/SKILL.md and skills/*/references/full-contract.md -->
     <a class="skip-link" href="#content">Skip to content</a>
     <header class="topbar topbar--solid" aria-label="Primary">
       <a class="brand brand--link" href="../../">OMH</a>
@@ -484,24 +540,23 @@ def render(recs: list[dict]) -> str:
       <article class="docs-content">
         <header class="docs-hero docs-hero--clean" id="start">
           <p class="eyebrow">Skill guide</p>
-          <h1>Every OMH skill, in plain words.</h1>
+          <h1>Oh My Hermes skills for Hermes Agent</h1>
           <p>
-            {total} skills, grouped by the kind of work they take on. Open a card to read what the
-            skill is for, when it fits, a request that triggers it, and what has to be true before
-            it calls the work done. You never run these by hand: ask Hermes in your own words, or
-            name the skill (<code>/omh-plan</code>), and Hermes loads the right one. The main workflows,
+            Search {total} skills by task, example request or expected result. In the OMH Native TUI
+            (<code>omh</code>), describe the outcome you want or name a skill such as <code>/omh-plan</code>.
+            Open a card to see when the skill fits and check its source instructions. The main workflows,
             including Agents, DAG and Persistent, have their own section on the
             <a href="../../#workflows">home page</a>.
-            For how requests become candidates rather than execution, read the
-            <a href="/docs/skill-router/">skill router guide</a>; model-chain selection is covered in
-            <a href="/docs/model-routing/">model routing</a>.
+            Explore <a href="/use-cases/#ai-workflows">AI workflows</a> or learn how Hermes
+            <a href="/docs/skill-router/">selects skills</a> and uses
+            <a href="/docs/model-routing/">model chains</a>.
           </p>
         </header>
 
         <div class="skill-tools" role="search">
           <label class="skill-search">
             <span class="sr-only">Search skills</span>
-            <input id="skill-search" type="search" placeholder="Search: budget, sprite, review" autocomplete="off">
+            <input id="skill-search" type="search" placeholder="Search skills, e.g. RAG, Gemini, review" autocomplete="off">
           </label>
           <p class="skill-tools__count"><span id="skill-count">{total}</span> shown</p>
           <button type="button" class="skill-filter skill-filter--ghost" id="skill-expand" aria-pressed="false">Expand all</button>
@@ -520,7 +575,7 @@ def render(recs: list[dict]) -> str:
       </article>
     </main>
 
-    <footer class="footer"><span>Generated from each skill's SKILL.md on main. The skill text is the source of truth.</span><span><a href="../">Back to docs</a></span></footer>
+    <footer class="footer"><span>Generated from the skill instructions and examples on main.</span><span><a href="../">Back to docs</a></span></footer>
 """
         + SCRIPT
         + """  </body>
@@ -532,7 +587,7 @@ def render(recs: list[dict]) -> str:
 def render_lane(recs: list[dict], key: str) -> str:
     names = {r["name"] for r in recs}
     # A sibling skill in this lane opens in place; one in another lane opens on its own lane page.
-    href = {r["name"]: (f"#{r['name']}" if lane_key(r) == key else f"{lane_path(lane_key(r))}#{r['name']}") for r in recs}
+    href = {r["name"]: (f"#{r['name']}" if lane_key(r) == key else skill_path(r)) for r in recs}
     members = [r for r in recs if lane_key(r) == key]
     counts = {k: sum(1 for r in recs if lane_key(r) == k) for _, k, _ in LANES}
     _, name, does, guide = LANE_PAGES[key]
@@ -562,10 +617,10 @@ def render_lane(recs: list[dict], key: str) -> str:
             description,
             url,
             "../../../",
-            [breadcrumb(trail)],
+            [breadcrumb(trail), item_list(f"{name} skills for Hermes Agent", [(r["name"], skill_path(r)) for r in members])],
         )
         + f"""  <body class="docs-page skills-page">
-    <!-- generated: uv run python tools/render_site_skills.py --write; source: skills/*/SKILL.md -->
+    <!-- generated: uv run python tools/render_site_skills.py --write; sources: skills/*/SKILL.md and skills/*/references/full-contract.md -->
 {site_header()}
     <main class="docs-shell" id="content" tabindex="-1">
       <aside class="docs-toc docs-toc--desktop" aria-label="Page sections">
@@ -581,10 +636,8 @@ def render_lane(recs: list[dict], key: str) -> str:
           <h1>{html.escape(name)} skills for Hermes Agent</h1>
           <p>
             In Oh My Hermes (OMH), the {html.escape(name)} lane holds {count} skills for Hermes Agent that {html.escape(does)}.
-            Each card below is generated from the skill's own SKILL.md: what
-            it is for, when it fits, and what has to be true before it calls the work done. You do not
-            run these by hand: ask Hermes in your own words, or name the skill, and Hermes loads the
-            right one.{guide_html}
+            Ask Hermes in your own words or name a skill. Open a card for its instructions and
+            examples. Each example describes the expected behavior of the skill.{guide_html}
           </p>
         </header>
 
@@ -604,7 +657,7 @@ def render_lane(recs: list[dict], key: str) -> str:
       </article>
     </main>
 
-    <footer class="footer"><span>Generated from each skill's SKILL.md on main. The skill text is the source of truth.</span><span><a href="/docs/skills/">Back to the skill guide</a></span></footer>
+    <footer class="footer"><span>Generated from the skill instructions and examples on main.</span><span><a href="/docs/skills/">Back to the skill guide</a></span></footer>
 """
         + LANE_SCRIPT
         + """  </body>

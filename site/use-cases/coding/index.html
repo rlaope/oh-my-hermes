@@ -57,7 +57,7 @@
     </script>
   </head>
   <body class="docs-page use-case-page">
-    <!-- generated: uv run python tools/render_site_use_cases.py --write; source: skills/*/SKILL.md -->
+    <!-- generated: uv run python tools/render_site_use_cases.py --write -->
     <a class="skip-link" href="#content">Skip to content</a>
     <header class="topbar topbar--solid" aria-label="Primary">
       <a class="brand brand--link" href="/">OMH</a>
@@ -93,7 +93,7 @@
 
         <section class="docs-section" id="examples">
           <h2>Example requests</h2>
-          <p>Each request is the example its skill ships in its SKILL.md.</p>
+          <p>Each request comes from the linked skill’s instructions or reference material.</p>
           <ul class="use-case-examples">
             <li><p class="use-case-example__prompt">plan: add CSV export to the reports page; admins only, and it must stream 100k rows.</p><p class="use-case-example__skill">Handled by <a href="/docs/skills/intent-to-plan/#omh-plan"><code>omh-plan</code></a></p></li>
             <li><p class="use-case-example__prompt">$code-review review this PR for install/update UX regressions and missing tests.</p><p class="use-case-example__skill">Handled by <a href="/docs/skills/coding-handoff/#omh-code-review"><code>omh-code-review</code></a></p></li>
@@ -155,11 +155,14 @@
             <a class="reference-link" href="/use-cases/company-ops/"><span>Use case</span><h3>Company ops</h3><p>Hermes turns team work such as status reviews, meeting agendas, decisions, support replies, hiring processes, and operating history into written briefs that name their sources and open questions, without defaulting to coding.</p></a>
             <a class="reference-link" href="/use-cases/research/"><span>Use case</span><h3>Research</h3><p>Hermes gathers and reads sources such as web pages, papers, datasets, and long documents, and returns a brief that keeps each claim tied to its source and says what is still uncertain.</p></a>
             <a class="reference-link" href="/use-cases/design/"><span>Use case</span><h3>Design</h3><p>Hermes prepares a design direction and the specialist lanes it needs (frontend, accessibility, visual QA, materials), hands the build to an owner, and treats a design as passed only after rendered evidence such as screenshots.</p></a>
+            <a class="reference-link" href="/use-cases/ai-agents/"><span>AI workflow</span><h3>Multi-agent workflows in Hermes Agent</h3><p>Use OMH to choose Gemini or GPT by task, coordinate parallel agents, manage context and memory, and compare coding agents on the same bug fix.</p></a>
+            <a class="reference-link" href="/use-cases/llm-apps/"><span>AI workflow</span><h3>Building and evaluating RAG apps with Hermes Agent</h3><p>Plan a retrieval-augmented generation (RAG) feature with OMH skills for source grounding, structured outputs, prompt evaluation, MCP tools and skill compatibility.</p></a>
+            <a class="reference-link" href="/use-cases/local-llms/"><span>AI workflow</span><h3>Local LLMs, fine-tuning and inference with Hermes Agent</h3><p>Use OMH to check Ollama or vLLM, choose between RAG and LoRA, test quantization, benchmark inference latency and assess new model releases.</p></a>
           </div>
         </section>
       </article>
     </main>
 
-    <footer class="footer"><span>Skill lists and example requests are generated from each skill's SKILL.md on main.</span><span><a href="/use-cases/">All use cases</a></span></footer>
+    <footer class="footer"><span><a href="/docs/skills/">Skill instructions and examples</a></span><span><a href="/use-cases/">All use cases</a></span></footer>
   </body>
 </html>

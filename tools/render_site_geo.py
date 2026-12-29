@@ -35,8 +35,10 @@ import xml.etree.ElementTree as ET
 from omh.catalogs.skill_display_names import workflow_title
 
 try:
+    import render_site_skills as skills
     from site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
 except ModuleNotFoundError:  # Imported from the repository root rather than run as a script.
+    from tools import render_site_skills as skills
     from tools.site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,9 +48,11 @@ ORIGIN = "https://omher.app"
 FAQ_URLS = {f"{ORIGIN}/faq/"} | {f"{ORIGIN}/{key}/faq/" for key in TRANSLATIONS}
 
 DEFINITION = (
-    "Oh My Hermes (OMH) is an independent, MIT-licensed plugin for Hermes Agent. "
-    "Describe the result you want in a chat with Hermes. OMH helps Hermes select skills, "
-    "split work into tasks and check the results. "
+    "Oh My Hermes (OMH) is an independent, MIT-licensed orchestration layer with a plugin for Hermes Agent. "
+    "Run `omh` to open the OMH Native TUI over the Hermes gateway. Ask in plain language or use "
+    "`/dag <task>` to run independent steps in parallel and check their results. "
+    "OMH provides specialist skills, model chains by task and reviewed project memory. "
+    "Hermes manages provider access and runs the models and tools. "
     "omher is the desktop app for your Hermes bots on macOS, Windows and Linux."
 )
 INSTALL = (
@@ -74,8 +78,7 @@ SECTIONS = (
 )
 # Pages whose full text would only repeat another page in llms-full.txt.
 FULL_TEXT_SKIP = re.compile(r"^/docs/skills/[^/]+/$")
-# The skill guide is ~180 KB of cards; llms-full.txt lists each skill in one line
-# instead and links the guide for the rest.
+# Keep one line per skill and link to the corresponding card in its lane.
 SKILL_GUIDE = "/docs/skills/"
 
 
@@ -87,21 +90,18 @@ def skill_names() -> list[str]:
 
 
 def is_ulw(name: str) -> bool:
-    return name == "dag-ulw" or name.startswith("ulw-")
+    return skills.excluded(name)
 
 
 def public_skill_count(names: list[str]) -> int:
     return sum(not is_ulw(n) for n in names)
 
 
-def skill_summary(name: str) -> str:
-    """The skill's frontmatter description without the `[omh]` tag or trigger list."""
-    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
-    match = re.search(r'(?m)^description:\s*"?(.*?)"?\s*$', text)
-    summary = match.group(1) if match else ""
-    summary = re.sub(r"^\[omh\]\s*", "", summary)
-    summary = re.sub(r"\s*Use when the user says:.*$", "", summary)
-    return " ".join(summary.split())
+def skill_summary(record: dict) -> str:
+    """Keep the guide's description, shipped example and citation together."""
+    description = record["summary"] or record["hook"]
+    example = f' Example: “{record["prompt"]}”' if record["prompt"] else ""
+    return f'- {record["name"]}: {description}{example} <{ORIGIN}{skills.skill_path(record)}>'
 
 
 # (page, pattern, replacement template); each pattern must match exactly once,
@@ -151,7 +151,7 @@ class _Page(HTMLParser):
         self.has_main = False
         self._chunks: list[str] = []
         self._main_chunks: list[str] = []
-        self._stack: list[tuple[str, bool]] = []
+        self._stack: list[tuple[str, bool, bool]] = []
         self._drop = 0
         self._in_main = 0
         self._in_title = False
@@ -176,13 +176,19 @@ class _Page(HTMLParser):
             return
         # A docs hero is commonly a <header> inside <main>; it contains
         # the page's definition, not site chrome. Keep it for answer engines.
+        classes = set(values.get("class", "").split())
         dropped = (
             (tag in self.DROP and not (tag == "header" and self._in_main))
+            or (tag == "aside" and "docs-toc" in classes)
             or values.get("aria-hidden") == "true"
         )
-        if not dropped and self._table_boundary(tag):
+        # These cards lay out adjacent labels with CSS rather than whitespace.
+        # Restrict extra separators to the cards to preserve inline prose.
+        card = bool(classes & {"docs-start-card", "docs-lane-map", "use-case-skills"})
+        label = tag in {"span", "strong", "em"} and any(entry[2] for entry in self._stack[-2:])
+        if not dropped and (label or self._table_boundary(tag)):
             self._emit(" ")
-        self._stack.append((tag, dropped))
+        self._stack.append((tag, dropped, card))
         if dropped:
             self._drop += 1
         if tag == "main":
@@ -192,9 +198,13 @@ class _Page(HTMLParser):
             self._emit("\n")
             # Keep a direct source link with each answer, including in translated
             # full text. Only canonical pages get a top-level URL: record.
-            if tag == "section" and not self._drop and "faq-page__item" in values.get("class", "").split():
+            if tag == "section" and not self._drop:
                 anchor = values.get("id", "")
-                if re.fullmatch(r"[a-z0-9-]+", anchor) and self.canonical in FAQ_URLS:
+                answer = (
+                    ("faq-page__item" in classes and self.canonical in FAQ_URLS)
+                    or ("ai-question" in classes and self.canonical.startswith(f"{ORIGIN}/use-cases/"))
+                )
+                if answer and re.fullmatch(r"[a-z0-9-]+", anchor):
                     self._emit(f"<{self.canonical}#{anchor}>")
             if tag in ("h1", "h2", "h3", "h4"):
                 self._emit("#" * int(tag[1]) + " ")
@@ -206,10 +216,10 @@ class _Page(HTMLParser):
             self._in_title = False
         if tag == "script":
             self._in_jsonld = False
-        if all(open_tag != tag for open_tag, _ in self._stack):
+        if all(open_tag != tag for open_tag, _, _ in self._stack):
             return
         while self._stack:
-            open_tag, dropped = self._stack.pop()
+            open_tag, dropped, _ = self._stack.pop()
             if dropped:
                 self._drop -= 1
             if open_tag == "main":
@@ -223,7 +233,7 @@ class _Page(HTMLParser):
 
     def _table_boundary(self, tag: str) -> bool:
         # Separate cells and their inline labels, not prose or code internals.
-        ancestors = {open_tag for open_tag, _ in self._stack}
+        ancestors = {open_tag for open_tag, _, _ in self._stack}
         return not self._drop and (
             tag in {"th", "td"}
             or (
@@ -331,7 +341,7 @@ def render_llms(site: Path) -> str:
             parts += ["", f"## {name}", "", *grouped[name]]
     parts += ["", "## Optional", ""]
     parts += [f"- [{label}]({url})" for label, url in LINKS]
-    parts += [f"- [Full text of every page]({ORIGIN}/llms-full.txt)"]
+    parts += [f"- [English site text, skill examples and links to translations]({ORIGIN}/llms-full.txt)"]
     return "\n".join(parts) + "\n"
 
 
@@ -342,11 +352,10 @@ def render_llms_full(site: Path) -> str:
             continue
         page = parse(local(site, url))
         if url_path(url) == SKILL_GUIDE:
-            names = [n for n in skill_names() if not is_ulw(n)]
+            records = skills.records(SKILLS)
             body = "\n".join(
-                [f"{len(names)} OMH skills in addition to the main workflows. Hermes loads the right one "
-                 "on its own; full cards with examples are on the page above.", ""]
-                + [f"- {n}: {skill_summary(n)}" for n in names]
+                [f"{len(records)} OMH skills. Each link opens the skill's guide and source.", ""]
+                + [skill_summary(record) for record in records]
             )
         else:
             body = page.text()

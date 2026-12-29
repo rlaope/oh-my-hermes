@@ -14,6 +14,7 @@ BreadcrumbList blocks. These tests pin:
 from __future__ import annotations
 
 from _assertions import assert_contains
+from html import unescape
 import importlib.util
 import json
 from pathlib import Path
@@ -139,6 +140,54 @@ class SiteGeoTests(unittest.TestCase):
                     f"<{canonical}#help>", "## Need help?", "Ask on Discord.",
                 ])
 
+    def test_ai_questions_have_source_fragments_without_navigation_noise(self) -> None:
+        page = self.mod._Page()
+        canonical = f"{ORIGIN}/use-cases/ai-agents/"
+        page.feed(
+            f'<link rel="canonical" href="{canonical}"><main>'
+            '<aside class="docs-toc docs-toc--desktop"><a href="#models">Models</a></aside>'
+            '<section class="docs-section ai-question" id="models">'
+            '<h2>Can I choose a model?</h2><p>Check the model chains.</p></section>'
+            '<aside>Additional context</aside>'
+            '<section class="ai-question" id="hidden" aria-hidden="true"><p>Hidden answer</p></section>'
+            '<section class="docs-section" id="other"><p>Related guides</p></section></main>'
+        )
+        self.assertEqual([line for line in page.text().splitlines() if line], [
+            f"<{canonical}#models>", "## Can I choose a model?", "Check the model chains.",
+            "Additional context", "Related guides",
+        ])
+
+    def test_full_text_lists_one_source_and_shipped_prompt_per_skill(self) -> None:
+        full = self.mod.render_llms_full(SITE)
+        guide = full.split(f"URL: {ORIGIN}/docs/skills/\n", 1)[1].split("\n---\n", 1)[0]
+        lines = [line for line in guide.splitlines() if line.startswith("- ")]
+        records = self.mod.skills.records()
+        self.assertEqual(len(lines), len(records))
+        for record, line in zip(records, lines, strict=True):
+            with self.subTest(skill=record["name"]):
+                self.assertTrue(line.startswith(f'- {record["name"]}: '))
+                self.assertIn(record["summary"] or record["hook"], line)
+                self.assertTrue(line.endswith(f'<{ORIGIN}{self.mod.skills.skill_path(record)}>'))
+                if record["prompt"]:
+                    self.assertIn(f'Example: “{record["prompt"]}”', line)
+                else:
+                    self.assertNotIn("Example: “", line)
+
+    def test_full_text_separates_skill_and_guide_labels(self) -> None:
+        page = self.mod._Page()
+        page.feed(
+            '<main><ul class="use-case-skills"><li><a href="#review"><code>omh-code-review</code></a>'
+            '<span>Review changes</span></li></ul>'
+            '<div class="docs-lane-map"><a href="#review"><span>Plan</span><strong>Define the task.</strong>'
+            '<em>Ask questions.</em></a></div>'
+            '<a class="docs-start-card"><span>Models</span><strong>Setup</strong><em>Choose one.</em></a>'
+            '<p>un<strong>break</strong>able</p></main>'
+        )
+        self.assertEqual([line for line in page.text().splitlines() if line], [
+            "- omh-code-review Review changes", "Plan Define the task. Ask questions.",
+            "Models Setup Choose one.", "unbreakable",
+        ])
+
     def test_links_below_the_root_do_not_need_a_trailing_slash(self) -> None:
         # /docs (no slash) once resolved "skills/" to /skills/, a 404 that
         # search engines then quoted. Only root-level pages, generated pages
@@ -194,7 +243,8 @@ class SiteGeoTests(unittest.TestCase):
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
             # The list names pages without the "| Oh-My-Hermes" ending of their titles.
             self.assertNotRegex(llms, r"[|·]\s*Oh.My.Hermes\s*\]")
-            assert_contains(self, llms, "plugin for Hermes Agent", "omher is the desktop app")
+            assert_contains(self, llms, "plugin for Hermes Agent", "omher is the desktop app",
+                            "OMH Native TUI", "/dag <task>", "model chains", "Hermes manages provider access")
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
             self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
@@ -215,6 +265,14 @@ class SiteGeoTests(unittest.TestCase):
             fragments = re.findall(r'<section class="faq-page__item" id="([^"]+)"', faq)
             self.assertTrue(fragments)
             self.assertEqual(re.findall(r"^<https://omher\.app/faq/#([^>]+)>$", full, re.M), fragments)
+            for slug in ("ai-agents", "llm-apps", "local-llms"):
+                canonical = f"{ORIGIN}/use-cases/{slug}/"
+                article = self.mod.local(site, canonical).read_text(encoding="utf-8")
+                sections = re.findall(r'<section class="docs-section ai-question" id="([^"]+)">\s*<h2>([^<]+)</h2>', article)
+                self.assertTrue(sections)
+                for anchor, title in sections:
+                    with self.subTest(source=canonical + "#" + anchor):
+                        self.assertEqual(full.count(f"<{canonical}#{anchor}>\n\n## {unescape(title)}\n"), 1)
             self.assertFalse(any("#" in url for url in urls))
             for name in self.mod.skill_names():
                 if not self.mod.is_ulw(name):
