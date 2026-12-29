@@ -1647,6 +1647,7 @@ async function act(element) {
     case "toggleSnow":
     case "linkTarget":
     case "promptHints":
+    case "compactUpdates":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
       render()

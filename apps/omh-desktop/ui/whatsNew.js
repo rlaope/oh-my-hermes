@@ -35,6 +35,8 @@ export function showRelease(s, storage, modal, automatic = false) {
   const highlights = [
     ["chat", "Focus on one conversation",
       "Start typing without choosing a project. Use + to add a folder. Switch conversations or return to drafts in the sidebar."],
+    ["todo", "Read progress at a glance",
+      "Finished tasks fade without a strikethrough. Short updates stay next to their tools. Choose full replies in General."],
     ["share", "Share a snapshot",
       "Preview messages and exclude any you want to keep private. Copy a link or Markdown from the conversation menu."],
     ["box", "Choose a model and reasoning level together",

@@ -2024,13 +2024,16 @@ aside {
   max-height: 28vh;
   overflow: auto;
 }
-.todorow.completed .todotext {
+/* This palette token also adjusts for window transparency. Keep the text opaque. */
+.todorow.completed,
+.todorow.completed .todoMeta {
   color: var(--faint);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--faint) 72%, transparent);
+}
+.todorow.completed .todoicon {
+  opacity: .85;
 }
 .todorow.in_progress {
-  background: color-mix(in srgb, var(--violet) 9%, var(--side));
+  background: color-mix(in srgb, var(--violet) 5%, transparent);
   color: var(--ink);
 }
 .todorow.in_progress .todotext {
@@ -2048,11 +2051,13 @@ aside {
   height: 15px;
   stroke-width: 2;
 }
-.todoicon .emptytick {
-  border: 1px solid color-mix(in srgb, var(--faint) 76%, var(--line));
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+.todorow.pending .emptytick {
+  border-color: var(--faint);
+}
+.todoicon .orbit {
+  margin: 0;
+  grid-template-columns: repeat(2, 4px);
+  grid-template-rows: repeat(2, 4px);
 }
 .todoprovider {
   display: inline-flex;

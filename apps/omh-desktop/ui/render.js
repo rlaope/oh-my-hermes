@@ -214,8 +214,32 @@ export function toolInspector(c, type) {
     "<p>No matching tool calls in this conversation.</p>"
 }
 
-export function transcript(c, catalog = builtins) {
+// Layout only. Keep message identity, tools and subagent anchors intact.
+// Without a later answer or an active tool, a short line can be the final reply.
+function progressNotes(c, start) {
+  const notes = new Set()
+  let laterAnswer = false
+  let live = c.running && !c.gap
+  for (let i = c.messages.length - 1; i >= start; i--) {
+    const row = c.messages[i]
+    if (row.role === "tool") continue
+    if (row.role !== "assistant" || row.display_kind === "failed_turn") {
+      laterAnswer = live = false
+      continue
+    }
+    const activeNote = live && i >= (c.turnStart ?? 0) && (row.interim || c.messages[i + 1]?.role === "tool")
+    if ((laterAnswer || activeNote) &&
+        !row.streaming && !row.images?.length && !row.display_kind && row.text && row.text.length <= 240 &&
+        !/[\r\n?？]|^\s*(?:#{1,6}\s|[-*+>]\s|\d+[.)]\s|\||```)|!\[/.test(row.text))
+      notes.add(i)
+    if (row.text || row.images?.length) laterAnswer = true
+  }
+  return notes
+}
+
+export function transcript(c, catalog = builtins, compactUpdates = true) {
   const fold = conversationFold(c)
+  const notes = compactUpdates ? progressNotes(c, fold.start) : null
   const rows = c.messages.slice(fold.start).map((r, offset) => {
     const i = fold.start + offset
     if (r.role === "user") {
@@ -250,7 +274,7 @@ export function transcript(c, catalog = builtins) {
     }
     return (
       '<div class="answer' +
-      (r.streaming ? " streaming" : "") +
+      (r.streaming ? " streaming" : notes?.has(i) ? " progressNote" : "") +
       '"><div class="prose">' +
       markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i) +
       replyActions(c, i) +
@@ -461,12 +485,24 @@ function todoSummary(items, count) {
     total + '" value="' + count + '"' + (done ? ' class="done"' : "") + '></progress></span>'
 }
 
-function todoMeta(t, c) {
-  const label = { completed: "Done", in_progress: "In progress", blocked: "Blocked", cancelled: "Cancelled" }[t.status] || "Pending"
-  const live = t.status === "in_progress" && c.running && !c.gap && !c.readOnly
-  const elapsed = t.status === "completed" || live ? todoTime(t.started_at, t.completed_at, live) : ""
-  return '<span class="todoMeta" title="' + esc(t.reason || label) + '">' +
-    (elapsed ? (live ? icon("clock") : "") + elapsed : label) + "</span>"
+const todoLabels = {
+  completed: "Done", in_progress: "In progress", blocked: "Blocked", cancelled: "Cancelled", pending: "Pending",
+}
+
+function todoRow(t, c) {
+  const status = typeof t.status === "string" && Object.hasOwn(todoLabels, t.status) ? t.status : "pending"
+  const label = todoLabels[status]
+  const live = status === "in_progress" && c.running && !c.gap && !c.readOnly
+  const elapsed = status === "completed" || live ? todoTime(t.started_at, t.completed_at, live) : ""
+  const stationary = status === "in_progress" && !live ? " stationary" : ""
+  const marker = status === "completed" ? icon("done") : glyph(status)
+  const hint = esc(t.reason || label)
+  // Retain the spoken status when a measured time replaces its visible label.
+  const meta = elapsed ? '<span class="sr">' + label + ' </span>' + (live ? icon("clock") : "") + elapsed : label
+  return '<div role="listitem" class="todorow ' + status + (t.parent ? " nested" : "") + '" title="' + hint + '">' +
+    '<span class="todoicon' + stationary + '" aria-hidden="true">' + marker + '</span>' +
+    '<span class="todotext">' + esc(t.content) + '</span>' +
+    '<span class="todoMeta" title="' + hint + '">' + meta + '</span></div>'
 }
 
 export function taskView(c) {
@@ -503,21 +539,7 @@ export function taskView(c) {
     "</div>"
   const body = isTodo
     ? '<div class="todoitems scroll" role="list">' +
-      todos
-        .map(
-          (t) =>
-            '<div role="listitem" class="todorow ' +
-            (["completed", "in_progress", "cancelled", "blocked"].includes(t.status) ? t.status : "") +
-            (t.parent ? " nested" : "") +
-            '" title="' +
-            esc(t.reason || t.status) +
-            '"><span class="todoicon">' +
-            glyph(t.status) +
-            '</span><span class="todotext">' +
-            esc(t.content) +
-            "</span>" + todoMeta(t, c) + "</div>",
-        )
-        .join("") +
+      todos.map(t => todoRow(t, c)).join("") +
       "</div>"
     : isLayers ? layerList(dag.nodes) : graph(dag)
   return '<div class="graphlayer">' + header + body + "</div>"

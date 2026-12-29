@@ -499,6 +499,11 @@ For a foreground timer such as `sleep 600`, the chat counts down from the
 observed start. When the timer expires it waits for the tool result. A process
 wait shows elapsed time. Restored calls with no reliable start show no clock.
 
+Short progress updates stay close to the tools they describe. Hover over an
+update or use Tab to reach its actions. The final reply keeps its full layout.
+Turn off **Settings → General → Compact progress updates** to show every
+reply at full size. This setting only changes how Desktop displays the thread.
+
 Copy a reply or check its age below the text. In a local session, use the
 thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
 reaction with that message. This requires a gateway with `message.react`.

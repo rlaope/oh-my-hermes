@@ -401,7 +401,7 @@ export function body(s, includeSidebar = true) {
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +
-            transcript(c, catalogFor(s)) +
+            transcript(c, catalogFor(s), s.compactUpdates) +
             "</div></div>" +
             taskView(c) +
             composer(s, false)

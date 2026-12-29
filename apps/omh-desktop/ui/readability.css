@@ -1,0 +1,44 @@
+/* Keep the thread readable when Hermes narrates each step. The gutter for
+   actions stays in the layout so revealing them never shifts the next line. */
+.threadCanvas .progressNote {
+  color: color-mix(in srgb, var(--ink) 70%, var(--dim));
+  font-size: .94em;
+  line-height: 1.63;
+  margin-block: -4px;
+  container-type: inline-size;
+}
+.threadCanvas .progressNote > .prose {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.progressNote .prose > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.progressNote .copyrow {
+  flex: none;
+  margin: 0;
+  gap: 2px;
+  transition: opacity 120ms ease;
+}
+.threadCanvas .progressNote + .progressNote { margin-block-start: -10px; }
+.threadCanvas .progressNote + .toolFlow { margin-block-start: -10px; }
+.threadCanvas .toolFlow + .progressNote { margin-block-start: -7px; }
+.threadCanvas .progressNote:has(+ .toolFlow:last-child, + .activity),
+.threadCanvas .progressNote:hover,
+.threadCanvas .progressNote:focus-within { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .progressNote:not(:hover, :focus-within) .copyrow:not(:has([aria-pressed="true"])) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@container (max-width: 430px) {
+  .progressNote .copyrow .replyTime { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progressNote .copyrow { transition: none; }
+}

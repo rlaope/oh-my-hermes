@@ -143,6 +143,9 @@ export function settingsPage(s) {
       switchRow("toggleSnow", "spark", "Typing particles", "", s.snow) +
       btn("shortcuts", icon("keyboard") + 'Keyboard shortcuts<kbd class="end">' + keys.shortcuts + "</kbd>",
         "wide preferenceAction") +
+      '<h3>Conversation</h3>' +
+      switchRow("compactUpdates", "chat", "Compact progress updates",
+        "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
       browserSettings(s) +
       '<h3>Connection</h3>' +
       details({ profile: s.profile, project: c.info.project === "none" ? "No project" : c.info.project || (c.id ? "Session" : "Not selected"),

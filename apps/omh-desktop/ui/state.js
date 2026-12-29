@@ -189,12 +189,13 @@ export function observe(c, event, p) {
       c.activity = ""
       if (row?.streaming) {
         row.streaming = false
+        row.interim = true
         // The adapter can hold an ambiguous fence until the segment is sealed.
         if (p.text || (p.images?.length && p.text != null)) row.text = textOf(p.text)
         if (p.images?.length) row.images = imageList(p.images)
         replyMetadata(row, p, c.timingLive)
       } else if (!p.already_streamed && (p.text || p.images?.length))
-        rows.push(replyMetadata({ role: "assistant", text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
+        rows.push(replyMetadata({ role: "assistant", interim: true, text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
       break
     case "message.complete":
     case "error": {
