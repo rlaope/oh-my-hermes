@@ -1056,7 +1056,9 @@ counts as a watch only, not as a signal too.
   notice names the Inbox run (keeping any unsent draft); `s` stages an inert reference in the
   composer without sending (confirming before replacing a live draft and
   keeping the replaced draft in history); `p` promotes an active verified
-  signal with a structured diagnosis to a `ztd` Kanban triage worktree ticket
+  signal with a structured diagnosis to a Kanban triage ticket on the
+  current board (named in the question; refused when no board is usable; a
+  worktree ticket where the board has a repository, plain where it has none)
   via the existing guarded `KanbanClient` with a `durable_card_key`-derived
   idempotency key (refused when fenced); `d` dismisses this
   occurrence of an active signal locally, so a later one of the same incident,

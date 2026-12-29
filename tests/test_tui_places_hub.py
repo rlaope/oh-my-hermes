@@ -171,7 +171,7 @@ class PlacesHubTests(unittest.TestCase):
             hub.handle_key(Key(ESCAPE), rows)
 
     def test_confirmation_question_wraps_whole_at_the_smallest_size(self) -> None:
-        prompt = "Create a triage ticket on the ztd board from this verified signal?"
+        prompt = "Board team: create a triage ticket from this verified signal?"
         hub = PlacesHub(prepare_action=lambda key, target: prompt, on_confirm=lambda key, target: None)
         hub.take(snapshot(inbox=inbox(RUN)))
         draw(hub, 40, 10)
@@ -344,6 +344,8 @@ class PlacesHubTests(unittest.TestCase):
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
         self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
         self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
+        hub.ticket_board_ok = False
+        self.assertNotIn("p ticket", draw(hub, 120, 40))
 
     def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
         from omh.tui.keys import BUTTON_LEFT, Mouse

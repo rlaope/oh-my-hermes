@@ -1,13 +1,18 @@
 """Drive Places through App input, gateway dispatch, and the UI callback drain."""
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
+import shlex
 import sqlite3
+import subprocess
+import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from _assertions import assert_contains
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 from _test_temp_root import make_test_tempdir
 from test_tui_modes import make_app
 from test_tui_muscle_memory import answer_call, send, sent
@@ -306,27 +311,145 @@ class PlacesAppTests(unittest.TestCase):
             self.app._count_places(replace(snap, initiatives=cards), None)
             self.assertEqual(self.app._places_signals, signals)
 
-    def test_promotion_invokes_guarded_client_only_after_confirmation(self):
-        client = Mock(fenced=False)
-        client.board_info.return_value.is_archived = False
-        client.create_triage_worktree_ticket.return_value = {"task_id": "ticket-123"}
-        with patch("omh.tui.kanban_actions.KanbanClient", return_value=client):
-            send(self.app, "/signals")
-            self.until(lambda: self.app._places_reader.take() is not None)
-            reader = self.app._places_reader
-            snap = reader.take()
-            card = InitiativeCard("watch-1", "watch:job", "watch", "signals", 1, "Watch failed", "Diagnosed",
-                                  "watch/default/job", connection_epoch=snap.fence.connection_epoch,
-                                  structured_diagnosis=True)
-            snap = replace(snap, initiatives=(card,), status="ok")
-            with patch.object(reader, "take", return_value=snap):
-                self.app.pager.take(snap)
-                self.key("p")
-                client.create_triage_worktree_ticket.assert_not_called()
-                self.key("y")
-                self.until(lambda: not self.app._places_promotion)
-        client.create_triage_worktree_ticket.assert_called_once()
-        self.assertEqual(client.create_triage_worktree_ticket.call_args.kwargs["board"], "ztd")
+    def _board(self, slug, **meta):
+        directory = self.home / "kanban" / "boards" / slug
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "board.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    def _select_board(self, slug):
+        (self.home / "kanban").mkdir(exist_ok=True)
+        (self.home / "kanban" / "current").write_text(slug, encoding="utf-8")
+
+    def _diagnosed_signal(self):
+        send(self.app, "/signals")
+        self.until(lambda: self.app._places_cache.get("signals") is not None)
+        reader = self.app._places_reader
+        snap = reader.take()
+        card = InitiativeCard("watch-1", "watch:job", "watch", "signals", 1, "Watch failed", "Diagnosed",
+                              "watch/default/job", connection_epoch=snap.fence.connection_epoch,
+                              structured_diagnosis=True)
+        snap = replace(snap, initiatives=(card,), status="ok")
+        patcher = patch.object(reader, "take", return_value=snap)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app.pager.take(snap)
+
+    def _screen(self):
+        self.app._render()
+        return "\n".join(self.app.terminal.screen.lines())
+
+    def _promotion_notices(self):
+        return [block.text for block in self.app.transcript.blocks if "Kanban" in getattr(block, "text", "")
+                or "promote" in getattr(block, "text", "")]
+
+    def test_promotion_names_and_targets_the_current_board_after_confirmation(self):
+        self._board("team", default_workdir=str(self.home))
+        self._select_board("team")
+        with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket",
+                   return_value={"task_id": "ticket-123"}) as create:
+            self._diagnosed_signal()
+            self.until(lambda: "p ticket" in self._screen())
+            self.key("p")
+            self.assertIn("Board team: create a triage ticket", self._screen())
+            create.assert_not_called()
+            self.key("y")
+            self.until(lambda: not self.app._places_promotion)
+        create.assert_called_once()
+        self.assertEqual(create.call_args.kwargs["board"], "team")
+        self.assertNotIn("assignee", create.call_args.kwargs)
+        self.assertIn("team:ticket-123", self._promotion_notices()[-1])
+
+    def test_no_usable_board_hides_the_key_and_creates_nothing(self):
+        def archived():
+            self._board("team", archived=True, default_workdir=str(self.home))
+            self._select_board("team")
+
+        def broken():
+            self._select_board("gone")
+
+        def fenced():
+            self._board("team", default_workdir=str(self.home))
+            self._select_board("team")
+            self.app.environ = {**self.app.environ, "HERMES_KANBAN_TASK": "t_12345678"}
+
+        for name, arrange in (("archived", archived), ("broken", broken), ("fenced", fenced)):
+            with self.subTest(name):
+                self.setUp()
+                arrange()
+                with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket") as create:
+                    self._diagnosed_signal()
+                    for thread in threading.enumerate():
+                        if thread.name == "omh-places-ticket-board":
+                            thread.join(3)
+                    self.app._take_places()
+                    self.assertIn("s stage", self._screen())
+                    self.assertNotIn("p ticket", self._screen())
+                    self.key("p")
+                    self.assertNotIn("[y/Esc]", self._screen())
+                    self.key("y")
+                    self.assertFalse(self.app._places_promotion)
+                create.assert_not_called()
+
+    def test_board_with_no_repository_still_offers_the_key(self):
+        self._board("team")
+        self._select_board("team")
+        self._diagnosed_signal()
+        self.until(lambda: "p ticket" in self._screen())
+        self.key("p")
+        self.assertIn("Board team: create a triage ticket", self._screen())
+
+    def test_board_switched_between_question_and_y_creates_nothing(self):
+        self._board("team", default_workdir=str(self.home))
+        self._board("other", default_workdir=str(self.home))
+        self._select_board("team")
+        with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket") as create:
+            self._diagnosed_signal()
+            self.key("p")
+            self._select_board("other")
+            self.key("y")
+            self.assertFalse(self.app._places_promotion)
+            self.assertIn("Something changed, so nothing was done.", self._screen())
+        create.assert_not_called()
+
+    def test_promotion_creates_the_ticket_through_stock_hermes_on_a_temporary_home(self):
+        self._promote_through_stock("--default-workdir", str(self.home), workspace="worktree")
+
+    def test_board_with_no_repository_gets_a_plain_triage_ticket_from_stock_hermes(self):
+        self._promote_through_stock(workspace="scratch")
+
+    def _promote_through_stock(self, *board_args, workspace):
+        stock = isolated_stock_command()
+        if stock is None or os.name == "nt":
+            self.skipTest("Isolated stock Hermes checkout not present")
+        command, overrides = stock
+        env = isolated_stock_env(self.home, overrides)
+        wrapper = self.home / "bin" / "hermes"
+        wrapper.parent.mkdir()
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o755)
+
+        def cli(*args):
+            done = subprocess.run([*command, "kanban", *args], env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr or done.stdout)
+            return done.stdout
+
+        cli("boards", "create", "team", *board_args, "--switch")
+        self.app.environ = {**env, "OMH_HOME": str(self.home),
+                            "PATH": f"{wrapper.parent}{os.pathsep}{env.get('PATH', '')}"}
+        self._diagnosed_signal()
+        self.key("p")
+        self.assertIn("Board team:", self._screen())
+        self.key("y")
+        deadline = time.monotonic() + 60
+        while self.app._places_promotion and time.monotonic() < deadline:
+            self.app._take_places()
+            time.sleep(0.02)
+        self.assertIn("Kanban triage ticket: team:", self._promotion_notices()[-1])
+        tasks = json.loads(cli("--board", "team", "list", "--json"))
+        self.assertEqual(
+            [(t["title"], t["status"], t["assignee"], t["workspace_kind"]) for t in tasks],
+            [("Watch failed", "triage", None, workspace)])
 
     def test_standalone_is_read_only_and_ignores_live_events(self):
         self.app.shared_gateway = self.app._places_change_events = False
