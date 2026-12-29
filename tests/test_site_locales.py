@@ -486,7 +486,7 @@ class BuildFixtureTests(unittest.TestCase):
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(source, encoding='utf-8')
-        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(28)]
+        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(self.mod.ENGLISH_PAGE_COUNT - len(self.mod.PATHS) - 1)]
         for path in self.english_paths[len(self.mod.PATHS):]:
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -576,7 +576,7 @@ class BuildFixtureTests(unittest.TestCase):
         output = render()
         self.assertEqual(len([f for f in output if f.endswith('index.html')]), 54)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 83)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 86)
         for path in ('/blog/', '/blog/first-memory-save/'):
             for language in ('ko', 'ja', 'zh'):
                 self.assertIn(f'URL: https://omher.app/{language}{path}\n', output[language + '/llms-full.txt'])
@@ -595,6 +595,16 @@ class BuildFixtureTests(unittest.TestCase):
         self.assertIn('시험 답변.', (self.site / 'ko/llms-full.txt').read_text(encoding='utf-8'))
         self.assertNotIn('English only', (self.site / 'ko/llms-full.txt').read_text(encoding='utf-8'))
         self.assertIn('lang="zh-Hans"', (self.site / 'zh/index.html').read_text(encoding='utf-8'))
+
+    def test_final_sitemap_requires_a_reference_for_each_public_card(self):
+        output = self.mod.render_all(self.root, self.site)
+        output['docs/skills/index.html'] = '<details class="skill-card" id="omh-demo"></details>'
+        with self.assertRaisesRegex(self.mod.LocaleError, 'skill reference sitemap mismatch'):
+            self.mod.verify_outputs(self.site, output)
+        output['sitemap.xml'] = output['sitemap.xml'].replace(
+            '</urlset>', '<url><loc>https://omher.app/docs/skills/reference/omh-demo/</loc></url></urlset>')
+        with self.assertRaisesRegex(self.mod.LocaleError, 'skill card missing its reference link'):
+            self.mod.verify_outputs(self.site, output)
 
     def test_missing_catalog_fails_before_any_site_write(self):
         (self.inputs / 'ja/catalog.json').unlink()

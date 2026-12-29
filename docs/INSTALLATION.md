@@ -1602,7 +1602,14 @@ wake pipe on real Windows pipes.
   cancels) and Ctrl+D deletes it once a second Ctrl+D confirms. If the row
   offers to discard a lost turn, a third Ctrl+D discards it and any queued
   inputs counted on the row, then deletes the session without switching to it.
-  The session you are in is not deleted from there. Hermes' own terminal
+  The session you are in is not deleted from there. Both `/sessions` and
+  `/resume` show the project when the local stores can identify it. On a shared
+  gateway, press Ctrl+E on an editable row, choose a project (or Remove from
+  project) and press Enter. Esc returns to the same list. Tab before Enter also
+  moves the working folder to the project's primary folder between turns. If
+  the old folder is missing, Hermes can repair it even without Tab. A folder
+  move can fail after membership changes; check the row for the result.
+  Hermes' own terminal
   entry renames only a session it has open, so there a stored session's rename may be
   refused, and the row says Hermes' reason. The `/` menu offers `/resume` under its
   own name once what you type starts it: `/res` and `/resu` complete to
@@ -1664,6 +1671,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Space | On a clarify question that takes several choices, ticks or unticks the highlighted one; Enter sends the ticked ones, or the highlighted one when none is ticked, and a digit ticks its choice |
 | Esc, Ctrl+C | On a question Hermes asked, decline it (an approval is denied and the running turn stops); Ctrl+C first clears an answer being typed |
 | ↑ / ↓, PageUp / PageDown, Enter, Esc | In the `/sessions`, `/rewind` or `/model` list, move, take the highlighted row (switch to that session, put that prompt in the composer to send again, or switch this session to that model), or close it; typing filters the list |
+| Ctrl+E, Tab | In `/sessions` or `/resume` on a shared gateway, Ctrl+E opens projects for an editable session. Enter assigns or removes a project, Tab toggles moving the working folder too, Esc goes back. |
 | Ctrl+R, Ctrl+D | In `/sessions`, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes the session without switching to it. Another picker key cancels a confirmation. Hermes' refusals appear on the row. The current session is not deleted. |
 | ↑ / ↓, Enter, Esc, ←, q, Ctrl+C | In the agent list, move, show the highlighted agent's session on the main screen (its log where Hermes cannot show it; on main, back to main's session), or go back; any other key does nothing there |
 | x, s | In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send (Esc cancels) |

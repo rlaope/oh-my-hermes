@@ -165,6 +165,7 @@ class ClientMethodTests(unittest.TestCase):
                     "model.save_key", "session.active_list",
                     "session.list", "skills.reload",
                     "session.title", "session.delete",  # these two only rename or delete a picker row
+                    "session.project",  # only files a picker row under a project (the gateway child's own call)
                     "prompt.cancel", "prompt.resolve_unknown",  # explicit edits of gateway-held queue rows
                     "session.transcript"}  # only reads a picker row Hermes lists as not resumable
         optional.update({

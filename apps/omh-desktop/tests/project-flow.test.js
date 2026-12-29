@@ -49,6 +49,8 @@ test("a new chat can send directly or opt into a folder before its first send", 
           environment: { profile: profile.name, profiles: [profile], hermes: true, cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
+          "providers.usage": { available:true, accounts:[{provider:"openai-codex",index:1,windows:[{label:"Weekly",used_percent:58}]}] },
+          "providers.spend": { providers:[] },
           "session.resume": {session_id: "new-" + params.session_id, stored_id: params.session_id,
             history: [
               {role:"tool",name:"edit_file",args:{path:"README.md"},content:{success:true,diff:"-Old heading\n+New heading"}},
@@ -128,10 +130,20 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await settle()
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
   await click("close")
-  assert.match(app.innerHTML, /Restart Desktop to finish updating/)
-  await click("showUpdatePrompt")
+  assert.doesNotMatch(app.innerHTML, /data-action="showUpdatePrompt"/)
+  await click("accountUsage")
+  assert.match(app.innerHTML, /class="row usageSource".*data-action="providerUsage".*42% left/s)
+  assert.doesNotMatch(app.innerHTML, /usagePage/)
+  await click("providerUsage")
+  assert.match(app.innerHTML, /usagePage.*42% left/s)
+  assert.equal(paramsFor("providers.usage").length, 1)
+  await click("usageView:costs")
+  assert.match(app.innerHTML, /No cost records/)
+  await click("versions")
+  await click("restart")
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
   await click("close")
+  await click("backToChat")
   assert.doesNotMatch(app.innerHTML, /role="dialog"|class="versionsPane"/)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
   assert.doesNotMatch(app.innerHTML, /class="subject clip"|data-action="project"|Choose project/)

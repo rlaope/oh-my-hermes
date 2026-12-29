@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { conversation } from "../ui/state.js"
 import { sidebar } from "../ui/sidebar.js"
+import { icon } from "../ui/art.js"
 import { availableUpdates, checkUpdates, updateNotice, showUpdatePrompt, versionsPage, requestUpdate, requestRestart,
   toggleRestartGateway, restartBlock, updateProgress } from "../ui/updates.js"
 
@@ -30,15 +31,18 @@ test("the profile row shows a labeled update icon only for valid newer versions"
   }
   s.updateAvailable={omh:"7.0.1",hermes:"1.1.3"}
   const html=sidebar(s)
-  assert.match(html,/class="profile row".*data-action="showUpdatePrompt" class="sidebarUpdate".*data-action="settings"/)
+  assert.match(html,/class="profile row".*data-action="showUpdatePrompt" class="icon sidebarUpdate".*data-action="settings"/)
   assert.match(html,/aria-label="Update available · Hermes Agent 1.1.3 · OMH 7.0.1"/)
+  assert.match(updateNotice(s),/title="Update available · Hermes Agent 1.1.3 · OMH 7.0.1"/)
+  assert.ok(updateNotice(s).includes(icon("download")))
+  assert.match(updateNotice(s),/stroke="currentColor".*class="updateDot" aria-hidden="true"/)
   assert.doesNotMatch(updateNotice(s),/>Update available</)
   s.env.version="7.0.1"
   s.env.hermes_version="1.1.3"
   assert.doesNotMatch(sidebar(s),/sidebarUpdate/)
 })
 
-test("sidebar install and restart are separate choices and Later keeps the restart icon", async () => {
+test("sidebar install and restart are separate choices and Later returns restart to Settings", async () => {
   const {s,calls,actions}=setup()
   s.page=""
   s.updateAvailable=release
@@ -58,7 +62,8 @@ test("sidebar install and restart are separate choices and Later keeps the resta
   assert.equal(s.modal.title,"Restart Desktop?")
   assert.match(s.modal.content,/Update installed/)
   s.modal=null
-  assert.match(updateNotice(s),/Restart Desktop to finish updating/)
+  assert.equal(updateNotice(s),"")
+  assert.match(versionsPage(s),/data-action="restart"/)
   s.c.draft="unsent"
   const retry=showUpdatePrompt(s,actions)
   assert.match(retry.content,/unsent drafts.*data-action="confirm"[^>]*disabled/)
@@ -142,6 +147,8 @@ test("release checks are single-flight, bounded on focus, refreshable, and skip 
   const second=checkUpdates(s,actions,true)
   finish({...release,unavailable:['desktop']})
   await second
+  assert.doesNotMatch(updateNotice(s), /Desktop/)
+  assert.match(updateNotice(s), /Hermes Agent/)
   assert.equal(calls.length,2)
   s.offline=true
   await checkUpdates(s,actions,true)
@@ -158,8 +165,10 @@ test("stale profile results and failed checks never announce a completed check",
   await pending
   assert.equal(s.updateAvailable,undefined)
   assert.equal(s.updateChecked,undefined)
+  s.updateAvailable=release
   actions.invoke=async()=>{throw Error("offline")}
   await checkUpdates(s,actions,true)
+  assert.equal(updateNotice(s), "")
   assert.match(versionsPage(s),/Could not check for updates/)
   assert.doesNotMatch(versionsPage(s),/Up to date|You’re up to date/)
   actions.invoke=async()=>({})

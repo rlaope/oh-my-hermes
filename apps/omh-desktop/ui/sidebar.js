@@ -1,4 +1,5 @@
-import { conversationShelf, menuIcon } from "./conversationMenu.js"
+import { sidebarGrip } from "./sidebarResize.js"
+import { archiveAction, archiveBlocked, conversationShelf, menuIcon } from "./conversationMenu.js"
 import { hasDraft } from "./tabs.js"
 import { updateNotice } from "./updates.js"
 import { isProjectPath } from "./project.js"
@@ -126,7 +127,12 @@ function thread(s, { session, i, live, status }) {
     "wide thread " + (!s.page && s.c === live ? "sel" : ""),
     name + " · " + status + (request ? " · " + request : ""),
   )
-  return `<div class="conversationRow" data-index="${i}">${open}
+  const operation = archiveAction(s, session, live, status)
+  const label = operation === "archive" ? "Archive" : "Restore to sidebar"
+  const quick = operation ? `<button type="button" class="threadArchive" data-action="threadArchive"
+    data-index="${i}" data-conversation="${esc(session.id)}" data-operation="${operation}"
+    aria-label="${label} · ${esc(name)}" title="${label}">${menuIcon(operation === "archive" ? "archive" : "refresh")}</button>` : ""
+  return `<div class="conversationRow" data-index="${i}">${open}${quick}
     <button type="button" class="threadMenu" data-action="threadMenu:${i}" aria-haspopup="menu"
       aria-expanded="false" aria-label="Actions for ${esc(name)}" title="Conversation actions">${icon("dots")}</button></div>`
 }
@@ -242,17 +248,18 @@ function profileFooter(s) {
   const avatar = '<span class="avatar" aria-hidden="true">' + esc(initials(name)) +
     '<i class="status ' + status + '"></i></span>'
   const version = s.env?.version ? "OMH " + esc(s.env.version) : ""
-  const inSettings = ["general", "memory", "appearance", "agentWork", "versions"].includes(s.page)
+  const inSettings = ["general", "memory", "appearance", "agentWork", "versions", "providerUsage"].includes(s.page)
   return '<div class="profile row">' +
     btn("profiles", avatar + '<span class="clip">' + esc(name) + "</span>" + mini(), "profileSwitch", label) +
     (version ? '<small class="runtimeVersion clip" title="' + version + '">' + version + '</small>' : "") +
+    (!s.offline ? ic("accountUsage", "usage", "Usage and limits", "usageLauncher") : "") +
     updateNotice(s) + ic("settings", "gear", "Settings and memory", inSettings ? "sel" : "") + "</div>"
 }
 
 function draw(s) {
   const pending = s.offline ? 0 : attentionItems(s).length
   return (
-    '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
+    '<nav id="conversationSidebar"><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
     ic("search", "search", "Search conversations and actions") +
     "</div>" +
@@ -288,7 +295,7 @@ function draw(s) {
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
         : "") +
-    "</div>" + profileFooter(s) + "</nav>"
+    "</div>" + profileFooter(s) + sidebarGrip + "</nav>"
   )
 }
 
@@ -317,6 +324,7 @@ export function sidebar(s) {
     s.env?.hermes_version,
     s.desktopVersion,
     s.updateAvailable,
+    s.updateCheckError,
     s.updating,
     s.restartReady,
     s.restarting,
@@ -337,6 +345,7 @@ export function sidebar(s) {
         l.stored === c.stored &&
         l.title === c.title &&
         l.running === liveWorking(c) &&
+        l.archiveBlocked === archiveBlocked(c) &&
         l.waiting === c.decisions?.length &&
         l.request === requestLabel(c) &&
         l.cwd === c.info?.cwd &&
@@ -349,6 +358,7 @@ export function sidebar(s) {
     stored: c.stored,
     title: c.title,
     running: liveWorking(c),
+    archiveBlocked: archiveBlocked(c),
     waiting: c.decisions?.length,
     request: requestLabel(c),
     cwd: c.info?.cwd,

@@ -55,6 +55,8 @@ the stdio entry's in a closed set of places. `Adapter` translates those, after
   Hermes' message for a guarded target; the owner's one-time token for that
   target is kept and rides the same switch sent again with
   `confirm_expensive_model`. Every other `config.set` passes.
+* `session.project` is private to this child: the owner's revision-fenced `session.mutate sidebar`, then
+  for an explicit or missing-folder move only, `workspace` at the confirmed revision and generation.
 * `session.title` with a title (the session picker's rename) and
   `session.delete` (its delete) are the owner's revision-fenced
   `session.mutate rename` (`{title}`, at the revision only: a metadata edit
@@ -737,6 +739,7 @@ class Adapter:
             "session.active_list": self._active_list,
             "session.title": self._rename,
             "session.delete": self._delete,
+            "session.project": self._project,
             "image.attach": self._attach,
             "image.attach_bytes": self._attach_bytes,
             "image.detach": self._detach_image,
@@ -1078,10 +1081,23 @@ class Adapter:
         return self._metadata_edit(request_id, session_id, "delete", {}, lambda _result: {"deleted": session_id},
                                    discard=discard)
 
+    def _project(self, request_id: object, params: dict[str, Any]) -> list[Action]:
+        """`session.project` is the owner's `session.mutate sidebar` membership edit, which leaves the folder alone.
+        With `cwd` ("move folder too") an idle session is then moved by `session.mutate workspace`, re-read first."""
+        session_id, project_id, cwd = params.get("session_id"), params.get("project_id"), params.get("cwd")
+        if (not isinstance(session_id, str) or not session_id.strip() or not isinstance(project_id, str)
+                or (project_id and not project_id.strip())
+                or ("cwd" in params and (not project_id or not isinstance(cwd, str) or not cwd.strip()))):
+            return [_refuse(request_id, REFUSED, "Project change needs a session and a project")]
+        membership = ({"state": "assigned", "project_id": project_id} if project_id else {"state": "detached"})
+        return self._metadata_edit(request_id, session_id, "sidebar", {"project_membership": membership},
+                                   lambda _result: {"project_id": project_id},
+                                   cwd=cwd)
+
     def _metadata_edit(self, request_id: object, session_id: object, operation: str, payload: dict[str, Any],
                        answer: Callable[[dict[str, Any]], dict[str, Any]], *,
-                       discard: dict[str, Any] | None = None) -> list[Action]:
-        """A rename or delete of a session the picker lists, which this connection may not view.
+                       discard: dict[str, Any] | None = None, cwd: str | None = None) -> list[Action]:
+        """A rename, delete or project change of a session the picker lists, which this connection may not view.
 
         The `session.resume` that reads the revision (and, for a delete, the
         generation) attaches this connection as a viewer. That attachment is
@@ -1123,9 +1139,10 @@ class Adapter:
                 return finish(_refuse(request_id, REFUSED, message))
 
             def mutate_at(read: dict[str, Any]) -> list[Action]:
-                mutate = {"session_id": resolved if discard is not None else session_id, "request_id": self.new_id(),
+                mutate = {"session_id": resolved if discard is not None or operation == "sidebar" else session_id,
+                          "request_id": self.new_id(),
                           "expected_revision": read.get("revision"), "operation": operation, "payload": payload}
-                if operation != "rename":  # a metadata edit carries no generation fence (`mutateCanonical`)
+                if operation not in ("rename", "sidebar"):  # a metadata edit carries no generation fence (`mutateCanonical`)
                     mutate["expected_generation"] = read.get("execution_generation")
 
                 def on_mutated(reply: dict[str, Any]) -> list[Action]:
@@ -1143,12 +1160,59 @@ class Adapter:
                             reply = {**reply, "error": {**error, "data": {
                                 **(data if isinstance(data, dict) else {}), "lost_turn": lost,
                             }}}
+                    if operation == "sidebar" and not isinstance(error, dict):
+                        if (not isinstance(done, dict) or done.get("session_id") != resolved
+                                or done.get("operation") != "sidebar" or not _whole(done.get("revision"))
+                                or done.get("project_id") != answer(done)["project_id"]):
+                            return refused("Hermes did not confirm the project change")
+                        self._note_generation(resolved, done.get("execution_generation"))
+                        if cwd is not None:
+                            return [self._call("session.resume", {"session_id": resolved, "omit_messages": True},
+                                               lambda snapshot: move(snapshot, done))]
                     if isinstance(done, dict):
                         return finish(_reply(request_id, answer(done)), deleted=operation == "delete")
                     return finish((TO_CLIENT, {**reply, "id": request_id}))
 
                 return [self._call("session.mutate", mutate, on_mutated)]
 
+            def move(snapshot: dict[str, Any], receipt: dict[str, Any]) -> list[Action]:
+                fresh = snapshot.get("result")
+                if not isinstance(fresh, dict):
+                    return refused("Project set; folder not moved: could not read the session again")
+                remember_view(fresh)
+                # A fresh read is not consent to overwrite a later edit by another client.
+                if (fresh.get("session_id") != resolved or fresh.get("revision") != receipt["revision"]
+                        or not _whole(fresh.get("execution_generation"))
+                        or fresh["execution_generation"] != receipt.get("execution_generation")):
+                    return refused("Project set; folder not moved: the session changed")
+                if fresh.get("running") is not False or fresh.get("pending") or fresh.get("prompts"):
+                    return refused("Project set; folder not moved: work is pending")
+                info = fresh.get("info")
+                if isinstance(info, dict) and info.get("cwd") == cwd:  # the owner already repaired a missing folder
+                    return finish(_reply(request_id, answer(receipt)))
+
+                def moved(reply: dict[str, Any]) -> list[Action]:
+                    error = reply.get("error")
+                    if isinstance(error, dict):
+                        return refused(f"Project set; folder not moved ({_reason(error)})")
+                    done = reply.get("result")
+                    if (not isinstance(done, dict) or done.get("session_id") != resolved
+                            or done.get("operation") != "workspace" or not _whole(done.get("revision"))):
+                        return refused("Project set; Hermes did not confirm the folder move")
+                    self._note_generation(resolved, done.get("execution_generation"))
+                    return finish(_reply(request_id, answer(receipt)))
+
+                return [self._call("session.mutate", {
+                    "session_id": resolved, "request_id": self.new_id(), "expected_revision": fresh["revision"],
+                    "expected_generation": fresh.get("execution_generation"), "operation": "workspace",
+                    "payload": {"cwd": cwd}}, moved)]
+
+            if operation == "sidebar" and (not isinstance(result.get("session_id"), str) or not result["session_id"]
+                                           or not _whole(result.get("revision"))):
+                return refused("Hermes did not identify the session and revision")
+            if cwd is not None and (result.get("running") is not False or result.get("pending")
+                                    or result.get("prompts") or not _whole(result.get("execution_generation"))):
+                return refused("Session not confirmed idle: nothing changed. Move the folder between turns")
             if operation == "delete" and self.current and self.current in (session_id, resolved):
                 return refused("The session you are in is not deleted from here")
             if discard is None:
@@ -1157,7 +1221,9 @@ class Adapter:
                 return refused("Lost turn changed or other work is pending; session kept. Check /queue")
             return self._discard_picker_turn(discard, remember_view, mutate_at, refused)
 
-        read = {"session_id": session_id, **({"omit_messages": True} if discard is not None else {})}
+        read = {"session_id": session_id}
+        if discard is not None or operation == "sidebar":
+            read["omit_messages"] = True
         return [self._call("session.resume", read, on_read)]
 
     def _discard_picker_turn(

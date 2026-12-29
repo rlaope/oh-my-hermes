@@ -193,14 +193,27 @@ test("unnamed profiles never use account metadata and keep settings reachable wi
   assert.doesNotMatch(sidebar(s), /title="untrusted/)
 })
 
-test("a deferred restart refreshes the cached footer even when the release list is unchanged", () => {
+test("only a confirmed update takes up space between usage and settings", () => {
   const s = state()
-  assert.doesNotMatch(sidebar(s), /data-action="showUpdatePrompt"/)
+  s.env = { version:"7.0.0" }
+  const noUpdate = () => {
+    const footer = sidebar(s).split('class="profile row">')[1]
+    assert.doesNotMatch(footer, /showUpdatePrompt|sidebarUpdate|updateDot/)
+    assert.match(footer, /data-action="accountUsage".*?<\/button><button type="button" data-action="settings"/)
+  }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0", unavailable:["omh"] }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0", disabled:true }
+  noUpdate()
+  s.updateAvailable = { omh:"7.1.0" }
+  assert.match(sidebar(s), /data-action="showUpdatePrompt"/)
   s.restartReady = true
-  assert.match(sidebar(s), /data-action="showUpdatePrompt"[^>]+aria-label="Restart Desktop to finish updating"/)
-  s.restarting = true
-  assert.match(sidebar(s), /data-action="showUpdatePrompt"[^>]+disabled/)
+  noUpdate()
   s.restartReady = false
-  s.restarting = false
-  assert.doesNotMatch(sidebar(s), /data-action="showUpdatePrompt"/)
+  s.updateCheckError = "Unavailable"
+  noUpdate()
+  s.updateCheckError = ""
+  s.env.version = "7.1.0"
+  noUpdate()
 })
