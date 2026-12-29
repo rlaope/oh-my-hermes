@@ -404,3 +404,13 @@ class PlacesHubTests(unittest.TestCase):
         self.assertIn("build failed · ", screen)
         self.assertIn("reports/audit.md", screen)
         self.assertNotIn("terminal output", screen)
+
+    def test_a_long_title_is_cut_before_the_state_and_wraps_in_the_detail(self) -> None:
+        title = "Watch needs action: " + "a very long job name " * 4 + "END"
+        watch = WatchSignalRecord("w", "job", title, "healthy_quiet", "summary")
+        hub = PlacesHub("signals")
+        hub.take(snapshot("signals", signals=SignalsProjection((watch,))))
+        screen = draw(hub, 100, 24)
+        row = next(line for line in screen.splitlines() if "Watch needs" in line)
+        self.assertIn("healthy", row.split("│")[0])
+        self.assertIn("END", screen)
