@@ -60,7 +60,7 @@
         "@context": "https://schema.org",
         "@type": "ItemList",
         "name": "Multi-agent workflows in Hermes Agent",
-        "numberOfItems": 8,
+        "numberOfItems": 12,
         "itemListElement": [
           {
             "@type": "ListItem",
@@ -107,6 +107,30 @@
           {
             "@type": "ListItem",
             "position": 8,
+            "name": "How can an AI coding agent find the right files in an unfamiliar repository?",
+            "url": "https://omher.app/use-cases/ai-agents/#repo-map"
+          },
+          {
+            "@type": "ListItem",
+            "position": 9,
+            "name": "How do I resume parallel coding sessions without mixing up branches?",
+            "url": "https://omher.app/use-cases/ai-agents/#worktree-ownership"
+          },
+          {
+            "@type": "ListItem",
+            "position": 10,
+            "name": "How can Hermes turn a bug report into a coding task without duplicating work?",
+            "url": "https://omher.app/use-cases/ai-agents/#issue-intake"
+          },
+          {
+            "@type": "ListItem",
+            "position": 11,
+            "name": "When should a repeated AI code review finding become an AGENTS.md rule?",
+            "url": "https://omher.app/use-cases/ai-agents/#agent-instructions"
+          },
+          {
+            "@type": "ListItem",
+            "position": 12,
             "name": "How do I check whether my Hermes Agent skills are up to date?",
             "url": "https://omher.app/use-cases/ai-agents/#skill-updates"
           }
@@ -140,6 +164,10 @@
         <a href="#agent-observability">Debugging and costs</a>
         <a href="#false-success">False positives in CI</a>
         <a href="#rollout">Review and rollout</a>
+        <a href="#repo-map">Starting in a new repo</a>
+        <a href="#worktree-ownership">Parallel worktrees</a>
+        <a href="#issue-intake">From ticket to fix</a>
+        <a href="#agent-instructions">Lessons from reviews</a>
         <a href="#skill-updates">Keeping skills current</a>
       </aside>
 
@@ -157,6 +185,10 @@
         <a href="#agent-observability">Debugging and costs</a>
         <a href="#false-success">False positives in CI</a>
         <a href="#rollout">Review and rollout</a>
+        <a href="#repo-map">Starting in a new repo</a>
+        <a href="#worktree-ownership">Parallel worktrees</a>
+        <a href="#issue-intake">From ticket to fix</a>
+        <a href="#agent-instructions">Lessons from reviews</a>
         <a href="#skill-updates">Keeping skills current</a>
         </nav>
 
@@ -228,6 +260,46 @@
           </blockquote>
           <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-commit-pr-authoring"><code>omh-commit-pr-authoring</code></a> · <a href="/docs/skills/automation-and-status/#omh-production-audit"><code>omh-production-audit</code></a> · <a href="/docs/skills/coding-handoff/#omh-deploy-and-monitor"><code>omh-deploy-and-monitor</code></a></p>
           <a class="text-link" href="/use-cases/coding/">From coding handoff to verification</a>
+        </section>
+
+        <section class="docs-section ai-question" id="repo-map">
+          <h2>How can an AI coding agent find the right files in an unfamiliar repository?</h2>
+          <p>Start at the failing test and follow one request to the component that owns the decision. For checkout, trace the retry from the HTTP handler to the payment adapter. Check each link against the current revision. An import diagram can reveal dependencies, but you still need a trace or test to tell which branch ran.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Map a timed-out checkout request through this repository. Show me the entry point, the retry decision and the nearest test. Flag any stale code map before proposing edits.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/intent-to-plan/#omh-codebase-onboarding"><code>omh-codebase-onboarding</code></a> · <a href="/docs/skills/intent-to-plan/#omh-codegraph-refresh"><code>omh-codegraph-refresh</code></a> · <a href="/docs/skills/intent-to-plan/#omh-codebase-uml"><code>omh-codebase-uml</code></a></p>
+          <a class="text-link" href="/use-cases/coding/#examples">Example requests for coding and review</a>
+        </section>
+
+        <section class="docs-section ai-question" id="worktree-ownership">
+          <h2>How do I resume parallel coding sessions without mixing up branches?</h2>
+          <p>Match each session to its repository, worktree, branch and last observed commit. Check uncommitted files before resuming a writer. If two sessions point to the same checkout, pause edits until you identify the owner of the patch. A second terminal can still be working in the first agent’s directory.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Compare my open coding sessions with the local worktrees. Identify the checkout fix and the review session, flag overlapping edits and leave both branches untouched.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-harness-session-inventory"><code>omh-harness-session-inventory</code></a> · <a href="/docs/skills/automation-and-status/#omh-running-work-board"><code>omh-running-work-board</code></a> · <a href="/docs/skills/coding-handoff/#omh-git-workflow"><code>omh-git-workflow</code></a></p>
+          <a class="text-link" href="/faq/#resume-work">Resuming work in the right session</a>
+        </section>
+
+        <section class="docs-section ai-question" id="issue-intake">
+          <h2>How can Hermes turn a bug report into a coding task without duplicating work?</h2>
+          <p>Read the approved ticket or supplied report and check for a linked issue or open pull request. Match the affected version and reproduction steps. If the fix is already under review, draft a note about the new failing case for the reviewer. Otherwise prepare one task with a reproducible failure and a clear acceptance test.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Compare this checkout ticket with the linked GitHub issue and pull request. Draft the missing test case or a new work item as appropriate. Leave the tracker unchanged.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-app-work-intake"><code>omh-app-work-intake</code></a> · <a href="/docs/skills/automation-and-status/#omh-github-issue-intake"><code>omh-github-issue-intake</code></a> · <a href="/docs/skills/automation-and-status/#omh-github-event-ops"><code>omh-github-event-ops</code></a></p>
+          <a class="text-link" href="/docs/executor-handoff/">Selecting the owner of a coding task</a>
+        </section>
+
+        <section class="docs-section ai-question" id="agent-instructions">
+          <h2>When should a repeated AI code review finding become an AGENTS.md rule?</h2>
+          <p>Use a repository rule when the same mistake recurs across tasks and the code alone doesn’t explain the constraint. For example, the retry test might require a worker that the normal test command leaves off. Verify the command on a clean checkout and show where the rule applies. Keep a single incident in the review record.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Compare the last three checkout reviews. Propose one scoped instruction for the recurring test setup mistake, cite the reviews and show how to check the command before editing.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-rules-distill"><code>omh-rules-distill</code></a> · <a href="/docs/skills/coding-handoff/#omh-agent-instructions"><code>omh-agent-instructions</code></a> · <a href="/docs/skills/automation-and-status/#omh-workflow-learning"><code>omh-workflow-learning</code></a></p>
+          <a class="text-link" href="/docs/memory/#selection">Choosing what belongs in project memory</a>
         </section>
 
         <section class="docs-section ai-question" id="skill-updates">

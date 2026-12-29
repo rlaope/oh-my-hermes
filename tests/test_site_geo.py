@@ -18,11 +18,13 @@ from html import unescape
 import importlib.util
 import json
 from pathlib import Path
+from unittest.mock import patch
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -195,6 +197,17 @@ class SiteGeoTests(unittest.TestCase):
                     revision = (git("log", "-1", "--format=%cs"), git("rev-parse", "HEAD"))
                 self.assertEqual(self.mod.skill_revisions(root), {"omh-guide": revision})
 
+    def test_references_refuse_ambiguous_or_non_slug_names_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for names in (("omh-a", "omh-a"), ("../outside",), ("omh-a#section",)):
+                records = [{"name": name} for name in names]
+                revisions = dict.fromkeys(names, ("2026-01-01", "a" * 40))
+                with self.subTest(names=names), patch.object(self.mod.skills, "records", return_value=records), \
+                     patch.object(self.mod, "skill_revisions", return_value=revisions):
+                    with self.assertRaisesRegex(ValueError, "Invalid or duplicate"):
+                        self.mod.publish_skill_dates(Path(tmp), ROOT)
+                    self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_full_text_separates_skill_and_guide_labels(self) -> None:
         page = self.mod._Page()
         page.feed(
@@ -286,12 +299,28 @@ class SiteGeoTests(unittest.TestCase):
             self.assertIn("## Skill updates", llms)
             revisions = self.mod.skill_revisions(ROOT)
             guide = (site / "docs/skills/index.html").read_text(encoding="utf-8")
-            for rec in self.mod.skills.records():
+            records = self.mod.skills.records()
+            dates = {n.findtext("{*}loc"): n.findtext("{*}lastmod") for n in ET.parse(site / "sitemap.xml").getroot()}
+            expected = {ORIGIN + self.mod.skills.detail_path(rec) for rec in records}
+            self.assertEqual(set(urls) - set(self.mod.sitemap_urls(SITE)), expected)
+            self.assertEqual(len(urls), len(set(urls)))
+            for rec in records:
                 date, sha = revisions[rec["name"]]
                 url = ORIGIN + self.mod.skills.skill_path(rec)
+                path = self.mod.skills.detail_path(rec)
+                reference = ORIGIN + path
+                self.assertEqual(dates[reference], date)
+                self.assertIn(f'- [{rec["name"]}]({reference}): {rec["hook"]} (updated {date})', llms)
+                self.assertEqual(full.count(f"<{reference}>"), 1)
+                self.assertNotIn(f"URL: {reference}\n", full)
+                detail = self.mod.parse(self.mod.local(site, reference))
+                self.assertEqual(detail.meta["og:url"], reference)
+                [article] = [doc for doc in map(json.loads, detail.jsonld) if doc["@type"] == "TechArticle"]
+                self.assertEqual(article["dateModified"], date)
                 lane = self.mod.local(site, url.split("#")[0]).read_text(encoding="utf-8")
                 for body in (guide, lane):
                     card = body.split(f'id="{rec["name"]}"', 1)[1].split("</details>", 1)[0]
+                    self.assertIn(f'href="{path}"', card)
                     self.assertIn(f'/commit/{sha}">Source updated <time datetime="{date}">{date}</time>', card)
                 self.assertIn(f"Source updated {date}. <{url}>", full)
             faq = (site / "faq/index.html").read_text(encoding="utf-8")
@@ -332,7 +361,9 @@ class SiteGeoTests(unittest.TestCase):
                     self.assertEqual([i["position"] for i in items], list(range(1, len(items) + 1)))
             # Running the build twice must not stack a second block or lastmod.
             self.mod.build(site)
-            self.assertEqual((site / "sitemap.xml").read_text(encoding="utf-8").count("<lastmod>"), len(urls))
+            self.assertEqual((site / "sitemap.xml").read_text(encoding="utf-8"), sitemap)
+            self.assertEqual((site / "llms.txt").read_text(encoding="utf-8"), llms)
+            self.assertEqual((site / "llms-full.txt").read_text(encoding="utf-8"), full)
 
     def test_full_text_keeps_definitions_in_content_headers(self) -> None:
         page = self.mod._Page()

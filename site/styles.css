@@ -2804,6 +2804,41 @@ a.reference-link:hover,
   background: var(--accent-soft);
 }
 
+.skill-reference .docs-content {
+  max-width: 760px;
+  overflow-wrap: anywhere;
+}
+
+.skill-reference .docs-section {
+  scroll-margin-top: 84px;
+  padding: 32px 0;
+}
+
+.skill-reference .docs-section h2 {
+  font-size: clamp(24px, 3vw, 30px);
+}
+
+.skill-reference .docs-section h3 {
+  margin: 16px 0 6px;
+  font-size: 17px;
+}
+
+.skill-reference .docs-section ul {
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.skill-reference .docs-section a,
+.skill-reference .eyebrow a {
+  color: var(--accent);
+}
+
+.skill-reference .skill-updates {
+  margin-top: 16px;
+}
+
 @media (max-width: 760px) {
   .skill-tools {
     position: static;
@@ -2895,13 +2930,15 @@ a.reference-link:hover,
 }
 
 @media (max-width: 760px) {
-  .use-case-page .docs-toc--mobile {
+  .use-case-page .docs-toc--mobile,
+  .skill-reference .docs-toc--mobile {
     display: flex;
     flex-wrap: wrap;
     padding: 12px 0;
   }
 
-  .use-case-page .docs-toc--mobile a {
+  .use-case-page .docs-toc--mobile a,
+  .skill-reference .docs-toc--mobile a {
     padding: 6px 10px 6px 0;
   }
 

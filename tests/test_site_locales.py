@@ -596,6 +596,16 @@ class BuildFixtureTests(unittest.TestCase):
         self.assertNotIn('English only', (self.site / 'ko/llms-full.txt').read_text(encoding='utf-8'))
         self.assertIn('lang="zh-Hans"', (self.site / 'zh/index.html').read_text(encoding='utf-8'))
 
+    def test_final_sitemap_requires_a_reference_for_each_public_card(self):
+        output = self.mod.render_all(self.root, self.site)
+        output['docs/skills/index.html'] = '<details class="skill-card" id="omh-demo"></details>'
+        with self.assertRaisesRegex(self.mod.LocaleError, 'skill reference sitemap mismatch'):
+            self.mod.verify_outputs(self.site, output)
+        output['sitemap.xml'] = output['sitemap.xml'].replace(
+            '</urlset>', '<url><loc>https://omher.app/docs/skills/reference/omh-demo/</loc></url></urlset>')
+        with self.assertRaisesRegex(self.mod.LocaleError, 'skill card missing its reference link'):
+            self.mod.verify_outputs(self.site, output)
+
     def test_missing_catalog_fails_before_any_site_write(self):
         (self.inputs / 'ja/catalog.json').unlink()
         before = {str(f.relative_to(self.site)): f.read_bytes() for f in self.site.rglob('*') if f.is_file()}

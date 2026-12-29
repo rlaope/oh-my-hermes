@@ -1,5 +1,6 @@
 """Render the public skill guide at site/docs/skills/index.html, plus one
 page per workflow lane at site/docs/skills/<lane-slug>/index.html.
+The Pages GEO build also renders a reference for each dated skill.
 
 The pages are built from the generated tap pack (`skills/*/SKILL.md` and
 `skills/*/references/full-contract.md`). The ULW engine (`ulw-*`,
@@ -162,6 +163,26 @@ def _summary(description: str) -> tuple[str, str, list[str]]:
     return hook.strip(), rest.strip(), triggers
 
 
+def _reference_sections(source: dict[str, str]) -> dict[str, list[str]]:
+    """Read the named lists in compact contracts and older inline skills."""
+    contract = (source.get("Full Input, Output, and Artifact Expectations")
+                or source.get("Workflow Contract") or source.get("Catalog Metadata", ""))
+
+    def named_list(label: str) -> list[str]:
+        block = contract.partition(label + ":\n")[2].strip().split("\n\n", 1)[0]
+        return _bullets(block)
+
+    return {
+        "inputs": named_list("Required inputs"),
+        "outputs": named_list("Expected outputs"),
+        "boundaries": _bullets(source.get("Do Not Use When", "")),
+        # The documentation and routing skills have their own answer contracts.
+        "sources": _bullets(source.get("Public Product vs Local Install", "")),
+        "answer": _bullets(source.get("Answer Contract", "")),
+        "routing": [_paragraph(source["Routing Contract"])] if "Routing Contract" in source else [],
+    }
+
+
 def skill_record(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
     front = _frontmatter(text)
@@ -178,8 +199,8 @@ def skill_record(path: Path) -> dict:
     # and its expected result together, with a link to the file they came from.
     contract = path.parent / "references" / "full-contract.md"
     contract_example = False
-    if not prompt and contract.is_file():
-        extra = _sections(contract.read_text(encoding="utf-8"))
+    extra = _sections(contract.read_text(encoding="utf-8")) if contract.is_file() else {}
+    if not prompt and extra:
         prompt, expected = _example(extra.get("Examples", ""))
         contract_example = bool(prompt)
     return {
@@ -198,6 +219,7 @@ def skill_record(path: Path) -> dict:
         "prompt": prompt,
         "expected": expected,
         "contract_example": contract_example,
+        "reference": _reference_sections(extra or sections),
         "done": _bullets(sections.get("Completion Checklist", "")),
     }
 
@@ -244,15 +266,24 @@ def _inline(text: str, names: set[str], href: dict[str, str] | None = None) -> s
     return "".join(out)
 
 
+def _workflow_links(rec: dict) -> list[str]:
+    return [
+        f'<li><a href="/use-cases/{workflow.slug}/#{q.anchor}">{html.escape(q.title)}</a></li>'
+        for workflow in WORKFLOWS for q in workflow.questions if rec["name"] in q.skills
+    ]
+
+
+def _question(rec: dict) -> str:
+    question = next((t for t in rec["triggers"] if t.startswith(("what ", "how "))), "")
+    return question[:1].upper() + question[1:] + "?" if question else ""
+
+
 def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None = None) -> str:
     name = html.escape(rec["name"])
     blocks: list[str] = []
     if rec["summary"]:
         blocks.append(f'<p class="skill-card__lead">{_inline(rec["summary"], names, href)}</p>')
-    guides = [
-        f'<li><a href="/use-cases/{workflow.slug}/#{q.anchor}">{html.escape(q.title)}</a></li>'
-        for workflow in WORKFLOWS for q in workflow.questions if rec["name"] in q.skills
-    ]
+    guides = _workflow_links(rec)
     if guides:
         blocks.append(f'<h4>Related workflows</h4><ul class="skill-workflows">{"".join(guides)}</ul>')
     if rec["why"]:
@@ -268,10 +299,8 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
             '<h4>Example</h4><div class="skill-example">'
             f'<p class="skill-example__prompt">{_inline(rec["prompt"], names, href)}</p>{expected}</div>'
         )
-    elif rec["triggers"]:
-        question = next((t for t in rec["triggers"] if t.startswith(("what ", "how "))), None)
-        if question:
-            blocks.append(f'<h4>Try asking</h4><p>{html.escape(question[:1].upper() + question[1:])}?</p>')
+    elif question := _question(rec):
+        blocks.append(f'<h4>Try asking</h4><p>{html.escape(question)}</p>')
     if rec["avoid"]:
         items = "".join(f"<li>{_inline(s, names, href)}</li>" for s in rec["avoid"])
         blocks.append(f"<h4>Not for</h4><ul>{items}</ul>")
@@ -296,6 +325,7 @@ def _card(rec: dict, names: set[str], lane_key: str, href: dict[str, str] | None
         links.append(f'<a href="{source}/references/full-contract.md#examples">Example source</a>')
     if "revision" in rec:
         date, commit = rec["revision"]
+        links.insert(0, f'<a href="{detail_path(rec)}">Full reference</a>')
         links.append(
             f'<a href="https://github.com/rlaope/oh-my-hermes/commit/{commit}">'
             f'Source updated <time datetime="{date}">{date}</time></a>'
@@ -491,6 +521,104 @@ def lane_path(key: str) -> str:
 
 def skill_path(rec: dict) -> str:
     return f"{lane_path(lane_key(rec))}#{rec['name']}"
+
+
+def detail_path(rec: dict) -> str:
+    """The GEO build validates skill IDs before rendering the reference tree."""
+    return f"/docs/skills/reference/{rec['name']}/"
+
+
+def detail_page(rec: dict, recs: list[dict]) -> str:
+    """Publish a standalone reference from the same revision as the guide card."""
+    url = ORIGIN + detail_path(rec)
+    name = rec["name"]
+    date, commit = rec["revision"]
+    key = lane_key(rec)
+    lane = LANE_PAGES[key][1]
+    trail = [
+        ("Home", f"{ORIGIN}/"), ("Docs", f"{ORIGIN}/docs/"), ("Skills", f"{ORIGIN}/docs/skills/"),
+        (lane, ORIGIN + lane_path(key)), (name, url),
+    ]
+    repo = "https://github.com/rlaope/oh-my-hermes"
+    source = f"{repo}/blob/{commit}/skills/{name}"
+    sources = [f'<a href="{source}/SKILL.md">Skill instructions</a>']
+    if rec["contract_example"]:
+        sources.append(f'<a href="{source}/references/full-contract.md">Full contract</a>')
+    title = f"{name} for Hermes Agent"
+    description = (rec["summary"] or rec["hook"]).replace("`", "")
+    article = {
+        "@context": "https://schema.org", "@type": "TechArticle", "headline": title,
+        "description": description, "url": url, "dateModified": date, "inLanguage": "en",
+        "isBasedOn": f"{source}/SKILL.md", "mainEntityOfPage": url,
+    }
+    page_title = f"{rec['hook']} | {name} · {SITE_NAME}"
+    head = page_head(page_title, title, description, url, "../../../../", [breadcrumb(trail), article])
+    by_name = {r["name"]: r for r in recs}
+    href = {skill: detail_path(record) for skill, record in by_name.items()}
+    names = set(href) - {name}
+
+    def inline(text: str) -> str:
+        return _inline(text, names, href)
+
+    sections: list[tuple[str, str, str]] = []
+    prompt = rec["prompt"] or _question(rec)
+    if prompt:
+        example = f'<div class="ai-prompt"><p class="skill-example__prompt">{inline(prompt)}</p></div>'
+        if rec["expected"]:
+            example += f'<h3>Expected response</h3><p class="skill-example__result">{inline(rec["expected"])}</p>'
+        sections.append(("example", "What to ask Hermes", example))
+
+    reference = rec["reference"]
+    for anchor, heading, items in (
+        ("inputs", "What to provide", reference["inputs"]),
+        ("outputs", "What to expect", reference["outputs"]),
+        ("sources", "Which sources apply", reference["sources"]),
+        ("answer", "What the answer should include", reference["answer"]),
+        ("routing", "How routing works", reference["routing"]),
+        ("boundaries", "When to choose another workflow", reference["boundaries"]),
+        ("checks", "How to check the result", rec["done"]),
+    ):
+        if items:
+            bullets = "".join(f"<li>{inline(item)}</li>" for item in items)
+            sections.append((anchor, heading, f"<ul>{bullets}</ul>"))
+
+    related = _workflow_links(rec)
+    related.extend(
+        f'<li><a href="{href[other]}">{html.escape(other)}</a> · {inline(by_name[other]["hook"])}</li>'
+        for other, _ in rec["related_links"]
+    )
+    related.append(f'<li><a href="{skill_path(rec)}">See {name} in the {html.escape(lane)} guide</a></li>')
+    sections.append(("related", "Related guides and skills", f'<ul>{"".join(related)}</ul>'))
+    toc = "\n".join(f'        <a href="#{anchor}">{heading}</a>' for anchor, heading, _ in sections)
+    body = "\n".join(
+        f'        <section class="docs-section" id="{anchor}"><h2>{heading}</h2>{content}</section>'
+        for anchor, heading, content in sections
+    )
+    return head + f"""  <body class="docs-page skills-page skill-reference">
+{site_header()}
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Page sections">
+        <a href="#start">Overview</a>
+{toc}
+        <a href="/docs/skills/">Full skill guide</a>
+      </aside>
+      <article class="docs-content">
+        <header class="docs-hero" id="start">
+          <p class="eyebrow"><a href="{lane_path(key)}">{html.escape(lane)}</a> · Skill reference</p>
+          <h1>{title}</h1>
+          <p>{inline(rec["summary"] or rec["hook"])}</p>
+          <p class="skill-updates"><a href="{repo}/commit/{commit}">Source updated <time datetime="{date}">{date}</time></a> · {" · ".join(sources)}</p>
+        </header>
+        <nav class="docs-toc docs-toc--mobile" aria-label="Page sections">
+{toc}
+        </nav>
+{body}
+      </article>
+    </main>
+    <footer class="footer"><span>Oh My Hermes · Skill reference</span><span><a href="/docs/skills/">Back to the skill guide</a></span></footer>
+  </body>
+</html>
+"""
 
 
 def lane_file(key: str) -> Path:
