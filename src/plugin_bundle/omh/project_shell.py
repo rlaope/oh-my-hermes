@@ -54,6 +54,13 @@ def changed_project(command: object, cwd: str | Path | None, *not_projects: Path
     return project_of(_written(command, str(cwd) if cwd else None, 0), *not_projects)
 
 
+def written(command: object, cwd: str | Path | None) -> list[str]:
+    """Every path `command`, run in `cwd`, is seen to change."""
+    if not isinstance(command, str) or not command.strip():
+        return []
+    return _written(command, str(cwd) if cwd else None, 0)
+
+
 def project_of(paths: Iterable[str], *not_projects: Path) -> Path | None:
     """The git repository one of these absolute paths is in."""
     skipped = {os.path.realpath(folder) for folder in (Path.home(), *not_projects)}  # dotfiles in git are no project
@@ -152,7 +159,7 @@ def _run(words: list[str], cwd: str | None, depth: int, found: list[str | None])
     elif name in _TAKES | _LAST | {"tee"} or name in _IN_PLACE and any(map(_IN_PLACE[name].fullmatch, args)):
         found += [_place(path, cwd) for path in paths] if name in _TAKES else []
         if name not in _TAKES - _LAST:
-            into = paths if name == "tee" else (_target(args) if name in ("cp", "mv", "ln", "install") else []) or paths[-1:]
+            into = (_target(args) if name in ("cp", "mv", "ln", "install") else []) or _operands(name, args, paths)
             found += [end for path in into for end in _through(_place(path, cwd))]
     elif name == "patch":
         found.append(cwd)
@@ -167,6 +174,24 @@ def _run(words: list[str], cwd: str | None, depth: int, found: list[str | None])
             word.partition("=")[0] in _ELSEWHERE for word in args):
         found.append(cwd)
     return cwd
+
+
+def _operands(name: str, args: list[str], paths: list[str]) -> list[str]:
+    """What a writer changes among its operands: all of them for most, the destination for a copy."""
+    if name in ("tee", "touch", "mkdir", "truncate"):
+        flags = {"tee": (), "touch": ("-t", "-r", "-d"), "mkdir": ("-m",), "truncate": ("-s", "-r")}[name]
+        return [word for before, word in zip(["", *args], args) if before not in flags and not word.startswith("-")]
+    if name in ("chmod", "chown"):
+        moded = any(word.startswith("--reference") for word in args) or name == "chmod" and any(
+            re.fullmatch(r"-[rwxXstugo]+(?:,[augo]*[+=-][rwxXstugo]*)*", word) for word in args
+        )  # `chmod -x f` carries its mode among the flags
+        return paths if moded else paths[1:]
+    if name in _IN_PLACE:
+        named = [word for before, word in zip(["", *args], args)
+                 if not re.fullmatch(r"-[a-zA-Z]*[ef]|--(?:expression|file)", before) and word and not word.startswith("-")]
+        script = any(re.fullmatch(r"-[a-zA-Z]*[ef].*|--(?:expression|file)(?:=.*)?", word) for word in args)
+        return named if script else named[1:]
+    return paths[-1:]
 
 
 def _target(args: list[str]) -> list[str]:

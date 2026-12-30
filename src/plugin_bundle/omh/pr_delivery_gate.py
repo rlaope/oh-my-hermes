@@ -2701,12 +2701,12 @@ def _first_bridged(directive, *, calls: list[tuple[str, object]], **kwargs: obje
 
 def delivery_directive(
     *, tool_name: object, tool_input: object, session_id: str, omh_home: str, hermes_home: str,
-    task_id: object = None, _bridged: bool = False,
+    task_id: object = None, unattended: bool = False, _bridged: bool = False,
 ) -> dict[str, str] | None:
-    """The block for a forge command an unattended session may not run, else None."""
+    """The block for a forge command an unattended session or turn may not run, else None."""
     tool = str(tool_name or "").strip()
     if tool == BRIDGE_TOOL:
-        if not nobody_can_answer(session_id, omh_home=omh_home):
+        if not (unattended or nobody_can_answer(session_id, omh_home=omh_home)):
             return None
         calls = _bridged_calls(tool_input)
         if calls is None:
@@ -2719,9 +2719,9 @@ def delivery_directive(
             return None
         return _first_bridged(
             delivery_directive, calls=calls, session_id=session_id,
-            omh_home=omh_home, hermes_home=hermes_home, task_id=task_id, _bridged=True,
+            omh_home=omh_home, hermes_home=hermes_home, task_id=task_id, unattended=unattended, _bridged=True,
         )
-    if not nobody_can_answer(session_id, omh_home=omh_home):
+    if not (unattended or nobody_can_answer(session_id, omh_home=omh_home)):
         return None
     if not _can_reach_forge(tool, tool_input, task_id):
         return None

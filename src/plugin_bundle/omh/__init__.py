@@ -607,6 +607,10 @@ def register(ctx: _PluginContext) -> None:
 
     _register_optional_hook(ctx, "on_session_finalize", reset_local_session)
     _register_optional_hook(ctx, "on_session_reset", reset_local_session)
+    from .main_session import forget_runs
+
+    _register_optional_hook(ctx, "on_session_finalize", forget_runs)
+    _register_optional_hook(ctx, "on_session_reset", forget_runs)
     _register_local_context_engine(
         ctx,
         build_engine=build_local_context_engine,

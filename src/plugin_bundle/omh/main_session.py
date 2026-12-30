@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from functools import partial
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -18,7 +19,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths, stewardship
+from . import card_contract, chat_card, handover_repository, in_chat_run, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths, stewardship
 from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -52,6 +53,7 @@ _WORK = re.compile(
 _ANYBODY = "email"  # who can send one is not Hermes' choice, so there the chat only answers
 # Hermes' own marks: a bot joined, anybody joined, a restart (one kind repeats the old request, which nobody sent again), a file.
 _BOTS_NOTE = re.compile(re.escape(GATEWAY_ORIGIN_OPENING) + r'\n\{.*"from_bot": true.*\}\n' + re.escape(GATEWAY_ORIGIN_CLOSING))
+_ORIGIN_NOTE = re.compile(re.escape(GATEWAY_ORIGIN_OPENING) + r"\n(\{[^\n]*\})\n" + re.escape(GATEWAY_ORIGIN_CLOSING))
 _JOINED = ("[OUT-OF-BAND USER MESSAGE", "[Context from the interrupted assistant response]")
 _JOINED_END = "\n[/OUT-OF-BAND USER MESSAGE]"
 _CUT_SHORT = re.compile(r"\A[^\n]*\n\n(?:\[the reply degenerated [^\n]*\]\n\n)?(Visible response before the interruption:\n\n)?")
@@ -114,6 +116,29 @@ _JUDGE = ("[OMH main session] Send the person one text message about this, in th
           "line about its own check goes below your message as it stands.")
 _TROUBLE = ("[OMH main session] News about a task from the board; the person wrote nothing. Tell them in at most two short sentences, in the "
             "language they wrote in, what happened and what they have to do, if anything.")
+_IN_CHAT_OPEN = (
+    "[OMH main session] The person explicitly asked to run this with DAG/subagents in this chat. "
+    "Use delegate_task, omh_dag, omh_todo, and the edits this run needs right here instead of filing a board card. "
+    "If they ask to send it to the board, hand it over with kanban_create."
+)
+_IN_CHAT_CHILD = (
+    "[OMH main session] A subagent returned for this chat's explicit in-chat run. "
+    "Settle the DAG/subagent work, dispatch the next step if needed, or finish the run in this chat. "
+    "If a running board card works in a project folder, tell the person before editing there."
+)
+
+
+@dataclass
+class _InChat:
+    """Active per-chat unlock for an explicit DAG/subagent run."""
+    session_id: str = ""
+    pending_delegations: set[str] = field(default_factory=set)
+    pending_unnamed: int = 0
+    open_dags: set[str] = field(default_factory=set)
+    warned: set[tuple[str, frozenset[str]]] = field(default_factory=set)  # running cards the person was told of
+    approved: set[tuple[str, frozenset[str]]] = field(default_factory=set)  # ... and said yes to
+    owner: frozenset[str] = frozenset()  # who asked for the run; a shared thread has other people
+    awaiting_reply: bool = False
 
 
 @dataclass
@@ -148,7 +173,19 @@ class _Turn:
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
     before: _Turn | None = None  # one preceding unanswered turn, never a chain
+    acted: Counter[str] = field(default_factory=Counter)  # mid-turn steers that already moved the run
     closed: bool = False
+    in_chat: bool = False  # explicit per-chat DAG/subagent unlock is active on this turn
+    child_result: bool = False  # this turn delivers an async child result for an active in-chat run
+    no_child: bool = False  # delivers no child: a task-failure warning while siblings run, or the TUI's DAG follow-up
+    session_id: str = ""
+    run: _InChat | None = None
+    delivered: set[str] = field(default_factory=set)
+    spawned_delegations: set[str] = field(default_factory=set)
+    spawned_unnamed: int = 0
+    pending_conflicts: set[tuple[str, frozenset[str]]] = field(default_factory=set)
+    last_reply: str = ""
+    finalized_in_chat: bool = False
 
     @property
     def conversation(self) -> tuple[str, ...]:
@@ -157,6 +194,7 @@ class _Turn:
 
 _turns: dict[str, _Turn] = {}
 _earlier: dict[tuple[str, ...], _Turn] = {}  # per conversation, the next turn's `before`
+_in_chat: dict[tuple[str, ...], _InChat] = {}  # per conversation, active explicit in-chat DAG/subagent run
 
 
 def _safe(step: Callable[..., Any], *args: Any, failed: Any = None) -> Any:
@@ -399,6 +437,30 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         return {"context": "Thread receipt. Without the matching request and board tool do nothing.", "alone": True}
     if turn.origin == "kanban_wake":
         return _news(turn, message)
+    chat_key = (*chat, turn.key)
+    session_id = str(kwargs.get("session_id") or "")
+    turn.session_id = session_id
+    display_kind = str(kwargs.get("display_kind") or "")
+    if not turn.bot and chat[0] != _ANYBODY:
+        delivered = in_chat_run.parse_delivered_delegations(message)
+        # Hermes delivers several finished results as one `process_complete` turn; only this run's own ids count there.
+        if (delivered and (turn.origin == "delegation_result"
+                           or turn.origin is None and display_kind == "async_delegation_complete"
+                           or display_kind == "process_complete")
+                and (run := _match_child_run(chat_key, delivered)) is not None):
+            turn.in_chat, turn.child_result, turn.run = True, True, run
+            turn.sender = run.owner  # a steer on this turn acts on the run that asked for the children
+            turn.delivered = in_chat_run.parse_completed_delegations(message)  # a failure warning consumes none
+            turn.no_child = not turn.delivered and in_chat_run.is_task_failure_notice(message)
+            return {"context": _in_chat_context(turn, child=True)}
+    # The TUI's own prompt: it can go on with a run that is open in that TUI, never start one.
+    if chat[0] == "local" and not turn.bot and in_chat_run.is_followup(words):
+        turn.persons = False
+        run = next((r for k, r in _in_chat.items() if k[:-1] == chat_key and in_chat_run.followup_run(words, r.open_dags)), None)
+        if run is None:
+            return None
+        turn.in_chat, turn.child_result, turn.no_child, turn.run = True, True, True, run
+        return {"context": _in_chat_context(turn, child=True)}
     if turn.persons:
         _safe(open_goals.person_wrote, home)
     if order or not turn.persons:
@@ -406,6 +468,9 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     turn.session = str(kwargs.get("session_id") or "")
     turn.sender = _ids(chat[0], user, other)
     turn.words = turn.answer = words
+    if not _forwarded(session_context._SESSION_TURN_EVENT.get() if chat[0] != "local" else None):
+        _resolve_in_chat(turn, chat_key, session_id, words, turn.sender)
+    in_chat_note = _in_chat_context(turn, child=False) if turn.in_chat else ""
     turn.before, told, lines = _earlier.pop(turn.conversation, None), _told(), []
     if turn.before:
         turn.before.before = None
@@ -423,14 +488,15 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         elif last["id"] > max(abs(mark), last["ping"]) and key not in telling and (asks or mark == last["id"] - _BEGUN):
             _safe(_bring_again, turn, board, last)
     if not lines:
-        return None
+        return {"context": in_chat_note} if in_chat_note else None
     _earlier[turn.conversation] = turn
     while len(_earlier) > 500:
         del _earlier[next(iter(_earlier))]
-    return {"context": "[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
+    waiting_note = ("[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
                        f"one, call {_ANSWER} with its task_id: the worker gets the person's own words. If it could mean more than "
                        f"one, or may not be an answer, ask for the card ID and answer together. If it changes what a card asks for, call {_NOTE}. Never answer in the "
-                       "person's place."}
+                       "person's place.")
+    return {"context": f"{in_chat_note}\n\n{waiting_note}" if in_chat_note else waiting_note}
 
 
 def _bring_again(turn: _Turn, board: str, row: sqlite3.Row) -> None:
@@ -530,6 +596,8 @@ def written(kwargs: Mapping[str, Any]) -> str | None:
     turn, reply = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("response_text")
     if turn is None or not isinstance(reply, str):
         return None
+    if turn.in_chat:
+        turn.last_reply = reply
     own = _own(reply)
     if not turn.results and not turn.below:
         return own if own != reply else None
@@ -551,6 +619,11 @@ def answered(**kwargs: Any) -> None:
     turn = _turns.get(str(kwargs.get("turn_id")))
     if turn and turn.marks:
         _safe(_mark, turn.marks)
+    if turn and turn.in_chat:
+        reply = kwargs.get("response_text")
+        if isinstance(reply, str) and reply:
+            turn.last_reply = reply
+        _safe(_finish_in_chat, turn, True)
 
 
 def ended(kwargs: Mapping[str, Any]) -> None:
@@ -561,6 +634,8 @@ def ended(kwargs: Mapping[str, Any]) -> None:
         if turn.relay:
             _safe(turn.relay.binding.transition, "reviewing", "clarify" if turn.narrowed else "disabled")
             _turns.pop(str(kwargs.get("turn_id")), None)
+        elif turn.in_chat:
+            _safe(_finish_in_chat, turn, False)
 
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
@@ -630,20 +705,51 @@ def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, A
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
 
 
-def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
-    """Whether somebody who wrote into a running turn says or sends something of their own, not only a message they pass on.
-
-    Whoever broke off an answer has its text above theirs; the same text stands in the request as the answer before (`answers`)."""
+def _steer_body(joined: str, answers: list[str]) -> str | None:
     text = joined.partition("\n")[2].removesuffix(_JOINED_END)
     if joined.startswith(_JOINED[1]) and (above := _CUT_SHORT.match(text)):
         text = text[above.end():]
         shown = max((answer for answer in answers if above[1] and answer and text.startswith(f"{answer}\n\n")), key=len, default="")
         if above[1] and not shown and _PASSED_ON.search(text):
-            return False  # nothing tells where the answer ends
+            return None  # nothing tells where the answer ends
         text = text.removeprefix(f"{shown}\n\n") if shown else text
+    return text
+
+
+def _steer_senders(joined: str, turn: _Turn, answers: list[str]) -> list[frozenset[str]]:
+    """Every sender named by a gateway origin note in a steer (coalesced steers carry several), else [turn.sender]."""
+    if turn.chat[0] != "local" and (body := _steer_body(joined, answers)):
+        found: list[frozenset[str]] = []
+        for match in _ORIGIN_NOTE.finditer(body):
+            try:
+                data = json.loads(match.group(1))
+            except ValueError:
+                continue
+            if isinstance(data, Mapping):
+                ids = _ids(
+                    turn.chat[0],
+                    data.get("user_id") if isinstance(data.get("user_id"), str) else None,
+                    data.get("user_id_alt") if isinstance(data.get("user_id_alt"), str) else None,
+                )
+                if ids:
+                    found.append(ids)
+        if found:
+            return found
+    return [turn.sender]
+
+
+def _joined_words(joined: str, messaging: bool, answers: list[str]) -> str:
+    """The person's own words from a message that joined a running turn, or '' if none."""
+    if (text := _steer_body(joined, answers)) is None:
+        return ""
     if BACKFILL_SEPARATOR in f"{text}\n" and not _PASSED_ON.search(text):
-        return False  # a chat's history: Hermes puts none into a running turn, so nothing tells whose words these are
-    return bool(_own_words(f"{text}\n\n", messaging).strip())
+        return ""  # a chat's history: Hermes puts none into a running turn, so nothing tells whose words these are
+    return _own_words(f"{text}\n\n", messaging).strip()
+
+
+def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
+    """Whether somebody who wrote into a running turn says or sends something of their own, not only a message they pass on."""
+    return bool(_joined_words(joined, messaging, answers))
 
 
 def steer_drained(**kwargs: Any) -> None:
@@ -689,7 +795,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     from hermes_cli.plugin_session import turn_origin
 
     rows = [row for row in request.get("messages") or request.get("input") or () if isinstance(row, Mapping)]
-    framed = Counter(text for row in rows if row.get("role") == "user" and (text := _flatten(row.get("content"))[0]).startswith(_JOINED))
+    framed_list = [text for row in rows if row.get("role") == "user" and (text := _flatten(row.get("content"))[0]).startswith(_JOINED)]
+    framed = Counter(framed_list)
     if turn.waiting and not turn.closed:
         if turn.earlier is None and turn.drain is None:
             turn.frames = framed  # history, not a new submission
@@ -697,22 +804,66 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
             _bind_request(turn, framed)
     turn.earlier = framed if turn.earlier is None else turn.earlier
     joined = framed - turn.earlier
-    if joined and not (turn.persons or turn.bot) and turn_origin() is None:
+    steered: list[str] = []
+    if joined and not turn.bot:
         answers = [_flatten(row.get("content"))[0].strip() for row in rows if row.get("role") == "assistant"]
-        if any(_speaks(text, turn.chat[0] != "local", answers) for text in joined):
+        steered = [said for text in joined if (said := _joined_words(text, turn.chat[0] != "local", answers))]
+        if steered and not turn.persons and turn_origin() is None and any(
+            _all_theirs(turn.run, _steer_senders(text, turn, answers))
+            for text in joined
+            if _joined_words(text, turn.chat[0] != "local", answers)
+        ):
             turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
     if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
-    kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
+        turn.in_chat, turn.child_result, turn.run = False, False, None
+    elif steered and turn.persons and turn.chat[0] != _ANYBODY:
+        chat_key = (*turn.chat, turn.key)
+        seen = turn.earlier + turn.acted
+        fresh: list[str] = []
+        for text in framed_list:  # a request repeats old steers on every call; act on each once, in arrival order
+            if seen[text] > 0:
+                seen[text] -= 1
+            else:
+                fresh.append(text)
+        turn.acted.update(fresh)
+        for text in fresh:
+            if not (said := _joined_words(text, turn.chat[0] != "local", answers)):
+                continue
+            senders = _steer_senders(text, turn, answers)
+            if not _all_theirs(turn.run, senders):
+                continue
+            sender = frozenset().union(*senders)
+            if in_chat_run.wants_board(said):
+                run_key, _ = _find_run(chat_key, sender)
+                if run_key is not None:
+                    _in_chat.pop(run_key, None)
+                turn.in_chat, turn.child_result, turn.run = False, False, None
+            elif in_chat_run.wants_in_chat(said):
+                turn.run = _activate_in_chat(
+                    chat_key, turn.session_id or (turn.run.session_id if turn.run else ""), sender
+                )
+                turn.in_chat = True
+    kept = [
+        tool for tool, name in zip(tools, names)
+        if name.startswith(wire) and (
+            not _WORK.fullmatch(name[len(wire):])
+            or (turn.in_chat and bool(in_chat_run.IN_CHAT_WORK.fullmatch(name[len(wire):])))
+        )
+    ]
     if turn.relay:
         kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _READS | {_CREATE}]
     if not turn.persons:  # not offered, and refused by `before_tool` too; a request keeps a tool in any case
-        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
+        if turn.in_chat and turn.child_result:
+            kept = [tool for tool in kept if in_chat_run.child_allowed((tool.get("function") or tool)["name"][len(wire):])] or kept
+        else:
+            kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
     for at, tool in enumerate(kept):
         inner = tool.get("function") or tool
         if (name := inner["name"][len(wire):]) in (_CREATE, _NOTE):  # the hand-over text sits on the tool, so a chat without it is told nothing
-            text = turn.hand_over if name == _CREATE else _CHANGE
-            inner = {**inner, "description": f"{text}\n\n{inner.get('description') or ''}"}
+            if not turn.in_chat or name == _NOTE:
+                text = turn.hand_over if name == _CREATE else _CHANGE
+                inner = {**inner, "description": f"{text}\n\n{inner.get('description') or ''}"}
             for key in {"parameters", "input_schema"} & inner.keys():
                 fields = inner[key].get("properties") or {}
                 allowed = (*_CARD_FIELDS, "project") if turn.repositories and turn.repositories.roots else _CARD_FIELDS
@@ -737,7 +888,12 @@ def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     if turn and turn.relay and (not turn.narrowed or kwargs.get("session_id") != turn.relay.binding.main
                                 or kwargs.get("tool_name") not in _READS | {_CREATE}):
         return _refuse("This handover can only inspect files and file one task.")
-    if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
+    name = str(kwargs.get("tool_name") or "")
+    if turn is None or turn.persons or turn.narrowed is False:
+        return None
+    if turn.in_chat and turn.child_result and in_chat_run.child_allowed(name):
+        return None
+    if name in _ONLY_READS and not turn.results:
         return None
     if turn.origin == _UNKNOWN:
         return _refuse("OMH could not tell who wrote this message because of an error of its own, so this turn sends and changes nothing. Tell the "
@@ -755,11 +911,18 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if not turn.narrowed:
         return None
     args = args if isinstance(args, Mapping) else {}
-    if _WORK.fullmatch(name):
+    if _WORK.fullmatch(name) and not (turn.in_chat and in_chat_run.IN_CHAT_WORK.fullmatch(name)):
         return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}. "
                        f"{_NO_WAY_ROUND} An everyday job outside a project you do with your other tools.")
+    if turn.in_chat and name in ("delegate_task", "execute_code"):  # what they edit is not seen call by call: say it before
+        if refused := _safe(_cwd_conflict, turn):
+            return refused
     if name in ("write_file", "patch"):
+        if turn.in_chat:
+            return _safe(_edit_in_chat, name, kwargs, args, turn)
         return _safe(_edit, name, kwargs, args, turn.home, failed=_refuse(_WHOSE.format(name)))
+    if name == "terminal" and turn.in_chat:
+        return _safe(_shell_in_chat, kwargs, args, turn)
     if name == "terminal" and (project := _safe(_project_of, kwargs, args, turn.home)):
         return _refuse(f"This command changes files or the history of the project {project}, and project work is the worker's: give it to the "
                        f"board with {_CREATE}. {_NO_WAY_ROUND} A job that has nothing to do with the project needs a folder outside {project}.")
@@ -781,9 +944,10 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
             if name == _CREATE:
                 turn.created.add(call)
         return said
-    turn.looks += name in _LOOKUPS
-    if name in _LOOKUPS and turn.looks > _LOOKS:
-        return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
+    if not turn.in_chat:
+        turn.looks += name in _LOOKUPS
+        if name in _LOOKUPS and turn.looks > _LOOKS:
+            return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
 
 
@@ -1035,7 +1199,7 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
     """`transform_tool_result`: what comes next, said where the chat has just read or saved; on the tools themselves it loses against a found cause."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
     looked = tool in _READS or tool in _MEMORY
-    if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies)):
+    if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies and not turn.in_chat)):
         return None
     try:
         payload = json.loads(kwargs.get("result") or "")
@@ -1058,6 +1222,8 @@ def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
     turn, name, result = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name"), str(kwargs.get("result"))
     if turn is None and name == "kanban_block" and '"ok": true' in result:
         _safe(open_goals.asked, runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
+    if turn and turn.in_chat and turn.run is not None:
+        _safe(_observe_in_chat_tool, turn, str(name or ""), result)
     if turn and isinstance(args, Mapping) and '"ok": true' in result:
         if name == _CREATE:
             _safe(_filed, turn, args, result, turn.baselines.get(str(kwargs.get("tool_call_id"))))
@@ -1091,3 +1257,235 @@ def _stopped(turn: _Turn, stopped: str) -> None:
         with kanban_db_connect.connect_closing(board=board) as conn:
             kanban_db_notify.advance_notify_cursor(conn, task_id=task, platform=turn.chat[0], chat_id=turn.chat[1],
                                                    thread_id=turn.chat[2] or None, new_cursor=rows[-1]["id"])
+
+
+def _in_chat_context(turn: _Turn, *, child: bool) -> str:
+    return _IN_CHAT_CHILD if child else _IN_CHAT_OPEN
+
+
+def _hashed_sender(value: str) -> str:
+    """Match Hermes's ``gateway.session._hash_sender_id`` for PII-redacted origin notes."""
+    return f"user_{hashlib.sha256(value.encode('utf-8')).hexdigest()[:12]}"
+
+
+def _same_sender(a: frozenset[str], b: frozenset[str]) -> bool:
+    if a & b:
+        return True
+    return bool({_hashed_sender(uid) for uid in a} & b) or bool(a & {_hashed_sender(uid) for uid in b})
+
+
+def _theirs(run: _InChat | None, sender: frozenset[str]) -> bool:
+    return run is None or not run.owner or _same_sender(run.owner, sender)
+
+
+def _all_theirs(run: _InChat | None, senders: list[frozenset[str]]) -> bool:
+    if not senders:
+        return True
+    first = senders[0]
+    if any(not _same_sender(first, other) for other in senders[1:]):
+        return False
+    return all(_theirs(run, sender) for sender in senders)
+
+
+def _find_run(chat_key: tuple[str, ...], sender: frozenset[str]) -> tuple[tuple[str, ...] | None, _InChat | None]:
+    for run_key, run in _in_chat.items():
+        if run_key[:-1] == chat_key and _theirs(run, sender):
+            return run_key, run
+    return None, None
+
+
+def _match_child_run(chat_key: tuple[str, ...], delivered: set[str]) -> _InChat | None:
+    runs = [run for key, run in _in_chat.items() if key[:-1] == chat_key]
+    return next((run for run in runs if delivered & run.pending_delegations), None) or next(
+        (run for run in runs if run.pending_unnamed), None
+    )
+
+
+def _activate_in_chat(chat_key: tuple[str, ...], session_id: str, sender: frozenset[str]) -> _InChat:
+    _, run = _find_run(chat_key, sender)
+    if run is None:
+        run = _InChat(session_id=session_id, owner=sender)
+        _in_chat[(*chat_key, min(sender) if sender else "")] = run
+        while len(_in_chat) > 500:
+            del _in_chat[next(iter(_in_chat))]
+    else:
+        if session_id:
+            run.session_id = session_id
+        if sender and not run.owner:
+            run.owner = sender
+    run.awaiting_reply = False
+    return run
+
+
+def forget_runs(**kwargs: Any) -> None:
+    """``on_session_finalize`` / ``on_session_reset``: `/new` ends every unlock of that conversation."""
+    sids = {str(kwargs.get(name) or "") for name in ("session_id", "old_session_id")} - {""}
+    key = str(kwargs.get("session_key") or "")
+    for run_key, run in list(_in_chat.items()):
+        if run.session_id in sids or key and len(run_key) >= 2 and run_key[-2] == key:
+            del _in_chat[run_key]
+
+
+def unwritten(turn_id: object) -> bool:
+    """Whether this is a child-result turn: it can use the run's tools, and nobody is there to answer."""
+    turn = _turns.get(str(turn_id))
+    return turn is not None and turn.child_result and not turn.persons
+
+
+def _prune_run(run: _InChat, home: Path) -> None:
+    if not run.open_dags:
+        return
+    finished = {rid for rid in run.open_dags if in_chat_run.dag_finished_on_disk(home, run.session_id, rid)}
+    if finished:
+        run.open_dags -= finished
+
+
+def _run_has_pending_work(run: _InChat, home: Path, session_key: str) -> bool:
+    _prune_run(run, home)
+    if run.pending_delegations or run.pending_unnamed > 0 or run.open_dags:
+        return True
+    return in_chat_run.owed_children(session_key, run.session_id) > 0
+
+
+def _forwarded(event: Any) -> bool:
+    """Whether the platform says the message is somebody else's, passed on."""
+    raw = getattr(event, "raw_message", None)
+    if any(getattr(raw, name, None) is not None for name in ("forward_origin", "forward_date")):
+        return True
+    snapshots = getattr(raw, "message_snapshots", None)
+    return isinstance(snapshots, (list, tuple)) and bool(snapshots)
+
+
+def _resolve_in_chat(turn: _Turn, chat_key: tuple[str, ...], session_id: str, words: str,
+                     sender: frozenset[str] = frozenset()) -> None:
+    if turn.chat[0] == _ANYBODY or not words:
+        return
+    run_key, existing = _find_run(chat_key, sender)
+    if in_chat_run.wants_board(words):
+        if run_key is not None:
+            _in_chat.pop(run_key, None)
+        return
+    if existing is not None and existing.awaiting_reply:
+        if in_chat_run.approves(words):  # a yes answers the last warning only
+            existing.approved |= existing.warned
+        existing.warned = set()
+    if in_chat_run.wants_in_chat(words):
+        turn.run = _activate_in_chat(chat_key, session_id, sender)
+        turn.in_chat = True
+        return
+    if existing is None or run_key is None:
+        return
+    if existing.awaiting_reply or _run_has_pending_work(existing, turn.home, turn.key):
+        if in_chat_run.continues_run(words, awaiting_reply=existing.awaiting_reply):
+            if session_id:
+                existing.session_id = session_id
+            existing.awaiting_reply = False
+            turn.run = existing
+            turn.in_chat = True
+            return
+        # Unrelated request goes to the board; keep run state only if children or
+        # an open DAG still exist so arriving child-result turns can finish cleanly.
+        existing.awaiting_reply = False
+        if not _run_has_pending_work(existing, turn.home, turn.key):
+            _in_chat.pop(run_key, None)
+        return
+    _in_chat.pop(run_key, None)
+
+
+def _observe_in_chat_tool(turn: _Turn, name: str, result: str) -> None:
+    run = turn.run
+    if run is None:
+        return
+    if name == "delegate_task":
+        ids, unnamed = in_chat_run.parse_delegate_dispatch(result)
+        if ids:
+            turn.spawned_delegations |= ids
+            run.pending_delegations |= ids
+        if unnamed:
+            turn.spawned_unnamed += unnamed
+            run.pending_unnamed += unnamed
+    elif name == "omh_dag":
+        parsed = in_chat_run.parse_dag_result(result)
+        if parsed is not None:
+            run_id, is_finished = parsed
+            if is_finished:
+                run.open_dags.discard(run_id)
+            else:
+                run.open_dags.add(run_id)
+
+
+def _finish_in_chat(turn: _Turn, completed: bool) -> None:
+    if turn.finalized_in_chat:
+        return
+    turn.finalized_in_chat = True
+    run = turn.run
+    if run is None:
+        return
+    run_key = next((key for key, active in _in_chat.items() if active is run), None)
+    if run_key is None:
+        return
+    if turn.child_result:
+        consumed = set() if turn.no_child else turn.delivered - turn.spawned_delegations
+        matched = consumed & run.pending_delegations
+        run.pending_delegations -= matched
+        unmatched = len(consumed - matched)
+        if unmatched and run.pending_unnamed > 0:
+            run.pending_unnamed = max(0, run.pending_unnamed - unmatched)
+        elif not turn.delivered and not turn.no_child and not matched and run.pending_unnamed > 0:
+            run.pending_unnamed -= 1
+    if turn.pending_conflicts and completed and turn.last_reply.strip():
+        run.warned = set(turn.pending_conflicts)
+        run.awaiting_reply = True
+    if not run.awaiting_reply and not _run_has_pending_work(run, turn.home, turn.key):
+        _in_chat.pop(run_key, None)
+
+
+def _running_card_conflict(turn: _Turn, project: Path | None, targets: list[Path]) -> dict[str, str] | None:
+    run = turn.run
+    if run is None:
+        return None
+    cards = in_chat_run.running_cards_in_project(turn.home, project, targets)
+    if not cards:
+        return None
+    where = project or targets[0].parent
+    try:
+        proj_key = str(project.expanduser().resolve()) if project else ""
+    except OSError:
+        proj_key = str(project)
+    key = (proj_key, frozenset(cid for cid, _ in cards))
+    if key in run.approved:
+        return None
+    turn.pending_conflicts.add(key)
+    names = in_chat_run.format_card_list(cards)
+    return _refuse(
+        f"Running board card(s) already work in {where}: {names}. "
+        f"Tell the person about this running card before editing there, and wait for their go-ahead "
+        f"(or hand this work to the board with {_CREATE})."
+    )
+
+
+def _conflict_at(turn: _Turn, paths: list[Path]) -> dict[str, str] | None:
+    """A refusal when a running card works where one of these paths is."""
+    for path in paths:
+        project = project_shell.project_of([str(path)], turn.home, kanban_board_reader.hermes_root(turn.home))
+        if refused := _running_card_conflict(turn, project, [path]):
+            return refused
+    return None
+
+
+def _cwd_conflict(turn: _Turn) -> dict[str, str] | None:
+    folder = runtime_paths.runtime_cwd()  # where a child or a script starts writing
+    return _conflict_at(turn, [Path(folder) / "."]) if folder else None
+
+
+def _shell_in_chat(kwargs: Mapping[str, Any], args: Mapping[str, Any], turn: _Turn) -> dict[str, str] | None:
+    folder = Path(_folder(kwargs), Path(str(args.get("workdir") or "")).expanduser())
+    return _conflict_at(turn, [Path(path) for path in project_shell.written(args.get("command"), folder)])
+
+
+def _edit_in_chat(name: str, kwargs: Mapping[str, Any], args: Mapping[str, Any], turn: _Turn) -> dict[str, str] | None:
+    ends = [end for path, link in project_shell.edited(args) for end in _ends(path, link, kwargs)]
+    local_ends = [end for end in ends if end is not None]
+    if not local_ends:
+        return None
+    return _conflict_at(turn, local_ends)
