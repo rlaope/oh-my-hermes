@@ -2001,7 +2001,8 @@ class DocPins(unittest.TestCase):
         # 129: local desktop bot chat renders top-level GenUI task_card records read-only via genui.component.
         # 130: one version-checked answer in this Bot Chat or recorded thread, never an external destination.
         # 131: Local delegated Fast preferences.
-        self.assertEqual(numbers, [n for n in range(1, 132) if n != 125 or 125 in numbers])
+        # 132: Display the local installer package version without authorizing release checks.
+        self.assertEqual(numbers, [n for n in range(1, 133) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
 
@@ -3020,6 +3021,14 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             isinstance(c, ast.Name) and c.id == "component_release_request" for c in _bridge_nodes(f))], ["component_update"])
         self.assertIn('"updates.component": { send: "never"', (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8"))
         self.assertIn("102. On this computer only, `updates.component`", (UI_SRC.parents[2] / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8"))
+
+    def test_standalone_omh_detection_cannot_authorize_a_release_request(self) -> None:
+        source = ast.unparse(self.fns["_standalone_omh_version"])
+        assert_contains(self, source, "_venv_site_packages(venv)", "_omh_package_matches(site, version)")
+        assert_excludes(self, source, "subprocess", "omh_path(", "which(", "component_release_request(", "import omh")
+        update = ast.unparse(self.fns["component_update"])
+        guard = "if source not in ('installer', 'npm', 'source'):\n        return result"
+        self.assertLess(update.index(guard), update.index("component_release_request(component)"))
 
     def test_bridge_has_no_http_or_llm_client(self) -> None:
         """Rule 5 and rule 54: no LLM client and no HTTP library; the bridge's HTTP uses are `voice_request` (plain

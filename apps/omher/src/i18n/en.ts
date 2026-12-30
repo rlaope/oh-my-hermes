@@ -8816,6 +8816,18 @@ const messages = {
     "此安装已禁用更新检查。",
   ],
   "upd.missing": ["Not installed on this computer", "이 컴퓨터에 설치되어 있지 않아요", "このコンピュータにはインストールされていません", "此电脑上未安装"],
+  "upd.omhUnverified": [
+    "Could not verify the OMH installation. Run omh --version in a terminal to check.",
+    "OMH 설치 여부를 확인할 수 없어요. 터미널에서 omh --version을 실행해 보세요.",
+    "OMH のインストールを確認できません。ターミナルで omh --version を実行してください。",
+    "无法确认 OMH 是否已安装。请在终端运行 omh --version。",
+  ],
+  "upd.omhStandalone": [
+    "To check for updates, the app needs a verified OMH plugin in the default Hermes profile.",
+    "기본 Hermes 프로필에서 OMH 플러그인 등록을 확인할 수 없어 앱에서 업데이트를 조회할 수 없어요.",
+    "既定の Hermes プロファイルで OMH プラグインの登録を確認できないため、アプリで更新を確認できません。",
+    "无法在默认 Hermes 配置中确认 OMH 插件的注册信息，因此无法在应用中检查更新。",
+  ],
   "upd.unsupported": [
     "Update checks are unavailable for this installation.",
     "이 설치 방식에서는 업데이트를 확인할 수 없어요.",

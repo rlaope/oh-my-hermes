@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher can show the OMH version even without a default plugin record.**
+  Settings checks the installer's local package when the default Hermes profile
+  has no plugin manifest. If the version is unclear, Settings explains how to
+  check it in a terminal. (#4317)
+
 - **Use Google's Antigravity agent in the OMH terminal.** If you're signed in to
   its `agy` CLI, type `/antigravity` in a chat or run `omh --antigravity`.
   `/hermes` brings you back to the same Hermes chat, and `/hermes context` or
