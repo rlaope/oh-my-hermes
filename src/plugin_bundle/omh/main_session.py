@@ -887,11 +887,17 @@ def _change(turn: _Turn, args: Mapping[str, Any], title: str, card: str) -> dict
             return True
         if not _same_writer(turn):
             return False
-        row = conn.execute("SELECT user_id, user_id_alt FROM kanban_notify_subs WHERE task_id = ? AND platform = ? "
+        row = conn.execute("SELECT user_id, user_id_alt, chat_type FROM kanban_notify_subs WHERE task_id = ? AND platform = ? "
                            "AND chat_id = ? AND COALESCE(thread_id, '') = ? AND COALESCE(NULLIF(notifier_profile, ''), 'default') = ? "
                            "AND delivery_mode IN ('wake', 'notify+wake')", (task, *turn.chat, turn.profile)).fetchone()
         # Signal may give just the phone number or just the UUID on the next turn.
-        return row is not None and bool(_ids(turn.chat[0], *row) & turn.sender)
+        if row is None:
+            return False
+        owners = _ids(turn.chat[0], row[0], row[1])
+        if owners or turn.sender:
+            return bool(owners & turn.sender)
+        # Only a direct chat can itself identify the recipient on both sides.
+        return row[2] == "dm" and turn.key.split(":", 3)[-1].partition(":")[0] == "dm"
 
     if why := chat_card.change(turn.home, args.get("board"), task, title, card, can_return=can_return):
         return _refuse(why)

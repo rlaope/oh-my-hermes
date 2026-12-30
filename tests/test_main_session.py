@@ -1585,6 +1585,18 @@ class ChangeTests(BoardCase):
                 result = self.before("kanban_comment", args)
                 self.assertEqual(result["action"], "modify", result)
 
+    def test_only_a_direct_chat_can_revise_without_sender_ids(self) -> None:
+        route = dict(platform="discord", chat="chat-1")
+        tid = self.task("Old", **route)
+        self.work(tid, done="First pass")
+        args = {"task_id": tid, "body": f"Title: New\n{NEW}"}
+        for kind, user, expected in (("group", "", "block"), ("dm", "42", "block"), ("dm", "", "modify")):
+            with self.subTest(kind=kind, user=user), self.chat(**route, kind=kind, user=user):
+                self.open("Use JSON instead.")
+                self.names()
+                result = self.before("kanban_comment", args)
+                self.assertEqual(result["action"], expected, result)
+
     def test_messenger_revision_requires_a_live_return_route(self) -> None:
         for platform in ("discord", "telegram"):
             route = dict(platform=platform, chat="47", thread="8", user="42")
