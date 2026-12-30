@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import sys
@@ -143,17 +144,24 @@ class ViewTests(unittest.TestCase):
             term.assert_not_called()
 
     def test_agy_gets_the_network_settings_but_no_provider_or_hermes_variables(self):
-        script = Path(self.temp.name) / "agy"
-        script.write_text(f"#!{sys.executable}\nimport json, os\n"
-                          "print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': dict(os.environ)}), flush=True)\n")
-        script.chmod(0o700)
+        # connected passes "acp" as argv[1]. Let a real Python executable run that file
+        # on every host, including Windows where a shebang cannot launch a script.
+        cwd = Path(self.temp.name)
+        (cwd / "acp").write_text(
+            "import json, os, sys\n"
+            "assert sys.argv[1:] == ['--process-per-session']\n"
+            "print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': dict(os.environ)}), flush=True)\n",
+            encoding="utf-8",
+        )
         env = {"PATH": "/usr/bin", "HTTPS_PROXY": "http://proxy.example:3128", "no_proxy": "localhost",
                "SSL_CERT_FILE": "/etc/ca.pem", "SSH_AUTH_SOCK": "/run/agent.sock",
                "GEMINI_API_KEY": "x", "ANTHROPIC_API_KEY": "x", "HERMES_HOME": "/h", "OMH_HOME": "/o", "TELEGRAM_BOT_TOKEN": "x"}
-        with patch.dict("os.environ", env, clear=True), antigravity.connected(str(script)) as wire:
+        if os.name == "nt":
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        with patch.dict("os.environ", env, clear=True), antigravity.connected(sys.executable, cwd) as wire:
             seen = wire.incoming.get(timeout=5)["result"]
         for name in ("HTTPS_PROXY", "no_proxy", "SSL_CERT_FILE", "SSH_AUTH_SOCK"):
-            self.assertEqual(seen[name], env[name])
+            self.assertEqual(seen[name.upper() if os.name == "nt" else name], env[name])
         self.assertFalse({"GEMINI_API_KEY", "ANTHROPIC_API_KEY", "HERMES_HOME", "OMH_HOME", "TELEGRAM_BOT_TOKEN"} & seen.keys())
 
     def test_opening_screen_can_start_a_new_chat_instead_of_the_paired_one(self):

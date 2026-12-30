@@ -84,11 +84,17 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
         return terminal_session({**self.env, 'HERMES_TUI_RESUME': 'regular-1'}, 112, 36)
 
     def see(self, text, keys=b''):
+        # A previous visit can leave the same notice in scrollback. A fresh
+        # switch must paint its own response before the next editor gets input.
+        start = len(self.term.raw)
         if keys:
             os.write(self.term.master, keys)
         def screen():
             return '\n'.join(self.term.screen.lines())
-        if text not in screen():
+        if keys and text in screen():
+            self.term.pump(8, until=lambda: text.encode() in self.term.raw[start:])
+            self.assertIn(text.encode(), self.term.raw[start:])
+        elif text not in screen():
             self.term.pump(8, until=lambda: text in screen())
         self.assertIn(text, screen())
         return screen()

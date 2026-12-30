@@ -310,7 +310,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(arrived.agy, 'agy-1')
         self.assertIsNone(switch.arrival(marker, self.paths, self.cwd, 'regular-1'))
 
-    def test_exact_resume_modes_check_both_runtime_homes_unless_explicit(self):
+    def test_exact_resume_modes_check_only_available_runtime_homes(self):
         from omh.cli import main
         from omh.tui.own_runtime import tui_home_path
 
@@ -320,7 +320,9 @@ class SwitchTests(unittest.TestCase):
                     self.assertEqual(main(['--antigravity', '--resume', arg]), 0)
                     paths, resume = launch.call_args.args
                     self.assertEqual(resume, arg)
-                    self.assertEqual(launch.call_args.kwargs['other'], tui_home_path(paths.hermes_home))
+                    # The TUI's separate runtime is unavailable on Windows.
+                    other = None if os.name == 'nt' else tui_home_path(paths.hermes_home)
+                    self.assertEqual(launch.call_args.kwargs['other'], other)
             self.assertEqual(main(['--hermes-home', str(self.home), '--antigravity', '--resume', 'regular-1']), 0)
             self.assertIsNone(launch.call_args.kwargs['other'])
 
