@@ -154,6 +154,19 @@ def _routes(db):
     return routes
 
 
+def _visible_session(columns):
+    # An SSH host may predate the shared helper. Keep its archive queries as
+    # restrictive as current OMH, both when indexing and when reopening a thread.
+    visible = getattr(stores, "visible_session", None)
+    if visible is not None:
+        return visible(columns)
+    clause = "".join(f" AND COALESCE(s.{flag}, 0) = 0" for flag in ("hidden", "archived") if flag in columns)
+    if "model_config" in columns:
+        clause += (" AND json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, "
+                   "'$._delegate_from') IS NULL")
+    return clause
+
+
 def _sessions(db, profile, ids=None):
     columns = stores._columns(db, "sessions")
     fields = ["s.id", "s.source"]
@@ -169,7 +182,7 @@ def _sessions(db, profile, ids=None):
         where = (f"({where} OR (s.source IN ('local','cli','desktop','tui') AND "
                  f"s.created_source IN ({','.join('?' for _ in sources)})))")
         params.extend(sources)
-    where += stores.visible_session(columns)
+    where += _visible_session(columns)
     if ids:
         where += f" AND s.id IN ({','.join('?' for _ in ids)})"
         params.extend(ids)

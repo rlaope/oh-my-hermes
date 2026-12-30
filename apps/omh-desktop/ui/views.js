@@ -9,10 +9,10 @@ import { draftFiles } from "./media.js"
 import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
-import { projectArgs } from "./project.js"
+import { projectArgs, projectFolders } from "./project.js"
 import { keys } from "./shortcuts.js"
 import { recoveryBar } from "./turnRecovery.js"
-import { sidebar, title } from "./sidebar.js"
+import { sidebar, title, projectLabels } from "./sidebar.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -97,28 +97,22 @@ function draftLocation(s) {
 export function projectMenu(s) {
   const c = s.c
   const selected = projectArgs(c)
-  const tick = (yes) => (yes && !c.id ? icon("tick", "pink") : "")
-  const folders = s.recents || []
+  const folders = s.projectChoices || projectFolders(s)
+  const labels = projectLabels(folders)
+  const choice = (action, glyph, label, hint, active) => {
+    const checked = active == null || c.id ? null : active
+    return btn(action, icon(glyph) + '<span class="space clip">' + esc(label) + "</span>" +
+      (checked ? icon("tick") : ""), "wide listitem", hint, false, checked)
+  }
   return (
     '<div class="projects">' +
-    caption(c.id ? "Start a new conversation" : "Choose a project") +
-    item("browseProject", "folder", "Open folder…") +
-    item(
-      "noProject",
-      "chat",
-      "No project",
-      "Use a separate folder for this chat",
-      tick(selected?.project === "none"),
-    ) +
-    (folders.length
-      ? "<hr>" +
-        caption("Recent projects") +
-        folders
-          .map((path, i) =>
-            item("recentProject:" + i, "clock", base(path), path, tick(selected?.cwd === path)),
-          )
-          .join("")
-      : "") +
+    (c.id ? caption("Start a new conversation") : "") +
+    (folders.length ? '<div class="projectRecents scroll">' + folders.map((path, i) =>
+      choice("recentProject:" + i, "folder", labels[i], path, selected?.cwd === path),
+    ).join("") + "</div><hr>" : "") +
+    choice("browseProject", "folderPlus", "New Project", "New Project · Open or create a folder") +
+    "<hr>" +
+    choice("noProject", "folderOff", "No Project", "No Project · Use a separate folder for this chat", selected?.project === "none") +
     "</div>"
   )
 }

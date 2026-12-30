@@ -51,7 +51,8 @@ also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
    one and type immediately. Each new chat starts in its own workspace unless you
    select a folder. Above the new message field, **This Computer** opens local Hermes
-   profiles. Click **No Project** (Cmd/Ctrl+O) to pick a recent project or **Open folder…**.
+   profiles. Click **No Project** (Cmd/Ctrl+O) to pick a recent folder.
+   **New Project** opens the system folder picker, where you can select or create a folder.
    The row disappears after the first send. A selected folder then appears in the
    title bar. Choosing a different folder during a session starts a separate
    conversation. A read-only origin stays read-only.
@@ -75,7 +76,8 @@ unverified limits stay under Hermes control.
 **No project** gives each new chat its own durable directory beneath
 `~/Library/Application Support/dev.ohmyhermes.desktop/Workspaces/`. This sets the initial
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
-eight recent folder paths per profile and never automatically selects one for a fresh draft.
+eight recent folder paths per profile. It also suggests known project folders from that
+profile’s conversations. A fresh draft never selects a folder automatically.
 
 ## Usage and limits
 

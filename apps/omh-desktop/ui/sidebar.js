@@ -43,6 +43,31 @@ export function sessionProject(session, live) {
 
 const statuses = ["Needs you", "Working", "Unread", "Idle"]
 
+export function projectLabels(folders) {
+  // Shortest unique path suffix keeps similarly named checkouts distinguishable.
+  const separator = path => path.startsWith("/") ? "/" : "\\"
+  const paths = folders.map((path) => path.split(path.startsWith("/") ? "/" : /[\\/]/).filter(Boolean))
+  const root = new Map()
+  const counts = paths.map((parts) => {
+    let node = root
+    return parts
+      .slice()
+      .reverse()
+      .map((part) => {
+        if (!node.has(part)) node.set(part, { count: 0, children: new Map() })
+        const entry = node.get(part)
+        entry.count++
+        node = entry.children
+        return entry
+      })
+  })
+  return folders.map((key, i) => {
+    const length = counts[i].findIndex((entry) => entry.count === 1) + 1
+    const label = length ? paths[i].slice(-length).join(separator(key)) : key
+    return /^(no project|unknown folder|new project)$/i.test(label) ? key : label
+  })
+}
+
 export function sessionGroups(s) {
   const projects = s.groupBy === "projects"
   const groups = new Map()
@@ -79,28 +104,8 @@ export function sessionGroups(s) {
   ].filter(Boolean)
   if (!projects) return arrange(statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k })))
   const folders = [...groups.keys()].filter(isProjectPath)
-  // Shortest unique path suffix keeps similarly named checkouts distinguishable.
-  const separator = path => path.startsWith("/") ? "/" : "\\"
-  const paths = folders.map((path) => path.split(separator(path)).filter(Boolean))
-  const root = new Map()
-  const counts = paths.map((parts) => {
-    let node = root
-    return parts
-      .slice()
-      .reverse()
-      .map((part) => {
-        if (!node.has(part)) node.set(part, { count: 0, children: new Map() })
-        const entry = node.get(part)
-        entry.count++
-        node = entry.children
-        return entry
-      })
-  })
-  folders.forEach((key, i) => {
-    const length = counts[i].findIndex((entry) => entry.count === 1) + 1
-    const label = length ? paths[i].slice(-length).join(separator(key)) : key
-    groups.get(key).label = ["No project", "Unknown folder"].includes(label) ? key : label
-  })
+  const labels = projectLabels(folders)
+  folders.forEach((key, i) => { groups.get(key).label = labels[i] })
   if (groups.has("none")) groups.get("none").label = "No project"
   if (groups.has("unknown")) groups.get("unknown").label = "Unknown folder"
   return arrange([...folders, "none", "unknown"].filter((k) => groups.has(k)).map((k) => groups.get(k)))

@@ -21,6 +21,8 @@ const paths = {
   panel: "M3 4h18v16H3zM14 4v16",
   switch: "M4 7h12M19 7h1M4 17h3M10 17h10M16 4v6M8 14v6",
   folder: "M2 18V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z",
+  folderPlus: "M12 20H4a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v4M18 14v8m-4-4h8",
+  folderOff: "M2 2l20 20M2 7v11a2 2 0 0 0 2 2h14M8 4h1l3 3h9a1 1 0 0 1 1 1v9",
   branch: "M6 3v12m1-1c7 0 11-2 11-6M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   upvote: "M7 10H3v11h4zM7 10l4-5 1-3c2 0 3 1 3 3l-1 4h5a2 2 0 0 1 2 2l-2 8q-.5 2-2.5 2H7",
   downvote: "M7 14H3V3h4zM7 14l4 5 1 3c2 0 3-1 3-3l-1-4h5a2 2 0 0 0 2-2l-2-8q-.5-2-2.5-2H7",

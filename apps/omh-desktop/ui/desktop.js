@@ -24,7 +24,7 @@ import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
-import { projectArgs, chooseProject, recentProjects, stageRoute } from "./project.js"
+import { projectArgs, projectFolders, chooseProject, recentProjects, stageRoute } from "./project.js"
 import { attachSnow, syncPresence, snowSpark, sendWave } from "./snow.js"
 import { followPointer } from "./gaze.js"
 import { interviewAnswers, interviewInput } from "./interview.js"
@@ -650,6 +650,7 @@ async function switchProfile(profile) {
 
 function openProjects() {
   if (s.offline || !s.connected || s.c.pending) return
+  s.projectChoices = projectFolders(s)
   if (s.page || s.c.readOnly) return modal("Project", projectMenu(s))
   s.menu = "projects"
   s.modal = null
@@ -1662,7 +1663,7 @@ async function act(element) {
     case "noProject":
       return selectProject(c, { project: "none" })
     case "recentProject":
-      return selectProject(c, { project: "folder", cwd: s.recents[idx] })
+      return selectProject(c, { project: "folder", cwd: s.projectChoices[idx] })
     case "editName":
       return editName(s, modal)
     case "profiles":

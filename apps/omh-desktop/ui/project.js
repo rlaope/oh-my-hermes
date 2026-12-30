@@ -46,6 +46,23 @@ export function recentProjects(profile, storage, folder = "") {
   return paths
 }
 
+// Snapshot the choices on open so a session refresh cannot change a row's target.
+export function projectFolders(s) {
+  const folders = new Set()
+  const add = path => {
+    if (folders.size < 8 && isProjectPath(path)) folders.add(path)
+  }
+  add(projectArgs(s.c)?.cwd)
+  for (const path of s.recents || []) add(path)
+  for (const row of s.sessions || []) {
+    if (folders.size === 8) break
+    // A history import can refer to a private workspace under another home.
+    if (row.project === "folder" && row.resumable !== false &&
+        !/[\\/]dev\.ohmyhermes\.desktop[\\/]Workspaces[\\/]chat-/i.test(row.cwd)) add(row.cwd)
+  }
+  return [...folders]
+}
+
 // Delay route changes until the first send. Browsing models must not allocate a session.
 export function stageRoute(c, choice) {
   if (choice.effort) {
