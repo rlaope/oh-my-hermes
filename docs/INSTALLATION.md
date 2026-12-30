@@ -16,10 +16,12 @@ to run, what to report, and what is still unobserved after install.
 Use the [OMH Desktop downloads](https://omher.app/#desktop) for Apple Silicon
 and Intel Macs, Windows x64 or Linux x64 (.deb or AppImage). On Windows and
 Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
-include SHA256 checksums. Mac archives through 0.1.24 use ad hoc signing. Later
-public Mac builds require Developer ID signing and Apple notarization. The
-Windows installer is unsigned. See the [desktop guide](../apps/omh-desktop/DESKTOP.md)
-for setup and feature availability.
+include SHA256 checksums. The Windows installer is unsigned. See the
+[desktop guide](../apps/omh-desktop/DESKTOP.md) for setup and feature availability.
+
+**Mac builds through 0.1.25** use ad hoc signing without Apple notarization.
+macOS may block the app from opening. The release workflow requires Developer ID
+signing and Apple notarization by default for subsequent Mac releases.
 
 To install the standalone Oh-My-Hermes Desktop app on macOS, run
 

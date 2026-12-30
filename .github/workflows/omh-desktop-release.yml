@@ -13,13 +13,19 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Sign, notarize and publish all installers from main to omh-desktop-latest
+        description: Publish all installers from main (Mac notarization by default)
         required: true
         type: boolean
         default: false
 
       notarize_only:
         description: Sign and notarize on main without publishing (leave publish off)
+        required: false
+        type: boolean
+        default: false
+
+      adhoc_macos:
+        description: Publish 0.1.25 with ad hoc Mac signatures and no Apple notarization
         required: false
         type: boolean
         default: false
@@ -246,7 +252,7 @@ jobs:
   # Separate runner. No Apple credentials in dependency installs, PR builds,
   # previews, caches, Windows/Linux jobs or the job with release write access.
   notarize:
-    if: github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.notarize_only) && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
+    if: github.event_name == 'workflow_dispatch' && (inputs.notarize_only || (inputs.publish && !inputs.adhoc_macos)) && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
     needs: verify
     environment: omh-desktop-apple
     runs-on: macos-15-intel
@@ -279,8 +285,16 @@ jobs:
           overwrite: true
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.notarize_only && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
-    needs: notarize
+    # A skipped dependency normally skips this job. Only the explicit 0.1.25
+    # dispatch can consume the verified archives directly, never a failed signing run.
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      inputs.publish && !inputs.notarize_only &&
+      github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes' &&
+      needs.verify.result == 'success' &&
+      ((inputs.adhoc_macos && needs.notarize.result == 'skipped') ||
+       (!inputs.adhoc_macos && needs.notarize.result == 'success'))
+    needs: [verify, notarize]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -291,17 +305,30 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: omh-desktop-notarized
+          name: ${{ inputs.adhoc_macos && 'omh-desktop-verified' || 'omh-desktop-notarized' }}
           path: release-artifacts
+      - name: Recheck the five packages and restrict ad hoc publishing to 0.1.25
+        if: inputs.adhoc_macos
+        run: |
+          set -euo pipefail
+          python3 apps/omh-desktop/scripts/release.py manifest --commit "$GITHUB_SHA" --output release-artifacts
+          jq -e '.version == "0.1.25"' release-artifacts/desktop-latest.json
       - name: Recheck the exact build before publishing
+        if: ${{ !inputs.adhoc_macos }}
         run: python3 apps/omh-desktop/scripts/release.py manifest --require-notarized --commit "$GITHUB_SHA" --output release-artifacts
       - name: Publish the installers and verify the downloaded bytes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ADHOC_MACOS: ${{ inputs.adhoc_macos }}
         run: |
           set -euo pipefail
           tag=omh-desktop-latest
-          notes="OMH Desktop for macOS (Apple Silicon and Intel), Windows x64 and Linux x64. Both Mac apps are signed with Developer ID and notarized by Apple. Windows installers are unsigned. On Linux, make the AppImage executable or install the Debian package."
+          if [[ "$ADHOC_MACOS" == true ]]; then
+            mac="Both Mac apps are ad hoc signed and have not been notarized by Apple. macOS may prevent them from opening."
+          else
+            mac="Both Mac apps are signed with Developer ID and notarized by Apple."
+          fi
+          notes="OMH Desktop for macOS (Apple Silicon and Intel), Windows x64 and Linux x64. $mac Windows installers are unsigned. On Linux, make the AppImage executable or install the Debian package."
           manifest=release-artifacts/desktop-latest.json
           mkdir previous readback
           assets=()

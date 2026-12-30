@@ -9,6 +9,9 @@ omher's build products, terminal emulator, chat history, profiles or process man
 Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
 for this computer. Each package has an adjacent SHA256 checksum.
 
+**Mac builds through 0.1.25** use ad hoc signing without Apple notarization.
+macOS may block the app from opening on both Apple Silicon and Intel Macs.
+
 | System | Package | Setup |
 | --- | --- | --- |
 | macOS 12+ | Apple Silicon or Intel ZIP | Extract the app to `~/Applications`. The app can open setup in Terminal. |
@@ -613,13 +616,17 @@ The test server and scripts are excluded from the packaged app.
 The local build has been exercised with OMH 6.0.1, the 7.0.0 source tree and Hermes
 Agent 1.0.8 and 1.1.2. Other gateway versions may offer a different catalog or reject an operation.
 The **OMH Desktop release** workflow builds all four native targets on pull
-requests without signing credentials. Mac downloads through 0.1.24 use ad hoc
-signatures. For subsequent releases, dispatch on `main` with `publish` enabled.
-The workflow verifies all five packages before signing the two Mac apps on a
-fresh runner. Both must pass Apple notarization, ticket validation and Gatekeeper
-assessment after extraction with both ditto and the Desktop updater.
-Publication includes downloading each file and checking its bytes.
-Missing credentials or failed checks block the entire release.
+requests without signing credentials. For normal releases, dispatch on `main`
+with only `publish` enabled. The workflow verifies all five packages before
+signing the two Mac apps with Developer ID on a fresh runner. Both must pass
+Apple notarization, ticket validation and Gatekeeper assessment after extraction
+with both ditto and the Desktop updater. Missing credentials or failed checks
+block publication. The workflow downloads each published file to verify its bytes.
+
+**0.1.25 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
+`adhoc_macos=true` and `notarize_only=false` publishes the verified packages
+with their ad hoc Mac signatures. This skips Developer ID signing and Apple
+notarization. The workflow rejects this option for any other version.
 
 For maintainers, restrict the GitHub environment `omh-desktop-apple` to the
 `main` branch. Store a base64-encoded Developer ID Application PKCS#12 identity
@@ -627,7 +634,7 @@ in `APPLE_CERTIFICATE`, its password in `APPLE_CERTIFICATE_PASSWORD`, and the
 matching `APPLE_TEAM_ID`, `APPLE_ID` and app-specific `APPLE_PASSWORD` there.
 After enrollment or rotation, dispatch with only `notarize_only` enabled to
 submit both builds to Apple without changing the public downloads. This option
-also prevents publication if both inputs are selected. If Apple rejects a
+also prevents publication if `publish` is selected. If Apple rejects a
 submission, use its ID with `xcrun notarytool log` from an authenticated Mac.
 An installer check does not measure provider quality or background task completion.
 

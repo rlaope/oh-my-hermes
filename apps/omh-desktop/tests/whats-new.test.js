@@ -31,9 +31,11 @@ test("release notes match every packaged version and work without an update chec
     assert.ok(html.includes(desktopRelease))
     assert.doesNotMatch(html, /<path d="(?:undefined|null)?"/)
     const current = html.split("<details")[0]
-    assert.ok(current.includes("<li>"))
+    const first = current.split("</li>")[0]
+    assert.match(first, /project menu above your first message.*recent folder.*New Project.*No Project/)
     assert.match(current, /GitHub.*\.sha256/)
-    assert.equal(current.includes("Apple notarization"), mac)
+    assert.equal(current.includes("macOS may block"), mac)
+    assert.equal(current.includes("ad hoc signing without Apple notarization"), mac)
     assert.doesNotMatch(html, /<details[^>]* open/)
     assert.match(html, /interrupted prompt.*Gateway.*browser actions.*Got it/)
     assert.equal(html.includes("transparency"), mac)
