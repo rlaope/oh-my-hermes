@@ -85,9 +85,14 @@ class _Reader:
         if proc.poll() is None:
             with suppress(OSError):
                 proc.kill()
-        proc.wait()
-        proc.stdin.close()
-        proc.stdout.close()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        if proc.stdin is not None:
+            with suppress(OSError, ValueError):
+                proc.stdin.close()
+        if proc.stdout is not None:
+            with suppress(OSError, ValueError):
+                proc.stdout.close()
 
     def read(self, method, params):
         fields = READ_FIELDS[method]
@@ -133,10 +138,12 @@ class MachineMonitor:
         self.reader = None
 
     def close(self):
-        if self.reader:
-            self.reader.close()
-            self.reader = None
-        self.local.read("gateway.close", {})
+        reader, self.reader = self.reader, None
+        try:
+            if reader:
+                reader.close()
+        finally:
+            self.local.read("gateway.close", {})
 
     def read(self, method, params):
         if method == "gateway.close":

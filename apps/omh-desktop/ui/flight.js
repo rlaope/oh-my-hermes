@@ -143,9 +143,9 @@ export function animateBrand() {
   const start = performance.now() - (opened || motion.matches ? 3000 : 0)
   opened = true
   logo.style.setProperty("--elapsed", (start - performance.now()) + "ms")
-  let frame, last = -100
+  let frame, last = -100, blurred = false
   function tick(now) {
-    if (document.hidden) return
+    if (document.hidden || blurred) return
     const elapsed = (now - start) / 1000
     if (now - last >= (elapsed < 2.1 ? 15 : 32)) {
       last = now
@@ -158,12 +158,18 @@ export function animateBrand() {
     last = -100
     tick(performance.now())
   }
+  const onBlur = () => { blurred = true; cancelAnimationFrame(frame) }
+  const onFocus = () => { blurred = false; sync() }
   running = { canvas, start, stop() {
     cancelAnimationFrame(frame)
     motion.removeEventListener("change", sync)
     document.removeEventListener("visibilitychange", sync)
+    window.removeEventListener?.("blur", onBlur)
+    window.removeEventListener?.("focus", onFocus)
   } }
   motion.addEventListener("change", sync)
   document.addEventListener("visibilitychange", sync)
+  window.addEventListener?.("blur", onBlur)
+  window.addEventListener?.("focus", onFocus)
   sync()
 }

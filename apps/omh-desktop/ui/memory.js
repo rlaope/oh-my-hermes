@@ -194,7 +194,7 @@ function reader(file) {
 
 function entryList(file) {
   const query = file.query.trim().toLowerCase()
-  const rows = file.text.split("\n§\n").map(text => text.trim()).filter(Boolean).map((text, i) =>
+  const rows = file.text.split(/\r?\n§\r?\n/).map(text => text.trim()).filter(Boolean).map((text, i) =>
     text.toLowerCase().includes(query) ? '<li><span aria-hidden="true">' + String(i + 1).padStart(2, "0") +
       '</span><div dir="auto">' + note(text) + '</div></li>' : "").join("")
   return rows ? '<ol class="memNotes">' + rows + '</ol>' : '<p role="status">No matching entries.</p>'

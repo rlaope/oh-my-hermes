@@ -51,6 +51,7 @@ class Connection:
         self._usage_key = secrets.token_bytes(32)
         self.media = Media(env["HERMES_HOME"])
         self.hints = PromptHints(env.get("OMH_HOME"), emit)
+        self._lock = threading.RLock()
         self.sessions = {}
         self.listed = {}
         self.pending = {}
@@ -72,21 +73,27 @@ class Connection:
 
     def _live(self, params):
         sid = rpc.text(params.get("session_id"), 512)
-        if sid not in self.sessions:
-            raise ValueError("Open this conversation in the connected profile first.")
+        with self._lock:
+            if sid not in self.sessions:
+                raise ValueError("Open this conversation in the connected profile first.")
         return sid
 
     def _info(self, sid, data):
-        info = self.sessions[sid]["info"]
-        info.update(rpc.pick(rpc.with_compressions(data), INFO))
-        info["project"] = project_kind(self.env, info.get("cwd"))
-        if data.get("stored_session_id") and data["stored_session_id"] != self.sessions[sid]["stored_id"]:
-            self.sessions[sid]["stored_id"] = data["stored_session_id"]
+        stored_changed = None
+        with self._lock:
+            info = self.sessions[sid]["info"]
+            info.update(rpc.pick(rpc.with_compressions(data), INFO))
+            info["project"] = project_kind(self.env, info.get("cwd"))
+            if data.get("stored_session_id") and data["stored_session_id"] != self.sessions[sid]["stored_id"]:
+                self.sessions[sid]["stored_id"] = data["stored_session_id"]
+                stored_changed = data["stored_session_id"]
+            snapshot = dict(info)
+        if stored_changed is not None:
             if self.tasks.current == sid:
-                self.tasks.open(sid, data["stored_session_id"], [], info=info)
+                self.tasks.open(sid, stored_changed, [], info=snapshot)
             else:
                 self.tasks.handle("tasks.leave", {"session_id": sid})
-        return dict(info)
+        return snapshot
 
     def _open(self, method, params):
         if method == "session.create":
@@ -95,16 +102,18 @@ class Connection:
             requested = ""
         else:
             requested = rpc.text(params.get("session_id"), 512)
-            live = next((sid for sid, s in self.sessions.items() if requested in (sid, s["stored_id"])), None)
-            if live:
-                cached = self.sessions[live]
+            with self._lock:
+                live = next((sid for sid, s in self.sessions.items() if requested in (sid, s["stored_id"])), None)
+                cached = dict(self.sessions[live], info=dict(self.sessions[live]["info"])) if live else None
+                listed_row = dict(self.listed.get(requested) or {})
+            if live and cached is not None:
                 snapshot = self.call("session.history", {"session_id": live})
                 tasks = self.tasks.open(live, cached["stored_id"], snapshot.get("messages"), info=cached["info"])
                 return {**cached, "history": rpc.history(snapshot, self.media, live), "tasks": tasks}
-            if not self.listed.get(requested, {}).get("resumable"):
+            if not listed_row.get("resumable"):
                 raise ValueError("Select a resumable conversation from the current profile.")
             result = self.call(method, {"session_id": requested, "cols": 140})
-            cwd = self.listed[requested].get("cwd") or ""
+            cwd = listed_row.get("cwd") or ""
         sid = rpc.text(result.get("session_id"), 512)
         info = rpc.pick(rpc.with_compressions(result.get("info") or {}), INFO)
         info.update(rpc.pick(result, "running execution_generation revision pending goal plan_mode"))
@@ -116,7 +125,8 @@ class Connection:
         stored = (result.get("stored_session_id") or info.get("stored_session_id")
                   or result.get("resumed") or result.get("session_key") or requested or sid)
         cached = {"session_id": sid, "stored_id": stored, "info": info}
-        self.sessions[sid] = cached
+        with self._lock:
+            self.sessions[sid] = cached
         tasks = self.tasks.open(sid, stored, result.get("stored_messages") or result.get("messages") or [],
                                 todo_state=result.get("todo_state"), info=info)
         return {**cached, **rpc.failed_inflight(result), "history": rpc.history(result, self.media, sid), "tasks": tasks}
@@ -158,13 +168,22 @@ class Connection:
             missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
                        and row["source"].lower() in ("cli", "tui", "desktop", "local")]
             folders = stored_folders(Path(self.env["HERMES_HOME"]), missing)
-            active = {s["stored_id"]: s["info"].get("cwd") for s in self.sessions.copy().values()}
-            for row in result["sessions"]:
-                sid = row["id"]
-                # Enrich the sidebar only. A local read must never grant resume
-                # authority or supply a working directory for a gateway request.
-                self.listed[sid] = dict(row)
-                row.update(project_fields(self.env, row.get("cwd") or folders.get(sid) or active.get(sid)))
+            with self._lock:
+                active = {s["stored_id"]: s["info"].get("cwd") for s in self.sessions.values()}
+                for row in result["sessions"]:
+                    sid = row["id"]
+                    # Enrich the sidebar only. A local read must never grant resume
+                    # authority or supply a working directory for a gateway request.
+                    self.listed.pop(sid, None)
+                    self.listed[sid] = dict(row)
+                    row.update(project_fields(self.env, row.get("cwd") or folders.get(sid) or active.get(sid)))
+                if len(self.listed) > 2000:
+                    keep = set(active) | set(self.sessions)
+                    for old in list(self.listed):
+                        if len(self.listed) <= 2000:
+                            break
+                        if old not in keep:
+                            self.listed.pop(old, None)
             return result
         if method == "plugins.list":
             return rpc.plugins(self.call)
@@ -174,23 +193,32 @@ class Connection:
             return plugin_shop(self.env)
         if method == "cron.list":
             result = rpc.automations(self.call)
-            self.jobs = {row["job_id"] for row in result["jobs"] if row.get("job_id")}
+            with self._lock:
+                self.jobs = {row["job_id"] for row in result["jobs"] if row.get("job_id")}
             return result
         if method == "session.transcript":
             sid = rpc.text(p.get("session_id"), 512)
-            if sid not in self.listed:
+            with self._lock:
+                known = sid in self.listed
+            if not known:
                 raise ValueError("Select a conversation from this profile.")
             answer = self.call(method, {"session_id": sid, "order": "latest", "limit": 200})
             return {"history": rpc.history(answer, self.media, sid), "read_only": True}
         if method == "media.read":
             sid = rpc.text(p.get("session_id"), 512)
-            if sid not in self.sessions and sid not in self.listed:
+            with self._lock:
+                in_sessions = sid in self.sessions
+                in_listed = sid in self.listed
+                cwd = self.sessions[sid]["info"].get("cwd") if in_sessions else None
+            if not in_sessions and not in_listed:
                 raise ValueError("Open this conversation in the connected profile first.")
-            cwd = self.sessions.get(sid, {}).get("info", {}).get("cwd")
-            return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=sid in self.sessions)
+            return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=in_sessions)
         if method in ("workspace.files", "workspace.preview"):
             if p.get("session_id"):
-                root = workspace(self.sessions[self._live(p)]["info"].get("cwd"))
+                sid = self._live(p)
+                with self._lock:
+                    cwd = self.sessions[sid]["info"].get("cwd")
+                root = workspace(cwd)
             else:
                 root = project_directory(self.env, p)
             if method == "workspace.files":
@@ -214,8 +242,9 @@ class Connection:
                 ladder = contract_effort_option(row["model"]) or contract_effort_option(base)
                 if ladder and "efforts" not in row:
                     row["efforts"] = [v for v in ladder["efforts"] if v in contract.REASONING_LEVELS]
-            self.routes[sid] = {(r["model"], r["provider"]): r["context"] for r in result["models"]
-                                if not r.get("unavailable") and r.get("configured")}
+            with self._lock:
+                self.routes[sid] = {(r["model"], r["provider"]): r["context"] for r in result["models"]
+                                    if not r.get("unavailable") and r.get("configured")}
             return result
         if method == "commands.catalog":
             # The connected gateway scopes a draft to this profile. Never
@@ -229,14 +258,17 @@ class Connection:
         if method == "subagent.tail":
             return self.call(method, {**params, "subagent_id": rpc.text(p.get("subagent_id"), 512)})
         if method == "session.info":
-            info = self.sessions[sid]["info"]
+            with self._lock:
+                info_snapshot = dict(self.sessions[sid]["info"])
             try:
                 result = self.call(method, params)
             except GatewayCallError as exc:
                 if not exc.drift:
                     raise
-                return dict(info)
-            snapshot = {**info, **rpc.pick(rpc.with_compressions(result.get("info") or result), INFO)}
+                return info_snapshot
+            with self._lock:
+                latest_info = dict(self.sessions[sid]["info"]) if sid in self.sessions else info_snapshot
+            snapshot = {**latest_info, **rpc.pick(rpc.with_compressions(result.get("info") or result), INFO)}
             snapshot["project"] = project_kind(self.env, snapshot.get("cwd"))
             return snapshot
         if method == "session.window":
@@ -250,14 +282,17 @@ class Connection:
                 except GatewayCallError as exc:
                     if not exc.drift:
                         raise
-            usage = self.sessions[sid]["info"].get("usage")
+            with self._lock:
+                usage = self.sessions[sid]["info"].get("usage")
             if usage:
                 return usage
             return self.call("session.context_breakdown", params)
         if method == "approval.pending":
             # Only live, answerable server requests become controls. Raw
             # pending snapshots also contain non-actionable historical IDs.
-            return {"requests": [card for card in list(self.pending.values()) if card["session_id"] == sid]}
+            with self._lock:
+                cards = [card for card in self.pending.values() if card["session_id"] == sid]
+            return {"requests": cards}
         if method in rpc.SESSION_READS:
             return self.call(method, params)
         raise ValueError("Unsupported desktop query.")
@@ -269,9 +304,11 @@ class Connection:
         if enabled:
             if p.get("confirmed") is not True:
                 raise ValueError("Confirm auto-accept for this conversation.")
-            if self.sessions[sid]["info"].get("running") or any(
-                item["session_id"] == sid for item in self.pending.values()
-            ):
+            with self._lock:
+                is_busy = self.sessions[sid]["info"].get("running") or any(
+                    item["session_id"] == sid for item in self.pending.values()
+                )
+            if is_busy:
                 raise ValueError("Finish the current turn and any pending decisions first.")
             if self.call("approval.pending", {"session_id": sid}).get("approvals") != []:
                 raise ValueError("Check pending approvals in this conversation first.")
@@ -286,7 +323,9 @@ class Connection:
     def _context(self, p, *, write):
         sid = self._live(p) if p.get("session_id") else ""
         route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
-        offered = self.routes.get(sid, {})
+        with self._lock:
+            offered = dict(self.routes.get(sid, {}))
+            running = bool(sid and self.sessions[sid]["info"].get("running"))
         if route not in offered or not contract.model_switch_value(*route, session=True):
             raise ValueError("Refresh models and choose a configured model.")
         model, provider = route
@@ -298,7 +337,7 @@ class Connection:
         if write:
             if p.get("confirmed") is not True or type(p.get("tokens")) is not int:
                 raise ValueError("Confirm the context window for this profile.")
-            if sid and self.sessions[sid]["info"].get("running"):
+            if running:
                 raise ValueError("Change the context window after this turn.")
             rev = rpc.text(p.get("revision"), 256)
             raw, _, check = rev.partition(":")
@@ -325,10 +364,13 @@ class Connection:
             return {"info": self._info(sid, {"reasoning_effort": level, "reasoning_effort_wire": ""})}
         route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
         value = contract.model_switch_value(*route, session=True)
-        if not value or route not in self.routes.get(sid, self.routes.get("", set())):
+        with self._lock:
+            allowed_routes = self.routes.get(sid, self.routes.get("", set()))
+            route_ok = bool(value and route in allowed_routes)
+            previous = self.confirm.pop(sid, None) if route_ok else None
+        if not route_ok:
             raise ValueError("Refresh models and choose a configured model.")
         params = {"session_id": sid, "key": "model", "value": value}
-        previous = self.confirm.pop(sid, None)
         if p.get("confirm") is True:
             if previous != value:
                 raise ValueError("This model confirmation expired.")
@@ -336,12 +378,15 @@ class Connection:
         result = self.call("config.set", params)
         status = rpc.pick(result, "confirm_required confirm_message deferred")
         if result.get("confirm_required"):
-            self.confirm[sid] = value
+            with self._lock:
+                self.confirm[sid] = value
         elif not result.get("deferred"):
             if result.get("scope", "session") != "session" or not result.get("value"):
                 raise ValueError("Hermes did not confirm the session model.")
             self._info(sid, {"model": result["value"], "provider": result.get("provider") or route[1]})
-        return {**status, "info": dict(self.sessions[sid]["info"])}
+        with self._lock:
+            info_snapshot = dict(self.sessions[sid]["info"])
+        return {**status, "info": info_snapshot}
 
     def _slash(self, sid, p):
         command = rpc.text(p.get("text")).strip()
@@ -367,7 +412,8 @@ class Connection:
             return self.call("prompt.submit", {"session_id": sid, "text": rpc.text(result.get("message"))})
         child = result.get("branched_session_id")
         if child:
-            self.listed[child] = {"resumable": True, "cwd": self.sessions[sid]["info"].get("cwd")}
+            with self._lock:
+                self.listed[child] = {"resumable": True, "cwd": self.sessions[sid]["info"].get("cwd")}
         return result
 
     def handle(self, method, p):
@@ -382,15 +428,19 @@ class Connection:
         if method == "suggestions.set":
             return self.hints.configure(p)
         if method in ("routing.get", "routing.set"):
-            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            with self._lock:
+                session = dict(self.sessions[self._live(p)]["info"]) if p.get("session_id") else {}
             return routing(self.env, method, p, session)
         if method in ("memory.get", "memory.set", "memory.file", "memory.history", "memory.compare",
                       "memory.restore", "memory.pending", "memory.review"):
-            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            with self._lock:
+                session = dict(self.sessions[self._live(p)]["info"]) if p.get("session_id") else {}
             return memory_request(self.env, method, p, session)
         if method == "cron.manage":
             action = p.get("action")
-            if action in ("pause", "resume") and p.get("name") in self.jobs:
+            with self._lock:
+                known_job = p.get("name") in self.jobs
+            if action in ("pause", "resume") and known_job:
                 params = {"action": action, "name": p["name"]}
             elif action == "add" and p.get("confirmed") is True:
                 params = {"action": action, "name": rpc.text(p.get("name"), 120),
@@ -404,26 +454,31 @@ class Connection:
         sid = self._live(p)
         params = {"session_id": sid}
         if method == "message.react":
-            return rpc.react(self.call, sid, p, self.sessions[sid]["info"].get("running"))
+            with self._lock:
+                running = self.sessions[sid]["info"].get("running")
+            return rpc.react(self.call, sid, p, running)
         if method == "session.yolo":
             return self._accept(sid, p)
         if method in ("model.switch", "model.reasoning"):
             return self._configure(sid, method, p)
         if method == "decision":
             key = rpc.text(p.get("request_id"), 1024)
-            card = self.pending.get(key)
+            with self._lock:
+                card = self.pending.get(key)
             if not card or card["session_id"] != sid or "answer" not in p:
                 raise ValueError("The decision is no longer active.")
             frame = rpc.response(card, p["answer"])
             self.client.respond(key, frame)
-            del self.pending[key]
+            with self._lock:
+                self.pending.pop(key, None)
             return {"answered": True}
         if method in ("prompt.submit", "slash"):
             first = rpc.text(p.get("text")).strip().split(maxsplit=1)[0].lower()
             if first in WORKFLOWS:
                 method = "tasks.command"
-        if method in ("tasks.dag.retry", "tasks.dag.continue") and any(
-                item["session_id"] == sid for item in self.pending.values()):
+        with self._lock:
+            has_pending = any(item["session_id"] == sid for item in self.pending.values())
+        if method in ("tasks.dag.retry", "tasks.dag.continue") and has_pending:
             raise ValueError("Answer the pending request before continuing the DAG.")
         if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft", "tasks.dag.commands",
                       "tasks.dag.options", "tasks.dag.retry", "tasks.dag.continue"):
@@ -451,25 +506,31 @@ class Connection:
             if isinstance(item, ServerRequest):
                 sid = item.params.get("session_id")
                 card = rpc.decision(item)
-                if sid not in self.sessions or not card:
+                with self._lock:
+                    known = sid in self.sessions
+                if not known or not card:
                     self.client.respond(item.id, contract.server_request_treatment(item.method).decline)
-                    if sid in self.sessions:
+                    if known:
                         self.emit("notification.show", {"session_id": sid,
                                   "message": "A private input request was declined. Use the Hermes TUI."})
                     continue
                 payload = {**card, "request_id": item.id, "session_id": sid, "kind": item.method}
-                self.pending[item.id] = payload
+                with self._lock:
+                    self.pending[item.id] = payload
                 self.tasks.event("decision", payload)
                 self.emit("decision", payload)
             if isinstance(item, Event):
                 sid = item.session_id
-                if sid and sid not in self.sessions:
+                with self._lock:
+                    known = sid in self.sessions if sid else True
+                if sid and not known:
                     continue
                 if not sid and item.type not in {"cron.changed", "sessions.changed", "skills.changed", "error"}:
                     continue
                 if item.type == "request.cancel":
-                    for key in item.payload.get("request_ids") or [item.payload.get("id")]:
-                        self.pending.pop(key, None)
+                    with self._lock:
+                        for key in item.payload.get("request_ids") or [item.payload.get("id")]:
+                            self.pending.pop(key, None)
                 payload = {**item.payload, "session_id": sid}
                 if item.type == "session.title" and "title" in payload:
                     payload["title"] = rpc.session_label(payload["title"])
@@ -484,11 +545,13 @@ class Connection:
                 if item.type in ("error", "message.complete"):
                     payload = rpc.failure_fields(payload)
                 if sid and isinstance(payload.get("usage"), dict):
-                    self.sessions[sid]["info"]["usage"] = payload["usage"]
+                    with self._lock:
+                        self.sessions[sid]["info"]["usage"] = payload["usage"]
                 if item.type == "session.info":
                     payload = {**self._info(sid, payload), "session_id": sid}
-                elif item.type in ("message.start", "message.complete", "error") and sid:
-                    self.sessions[sid]["info"]["running"] = item.type == "message.start"
+                elif item.type in ("message.start", "message.complete", "error", "session.interrupted") and sid:
+                    with self._lock:
+                        self.sessions[sid]["info"]["running"] = item.type == "message.start"
                 self.tasks.event(item.type, payload)
                 if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
                     shown = self.hints.project(item.type, self.media.event(sid, item.type, payload))
@@ -654,9 +717,9 @@ def main():
                 write({"id": request_id, "error": failure(exc)})
     finally:
         bridge.close()
-        readers.shutdown(wait=False, cancel_futures=True)
-        archive.shutdown(wait=True, cancel_futures=True)
         bridge.monitor.close()
+        readers.shutdown(wait=False, cancel_futures=True)
+        archive.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == "__main__":

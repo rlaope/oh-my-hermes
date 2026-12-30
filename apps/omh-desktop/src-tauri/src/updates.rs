@@ -452,16 +452,20 @@ pub async fn desktop_update(
 pub async fn desktop_marketplace() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        const ASIDE: &str = "/Applications/Aside.app";
-        if Path::new(ASIDE).is_dir()
-            && Command::new("/usr/bin/open")
-                .args(["-a", ASIDE, "https://hermesagent.com/marketplace"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        {
+        let opened = tauri::async_runtime::spawn_blocking(|| {
+            const ASIDE: &str = "/Applications/Aside.app";
+            Path::new(ASIDE).is_dir()
+                && Command::new("/usr/bin/open")
+                    .args(["-a", ASIDE, "https://hermesagent.com/marketplace"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+        })
+        .await
+        .unwrap_or(false);
+        if opened {
             return Ok(());
         }
     }

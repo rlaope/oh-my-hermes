@@ -89,6 +89,28 @@ struct Grants {
     pastes: HashMap<String, u64>,
     temp: Option<PathBuf>,
     number: usize,
+    active_profile: Option<String>,
+}
+
+fn open_preview_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o100000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    opts.open(path)
 }
 
 #[derive(Default)]
@@ -116,7 +138,7 @@ impl Selections {
         {
             return Err(RESELECT);
         }
-        let file = fs::File::open(&granted.path).map_err(|_| RESELECT)?;
+        let file = open_preview_file(&granted.path).map_err(|_| RESELECT)?;
         let check = |file: &fs::File| {
             file.metadata().is_ok_and(|m| {
                 m.is_file() && stamp(granted.path.clone(), &m).as_ref() == Some(&granted)
@@ -154,7 +176,19 @@ impl Selections {
 
     pub fn authorize(&self, request: &Value) -> Result<(), String> {
         if request["method"] == "connect" {
-            self.cleanup();
+            let next_profile = request["params"].get("profile").and_then(Value::as_str);
+            let should_clear = {
+                let mut state = self.0.lock().map_err(|_| RESELECT)?;
+                let same = next_profile.is_some()
+                    && state.active_profile.as_deref() == next_profile;
+                if !same {
+                    state.active_profile = next_profile.map(str::to_owned);
+                }
+                !same
+            };
+            if should_clear {
+                self.cleanup();
+            }
         }
         let Some(files) = request["params"].get("attachments") else {
             return Ok(());
@@ -291,14 +325,22 @@ pub async fn selection_preview(
 }
 
 #[tauri::command]
-pub fn paste_png(
+pub async fn paste_png(
+    app: tauri::AppHandle,
     request: ipc::Request<'_>,
-    state: State<'_, Selections>,
 ) -> Result<String, String> {
-    match request.body() {
-        ipc::InvokeBody::Raw(png) => state.paste(png),
-        _ => Err("Paste a PNG image.".into()),
-    }
+    let png = match request.body() {
+        ipc::InvokeBody::Raw(bytes) => {
+            if bytes.len() as u64 > MAX_FILE {
+                return Err("The pasted image exceeds 20 MiB.".into());
+            }
+            bytes.clone()
+        }
+        _ => return Err("Paste a PNG image.".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || app.state::<Selections>().paste(&png))
+        .await
+        .map_err(|_| "Could not store this image. Try attaching the file instead.".to_string())?
 }
 
 #[tauri::command]
@@ -350,8 +392,15 @@ mod tests {
         assert!(!Path::new(&first).exists());
         assert!(files.authorize(&submission(&first)).is_err());
         assert!(Path::new(&second).exists());
-        files.authorize(&json!({"method":"connect"})).unwrap();
+        files.authorize(&json!({"method":"connect","params":{"profile":"default"}})).unwrap();
         assert!(!Path::new(&second).exists());
+        // Same-profile reconnect keeps staged attachments intact; switching profiles clears them.
+        let kept = files.paste(PNG).unwrap();
+        files.authorize(&json!({"method":"connect","params":{"profile":"default"}})).unwrap();
+        assert!(Path::new(&kept).exists());
+        assert!(files.authorize(&submission(&kept)).is_ok());
+        files.authorize(&json!({"method":"connect","params":{"profile":"work"}})).unwrap();
+        assert!(!Path::new(&kept).exists());
     }
 
     #[test]

@@ -708,6 +708,51 @@ class TestBridge(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.call(method, params)
 
+    def test_workspace_preview_blocks_secret_files_private_keys_and_hardlinks(self):
+        import os
+        choice = {"project": "folder", "cwd": str(self.root)}
+        (self.root / "credentials.json").write_text('{"token":"x"}', encoding="utf-8")
+        (self.root / "pem.txt").write_text("-----BEGIN RSA PRIVATE KEY-----\nabc\n", encoding="utf-8")
+        outside = self.root.parent / "outside-secret.txt"
+        outside.write_text("secret", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        hardlink = self.root / "linked.txt"
+        if os.name == "posix":
+            os.link(outside, hardlink)
+        for name in ("credentials.json", "pem.txt", *(["linked.txt"] if os.name == "posix" else [])):
+            with self.assertRaises(ValueError, msg=name):
+                self.call("workspace.preview", path=name, **choice)
+
+    def test_concurrent_pending_and_info_reads_do_not_race_with_mutations(self):
+        import threading
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        errors = []
+
+        def mutate():
+            try:
+                for i in range(100):
+                    with self.conn._lock:
+                        self.conn.pending[f"r{i}"] = {"session_id": sid, "request_id": f"r{i}"}
+                        self.conn.sessions[sid]["info"]["running"] = bool(i % 2)
+                        self.conn.pending.pop(f"r{i}", None)
+            except Exception as exc:
+                errors.append(exc)
+
+        def read_loop():
+            try:
+                for _ in range(100):
+                    self.conn.read("approval.pending", {"session_id": sid})
+                    self.conn.read("session.info", {"session_id": sid})
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=mutate), threading.Thread(target=read_loop)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

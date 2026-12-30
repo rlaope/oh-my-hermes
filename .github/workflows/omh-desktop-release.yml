@@ -7,7 +7,10 @@ on:
     paths:
       - "apps/omh-desktop/**"
       - "apps/omher/scripts/linux-build-deps.sh"
+      - "install.sh"
+      - "src/commands/desktop.py"
       - "src/install/desktop_app.py"
+      - "src/tui/gateway*.py"
       - "tests/test_desktop_install.py"
       - ".github/workflows/omh-desktop-release.yml"
   workflow_dispatch:
@@ -101,13 +104,17 @@ jobs:
       - name: Install desktop dependencies
         working-directory: apps/omh-desktop
         run: pnpm install --frozen-lockfile
-      - name: Test the UI and release contract
-        if: matrix.platform == 'macos' && matrix.arch == 'arm64'
+      - name: Test the Rust shell
         working-directory: apps/omh-desktop
         run: |
-          pnpm test
-          python -m unittest discover -s tests -p test_update_check.py
-          python -m unittest discover -s tests -p test_notarize.py
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Test the UI, adapter, and release contract
+        if: matrix.platform == 'macos' && matrix.arch == 'arm64'
+        run: |
+          (cd apps/omh-desktop && pnpm test)
+          PYTHONPATH=src python -m unittest discover -s apps/omh-desktop/tests -v
+          PYTHONPATH=src:tests python -m unittest tests/test_desktop_install.py -v
       - name: Build native packages
         working-directory: apps/omh-desktop
         run: pnpm tauri build --target "$BUILD_TARGET" --bundles "${{ matrix.bundles }}"
