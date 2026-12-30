@@ -897,6 +897,9 @@ def _minimal_child_environment(pycache_dir: str) -> dict[str, str]:
         "PYTHONNOUSERSITE": "1",
         "PYTHONPYCACHEPREFIX": pycache_dir,
         "TMPDIR": os.environ.get("TMPDIR", tempfile.gettempdir()),
+        # Windows: without these `import asyncio` fails, node does not start, and the home and temp folders are not found.
+        # Without SYSTEMDRIVE a program can leave a folder named `%SystemDrive%` in the project.
+        **{name: os.environ[name] for name in ("SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERPROFILE") if name in os.environ},
     }
 
 

@@ -1328,7 +1328,8 @@ print(json.dumps(observed, ensure_ascii=False))
                     "PYTHONPYCACHEPREFIX",
                     "PYTHONSAFEPATH",
                     "TMPDIR",
-                },
+                }
+                | {"SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERPROFILE"} & set(os.environ),
             )
             self.assertEqual(child_env["OMH_HOME"], str(omh_home.resolve()))
             self.assertEqual(child_env["HERMES_HOME"], str(hermes_home.resolve()))
