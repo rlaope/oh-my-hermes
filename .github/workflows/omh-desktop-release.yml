@@ -106,9 +106,14 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test the Rust shell
         working-directory: apps/omh-desktop
+        timeout-minutes: 20
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_BUILD_JOBS: "2"
         run: |
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
       - name: Test the UI, adapter, and release contract
         if: matrix.platform == 'macos' && matrix.arch == 'arm64'
         run: |

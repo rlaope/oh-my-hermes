@@ -248,7 +248,7 @@ fn stop_update(child: &mut Child) {
     #[cfg(unix)]
     if child.id() > 1 {
         let _ = Command::new("/bin/kill")
-            .args(["-KILL", &format!("-{}", child.id())])
+            .args(["-KILL", "--", &format!("-{}", child.id())])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
