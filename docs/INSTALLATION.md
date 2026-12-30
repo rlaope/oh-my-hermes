@@ -231,6 +231,67 @@ installation. These tests distinguish actual turn-start behavior from positive
 recall after the native background queue; this change does not alter upstream
 turn-start pack invalidation or claim live model delivery.
 
+### Coding checks for interactive and single-query runs
+
+These Hermes plugin checks work with hosted models and local models, including
+when `OMH_LOCAL_PROFILE=off`. They use native host events. No check starts a
+model request, switches models, runs a test, or changes the host's retry limit.
+
+On a successful source edit, the plugin can point out possible importers and
+tests among files already read this turn. That partial hint works in a fresh
+home without a repository scan. A local `oneshot` request naming one source
+can also use an existing, current Python or TypeScript impact index. Feature
+requests get a prompt to test the public behavior, requested limits, defaults,
+error handling or cleanup, and a control for unchanged behavior. An edit to a
+test and a passing command cannot establish coverage of every requirement.
+
+Before the first stop after an edit, OMH checks observations from this turn.
+A new edit makes earlier runs stale. Recognized runners include pytest,
+unittest, Jest, Vitest, Go and Cargo. A clean result needs a positive summary
+and the runner's own zero exit. A successful pipeline, missing exit, truncated
+summary or zero collected tests cannot establish success. Run the original
+command directly if its status was hidden. For an existing failure, run the
+same command in the same directory before editing and again afterwards.
+Matching failure identifiers are a lead, and the check still counts as failed.
+No terminal output, commands or file bodies are persisted by these checks.
+They cannot see changes outside the host's observed tools. Continuation
+depends on Hermes calling `pre_verify` and its remaining nudge allowance.
+
+For a local coding job with a known deadline, set the environment on the
+Hermes process before starting it. For example, in a POSIX shell:
+
+```sh
+OMH_RUN_BUDGET_SECONDS=900 OMH_SOURCE_POLICY=repo-first omh
+```
+
+- `OMH_RUN_BUDGET_SECONDS` is optional, from 1 to 604800 seconds per turn.
+  Elapsed time is measured with a monotonic clock. The last quarter is
+  reserved in guidance for validation. Expiry prompts a status report.
+  Enforce a hard deadline in the calling process if needed.
+- Repeated unchanged results, empty replies, output limits and API errors
+  trigger bounded recovery advice. After interruption the same session and
+  model can resume with smaller actions and earlier repetition warnings.
+  A hard host stop requires a new user-started turn. By default this state
+  lives in process memory. `OMH_RUN_RECOVERY_PERSIST=1` enables restart
+  recovery on hosts with safe directory-relative operations. Under the
+  OMH home's `runtime/run_reliability/`, a file keyed by a session and model
+  digest contains only a schema, reason and timestamp. The next matching
+  turn consumes it and ignores records older than one day.
+- `OMH_SOURCE_POLICY` defaults to `off`. Both restricted modes allow
+  `read_file`, `search_files`, `patch` and `write_file`. `local-only` allows
+  only those tools. `repo-first` also allows terminal commands for local
+  work and rejects recognizable remote retrieval. Set
+  `OMH_SOURCE_DOC_HOSTS=docs.python.org,doc.rust-lang.org` to permit
+  `web_extract` for initial HTTPS URLs on those exact hosts in `repo-first`.
+  Every URL must qualify. Only trust an extractor whose redirects and
+  downstream requests you accept. Other tools, including general web
+  search and delegation, are blocked. An unknown policy blocks all tools.
+- These restrictions apply to calls reaching the plugin. They do not
+  confine local paths or the model provider. Scripts, dependencies and
+  commands can still access the network in `repo-first`. Use a confined
+  workspace and external network controls for enforced isolation. Choose
+  permitted sources with the operator before starting an evaluation.
+
 ## Hermes compatibility and support boundaries (operator reference)
 
 Loader observation follows the selected Hermes runtime, not a leftover legacy

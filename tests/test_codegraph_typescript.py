@@ -235,7 +235,7 @@ import '../../src/core';
             self.assertIn("cache_guard", build_codegraph(self.root)["warnings"][0])
         self.assertEqual(self.hint(), "")
 
-    def test_only_attended_local_awareness_turns_see_the_integrated_hint(self):
+    def test_local_and_single_query_awareness_turns_see_the_integrated_hint(self):
         build_codegraph(self.root)
 
         def context(**kwargs):
@@ -246,6 +246,7 @@ import '../../src/core';
             return payload.get("context", "")
 
         self.assertIn(self.hint(), context(platform="cli"))
+        self.assertIn(self.hint(), context(platform="oneshot"))
         self.assertTrue(self.hint())
         self.assertNotIn("Static impact", context(platform="slack"))
         self.assertNotIn("Static impact", context(platform="cli", parent_session_id="parent"))

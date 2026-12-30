@@ -266,6 +266,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_role_context/v1",
     "omh_route_hint/v1",
     "omh_run_context_budget/v1",
+    "omh_run_reliability/v1",
     "omh_run_summary/v1",
     "omh_running_work_board/v1",
     "omh_skill_picker/v1",

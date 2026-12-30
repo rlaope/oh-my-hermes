@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import main_session, persistent_worker, pr_delivery, runtime_paths
+from .. import main_session, persistent_worker, pr_delivery, runtime_paths, source_policy
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
@@ -240,6 +240,8 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
 
 
 def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[str, object] | None:
+    if blocked := source_policy.pre_tool_call(kwargs.get("tool_name"), _tool_arguments(kwargs)):
+        return blocked
     # First, before any gate can return early: a new turn's first tool call drops the impact
     # check's state from an earlier turn of this session, whatever happens to the call itself.
     forget_other_turn(str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or ""), kwargs.get("turn_id"))
