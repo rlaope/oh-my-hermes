@@ -34,11 +34,13 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
-    ["download", "Check your download",
-      "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."],
+    ["folder", "Choose a project before you type",
+      "Open the project menu above your first message to pick a recent folder, start a New Project or work with No Project."],
   ]
-  if (s.setupAvailable) highlights.unshift(["shield", "macOS release checks",
-    "Official macOS releases require Developer ID signing and Apple notarization before publication."])
+  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
+    "Mac builds through 0.1.25 use ad hoc signing without Apple notarization."])
+  highlights.push(["download", "Check your download",
+    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
   const archive = [
     ["archive", "Archive in one click",
       "Hover over an idle conversation in the sidebar or focus it with Tab, then select Archive. Running conversations stay in place."],

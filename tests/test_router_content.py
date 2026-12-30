@@ -4050,6 +4050,12 @@ class RouterContentTests(unittest.TestCase):
                 self.assertIn(f'href="{release}tag/omh-desktop-latest"', desktop)
                 self.assertIn('href="#install"', desktop)
                 self.assertIn("SHA-256", desktop)
+                # Keep the warning visible before JavaScript loads and after a language switch.
+                warning, = re.findall(r'<span data-i18n="home\.desk\.signing">([^<]+)</span>', desktop)
+                words = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.desk.signing": {', 1)[1].split("}", 1)[0]
+                self.assertIn(f'{locale or "en"}: "{warning}"', words)
+                self.assertIn("0.1.25", warning)
+                self.assertIn({"": "may block", "ko": "차단", "ja": "ブロック", "zh": "阻止"}[locale], warning)
             parts = {
                 "mobile": home.split('<section class="mob" id="mobile"', 1)[1].split("</section>", 1)[0],
                 "mobile card": home.split('class="pn pn--mob"', 1)[1].split("</article>", 1)[0],

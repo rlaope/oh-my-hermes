@@ -1,4 +1,4 @@
-"""The public release must use the exact two Gatekeeper-tested archives."""
+"""Verify default notarization and the explicit 0.1.25 ad hoc release path."""
 import base64
 import json
 import os
@@ -35,13 +35,33 @@ class NotaryTests(unittest.TestCase):
         self.assertIn("environment: omh-desktop-apple", signing)
         self.assertIn("needs: verify", signing)
         self.assertNotIn("contents: write", signing)
-        self.assertIn("needs: notarize", publishing)
+        self.assertIn("needs: [verify, notarize]", publishing)
+        self.assertIn("!cancelled()", publishing)
+        self.assertIn("needs.verify.result == 'success'", publishing)
         self.assertIn("inputs.publish && !inputs.notarize_only", publishing)
-        self.assertIn("name: omh-desktop-notarized", publishing)
+        self.assertIn("!inputs.adhoc_macos && needs.notarize.result == 'success'", publishing)
+        self.assertIn("if: ${{ !inputs.adhoc_macos }}", publishing)
         self.assertIn("manifest --require-notarized", publishing)
         for key in apple.KEYS:
             self.assertIn("secrets." + key, signing)
             self.assertNotIn("secrets." + key, before + publishing)
+
+    def test_ad_hoc_dispatch_is_explicit_and_version_limited(self):
+        workflow = (release.APP.parents[1] / ".github/workflows/omh-desktop-release.yml").read_text()
+        before, rest = workflow.split("\n  notarize:\n")
+        signing, publishing = rest.split("\n  publish:\n")
+        option = before.split("      adhoc_macos:\n")[1].split("\n\n")[0]
+        self.assertIn("type: boolean", option)
+        self.assertIn("default: false", option)
+        self.assertIn("inputs.notarize_only || (inputs.publish && !inputs.adhoc_macos)", signing)
+        self.assertIn("inputs.adhoc_macos && needs.notarize.result == 'skipped'", publishing)
+        self.assertIn("inputs.adhoc_macos && 'omh-desktop-verified' || 'omh-desktop-notarized'", publishing)
+        checks, upload = publishing.split("      - name: Publish the installers")
+        self.assertIn("if: inputs.adhoc_macos", checks)
+        self.assertIn('manifest --commit "$GITHUB_SHA" --output release-artifacts', checks)
+        self.assertIn("""jq -e '.version == "0.1.25"' release-artifacts/desktop-latest.json""", checks)
+        self.assertIn("have not been notarized by Apple", upload)
+        self.assertIn("gh release edit", upload)
 
     def test_missing_secrets_stop_before_build_and_are_not_inherited(self):
         with patch.dict(os.environ, {"APPLE_ID": "private@example.org"}, clear=True):
