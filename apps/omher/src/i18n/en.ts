@@ -162,6 +162,18 @@ const messages = {
     "この会話から始めた計画はまだありません。「すべて」でこのボットの計画を全部見られます。",
     "本对话还没有开始的计划。在「全部」中可以看到这个机器人的所有计划。",
   ],
+  "plans.missing": [
+    "The plan you opened isn't listed. It may not have started yet, or it is gone.",
+    "연 계획이 목록에 없어요. 아직 시작하지 않았거나 없어진 계획일 수 있어요.",
+    "開いた計画は一覧にありません。まだ始まっていないか、なくなった可能性があります。",
+    "列表中没有你打开的计划。它可能尚未开始，或已不存在。",
+  ],
+  "plans.which": [
+    "No single plan named {name} in this chat. Choose the one you mean.",
+    "이 대화에서 {name} 계획을 하나로 정할 수 없어요. 원하는 계획을 고르세요.",
+    "この会話の計画 {name} を1つに決められません。開く計画を選んでください。",
+    "无法确定本对话中的计划 {name}。请选择你要打开的计划。",
+  ],
   "plans.scope": ["Which plans", "보여 줄 계획", "表示する計画", "显示的计划"],
   "plans.everywhere": ["All", "전체", "すべて", "全部"],
   "plans.here": ["This chat", "이 대화", "この会話", "本对话"],

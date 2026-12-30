@@ -3,6 +3,7 @@
 // session, the right panel, the Plans full view, the composers' unsent text, and the SESSIONS list (agent,
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which omher draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
+import type { ChatRef, RunLink } from "../lib/runs";
 import type { PanelTabId } from "../state/store";
 import { draftText, isRoomDraftKey, validDraft, type SavedDraft } from "./drafts";
 import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents";
@@ -102,12 +103,18 @@ export interface ResumeSnap {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
+  /** Where `runId` was asked for (`ui.runLink`); absent in a snapshot from before it. */
+  runLink?: RunLink | null;
   /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room/<id>`). */
   drafts: Record<string, SavedDraft>;
   sessions: SavedSession[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isChatRef = (v: unknown): v is ChatRef => isObj(v) && typeof v.bot === "string" && (v.thread === null || typeof v.thread === "string");
+/** A saved `runLink`; one that cannot be read counts as absent. */
+const parseLink = (v: unknown): RunLink | null | undefined =>
+  v === null ? null : isObj(v) && isChatRef(v.from) && isChatRef(v.on) ? { from: v.from, on: v.on } : undefined;
 const str = (v: unknown, max = 4096): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 const withoutMessages = ({ messages: _, ...s }: SavedSession): SavedSession => s;
@@ -193,6 +200,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     if (typeof d === "string" && d) drafts[k] = d.length > MAX_DRAFT ? d : cut(d, MAX_DRAFT);
     else if (validDraft(d)) drafts[k] = d;
   }
+  const link = parseLink(v.runLink);
   const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
   return {
     v: RESUME_VERSION,
@@ -205,6 +213,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     panelTab: PANEL_TABS.includes(v.panelTab as PanelTabId) ? (v.panelTab as PanelTabId) : "details",
     runsFull: v.runsFull === true,
     runId: typeof v.runId === "string" && v.runId ? v.runId : null,
+    ...(link === undefined ? {} : { runLink: link }),
     drafts,
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
@@ -249,6 +258,7 @@ export interface ResumeInput {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
+  runLink?: RunLink | null;
   drafts: Record<string, SavedDraft>;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
@@ -281,6 +291,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     panelTab: i.panelTab,
     runsFull: i.runsFull,
     runId: i.runId,
+    ...(i.runLink === undefined ? {} : { runLink: i.runLink }),
     drafts: Object.fromEntries(
       Object.entries(i.drafts)
         .filter(([k, d]) => d && keep(k))

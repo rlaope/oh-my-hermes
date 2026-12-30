@@ -523,6 +523,115 @@ describe("PanelTabs and Plans reconnect recovery (#4224)", () => {
     }
   });
 
+  describe("RunsTab (Plans): the run a chat link names", () => {
+    const setup = async (name: string) => {
+      const f = makeFixture(name);
+      await f.store.actions.init();
+      const run = (session: string, over: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
+        id: `dag:${session}/build`, kind: "dag", owner: { type: "bot", id: name }, title: "Build", state: "done",
+        started: 1_800_000_000, updated: 2, counts: { nodes: 1, done: 1, running: 0, failed: 0 }, origin: { session, kind: "thread", title: "Site" }, ...over,
+      });
+      let runs: AgentRunSummary[] = [];
+      f.setHandler((op) => (op === "runs.list" ? { runs } : op === "runs.cli" ? { runs: [run("x", { id: "claude:x", agent: "claude", origin: undefined })] } : new Promise(() => {})));
+      const h = makeHarness(() => RunsTab({ bot: f.bot }));
+      const see = async () => {
+        const tree = await h.settle();
+        const ids = (id: string) => find(tree, (el) => el.props["data-testid"] === id);
+        return { shown: ids("run-graph-box")[0]?.props["data-run"] ?? null, offered: ids("run-match"), when: ids("run-row-started").map(textOf), missing: ids("run-missing").length };
+      };
+      return {
+        f, h, run, see,
+        list: (...r: AgentRunSummary[]) => ((runs = r), refreshRuns(name)),
+        on: (thread: string | null) => f.store.dispatch({ type: "ui.thread", bot: name, thread }),
+        open: (id: string | null, thread?: string | null) => f.store.actions.openRun(id, thread === undefined ? undefined : { bot: name, thread }),
+      };
+    };
+
+    it("offers another thread's run of the name until this thread's own is listed, then opens that", async () => {
+      const { h, run, see, list, on, open } = await setup("link-late");
+      try {
+        await list(run("s2"));
+        on("s1");
+        open("build", "s1");
+        const early = await see();
+        expect([early.shown, early.offered.length, early.missing]).toEqual([null, 1, 0]);
+        await list(run("s2"), run("s1"));
+        expect(await see()).toMatchObject({ shown: "dag:s1/build", offered: [] });
+        // a name nothing has says so, and never opens the first plan instead
+        open("deploy", "s1");
+        expect(await see()).toMatchObject({ shown: null, offered: [], missing: 1 });
+      } finally {
+        h.unmount();
+      }
+    });
+
+    it("keeps a selection to the conversation it was made in, across All, a CLI run and an auto-open", async () => {
+      const { f, h, run, see, list, on, open } = await setup("link-switch");
+      try {
+        await list(run("s2"), run("s1"), run("m", { origin: { session: "m", kind: "main" } }));
+        on("s1");
+        open("build", "s1");
+        expect((await see()).shown).toBe("dag:s1/build");
+        // another conversation opens on its own plan; coming back finds the selection again
+        on("s2");
+        expect((await see()).shown).toBe("dag:s2/build");
+        on(null);
+        expect((await see()).shown).toBe("dag:m/build");
+        on("s1");
+        expect((await see()).shown).toBe("dag:s1/build");
+        // rows picked under All, and the main chat's fan-out that opens the panel over a thread: explicit, so they show
+        for (const [id, from, shown] of [["dag:s2/build", undefined, "dag:s2/build"], ["claude:x", undefined, "claude:x"], ["build", null, "dag:m/build"]] as const) {
+          open(id, from);
+          expect((await see()).shown).toBe(shown);
+          on("s2");
+          expect((await see()).shown).toBe("dag:s2/build");
+          on("s1");
+        }
+        // a pinned lead chat's link to another bot's run is not this bot's run of the name
+        f.store.actions.openRun("build", { bot: "someone", thread: null });
+        expect(await see()).toMatchObject({ shown: null, missing: 1 });
+        open(null);
+        expect((await see()).shown).toBe("dag:s1/build");
+      } finally {
+        h.unmount();
+      }
+    });
+
+    it("keeps the selection when the open thread's id moves along its compression", async () => {
+      const { h, run, see, list, on, open } = await setup("link-lineage");
+      try {
+        const origin = { session: "s0", kind: "thread" as const, title: "Site", lineage: ["s0", "s1"] };
+        await list(run("s2"), run("s0", { origin }), run("s1", { id: "dag:s1/test", origin: { ...origin, session: "s1" } }));
+        on("s0");
+        open("test", "s0");
+        expect((await see()).shown).toBe("dag:s1/test");
+        on("s1");
+        expect((await see()).shown).toBe("dag:s1/test");
+      } finally {
+        h.unmount();
+      }
+    });
+
+    it("tells apart two runs with one name, title and chat by when each started, and opens the one picked", async () => {
+      const { h, run, see, list, on, open } = await setup("link-twins");
+      try {
+        const origin = { session: "s0", kind: "thread" as const, title: "Site", lineage: ["s0", "s1"] };
+        await list(run("s0", { origin }), run("s1", { origin, started: 1_800_000_007 }));
+        on("s1");
+        open("build", "s1");
+        const { shown, offered, when } = await see();
+        expect(shown).toBeNull();
+        expect(offered).toHaveLength(2);
+        expect(new Set(when).size).toBe(2);
+        expect(offered.map((el) => String(el.props.title).split(" · ").pop())).toEqual(["dag:s0/build", "dag:s1/build"]);
+        (offered[1].props.onClick as () => void)();
+        expect(await see()).toMatchObject({ shown: "dag:s1/build", offered: [] });
+      } finally {
+        h.unmount();
+      }
+    });
+  });
+
   it("WorktreesTab: reconnect bypasses the 10 s TTL cache and fetches fresh worktrees", async () => {
     const f = makeFixture("wt-ttl-rec");
     await f.store.actions.init();

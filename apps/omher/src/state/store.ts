@@ -123,7 +123,7 @@ import type {
   SystemTelemetry,
   TermQueueItem,
 } from "../lib/protocol";
-import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
+import type { AgentRunSummary, CliAgent, NodePr, RunDetail, RunLink, ChatRef } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type BotProjectsState, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
@@ -897,6 +897,8 @@ export interface Ui {
   sessionPanelTab: SessionPanelTabId;
   /** The run the Runs tab shows (a full id, or a dag run name from a chat line); null = the first in its list. */
   runId: string | null;
+  /** Where `runId` was asked for; null in a TERMINALS session, whose runs are no bot chat's selection. */
+  runLink?: RunLink | null;
   /** The side panel is maximised in place: it takes every pixel right of the sidebar and the chat column folds to 0
    *  (still mounted). Closing the panel restores it. */
   panelMax: boolean;
@@ -2177,7 +2179,7 @@ export type Action =
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.chatPreview"; target: ChatPreview }
   | { type: "ui.panelTab"; tab: PanelTabId }
-  | { type: "ui.run"; run: string | null }
+  | { type: "ui.run"; run: string | null; from?: ChatRef }
   | { type: "ui.panelMax"; open: boolean; tab?: PanelTabId }
   | { type: "ui.draft"; bot: string; text: string; files?: OutFile[] }
   | { type: "ui.theme"; theme: Theme }
@@ -2194,7 +2196,7 @@ export type Action =
   | { type: "ui.focusAsk"; bot: string; id: string }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
-  | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
+  | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId" | "runLink"> & { runsFull: boolean; session: string | null } }
   /** Drop a chat that is gone for good (a closed SESSIONS chat): its open asks go with it. */
   | { type: "chat.forget"; bot: string }
   /** A SESSIONS chat ended with `error`: its last turn, failed with that same reason, no longer repeats it (the
@@ -3212,7 +3214,10 @@ function reduceAction(state: AppState, a: Action): AppState {
       const rows = i < 0 ? [row, ...list] : list.map((r, j) => (j === i ? row : r));
       const { [threadKey(a.bot, a.from)]: _pending, ...chats } = state.chats;
       const on = state.selectedBot === a.bot && state.ui.thread === a.from;
-      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows }, ui: on ? { ...state.ui, thread: a.row.thread } : state.ui };
+      const real = (c: ChatRef) => (c.bot === a.bot && c.thread === a.from ? { ...c, thread: a.row.thread } : c);
+      const link = state.ui.runLink;
+      const ui = link ? { ...state.ui, runLink: { from: real(link.from), on: real(link.on) } } : state.ui;
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows }, ui: on ? { ...ui, thread: a.row.thread } : ui };
     }
     case "thread.splitWait":
       return touchChat(state, a.bot, (c) => (c.turn || c.pendingTurn ? c : { ...c, pendingTurn: a.id }));
@@ -3627,8 +3632,12 @@ function reduceAction(state: AppState, a: Action): AppState {
           ...(state.ui.view === "session" ? { sessionPanelTab: normalizeSessionTab(a.tab) } : {}),
         },
       };
-    case "ui.run":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", sessionPanelTab: "runs", runId: a.run } };
+    case "ui.run": {
+      const { selectedBot: bot, ui } = state;
+      const on = bot && ui.view !== "session" ? { bot, thread: ui.thread } : null;
+      const runLink = on && { from: a.from ?? on, on };
+      return { ...state, ui: { ...ui, panelOpen: true, panelTab: "runs", sessionPanelTab: "runs", runId: a.run, runLink } };
+    }
     case "ui.panelMax":
       return {
         ...state,
@@ -4524,8 +4533,9 @@ export interface Actions {
   togglePanel(open?: boolean): void;
   /** Open the side panel on one tab (Details, Terminal, Schedule, Worktrees, Diff). */
   setPanelTab(tab: PanelTabId): void;
-  /** Open the Runs tab on one run (null: the first in the list). */
-  openRun(run: string | null): void;
+  /** Open the Runs tab on one run (null: the first in the list). `from`: the chat the link was in; absent, the bot's
+   *  chat on screen. */
+  openRun(run: string | null, from?: ChatRef): void;
   /** Maximise the side panel in place (every pixel right of the sidebar) or restore it to its own width; `tab`
    *  also picks the tab it opens on. */
   setPanelMax(open: boolean, tab?: PanelTabId): void;
@@ -6626,9 +6636,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
+          // a snapshot from before `runLink`: the run was asked for in the conversation that comes back
+          const on = { bot: first, thread: back.thread ?? null };
+          const runLink = back.runLink !== undefined ? back.runLink : back.view === "session" ? null : { from: on, on };
           // a TERMINALS session comes back open (sessions/entry.ts)
           const session = SESSIONS_ENTRY && !moved ? back.session : null;
-          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
+          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, runLink, session } });
         } else if (back?.session && SESSIONS_ENTRY && !moved) dispatch({ type: "ui.session", id: back.session });
         if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
         // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
@@ -7136,7 +7149,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     botReady: (bot, provider) => bridge.request("bots.ready", provider ? { bot, provider } : { bot }),
     togglePanel: (open) => dispatch({ type: "ui.panel", open }),
     setPanelTab: (tab) => dispatch({ type: "ui.panelTab", tab }),
-    openRun: (run) => dispatch({ type: "ui.run", run }),
+    openRun: (run, from) => dispatch({ type: "ui.run", run, from }),
     setPanelMax: (open, tab) => dispatch({ type: "ui.panelMax", open, tab }),
     async draftTo(bot, text) {
       // selectBot switches to the main chat synchronously. Fill it before waiting for its history.

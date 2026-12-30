@@ -74,7 +74,7 @@ function autoOpen(bot: string, dagRun: string | undefined) {
   opened.set(bot, turn);
   if (typeof window === "undefined" || window.innerWidth < AUTO_OPEN_MIN_WIDTH) return;
   const since = (s.chats[bot]?.turn?.startedAt ?? Date.now()) / 1000 - 5;
-  st.actions.openRun(dagRun ?? null);
+  st.actions.openRun(dagRun ?? null, { bot, thread: null });
   if (dagRun) return;
   // a fan-out with no dag: its run is the newest delegate run that started in this turn, once the bridge lists it
   void refreshRuns(bot).then(() => {
