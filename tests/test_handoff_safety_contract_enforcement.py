@@ -406,6 +406,12 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "it, one `<installer root>/current/venv/bin/python -P -m omh.cli [homes, profile] [--resume <id>]` "
         "that opens the TUI again on the installed generation. Never reached from any prepared-handoff path."
     ),
+    "src/tui/antigravity.py": (
+        "Only --antigravity or /antigravity in a foreground TTY after the person's choice: installed agy "
+        "acp --process-per-session, plus --gemini-dir for named accounts and --log-file only in the "
+        "disposable storage check. Sign-in/out require confirmation. ACP over stdio, no shell, retries, credential "
+        "imports, delegated dispatch or provider fallback. See docs/OMH-TUI-BOUNDARY.md."
+    ),
     "src/tui/gateway.py": (
         "the OMH TUI's single gateway child: Hermes' own `tui_gateway`, spawned with the interpreter "
         "and import path Hermes' launcher handed the frontend, inside a foreground terminal the "

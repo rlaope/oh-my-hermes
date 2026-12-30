@@ -300,7 +300,8 @@ child boundary (`omh coding hermes-child dispatch`, which `paired-run` and
 `--final-review` reuse): one confirmed, isolated local Hermes process.
 Nothing else in OMH executes work: the OMH TUI below starts Hermes' own
 gateway for a terminal the person opened, and every model call, tool run and
-`!` shell command the person types there is Hermes' to run.
+`!` shell command the person types there is Hermes' to run. When the person
+switches that terminal to Google's Antigravity agent, they are `agy`'s to run.
 _Avoid_: implicit execution, background dispatch, counting the OMH TUI as an
 execution surface
 

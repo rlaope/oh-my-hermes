@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Use Google's Antigravity agent in the OMH terminal.** If you're signed in to
+  its `agy` CLI, type `/antigravity` in a chat or run `omh --antigravity`.
+  `/hermes` brings you back to the same Hermes chat, and `/hermes context` or
+  `/antigravity context` quotes the other chat's recent messages in a draft for
+  you to edit and send. To open a Hermes chat with Antigravity from the shell,
+  add `--resume <id>`. Google's agent keeps its own login, models, tools and
+  permissions. On Linux with `agy` 1.6.5, `/antigravity work` or
+  `--agy-account work` selects a separate file-based login for this visit.
+
 ## 7.0.3 - 2026-12-30
 
 - **Check the current edit before finishing.** OMH can flag stale test runs,

@@ -11,16 +11,20 @@ are handled by the entry point before the launch parser runs.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from ..paths import resolve_paths
 from ..system.stdin_probe import stdin_is_tty
+
+if TYPE_CHECKING:
+    from ..tui.agent_switch import Link
 
 
 def _paths(args: argparse.Namespace):
@@ -101,6 +105,17 @@ def add_top_level_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Bare launch only: open the terminal in an isolated git worktree.",
     )
+    parser.add_argument(
+        "--antigravity",
+        dest="tui_antigravity",
+        action="store_const",
+        const=True,
+        help="Bare launch only: chat with Google's agy agent. --resume takes an agy or exact local Hermes ID.",
+    )
+    parser.add_argument(
+        "--agy-account", dest="tui_agy_account", action="append", metavar="NAME",
+        help="With --antigravity: pick one local agy account for this visit (Linux). Defaults to main.",
+    )
 
 
 _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -109,6 +124,8 @@ _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
     ("tui_profile", "--profile"),
     ("tui_new", "--new"),
     ("tui_worktree", "--worktree"),
+    ("tui_antigravity", "--antigravity"),
+    ("tui_agy_account", "--agy-account"),
 )
 
 
@@ -149,6 +166,11 @@ def run_bare_launch(args: argparse.Namespace) -> int:
 
     `--new` only says not to reopen a dropped session, so it is refused beside `--resume` or `--continue`.
     """
+    if getattr(args, "tui_antigravity", None):
+        return _run_antigravity(args)
+    if getattr(args, "tui_agy_account", None) is not None:
+        print("omh: --agy-account requires --antigravity.", file=sys.stderr)
+        return 2
     if getattr(args, "tui_new", None) and (
         getattr(args, "tui_resume", None) is not None or getattr(args, "tui_continue", None) is not None
     ):
@@ -166,6 +188,41 @@ def run_bare_launch(args: argparse.Namespace) -> int:
         return launched
     _print_welcome()
     return 0
+
+
+def _run_antigravity(args: argparse.Namespace) -> int:
+    """Google's agy in this terminal, then the OMH TUI when the person asked for Hermes there (`/hermes`)."""
+    from ..tui.agent_switch import Link, valid_resume
+    from ..tui.antigravity import run
+    from ..tui.antigravity_accounts import MAIN, valid_name
+
+    selected = getattr(args, "tui_agy_account", None) or [MAIN]
+    if len(selected) != 1 or not valid_name(selected[0]):
+        print("omh: use one --agy-account NAME: 1–32 lowercase letters, digits or hyphens, starting with a letter. "
+              "The names accounts and context are reserved.", file=sys.stderr)
+        return 2
+    paths = _paths(args)
+    # Where Hermes' own launcher opens this launch: the chats looked in are the ones the way back can open.
+    home = _shared_launch_home(Path(paths.hermes_home), args.tui_profile)
+    if home is None or any(getattr(args, dest, None) is not None for dest in ("tui_new", "tui_worktree", "tui_continue")) or (
+        args.tui_resume is not None and not valid_resume(args.tui_resume)
+    ):
+        print("omh: --antigravity takes --agy-account NAME, --resume ID (agy or Hermes) and -p NAME.", file=sys.stderr)
+        return 2
+    result = run(replace(paths, omh_home=_tui_omh_home(args, paths), hermes_home=home), args.tui_resume,
+                 account=selected[0], other=_own_claim_home(args, paths), shell=("omh", *_home_argv(args), "--antigravity"))
+    if not isinstance(result, Link):
+        return result
+    # Only an explicit /hermes reaches here. Never forward the Google ID to Hermes.
+    args.tui_antigravity = args.tui_agy_account = None
+    args.tui_resume = result.hermes
+    args.tui_new = not result.hermes
+    args.tui_handoff = result
+    launched = _launch_hermes_tui(args)
+    if launched is None:
+        print("omh: could not open the Hermes TUI. No handoff sent.", file=sys.stderr)
+        return 1
+    return launched
 
 
 def _print_welcome() -> None:
@@ -469,11 +526,28 @@ def _launch_hermes_tui(args: argparse.Namespace) -> int | None:
     hermes = shutil.which("hermes")
     if not hermes:
         return None
-    _run_startup_update_check(args)
     paths = _paths(args)
-    if _auto_resume_applies(args, paths):
-        _claim_dropped_session(args, paths)
-    tui_home = _own_runtime_home(args, paths)
+    handoff: Link | None = getattr(args, "tui_handoff", None)  # a switch from another agent (`_run_antigravity`)
+    if handoff is None:
+        _run_startup_update_check(args)
+        if _auto_resume_applies(args, paths):
+            _claim_dropped_session(args, paths)
+        tui_home = _own_runtime_home(args, paths)
+    elif handoff.hermes:
+        # The exact owner was established before agy opened. Do not guess again or fail over to a different home.
+        tui_home = None
+        if not _same_home(handoff.paths.hermes_home, _shared_launch_home(Path(paths.hermes_home), args.tui_profile)):
+            other = _own_claim_home(args, paths)
+            if not other or not _same_home(other, handoff.paths.hermes_home):
+                return None
+            tui_home = _prepared_own_home(args, paths)
+            if tui_home is None:
+                return None
+    else:
+        # A new Hermes conversation belongs to the normal runtime, not a dropped session in that folder.
+        tui_home = _own_runtime_home(args, paths)
+        if tui_home is not None:
+            handoff.paths = replace(handoff.paths, hermes_home=tui_home)
     started_at = time.time()
     closed: list[tuple[str, str, tuple[str, ...]]] = []
     relaunch: list[tuple[Path, str]] = []
@@ -784,17 +858,23 @@ def _installer_generation() -> Path | None:
     return generation_of(Path(sys.prefix))
 
 
+def _home_argv(args: argparse.Namespace) -> list[str]:
+    """This launch's homes, scope and profile, for a command that opens in the same place."""
+    argv: list[str] = []
+    for value, flag in ((args.omh_home, "--omh-home"), (args.hermes_home, "--hermes-home"),
+                        (getattr(args, "scope", None), "--scope"), (getattr(args, "tui_profile", None), "--profile")):
+        if value:
+            argv += [flag, str(value)]
+    return argv
+
+
 def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, ...]]) -> list[str]:
     """The bare launch that reopens the session the TUI left for an update: this launch's homes, scope and profile,
     then `--resume <id>`; no `--resume` when nothing was said in it (Hermes keeps no such session to reopen) or the
     TUI recorded none, so a new session opens as at the first launch. `--continue` is not carried, and `--worktree`
     only when no `--resume` is: `--resume <id>` already points to the session and its recorded worktree cwd, while a
     new session from `omh -w` must open in a new worktree again, not in the checkout `omh` was started from."""
-    argv: list[str] = []
-    for value, flag in ((args.omh_home, "--omh-home"), (args.hermes_home, "--hermes-home"),
-                        (getattr(args, "scope", None), "--scope"), (getattr(args, "tui_profile", None), "--profile")):
-        if value:
-            argv += [flag, str(value)]
+    argv = _home_argv(args)
     session_id, hermes_home, _earlier = closed
     if session_id and not _nothing_said(Path(hermes_home) / "state.db", session_id, args):
         argv += ["--resume", session_id]
@@ -944,6 +1024,7 @@ def _run_terminal(
     blocker = _omh_tui_blocker(paths)
     said: list[str] = []
     launch_home = hermes_home or Path(paths.hermes_home)
+    handoff: Link | None = getattr(args, "tui_handoff", None)
     if not blocker:
         # The TUI and its gateway attach import from this generation until
         # they exit; the hold keeps `omh update`'s GC off it meanwhile. Known
@@ -974,6 +1055,8 @@ def _run_terminal(
                 bots_home=Path(paths.hermes_home) if hermes_home is not None else None,
                 worktree=bool(getattr(args, "tui_worktree", None)),
             )
+            if handoff is not None:
+                handoff.stage(sentinel.with_name("session"))
             child = subprocess.Popen([hermes, *_hermes_passthrough_argv(args, tui=True)], env=environment)
             returncode = int(child.wait())
             fell_back = fallback_requested(returncode, sentinel)
@@ -986,6 +1069,9 @@ def _run_terminal(
             # The person closed the session: Hermes printed no epilogue, and the shell sees the 0 it always did.
             return 0 if returncode == CLOSED_EXIT else returncode
         blocker = "the OMH TUI did not start (its reason is above)"
+    if handoff is not None:
+        print(f"omh: cannot switch to the Hermes TUI: {blocker}. No handoff sent.", file=sys.stderr)
+        return 1
     return _run_hermes_fallback(hermes, args, paths, blocker, said, hermes_home=launch_home,
                                 scrub=hermes_home is not None)
 
