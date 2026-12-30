@@ -13,7 +13,9 @@ import { ChatIcon, ChevronRight, LiveRing, ModelIcon, Spinner, Ticker } from "..
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t } from "../../i18n";
-import { modelName, runName } from "../../runs/format";
+import type { ChatRef } from "../../lib/runs";
+import { modelName } from "../../runs/format";
+import { pickRun } from "../../runs/pick";
 import { useBotRuns } from "../../runs/live";
 import { DiffView } from "./Work";
 import { AgentChat } from "../../harness/AgentChat";
@@ -237,6 +239,12 @@ export function subagentBot(s: AppState, key: string): string | null {
   return s.bots.some((b) => b.name === bot) ? bot : null;
 }
 
+/** The conversation a run link in the chat `key` is in: a dag run's short name means that conversation's run. */
+export function linkFrom(s: AppState, key: string): ChatRef {
+  const { bot, session } = chatTarget(key, botNames(s));
+  return { bot, thread: session ?? null };
+}
+
 /** One subagent's own session as a chat, under its card. `chat` is the key of the chat the card is in: a thread's or
  *  a folder chat's is `fold:<bot>:<session>`, and the session is read from the bot that key is of (the bridge knows
  *  bots, not chat keys, and finds the subagent in that bot's sessions by its goal or its `[dag:run/node]` mark). */
@@ -282,12 +290,13 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const waits = running && out.length > 0 && out.length === total - done && out.every((s) => waiting.has(s.id));
   const bar = progress(subs, total, waiting, now, live);
   const run = subs.find((s) => s.dag)?.dag?.run ?? null;
-  const open = () => getStore().actions.openRun(run ?? (fan.delegation ? `delegate:${fan.delegation}` : null));
+  const from = linkFrom(store, bot);
+  const open = () => getStore().actions.openRun(run ?? (fan.delegation ? `delegate:${fan.delegation}` : null), from);
   // the plan's own title, as its header in Plans says it ("Codex coexistence (live)"); the run's short name until
   // the runs are read
   const owner = subagentBot(store, bot);
   const runs = useBotRuns(owner ?? bot).runs;
-  const plan = run ? runs?.find((r) => runName(r.id) === run)?.title || run : null;
+  const plan = run && (pickRun(runs ?? [], run, from.thread, store.chats[from.bot]?.sessionId).run?.title || run);
   // one subagent's own session, opened in place under the card as a chat (Kami › that subagent › …)
   const [chat, setChat] = useState<SubagentRow | null>(null);
   // many subagents: the ones that need a look stay open, the finished ones fold into "+N done"

@@ -70,6 +70,7 @@ function snapshot(): ResumeSnap {
       panelTab: st.ui.panelTab,
       runsFull: st.ui.panelMax && !st.ui.chatPreview, // the maximised panel (the key predates it)
       runId: st.ui.runId,
+      runLink: st.ui.runLink,
       // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
       drafts: heldDrafts(st, allDrafts(), store.pendingHeld?.() ?? {}),
       sessions: list.map((r) => ({
@@ -129,8 +130,8 @@ function snapshot(): ResumeSnap {
   if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
-    const { bot, thread, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    const { bot, thread, panelOpen, panelTab, runsFull, runId, runLink } = previous;
+    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, runLink, drafts: { ...previous.drafts, ...snap.drafts } };
   }
   return snap;
 }

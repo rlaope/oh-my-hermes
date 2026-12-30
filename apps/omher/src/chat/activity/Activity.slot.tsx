@@ -9,7 +9,7 @@ import { ChevronRight, OmhBookIcon, SearchIcon, TerminalIcon } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
-import { FanoutCard, rowMs } from "./Subagents";
+import { FanoutCard, linkFrom, rowMs } from "./Subagents";
 import { DiffView, PlanList, ThinkingText } from "./Work";
 import { COMPUTER_TOOL, computerLine } from "./computerSteps";
 import { browserLine, isBrowserSentence } from "./browserSteps";
@@ -78,7 +78,7 @@ function LabelView({ label }: { label: Label }) {
 
 /** "Assigned `t8-site` to a subagent · working": one plain line per dag part a delegate_task handed out. The
  *  status is read-only (nothing here reassigns); the run link opens the Runs tab on that run. */
-function DagRows({ step, live }: { step: Step; live: boolean }) {
+function DagRows({ step, live, chat }: { step: Step; live: boolean; chat?: string }) {
   const running = step.endedAt === undefined;
   const status = step.stopped ? "stopped" : step.ok === false ? "failed" : running ? (live ? "working" : "stopped") : "returned";
   return (
@@ -94,7 +94,7 @@ function DagRows({ step, live }: { step: Step; live: boolean }) {
           <button
             type="button"
             className="act-dag-open"
-            onClick={() => getStore().actions.openRun(d.run)}
+            onClick={() => getStore().actions.openRun(d.run, chat ? linkFrom(getStore().getState(), chat) : undefined)}
             data-testid="activity-dag-open"
             title={t("plans.open", { name: d.run })}
           >
@@ -192,6 +192,7 @@ function LiveGlyph({ name = "" }: { name?: string }) {
  *  lines" for the rest. Each opened block copies, renders colour codes, and shows Raw. */
 export function StepRow({
   step,
+  chat,
   live,
   now,
   io,
@@ -202,6 +203,8 @@ export function StepRow({
   disclosure,
 }: {
   step: Step;
+  /** The key of the chat the step is in, for its run links; absent, they are of the conversation on screen. */
+  chat?: string;
   live: boolean;
   now: number;
   io?: { input: string; result: string };
@@ -213,7 +216,7 @@ export function StepRow({
 }) {
   // a file edit that carries its change opens to it (closed by default: a long change never moves the chat)
   const [localOpen, setLocalOpen] = useState(false);
-  if (step.name === "delegate_task" && step.dag?.length) return <DagRows step={step} live={live} />;
+  if (step.name === "delegate_task" && step.dag?.length) return <DagRows step={step} live={live} chat={chat} />;
   const stopped = !!step.stopped;
   const failed = step.ok === false && !stopped;
   const running = step.endedAt === undefined;
@@ -379,8 +382,9 @@ export function StepRow({
   );
 }
 
-function GroupRow({ steps, label, live, now, disclosureFor, shotOf, files }: {
+function GroupRow({ steps, chat, label, live, now, disclosureFor, shotOf, files }: {
   steps: Step[];
+  chat: string;
   label?: string;
   live: boolean;
   now: number;
@@ -413,7 +417,7 @@ function GroupRow({ steps, label, live, now, disclosureFor, shotOf, files }: {
         <div className={`act-grp-in${skillGroup ? " act-grp-skills" : ""}`} data-testid="activity-group-steps">
           {steps.map((s) => (
             <StepRow
-              key={s.id} step={s} live={live} now={now} grouped
+              key={s.id} step={s} chat={chat} live={live} now={now} grouped
               shot={s.untimed ? undefined : shotOf(s.id)}
               file={files?.get(s)}
               disclosure={files?.has(s) ? disclosureFor(s) : undefined}
@@ -663,6 +667,7 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
               <GroupRow
                 key={e.steps[0].id}
                 steps={e.steps}
+                chat={bot}
                 label={e.label}
                 live={live}
                 now={now}
@@ -674,6 +679,7 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
               <StepRow
                 key={e.step.id}
                 step={e.step}
+                chat={bot}
                 file={files?.get(e.step)}
                 live={live}
                 now={now}
