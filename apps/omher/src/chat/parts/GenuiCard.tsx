@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../i18n";
 import type { GenuiTaskCard } from "../../lib/protocol";
 import { getStore, useBridgeConnection } from "../../state/store";
 import "./genui.css";
 
 const directive = /^::genui\{id="([a-f0-9]{16})"\}$/;
-export const GENUI_FALLBACK = "Open this conversation in Hermes Desktop to view the GenUI card.";
 type ParagraphNode = {
   type: string;
   children?: Array<{ type: string }>;
@@ -27,12 +27,17 @@ export function remarkGenui() {
 }
 
 export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: string }) {
-  const [card, setCard] = useState<GenuiTaskCard | null>(null);
+  const [card, setCard] = useState<GenuiTaskCard | null>();
   const container = useRef<HTMLDivElement>(null);
   const connection = useBridgeConnection();
   useEffect(() => {
     const el = container.current;
-    if (!el || connection === null || typeof IntersectionObserver === "undefined") return;
+    // Only the first read shows a loading message. Later misses keep the last good revision.
+    const unavailable = () => setCard((prior) => prior ?? null);
+    if (!el || connection === null || typeof IntersectionObserver === "undefined") {
+      unavailable();
+      return;
+    }
     let disposed = false;
     let visible = false;
     let pending = false;
@@ -49,9 +54,11 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
         if (newest) {
           setCard((prior) => !prior || newest.rev > prior.rev ? newest : prior);
           delay = 1500;
+        } else {
+          unavailable();
         }
       } catch {
-        // Keep the last good card even if a read or the connection briefly fails.
+        if (!disposed) unavailable();
       } finally {
         pending = false;
         if (active()) timer = setTimeout(refresh, delay);
@@ -86,7 +93,7 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
             </li>
           ))}</ol>}
         </section>
-      ) : <p>{GENUI_FALLBACK}</p>}
+      ) : <p aria-busy={card === undefined}>{card === undefined ? t("tl.loading") : t("chat.genuiUnavailable")}</p>}
     </div>
   );
 }

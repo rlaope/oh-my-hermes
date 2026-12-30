@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DICT, LANGS, setLang } from "../../i18n";
+import * as store from "../../state/store";
 import { Markdown } from "./Markdown";
 import { MentionContext } from "./Mention";
 
@@ -10,6 +12,28 @@ const html = (text: string) => renderToStaticMarkup(<Markdown text={text} allowI
 
 describe("Hermes GenUI markers", () => {
   const marker = '::genui{id="6798b134d5471540"}';
+
+  afterEach(() => setLang("en"));
+
+  it.each(LANGS)("explains an unavailable card in %s without displaying its key", (language) => {
+    setLang(language);
+    const result = html(marker);
+    expect(result).toContain(DICT[language]["chat.genuiUnavailable"]);
+    expect(result).not.toContain("6798b134d5471540");
+  });
+
+  it.each(LANGS)("shows only the loading message before a local card's first response in %s", (language) => {
+    setLang(language);
+    const connection = vi.spyOn(store, "useBridgeConnection").mockReturnValue(1);
+    try {
+      const result = renderToStaticMarkup(<Markdown text={marker} genuiBot="kami" />);
+      expect(result).toContain(DICT[language]["tl.loading"]);
+      expect(result).not.toContain(DICT[language]["chat.genuiUnavailable"]);
+      expect(result).not.toContain("6798b134d5471540");
+    } finally {
+      connection.mockRestore();
+    }
+  });
 
   it("explains a standalone card marker while keeping the answer", () => {
     const result = html(`${marker}\n\nThe board read succeeded.`);

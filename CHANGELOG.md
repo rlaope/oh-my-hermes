@@ -15,6 +15,10 @@ All notable changes will be documented here.
   permissions. On Linux with `agy` 1.6.5 or 1.6.6, `/antigravity work` or
   `--agy-account work` selects a separate file-based login for this visit.
 
+- **See when a GenUI card is loading.** Chat shows a translated message if it
+  cannot display a card. Bot previews and screen readers now say GenUI
+  without spelling out the card key. (#4328)
+
 ## 7.0.3 - 2026-12-30
 
 - **Check the current edit before finishing.** OMH can flag stale test runs,

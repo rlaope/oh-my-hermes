@@ -9,6 +9,14 @@ import { cadence, isFailure, statusText } from "./format";
 afterEach(() => setLang("en"));
 
 describe("sidebar preview", () => {
+  it("shows GenUI instead of a standalone card key, preserving prose and examples", () => {
+    const marker = '::genui{id="0123456789abcdef"}';
+    expect(plain(marker)).toBe("GenUI");
+    expect(plain(`Result\r\n\r\n${marker}\r\n\r\nNext`)).toBe("Result GenUI Next");
+    expect(plain(`Example: ${marker}`)).toBe(`Example: ${marker}`);
+    expect(plain('::genui{id="bad"}')).toBe('::genui{id="bad"}');
+  });
+
   it("drops list markers at a line's start, keeps hyphens inside words", () => {
     expect(plain("Links from today's work:\n- Fix PR rlaope/oh-my-hermes\n- Code")).toBe("Links from today's work: Fix PR rlaope/oh-my-hermes Code");
     expect(plain("1. first\n2) second\n* third\n+ fourth")).toBe("first second third fourth");
