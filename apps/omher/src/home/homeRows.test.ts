@@ -143,9 +143,16 @@ describe("running", () => {
     expect(h.running[0]).toMatchObject({ kind: "plan", name: "p1", nodes: { done: 7, total: 12, failed: 0 }, at: NOW - 5 * MIN });
   });
 
-  it("a stale or cancelled plan is not running", () => {
-    const h = home({ plans: [plan("s", { stale: true }), plan("c", { state: "cancelled", ended: (NOW - MIN) / 1000 })] });
+  it("a stale, cancelled or paused plan is not running, done or failed", () => {
+    const h = home({ plans: [plan("s", { stale: true }), plan("c", { state: "cancelled", ended: (NOW - MIN) / 1000 }), plan("p", { state: "paused", updated: (NOW - MIN) / 1000 })] });
     expect(h.running).toEqual([]);
+    expect(h.recent).toEqual([]);
+    expect(h.failed).toEqual([]);
+  });
+  it("a plan that needs a repair or stopped is failed, never done", () => {
+    const at = { updated: (NOW - MIN) / 1000, counts: { nodes: 2, done: 1, running: 0, failed: 0 } };
+    const h = home({ plans: [plan("n", { state: "needs_repair", ...at }), plan("x", { state: "stopped", ...at })] });
+    expect(keys(h.failed).sort()).toEqual(["plan:kami:n", "plan:kami:x"]);
     expect(h.recent).toEqual([]);
   });
 });

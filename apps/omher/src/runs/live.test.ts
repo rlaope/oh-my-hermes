@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { BridgeEvent } from "../lib/protocol";
-import { useRunsPoll } from "./live";
+import { HELD_POLL_MS, LIVE_POLL_MS, refreshRuns, useRunsPoll } from "./live";
 
 let event: (ev: BridgeEvent) => void;
 const reads = vi.fn(async () => ({ runs: [] }));
@@ -39,6 +39,23 @@ it("refreshes Plans for a thread's delegation without opening the main chat pane
     event({ ...start, session: undefined });
     expect(inspectMainChat).toHaveBeenCalledTimes(1);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reads a paused or repairable run again slowly, and a finished one not at all", async () => {
+  vi.stubGlobal("document", { addEventListener: () => {} });
+  const every = vi.spyOn(globalThis, "setInterval").mockReturnValue(0 as never);
+  try {
+    for (const [state, ms] of [["paused", HELD_POLL_MS], ["needs_repair", HELD_POLL_MS], ["running", LIVE_POLL_MS], ["stopped", null], ["done", null]] as const) {
+      reads.mockResolvedValue({ runs: [{ id: "r", state, updated: 1 }] } as never);
+      await refreshRuns(state);
+      every.mockClear();
+      useRunsPoll(state);
+      expect(every.mock.calls.map((c) => c[1]), state).toEqual(ms === null ? [] : [ms]);
+    }
+  } finally {
+    every.mockRestore();
     vi.unstubAllGlobals();
   }
 });

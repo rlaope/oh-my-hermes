@@ -312,6 +312,10 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
 
 Use `--accent-fill` under on-accent text and reserve the original gradient for decorative surfaces when it would lower contrast. The `--focus-ring` token separates keyboard focus from neutral dialog borders. Check all eight palettes in dark and light modes.
 
+### Selected-text quote
+
+A selection within one completed Bot Chat answer can show one compact action above the selection (below it if clipped). Borrow the OpenClaw reference’s near-selection placement and single-line button treatment, not its palette or other actions. Use omher’s opaque `--pop`, `--line`, `--ink` and `--r` tokens, with the standard focus ring and no animation. Activating the button stages a removable “1 quote” chip above the message field, like the reference’s comment chip. The quoted text is available in the chip’s preview, separate from the draft. Focus returns to the composer; the action never sends. Selections spanning messages or outside visible answer text show no action.
+
 ## Motion & Interaction
 
 - **Working bot faces:** Only the live face in a conversation, the bot row and the compact dock follow observed work. Built-ins move their eyes and hands; a custom picture keeps its crop with a moving corner icon. Pause redundant ring motion while the face moves. An open request takes precedence over the pose. Keep completed messages still and use static poses under reduced motion.

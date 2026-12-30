@@ -52,6 +52,26 @@ class MessageReply(fx.BridgeCase):
             [waiting] = fx.ob.pending_turns(pending, thread_replies=True)[2]
             self.assertEqual((waiting["text"], waiting["message_reply"]), ("yes", ref))
 
+    async def test_thread_excerpt_stays_in_thread_and_round_trips_once(self):
+        async with ThreadEnv() as env:
+            ws = await self.open(env)
+            await ws.req("chat.open", bot="kami")
+            thread = (await ws.req("thread.create", bot="kami", title="Only here"))["result"]["thread"]
+            opened = (await ws.req("thread.open", bot="kami", thread=thread))["result"]
+            answer = opened["messages"][-1]
+            ref = {"id": answer["id"], "stamp": answer["reply_stamp"], "request": str(uuid.uuid4()), "excerpt": "ans"}
+            client = env.clients["kami"]
+            client.history[f"rt-{thread}"] = [{"role": "user", "row_id": 1, "text": "first"},
+                                              {"role": "assistant", "row_id": 2, "text": "answer"}]
+            for _ in range(2):
+                result = await ws.req("chat.send", bot="kami", session=thread, text="why?", message_reply=ref)
+                self.assertTrue(result["ok"], result)
+            [call] = client.find("prompt.submit")
+            self.assertEqual(call["session_id"], f"rt-{thread}")
+            self.assertIn(fx.ob._THREAD_REPLY_NOTE, call["text"])
+            self.assertEqual(fx.ob._shown_reply(call["text"]), ("why?", ref))
+            self.assertEqual(json.loads(call["text"].splitlines()[-1])["quote"], "ans")
+
     async def test_invalid_or_mixed_never_submits(self):
         async with fx.Env() as env:
             ws = await self.open(env)
@@ -96,6 +116,30 @@ class MessageReply(fx.BridgeCase):
             # Regular folder chats must not strip the reply envelope in pending_turns.
             [folder_waiting] = fx.ob.pending_turns(pending)[2]
             self.assertNotIn("message_reply", folder_waiting)
+
+    async def test_selected_excerpt_keeps_message_separate_and_restores_reference(self):
+        async with fx.Env() as env:
+            ws = await self.open(env)
+            opened = await ws.req("chat.open", bot="kami")
+            a = opened["result"]["messages"][-1]
+            target = {"id": a["id"], "stamp": a["reply_stamp"], "request": str(uuid.uuid4())}
+            client = env.clients["kami"]
+            client.history[fx.MAIN_RUNTIME] = [{"role": "user", "row_id": 1, "text": "hi"},
+                                               {"role": "assistant", "row_id": 3, "text": "hello"}]
+            for excerpt in (" ", False, "x" * (fx.ob._REPLY_EXCERPT_MAX + 1)):
+                result = await ws.req("chat.send", bot="kami", text="why?", message_reply={**target, "excerpt": excerpt})
+                self.assertFalse(result["ok"], result)
+            self.assertEqual(client.find("prompt.submit"), [])
+            ref = {**target, "excerpt": "ell"}
+            result = await ws.req("chat.send", bot="kami", text="why?", message_reply=ref)
+            self.assertTrue(result["ok"], result)
+            [call] = client.find("prompt.submit")
+            self.assertEqual(call["text"].split(fx.ob._REPLY_NOTE, 1)[0], "why?")
+            self.assertEqual(json.loads(call["text"].splitlines()[-1]), {"target": target, "quote": "ell", "selected": True})
+            self.assertEqual(fx.ob._shown_reply(call["text"]), ("why?", ref))
+            changed = await ws.req("chat.send", bot="kami", text="why?", message_reply={**ref, "excerpt": "he"})
+            self.assertFalse(changed["ok"], changed)
+            self.assertEqual(len(client.find("prompt.submit")), 1)
 
     async def test_same_words_wrong_bot_removed_hidden_mixed_and_duplicate(self):
         async with fx.Env(profiles=("kami", "other")) as env:
