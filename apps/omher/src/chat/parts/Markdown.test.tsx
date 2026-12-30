@@ -8,6 +8,24 @@ vi.mock("react-markdown", { spy: true });
 
 const html = (text: string) => renderToStaticMarkup(<Markdown text={text} allowImages={false} />);
 
+describe("Hermes GenUI markers", () => {
+  const marker = '::genui{id="6798b134d5471540"}';
+
+  it("explains a standalone card marker while keeping the answer", () => {
+    const result = html(`${marker}\n\nThe board read succeeded.`);
+    expect(result).toContain("Open this conversation in Hermes Desktop to view the GenUI card.");
+    expect(result).toContain("The board read succeeded.");
+    expect(result).not.toContain("::genui");
+  });
+
+  it("leaves quoted, fenced, inline, escaped, and invalid markers literal", () => {
+    for (const text of [`> ${marker}`, `\`\`\`\n${marker}\n\`\`\``, `Example: ${marker}`, `\\${marker}`, '::genui{id="wrong"}']) {
+      expect(html(text)).toContain("::genui");
+      expect(html(text)).not.toContain("view the GenUI card");
+    }
+  });
+});
+
 describe("single-paragraph bot replies", () => {
   it("renders plain text and one space-delimited strong span like Markdown without creating a processor", () => {
     const replies = [

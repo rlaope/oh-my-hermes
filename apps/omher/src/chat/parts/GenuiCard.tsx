@@ -4,6 +4,7 @@ import { getStore, useBridgeConnection } from "../../state/store";
 import "./genui.css";
 
 const directive = /^::genui\{id="([a-f0-9]{16})"\}$/;
+export const GENUI_FALLBACK = "Open this conversation in Hermes Desktop to view the GenUI card.";
 type ParagraphNode = {
   type: string;
   children?: Array<{ type: string }>;
@@ -41,19 +42,19 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
       clearTimeout(timer);
       if (pending || !active()) return;
       pending = true;
+      let delay = 5000;
       try {
         const { card: newest } = await getStore().actions.genuiComponent(bot, componentKey);
         if (disposed) return;
-        if (!newest) {
-          setCard(null);
-          return;
+        if (newest) {
+          setCard((prior) => !prior || newest.rev > prior.rev ? newest : prior);
+          delay = 1500;
         }
-        setCard((prior) => !prior || newest.rev > prior.rev ? newest : prior);
-        if (active()) timer = setTimeout(refresh, 1500);
       } catch {
-        // A disconnected or older bridge leaves the directive readable. Reconnection retries.
+        // Keep the last good card even if a read or the connection briefly fails.
       } finally {
         pending = false;
+        if (active()) timer = setTimeout(refresh, delay);
       }
     };
     const observer = new IntersectionObserver((entries) => {
@@ -72,7 +73,6 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
     };
   }, [bot, componentKey, connection]);
 
-  const fallback = `::genui{id="${componentKey}"}`;
   return (
     <div ref={container}>
       {card ? (
@@ -86,7 +86,7 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
             </li>
           ))}</ol>}
         </section>
-      ) : <p>{fallback}</p>}
+      ) : <p>{GENUI_FALLBACK}</p>}
     </div>
   );
 }
