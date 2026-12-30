@@ -199,6 +199,11 @@ def clusters_as_written(text: str) -> list[str]:
     return list(text) if text.isascii() else _segment(text)
 
 
+def without_last_cluster(text: str) -> str:
+    """What Backspace at the end of `text` leaves: the last cluster gone whole, the rest in its own code points."""
+    return "".join(clusters_as_written(text)[:-1])
+
+
 def _ascii_width(text: str) -> int:
     """Cells of ASCII text: one per printable character, none for a control or DEL."""
     return len(text) if text.isprintable() else sum(1 for ch in text if ch.isprintable())

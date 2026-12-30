@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import unicodedata
 import unittest
 from collections import Counter
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from _vt_screen import VTScreen
 from omh.tui.bot_board import BotBoard
 from omh.tui.dag_pager import DagPager
 from omh.tui.diff_pager import DiffPager
-from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key
+from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key, Paste
 from omh.tui.pager import HISTORY_BLOCKS_KEPT, HistoryPager, Pager
 from omh.tui.shortcuts import KeysPager
 from omh.tui.style import Line, Span
@@ -352,6 +353,16 @@ class PagerVimNavAndSearchTests(unittest.TestCase):
         self.assertTrue(pager.handle_key(Key(ESCAPE), 3))
         self.assertFalse(pager.search_active)
         self.assertEqual(pager._search_query, "")
+
+    def test_slash_search_finds_equivalent_text_and_backspace_takes_a_whole_glyph(self) -> None:
+        for stored, asked in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(stored=stored, asked=asked):
+                pager = Pager("log", rows("foo", unicodedata.normalize(stored, "한글 검색"), "baz"))
+                pager.handle_key(key("/"), 3)
+                pager.handle_key(Paste(unicodedata.normalize(asked, "검색")), 3)
+                self.assertEqual(pager._search_matches, [1])
+                pager.handle_key(Key(BACKSPACE), 3)
+                self.assertEqual(pager._search_query, unicodedata.normalize(asked, "검"))
 
     def test_history_pager_opts_out_of_slash_search_and_keeps_ctrl_nav(self) -> None:
         calls: list[tuple[int, int]] = []
