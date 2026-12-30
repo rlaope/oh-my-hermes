@@ -178,6 +178,18 @@ class ReadOnlyFilesAndPrTests(unittest.TestCase):
         self.assertIn("disk_total_bytes", tel)
         self.assertIsInstance(tel["ts"], int)
 
+    def test_files_codegraph_is_read_only_and_enforces_workspace_root(self) -> None:
+        (self.repo / "alpha.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+        (self.repo / "beta.py").write_text("import alpha\n\ndef run():\n    return alpha.greet()\n", encoding="utf-8")
+        res = asyncio.run(self.bridge.op_files_codegraph({"cwd": str(self.repo), "max_nodes": 50}))
+        self.assertEqual(res["schema_version"], "omh_codegraph_view/v1")
+        self.assertEqual(res["truth_level"], "static_analysis_hint")
+        by_path = {n["path"]: n for n in res["nodes"]}
+        self.assertIn("alpha.py", by_path)
+        self.assertEqual(by_path["alpha.py"]["imported_by_count"], 1)
+        with self.assertRaises(ob.BridgeError):
+            asyncio.run(self.bridge.op_files_codegraph({"cwd": str(self.repo), "max_nodes": 9999}))
+
 
 if __name__ == "__main__":
     unittest.main()

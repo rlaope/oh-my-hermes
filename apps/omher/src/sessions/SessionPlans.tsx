@@ -9,6 +9,7 @@ import { useNow } from "../elsewhere/useNow";
 import { useNarrow } from "../app/narrow";
 import { putPlanDraft } from "../app/drafts";
 import { FilesTab } from "../files/FilesTab";
+import { CodeGraphTab } from "../codegraph/CodeGraphTab";
 import { PullRequestTab } from "../elsewhere/PullRequestTab";
 import { isMac } from "../app/shortcuts";
 import { t } from "../i18n";
@@ -52,7 +53,7 @@ import "../elsewhere/elsewhere.css";
 import "../runs/runs.css";
 
 const SESSION_TABS = TABS.filter(
-  (tab) => tab.id === "details" || tab.id === "terminal" || tab.id === "worktrees" || tab.id === "diff" || tab.id === "pr" || tab.id === "files" || tab.id === "runs",
+  (tab) => tab.id === "details" || tab.id === "terminal" || tab.id === "worktrees" || tab.id === "diff" || tab.id === "pr" || tab.id === "files" || tab.id === "codegraph" || tab.id === "runs",
 );
 
 function ChevronSvg({ up }: { up: boolean }) {
@@ -482,7 +483,7 @@ export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Ch
     return (
       <div className={`details-in ew-panel${tab === "details" ? "" : " pn-wide"}`} data-testid="details-panel" data-tab={tab}>
         {head}
-        <div className="pn-scroll">
+        <div className={`pn-scroll${tab === "codegraph" ? " pn-scroll-fill" : ""}`}>
           {tab === "details" && (
             <div className="pn-body" data-testid="panel-details">
               <SplitMap rec={rec} />
@@ -494,6 +495,7 @@ export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Ch
           {tab === "diff" && <DiffTab session={sessionSource} path={diffPath} onPick={setDiffPath} />}
           {narrow && tab === "pr" && <PullRequestTab cwd={cwd} sessionId={rec.id} path={diffPath} />}
           {narrow && tab === "files" && <FilesTab cwd={cwd} sessionId={rec.id} />}
+          {tab === "codegraph" && <CodeGraphTab cwd={cwd} draftKey={sessionSource.draftKey} onOpenDiff={openDiff} />}
         </div>
       </div>
     );

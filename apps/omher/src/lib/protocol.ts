@@ -2050,6 +2050,10 @@ export interface OpMap {
     params: { bot?: string; cwd?: string; path: string; offset?: number; length?: number };
     result: FilesReadResult;
   };
+  "files.codegraph": {
+    params: { bot?: string; cwd?: string; max_nodes?: number; include_cochange?: boolean; force?: boolean };
+    result: CodeGraphResult;
+  };
   /** Read-only session DAG runs. */
   "runs.session_list": { params: { link?: string; bot?: string; session?: string }; result: { runs: AgentRunSummary[] } };
   "runs.session_get": { params: { link?: string; bot?: string; session?: string; run: string }; result: RunDetail };
@@ -2789,6 +2793,75 @@ export interface FilesSearchResult {
   root: string;
   entries: WorkspaceFileEntry[];
   truncated: boolean;
+}
+
+export interface CodeGraphGroup {
+  name: string;
+  shown: number;
+  total: number;
+}
+
+export interface CodeGraphAffectedTest {
+  path: string;
+  distance: number;
+}
+
+export interface CodeGraphCochange {
+  path: string;
+  count: number;
+  ratio: number;
+  changed: boolean;
+}
+
+export interface CodeGraphNode {
+  path: string;
+  name: string;
+  group: string;
+  kind: "python" | "typescript" | string;
+  lines: number;
+  imports_count: number;
+  imported_by_count: number;
+  symbol_count: number;
+  symbols: string[];
+  entrypoint_tags: string[];
+  is_test: boolean;
+  changed: boolean;
+  rank: number;
+  imports: string[];
+  imported_by: string[];
+  affected_tests: CodeGraphAffectedTest[];
+  cochange: CodeGraphCochange[];
+}
+
+export interface CodeGraphEdge {
+  source: string;
+  target: string;
+}
+
+export interface CodeGraphStats {
+  total_files: number;
+  shown_files: number;
+  python_files: number;
+  typescript_files: number;
+  symbol_count: number;
+  total_edges: number;
+  shown_edges: number;
+  changed_count: number;
+  group_count: number;
+}
+
+export interface CodeGraphResult {
+  schema_version: string;
+  truth_level: string;
+  repo_root: string;
+  generated_at: string;
+  stats: CodeGraphStats;
+  groups: CodeGraphGroup[];
+  nodes: CodeGraphNode[];
+  edges: CodeGraphEdge[];
+  changed_files: string[];
+  warnings: string[];
+  claim_boundary: string;
 }
 
 export type FilesReadResult =

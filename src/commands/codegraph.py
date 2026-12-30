@@ -15,6 +15,7 @@ from ..codegraph import (
     write_codegraph_artifact,
 )
 from ..codegraph.scanner import build_overview
+from ..codegraph.view import DEFAULT_VIEW_MAX_NODES, build_codegraph_view, render_view_text
 from ..codegraph.selection import _resolve_changed_path
 from ..codegraph.uml import (
     DEFAULT_DEPTH,
@@ -71,6 +72,19 @@ def cmd_codegraph_tests(args: argparse.Namespace) -> int:
         payload = select_tests_for_changes(graph, list(args.changed))
     if not _print_requested_json(args, payload):
         print(render_test_selection_text(payload))
+    return 0
+
+
+def cmd_codegraph_view(args: argparse.Namespace) -> int:
+    with command_errors(OSError, ValueError):
+        payload = build_codegraph_view(
+            args.repo,
+            max_nodes=args.max_nodes,
+            include_cochange=not args.no_cochange,
+            force=args.force,
+        )
+    if not _print_requested_json(args, payload):
+        print(render_view_text(payload))
     return 0
 
 
@@ -171,3 +185,20 @@ def _add_codegraph_commands(sub) -> None:
     uml.add_argument("--title", default="", help="Diagram title override.")
     uml.add_argument("--output", default="", help="Write the PlantUML source here instead of stdout.")
     add_flag(uml, "--json", "Print model, source, and render plan as JSON.")
+
+    view = add_command(
+        codegraph_sub,
+        "view",
+        cmd_codegraph_view,
+        "Build a bounded interactive codegraph view payload with git co-change and affected tests.",
+    )
+    view.add_argument("--repo", default=".", help="Repository root to scan.")
+    view.add_argument(
+        "--max-nodes",
+        type=int,
+        default=DEFAULT_VIEW_MAX_NODES,
+        help="Maximum number of prioritized files included in the view payload.",
+    )
+    add_flag(view, "--no-cochange", "Skip local git co-change history lookup.")
+    add_flag(view, "--force", "Re-parse every file and refresh the per-file cache.")
+    add_flag(view, "--json", "Print the view payload as JSON.")
