@@ -9,8 +9,10 @@ All notable changes will be documented here.
   `/hermes` brings you back to the same Hermes chat, and `/hermes context` or
   `/antigravity context` quotes the other chat's recent messages in a draft for
   you to edit and send. To open a Hermes chat with Antigravity from the shell,
-  add `--resume <id>`. Google's agent keeps its own login, models, tools and
-  permissions. On Linux with `agy` 1.6.5, `/antigravity work` or
+  add `--resume <id>`. Press Tab to find and insert commands, or Ctrl+G and
+  Ctrl+T to choose a model and thinking level without losing your draft.
+  Google's agent keeps its own login, models, tools and
+  permissions. On Linux with `agy` 1.6.5 or 1.6.6, `/antigravity work` or
   `--agy-account work` selects a separate file-based login for this visit.
 
 ## 7.0.3 - 2026-12-30
