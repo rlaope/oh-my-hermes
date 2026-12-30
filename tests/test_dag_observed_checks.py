@@ -18,8 +18,12 @@ from omh.plugin_bundle.omh import dag_run, desktop_runs, kanban_dag_evidence as 
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_subagent_stop
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 from omh.plugin_bundle.omh.tools import dag_tool, evidence_tool
-from omh.tui.dag_block import _criteria_count
+from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
+from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
+from omh.plugin_bundle.omh.tools.run_summary_tool import _dag_goal
+from omh.tui.dag_block import moment
 from omh.tui.dag_evidence import evidence, read_step_evidence
+from omh.tui.panels import dag_run_summary
 
 CHECK = "python -m unittest test_gate"
 PASS = "import unittest\nclass Gate(unittest.TestCase):\n    def test_gate(self): self.assertTrue(True)\n"
@@ -284,6 +288,29 @@ class Unavailable(unittest.TestCase):
             self.assertTrue(self.probe()["passed"])
             self.refused("missing")
 
+    def test_a_person_reads_verified_only_when_omh_saw_every_criterion_pass(self):
+        seen = dict(CRITERIA[0], check=CHECK)
+        for run, criteria, words in (
+                ("seen", [seen], "verified · 1/1 criteria met (1 observed, 0 reported)"),
+                ("mixed", [seen, CRITERIA[1]], "reported · 2/2 criteria met (1 observed, 1 reported)"),
+                ("told", CRITERIA, "reported · 2/2 criteria met (0 observed, 2 reported)")):
+            with self.subTest(run=run):
+                call(action="define", run=run, nodes=NODES, criteria=criteria)
+                handoff(self.home, run, "build")
+                call(action="settle", run=run, node="build", outcome="accepted")
+                handoff(self.home, run, "check", ALL_MET)
+                self.assertTrue(self.probe()["passed"])
+                done = call(action="settle", run=run, node="check", outcome="accepted")
+                self.assertEqual(done["verdict"], "verified", "the stored verdict stays")
+                graph = build_delegation_graph(self.home.omh, self.home.hermes, PARENT)
+                page = desktop_runs.run_detail(self.home.omh, self.home.hermes, ledger_key(PARENT), run)["run"]
+                self.assertEqual(moment({"name": "omh_dag", "result": json.dumps(done)}, set())[0], f"end · done · {words}")
+                self.assertEqual(dag_run_summary(graph).partition("done 2/2 · ")[2], words)
+                self.assertTrue(end_block(graph, lanes_of(graph)).splitlines()[1].endswith(f"ended · {words}"))
+                self.assertEqual(_dag_goal(self.home.omh, self.home.hermes, PARENT)[1], words)
+                self.assertEqual(page["verdict"], words.partition(" · ")[0])
+                self.assertEqual("report the goal met on a helper's word" in done["say"], run != "seen")
+
     def test_child_receipt_and_mixed_status(self):
         self.open_check()
         child_started(self.home, "feat", "check")
@@ -302,7 +329,7 @@ class Unavailable(unittest.TestCase):
         self.assertIs(attempt["verify_ran"], True)
         detail = desktop_runs.run_detail(self.home.omh, self.home.hermes, ledger_key(PARENT), "feat")
         self.assertEqual([i["evidence"] for i in detail["run"]["criteria"]], ["observed", "reported"])
-        self.assertIn("1 observed", _criteria_count(status)[0])
+        self.assertIn("1 observed", moment({"name": "omh_dag", "result": json.dumps(done)}, set())[0])
         step = read_step_evidence(self.home.omh, PARENT, "d:feat:check")
         body = evidence({}, "", step)[1]
         assert_contains(self, body, "api: met observed", "docs: met reported")

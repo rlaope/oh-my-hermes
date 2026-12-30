@@ -472,18 +472,19 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertIn("stays in_progress", _state_kept({**record, "source": NATIVE_TODO_SOURCE}, 1, "done"))
 
     def test_adoption_keeps_every_omh_todo_field(self):
-        # A finished planning plan is not held, so an identical native list
+        # A stale accepted plan is not held, so an identical native list
         # adopts it; the stage and title it carried stay on the record.
         _ = self.omh_todo(
             {
                 "action": "set",
                 "title": "Reviewed plan",
                 "items": [{"text": "options and tradeoffs", "state": "done"}],
-                "plan_stage": PLAN_STAGE_AWAITING_ACCEPTANCE,
+                "plan_stage": PLAN_STAGE_ACCEPTED,
             }
         )
+        self.age(minutes=25 * 60)
         self.assertEqual(self.project([native("1", "options and tradeoffs", "completed")]), "adopted")
-        self.assertEqual(self.stored()["plan_stage"], PLAN_STAGE_AWAITING_ACCEPTANCE)
+        self.assertEqual(self.stored()["plan_stage"], PLAN_STAGE_ACCEPTED)
         self.assertEqual(self.stored()["title"], "Reviewed plan")
 
     def test_an_identical_native_list_adopts_an_omh_todo_plan(self):
@@ -725,15 +726,26 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
         self.assertEqual(self.stored(), before)
 
-    def test_a_stale_held_plan_holds_nothing(self):
+    def test_a_plan_awaiting_acceptance_is_held_finished_and_a_day_later(self):
         _ = self.omh_todo(
             {
                 "action": "set",
-                "items": [{"text": "options and tradeoffs", "state": "active"}],
+                "items": [{"text": "options and tradeoffs", "state": "done"}],
                 "plan_stage": PLAN_STAGE_AWAITING_ACCEPTANCE,
             }
         )
+        self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
         self.age(minutes=25 * 60)
+        self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
+
+    def test_a_stale_or_finished_template_plan_holds_nothing(self):
+        _ = self.omh_todo({"action": "set", "template": "code-story"})
+        self.age(minutes=25 * 60)
+        self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "projected")
+        _ = self.omh_todo({"action": "set", "template": "code-story"})
+        record = self.stored()
+        record["items"] = [{**item, "state": "done"} for item in record["items"]]
+        todo_path(self.home, SESSION).write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "projected")
 
 

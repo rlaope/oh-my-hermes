@@ -48,8 +48,9 @@ TODO_SCHEMA_VERSION = "omh_todo/v1"
 TODO_FILENAME = "todo.json"
 # Per-session records live one directory below the home-wide file, keyed by
 # the declaring session. The directory is bounded on every write: records
-# past the reader's own stale bound are removed, and so are temporary files a
-# crashed write left behind. Only files this module wrote are candidates --
+# past the reader's own stale bound are removed, unless the plan still waits
+# for acceptance, and so are temporary files a crashed write left behind.
+# Only files this module wrote are candidates --
 # a record's name has the key shape below -- so nothing else placed in the
 # directory is ever touched, and a fresh record is never evicted to make
 # room: one session declares one record, and the stale window is the bound.
@@ -1372,8 +1373,9 @@ def prune_directory_records(
     lock_name: re.Pattern[str],
     record_name: re.Pattern[str],
     temporary_name: re.Pattern[str],
+    waits: Callable[[Path], bool] = lambda record: False,
 ) -> None:
-    """Drop stale regular records, temp files, and orphaned locks directly under `directory`."""
+    """Drop stale regular records but the ones that wait, temp files, and orphaned locks directly under `directory`."""
     now = datetime.now(timezone.utc).timestamp()
     try:
         entries = list(os.scandir(directory))
@@ -1392,13 +1394,15 @@ def prune_directory_records(
                 continue
             if now - entry.stat(follow_symlinks=False).st_mtime <= stale_seconds:
                 continue
+            if record_name.fullmatch(entry.name) and waits(Path(entry.path)):
+                continue
             os.unlink(entry.path)
         except OSError:
             continue
 
 
 def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
-    """Drop per-session records the reader would already treat as stale."""
+    """Drop per-session records the reader would already treat as stale, but no plan that waits for the person."""
     prune_directory_records(
         todo_session_dir(omh_home),
         keep=keep,
@@ -1406,6 +1410,7 @@ def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
         lock_name=_LOCK_NAME,
         record_name=_SESSION_RECORD_NAME,
         temporary_name=_TEMPORARY_NAME,
+        waits=lambda path: (record := _read_todo_record(path)) is None or record.get("plan_stage") == PLAN_STAGE_AWAITING_ACCEPTANCE,  # unreadable: it may be one
     )
 
 

@@ -202,7 +202,7 @@ def _status(kb, home: Path, board: str, task, record: dict[str, Any]) -> str:
         return prefix + "stopped."
     if task.status == "done":
         if state == "completed" and record.get("review") == "passed":
-            return prefix + "completed · verification and independent review passed."
+            return prefix + "completed · an independent review passed."
         return prefix + "finished · result unverified. Check Hermes Kanban."
     if task.status == "review":
         return prefix + "waiting for review in Hermes Kanban."

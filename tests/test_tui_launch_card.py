@@ -118,6 +118,8 @@ class Launched:
         self.app = App(ScriptedTerminal(rows, cols), self.client,
                        {"OMH_HOME": str(self.home), "OMH_TUI_MOUSE": "0", **(env or {})},
                        poller=FakePoller())  # type: ignore[arg-type]
+        now = self.app.clock()
+        self.app.clock = lambda: now  # a slow machine does not run into the card's 5 seconds of waiting
         self.app.startup()  # as `_run` starts it: the session, then the background, then the cleared screen
         self.app.adopt_background("#0E151E", {})
         self.app.clear_launch_screen(1)

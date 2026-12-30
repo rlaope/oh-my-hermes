@@ -79,7 +79,7 @@ _BEGUN = 0.5
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
 # Only code that saw the check may say so. What stands in a code block is matched first and stays.
-_OURS = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)|^ {0,3}[*_]*[✓◎]\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
+_OURS = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(?=[^`\n]*$).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)|^ {0,3}[*_]*[✓✗⚠◎]\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
 _TASK = re.compile(r"^(?:\[[^\]\n]*\] )?\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)
 _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
            "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
@@ -569,13 +569,22 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
         line, _, report = report.partition("\n")
         turn.below.append(line)
         return f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\nOMH's line: {line}\n\nHow it ended:\n{report[:4500]}"
-    receipt = kanban_lifecycle.load_task_receipt(
-        omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
-    asked, seen = card_contract.read(row["body"])[1], "OMH has no check of this result."
-    if (asked and receipt.get("ok") is True and receipt["run_id"] == row["run_id"]
-            and receipt["checks_digest"] == kanban_lifecycle.compute_checks_digest(asked)):
-        checks = ", ".join(f"`{check['check_id']}`" for check in receipt["checks"])
-        turn.below.append(f"✓ OMH: {name}{checks} ({receipt['commit_sha'][:10] or 'in the folder as it is, in no commit'})")
+    (problem, asked), seen = card_contract.read(row["body"]), "OMH has no check of this result."
+    # A review and a close by hand are runs of their own, later than the work OMH checked.
+    worked = (kanban_lifecycle._read_hermes_task_snapshot(turn.home, board, row["task"]) or {}).get("work_run_id") or row["run_id"]
+    card = {"omh_home": runtime_paths.plugin_home(), "board": board, "task_id": row["task"], "hermes_home": turn.home}
+    pinned = kanban_lifecycle._registered_contract(**card) or {}
+    if pinned.get("card") and pinned.get("card_run_id") == worked:  # the body may have changed since the start
+        asked = pinned.get("verify_commands") or asked
+    if asked or "OMH cannot run" in problem:
+        receipt = kanban_lifecycle.load_task_receipt(**card) or {}
+        looked = (receipt.get("checks_digest") == kanban_lifecycle.compute_checks_digest(asked)
+                  and (worked or 0) <= receipt["run_id"] <= (row["run_id"] or receipt["run_id"]))
+        failed = [check for check in receipt["checks"] if check["exit_code"] not in (0, -1)] if looked else []  # -1: it gave no answer
+        checks = ", ".join(f"`{check['check_id']}`" for check in failed or asked) or "its check"
+        where = f"({receipt['commit_sha'][:10] or 'in the folder as it is, in no commit'})" if looked else ""
+        turn.below.append(f"✗ OMH: {name}{checks} failed {where}" if failed else f"✓ OMH: {name}{checks} {where}"
+                          if looked and receipt["ok"] is True else f"⚠ OMH: {name}no passing result for {checks}")
         seen = f"OMH's line: {turn.below[-1]}"
     # Hermes moves a note over 10,000 characters to a file, which this turn could not open.
     return (f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\n{seen}\n\n"

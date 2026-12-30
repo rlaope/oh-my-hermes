@@ -5289,8 +5289,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,
-  unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
-  ran itself. The rest is on the card.
+  unchecked or were decided for you. The line below it is OMH's own: `✓ OMH` for a
+  check OMH ran itself, `✗ OMH` for one it saw fail, and `⚠ OMH: no passing result`
+  when it has neither, as after a worker that ran without OMH. The rest is on the card.
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
@@ -5497,9 +5498,10 @@ native `completed` is still a declaration, and a `cancelled` item shows as
 skipped. `omh_todo` then carries only what `todo_list` cannot: `plan_stage`
 on a planning run, the completion dossier, an item's `blocked_reason` and
 the plan's `deferred_reason`; on a plan `todo_list` holds, `todo_list`
-alone sets item states. A planning checklist awaiting acceptance and a
-`code-story` plan stay with `omh_todo` while open, and an accepted plan until
-it goes stale; a native write replaces none of them, `omh_todo action=clear`
+alone sets item states. A planning checklist awaiting acceptance stays with
+`omh_todo` until you accept it or it is replaced or cleared, a `code-story`
+plan while open, and an accepted plan until it goes stale; a native write
+replaces none of them, `omh_todo action=clear`
 is how a session leaves one for unrelated work (a recorded `deferred_reason`
 only pauses it), and the session's next turn is told once when a `todo_list`
 write was not mirrored and the plan is still held and not deferred. Hermes

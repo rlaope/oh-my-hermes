@@ -388,8 +388,8 @@ def end_block(graph: Mapping[str, Any], lanes: Sequence[Mapping[str, Any]]) -> s
     The header says ``ended`` when every lane settled, ``stalled`` when some
     are not moving and none is in flight, and ``so far`` while one is; a
     dag-ulw run's then says its goal verdict (`dag_run.goal_verdict`):
-    ``verified``, ``unverified`` or ``verify_failed``, and for a run with goal
-    criteria how many are met (``2/3 criteria met``).
+    ``verified``, ``reported``, ``unverified`` or ``verify_failed``, and for a run
+    with goal criteria how many are met (`dag_run.criteria_count`).
     """
     counts = tally(lanes)
     sep = UNICODE.separator
