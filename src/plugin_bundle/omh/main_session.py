@@ -743,12 +743,35 @@ def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
                                 or kwargs.get("tool_name") not in _READS | {_CREATE}):
         return _refuse("This handover can only inspect files and file one task.")
     name = kwargs.get("tool_name")
-    if turn is None or turn.persons or turn.narrowed is False or name in _ALWAYS or name in _ONLY_READS and not turn.results:
+    if turn is None or turn.persons or turn.narrowed is False:
+        return None
+    if name == "tool_call":
+        args = kwargs.get("tool_input") or kwargs.get("args")
+        if isinstance(args, Mapping):
+            entries = args.get("calls")
+            if isinstance(entries, list):
+                for item in entries:
+                    if not isinstance(item, Mapping) or not isinstance(inner := item.get("name"), str) or not inner or inner == "tool_call":
+                        return _held_refusal(turn, name)
+                    if refused := held({**kwargs, "tool_name": inner, "tool_input": item.get("arguments"), "args": item.get("arguments")}):
+                        return refused
+            elif "calls" in args:
+                return _held_refusal(turn, name)
+            elif isinstance(inner := args.get("name"), str) and inner:
+                if inner == "tool_call":
+                    return _held_refusal(turn, name)
+                return held({**kwargs, "tool_name": inner, "tool_input": args.get("arguments"), "args": args.get("arguments")})
+        return None
+    if name in _ALWAYS or name in _ONLY_READS and not turn.results:
         return None
     if name == "terminal":
         args = kwargs.get("tool_input") or kwargs.get("args")
         if isinstance(args, Mapping) and not args.get("background") and project_shell.reads_only(args.get("command")):
             return None
+    return _held_refusal(turn, name)
+
+
+def _held_refusal(turn: _Turn, name: object) -> dict[str, str]:
     if turn.origin == _UNKNOWN:
         return _refuse("OMH could not tell who wrote this message because of an error of its own, so this turn sends and changes nothing. Tell the "
                        "person that, and to send it once more; if that does not help, Hermes' log names the error (omh: main_session).")

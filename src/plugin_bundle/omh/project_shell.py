@@ -70,7 +70,14 @@ def reads_only(command: object) -> bool:
             parts.append("")
         else:
             parts[-1] += " " if piece.lastgroup == "sink" else piece.group()
-    return all(_looks(shlex.split(part)) for part in parts)
+    try:
+        return all(_looks(shlex.split(part)) for part in parts)
+    except ValueError:
+        return False
+
+
+def _git_writes(rest: list[str]) -> bool:
+    return any(len(word) > 2 and "--output".startswith(word.partition("=")[0]) for word in rest)
 
 
 def _looks(words: list[str]) -> bool:
@@ -95,13 +102,12 @@ def _looks(words: list[str]) -> bool:
         rest = rest[2:] if rest[0] == "-C" else rest[1:]
     verb, rest = "".join(rest[:1]), rest[1:]
     if verb in _GIT_LOOKS:  # git reads a shortened long option as the whole one
-        writes = any(len(word) > 2 and "--output".startswith(word.partition("=")[0]) for word in rest)
-        return not writes and not (verb == "grep" and any(word.startswith("--op") or re.match(r"-[^-]*O", word) for word in rest))
+        return not _git_writes(rest) and not (verb == "grep" and any(word.startswith("--op") or re.match(r"-[^-]*O", word) for word in rest))
     if verb == "branch":
         return set(rest) <= _GIT_BRANCH_FLAGS
     if verb == "remote":
         return rest in ([], ["-v"]) or rest[:1] == ["get-url"]
-    return verb in ("worktree", "stash") and rest[:1] == ["list"]
+    return verb in ("worktree", "stash") and rest[:1] == ["list"] and not _git_writes(rest[1:])
 
 
 def changed_project(command: object, cwd: str | Path | None, *not_projects: Path) -> Path | None:
