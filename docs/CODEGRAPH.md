@@ -130,13 +130,14 @@ execution, review, CI, merge-readiness, or merge evidence.
 
 Hermes and maintainers can use the local `omh codegraph` commands below.
 The scanner uses Python's built-in AST and standard-library lexical readers
-for TypeScript/TSX, JavaScript/JSX, Rust and Go. These commands need neither
-the Node tool above nor a compiler, language server or network access.
+for TypeScript/TSX, JavaScript/JSX, Rust, Go and Dart. These commands need
+neither the Node tool above nor a compiler, language server or network access.
 Every subcommand accepts `--repo` (default `.`) and `--json`.
 
 | Command | Output |
 | --- | --- |
 | `omh codegraph build [--write] [--force]` | The full graph (`omh_codegraph/v1`: files, symbols, import edges); `--write` stores it at `.omh/codegraph/codegraph.json`. |
+| `omh codegraph status` | Whether the index is built and current, where it is, and which chat hints can use it (`omh_codegraph_status/v1`). Changes nothing. |
 | `omh codegraph summary` | Stats, entrypoint files, and warnings (`omh_codegraph_summary/v1`). |
 | `omh codegraph handoff --task <text> [--changed <paths...>]` | Structurally ranked focus files and task-matched symbols (`omh_codegraph_context/v1`). |
 | `omh codegraph uml` | An interface-level PlantUML diagram plus a render plan (`codebase_uml/v1`). |
@@ -183,6 +184,23 @@ the deletion was intentional: it re-parses every file and accepts the new
 tree. Cache files are replaced atomically (owner-only on POSIX). An incomplete
 scan suppresses the prepared hints until a successful refresh.
 
+### Is it built, and does a chat use it?
+
+`omh codegraph status` answers from file metadata. It never parses a source,
+builds the index or writes a file. The index is one of:
+
+- `missing`: no build has run for this folder in this OMH home.
+- `current`: every source has the size and times it had at the last build.
+- `outdated`: sources changed, disappeared or are not indexed. A file that
+  could not be parsed counts as not indexed too.
+- `unusable`: another OMH version or package layout wrote it.
+
+It also says whether the profile's project overview is on and ready, and
+whether the hint before an edit is ready. Both are described below. Nothing
+refreshes the index in the background: any other `omh codegraph` command
+does. A Hermes profile with its own OMH home has its own index, so ask with
+`omh --hermes-home <profile> codegraph status`.
+
 ### Optional project overview for local chat
 
 An operator can set this in the active Hermes profile's `config.yaml`:
@@ -226,6 +244,12 @@ evidence. This option does not control the separate pre-edit hint below.
   imports, including grouped imports. A local `go.mod` module prefix maps
   to scanned package files. No dependency download, build-tag evaluation,
   replacement resolution or inference of implicit same-package calls.
+- Dart (`.dart`): top-level declarations, relative and conditional imports,
+  exports, `part` files, and `package:` links to a package whose
+  `pubspec.yaml` is in the repository. Class members, the second name in
+  `final a = 1, b = 2;` and `part of` with a library name are not read.
+  Generated `.g.dart`, `.gr.dart`, `.freezed.dart`, `.mocks.dart` and
+  protobuf files and `.dart_tool` are skipped. Tests are `_test.dart` files.
 
 These are static candidates, not compiler results. Unusual syntax, grouped
 bindings and shadowing can hide definitions or produce false positives.
@@ -242,11 +266,12 @@ index during the turn.
 
 The hint names up to two possible uses and one nearby test, within four
 import steps. For TypeScript, line numbers are candidate call or JSX sites,
-falling back to the import line. A missing or stale dependency, a failed
-scan, unsupported or ambiguous target, or oversized record suppresses the
-hint. New importers elsewhere can remain undiscovered until the next build.
-Use `omh codegraph build --force` to replace a damaged index. Treat these
-paths as leads and keep the full verification suite.
+falling back to the import line. For Dart they are the import line. A missing
+or stale dependency, a failed scan, unsupported or ambiguous target, or
+oversized record suppresses the hint. New importers elsewhere can remain
+undiscovered until the next build. Use `omh codegraph build --force` to
+replace a damaged index. Treat these paths as leads and keep the full
+verification suite.
 
 The TypeScript reader resolves static relative imports and re-exports,
 including renamed bindings, directory indexes and `.js` or `.jsx`

@@ -26,6 +26,7 @@ from .cache import (
     write_private,
 )
 from .sources import BinarySource, MAX_SOURCE_BYTES, IgnoreRules, ignore_rules, read_source, read_source_bytes, sensitive
+from .dart import DART_SUFFIX, dart_packages, is_dart_source, resolve_dart, scan_dart_file
 from .impact import refresh_impact_index
 from .native import go_packages, resolve_go, resolve_rust, scan_native_file
 from .typescript import JS_SUFFIXES, TS_SUFFIXES, is_typescript_source, resolve_typescript_import, scan_typescript_file
@@ -62,8 +63,14 @@ EXCLUDED_DIR_NAMES = {
     ".pi",
     ".antigravity",
     ".agents",
+    ".dart_tool",
 }
 EXCLUDED_RELATIVE_DIRS = {(".omh", "codegraph")}
+# Every language the scanner reads, in the order the text output lists them.
+LANGUAGE_LABELS = {
+    "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript", "rust": "Rust", "go": "Go",
+    "dart": "Dart",
+}
 
 
 def build_codegraph(
@@ -233,6 +240,7 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     web_paths = {path for path in fresh_entries if path.endswith(JS_SUFFIXES + TS_SUFFIXES)}
     native_paths = fresh_entries.keys() - python_modules.keys() - web_paths
     packages = go_packages(repo_root, native_paths)
+    pubspecs = dart_packages(repo_root, native_paths)
     ts_sites: dict[tuple[str, str], dict[str, Any]] = {}
     edges: list[dict[str, str]] = []
     # Both private projections need only internal imports. Keep references
@@ -256,6 +264,10 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
             elif language == "rust":
                 if target := resolve_rust(rel_path, module, item["kind"], native_paths):
                     internal.add(target)
+            elif language == "dart":
+                if target := resolve_dart(rel_path, module, pubspecs, native_paths):
+                    internal.add(target)
+                    ts_sites.setdefault((rel_path, target), item)
             elif target := resolve_typescript_import(rel_path, module, web_paths):
                 internal.add(target)
                 ts_sites.setdefault((rel_path, target), item)
@@ -309,7 +321,7 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     stats = {
         "file_count": len(files),
         **{f"{lang}_file_count": sum(f["kind"] == lang for f in files)
-           for lang in ("python", "typescript", "javascript", "rust", "go")},
+           for lang in LANGUAGE_LABELS},
         "parsed_file_count": parsed_file_count,
         "parse_error_count": parse_error_count,
         "symbol_count": len(symbols),
@@ -348,7 +360,7 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     if overview:
         result = summarize_codegraph(graph)
         if cache_dir is not None and not warnings and fresh_entries and len(paths) == len(fresh_entries):
-            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages)
+            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages, pubspecs)
         return result
     return graph
 
@@ -361,6 +373,7 @@ def _extractors():
         **{ext[1:]: ("javascript", scan_typescript_file) for ext in JS_SUFFIXES},
         "rs": ("rust", scan_native_file),
         "go": ("go", scan_native_file),
+        DART_SUFFIX[1:]: ("dart", scan_dart_file),
     }
 
 
@@ -420,6 +433,8 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
                 if "." not in name or name.rpartition(".")[2] not in extractors:
                     continue
                 if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
+                    continue
+                if name.endswith(DART_SUFFIX) and not is_dart_source(name):
                     continue
                 if rules.ignored((*parts, name), False):
                     continue

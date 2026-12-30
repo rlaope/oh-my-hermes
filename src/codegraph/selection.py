@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .schema import CLAIM_BOUNDARY
+from .dart import DART_SUFFIX, is_dart_test
 from .typescript import SUFFIXES, is_typescript_test
 
 
@@ -41,7 +42,7 @@ TEST_DIRECTORY_NAMES = frozenset({"tests", "test"})
 TEST_MODULE_RULE = (
     "a scanned Python file under a directory named tests or test whose basename matches "
     "unittest's default discovery pattern test*.py, or TypeScript/JavaScript .test/.spec files or files under "
-    "__tests__, Go _test.go or Rust tests/ files; run a selected path by file, since the rule "
+    "__tests__, Go _test.go, Dart _test.dart or Rust tests/ files; run a selected path by file, since the rule "
     "does not check whether the suite's discovery enters its directory"
 )
 
@@ -291,7 +292,7 @@ def _reverse_closure(reverse: dict[str, set[str]], start: str, seeds: set[str]) 
 
 def _is_test_module(rel_path: str) -> bool:
     if not rel_path.endswith(".py"):
-        return (is_typescript_test(rel_path) or rel_path.endswith("_test.go")
+        return (is_typescript_test(rel_path) or is_dart_test(rel_path) or rel_path.endswith("_test.go")
                 or (rel_path.endswith(".rs") and "tests" in rel_path.split("/")))
     directory, _, name = rel_path.rpartition("/")
     return name.startswith(TEST_MODULE_PREFIX) and any(part in TEST_DIRECTORY_NAMES for part in directory.split("/"))
@@ -361,7 +362,7 @@ def _classify(
         return "scanned", canonical, f"spelled differently from the scanned path {canonical}"
     if target.is_dir():
         return "directory", resolved, ""
-    if not resolved.endswith((".py", ".rs", ".go", *SUFFIXES)):
+    if not resolved.endswith((".py", ".rs", ".go", DART_SUFFIX, *SUFFIXES)):
         return "not_python", resolved, ""
     if not target.exists():
         return "missing", resolved, ""

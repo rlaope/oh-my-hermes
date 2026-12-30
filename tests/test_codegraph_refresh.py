@@ -98,6 +98,20 @@ class OverviewTests(unittest.TestCase):
         scanner.build_codegraph(self.root, force=True)
         self.assertEqual(hints, self.projections())
 
+    def test_dart_package_rename_and_edit(self):
+        self.write("app/pubspec.yaml", "name: demo\n")
+        self.write("app/lib/a.dart", "class A {}\n")
+        self.write("app/lib/b.dart", "import 'package:demo/a.dart';\n")
+        old = self.check_overview()
+        self.write("app/lib/a.dart", "class A {}\nclass B {}\n")
+        with patch.object(scanner, "load_codegraph_cache", side_effect=AssertionError("full cache load")):
+            self.assertEqual(scanner.build_overview(self.root)["stats"]["symbol_count"], old["stats"]["symbol_count"] + 1)
+        self.projections()
+        # No source changed, but `package:demo/` no longer names this package.
+        self.write("app/pubspec.yaml", "name: renamed\n")
+        self.assertEqual(self.check_overview()["stats"]["internal_import_edge_count"],
+                         old["stats"]["internal_import_edge_count"] - 1)
+
     def test_corrupt_or_interrupted_publication_recovers(self):
         for file in (refresh._INDEX, SUMMARY_NAME, IMPACT_INDEX, CACHE_FILE_NAME):
             with self.subTest(file=file):

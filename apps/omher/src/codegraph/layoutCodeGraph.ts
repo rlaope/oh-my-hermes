@@ -2,6 +2,15 @@
 // Zero external dependencies; every coordinate and ordering is reproducible from the static graph payload.
 import type { CodeGraphEdge, CodeGraphNode, CodeGraphResult } from "../lib/protocol";
 
+const LANGUAGE_LABELS: Record<string, string> = {
+  python: "Python", typescript: "TypeScript", javascript: "JavaScript", rust: "Rust", go: "Go", dart: "Dart",
+};
+
+/** A language this omher does not know yet keeps the name the scanner gave it. */
+export function languageLabel(kind: string): string {
+  return LANGUAGE_LABELS[kind] ?? kind;
+}
+
 export type CodeGraphFilter = "all" | "changed" | "tests";
 
 export interface PositionedNode {

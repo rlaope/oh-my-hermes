@@ -750,7 +750,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Only codegraph-refresh and codebase-uml add JavaScript, Rust and Go (previously 6c5eae8c...3198).
         # Only lifecycle-growth and terminal-theme gained a local design reference.
         # Restoring those two bodies reproduces 0e234a3d...ca9b.
-        self.assertEqual(_digest(legacy_hashes), 'cc1cc7d366f918264b2a180975602a11d760bc743ae4c2f44a4c3085faa0d2ba')
+        # Only codegraph-refresh and codebase-uml add Dart, and the first names `omh codegraph status`.
+        # Restoring those two bodies reproduces cc1cc7d3...d2ba.
+        self.assertEqual(_digest(legacy_hashes), '3b6d26977e5ead93e827cb7f5c3ea0c6ff2c6736ee5957f67580b8eae449eb41')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

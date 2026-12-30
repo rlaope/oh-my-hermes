@@ -110,6 +110,21 @@ class CodegraphViewAndCochangeTests(unittest.TestCase):
             self.assertEqual(payload["stats"]["changed_count"], 0)
             self.assertEqual(nodes["mod_a.py"]["imported_by_count"], 1)
 
+    def test_view_names_symbols_without_the_file_extension(self) -> None:
+        with temporary_root() as repo:
+            _write(repo / "lib" / "a.dart", "class Counter {}\n")
+            _write(repo / "src" / "lib.rs", "pub fn count() {}\n")
+            _write(repo / "src" / "a.ts", "export function total() {}\n")
+            payload = build_codegraph_view(repo, max_nodes=10)
+            self.assertEqual(
+                {node["path"]: (node["kind"], node["symbols"]) for node in payload["nodes"]},
+                {
+                    "lib/a.dart": ("dart", ["Counter"]),
+                    "src/lib.rs": ("rust", ["count"]),
+                    "src/a.ts": ("typescript", ["total"]),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

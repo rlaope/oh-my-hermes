@@ -49,9 +49,8 @@ def _short_symbol_name(qualified: str) -> str:
         name = qualified.rsplit(".", 1)[-1]
     else:
         name = qualified
-    if name.startswith("ts:"):
-        name = name[3:]
-    return name
+    # Every language but Python names a symbol `path/file.ext:name`.
+    return name.rpartition(":")[2]
 
 
 def _count_lines(path: Path) -> int:

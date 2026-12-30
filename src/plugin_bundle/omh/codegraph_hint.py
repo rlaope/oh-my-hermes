@@ -25,12 +25,13 @@ _EDIT = re.compile(
     r"|수정|변경|고쳐|고치|리팩터|리팩토|구현|바꿔|바꾸", re.IGNORECASE,
 )
 # Do not copy free-form cached text or embed directive-shaped paths.
-_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|tsx?)")
+_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|tsx?|dart)")
 _INLINE_PATH = re.compile(r"(?<!`)`((?:\./)?" + _PATH.pattern + r")`(?!`)")
 _MENTION = re.compile(r"(?<![\w@./:+\\-])(?:\./)?(" + _PATH.pattern + r")(?:을|를|에서|의|에|도|만|이|가|로|과|와|는|은)?(?![\w@/+\\-]|\.\w)")
 
 
-def _read_record(cache: Path, root: Path, target: str) -> dict[str, Any] | None:
+def _read_record(cache: Path, root: Path, target: str | None) -> dict[str, Any] | None:
+    """The record of one target; without a target, {} when the index can serve this project."""
     path = cache / IMPACT_INDEX
     if not stat.S_ISREG(path.lstat().st_mode):
         return None
@@ -52,6 +53,8 @@ def _read_record(cache: Path, root: Path, target: str) -> dict[str, Any] | None:
             or not all(type(n) is int and 0 < n < 2**31 for n in sizes)
         ):
             return None
+        if target is None:
+            return {}
         index = impact_bucket(target)
         if sizes[index] > MAX_BUCKET_BYTES:
             return None
@@ -94,6 +97,21 @@ def _render(root: Path, target: str, record: dict[str, Any]) -> str:
     return hint if len(hint) <= MAX_HINT_CHARS else ""
 
 
+def _cache_dir(omh_home: str | Path, root: Path) -> Path | None:
+    key = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
+    cache = Path(omh_home) / "codegraph" / key
+    return None if cache.is_symlink() or cache.parent.is_symlink() else cache
+
+
+def impact_ready(omh_home: str | Path, root: Path) -> bool:
+    """Whether a build prepared hints for this project that a turn can still use."""
+    try:
+        cache = _cache_dir(omh_home, root)
+        return cache is not None and _read_record(cache, root, None) is not None
+    except (OSError, ValueError, RuntimeError, OverflowError):
+        return False
+
+
 def pre_edit_hint(message: str, *, omh_home: str | Path) -> str:
     """Return a prepared hint for one explicitly named source, or stay silent."""
     if not isinstance(message, str) or len(message) > 8192 or not _EDIT.search(message):
@@ -110,11 +128,8 @@ def pre_edit_hint(message: str, *, omh_home: str | Path) -> str:
         if cwd is None:
             return ""
         root = (project_identity_root(cwd) or Path(cwd)).resolve(strict=True)
-        key = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
-        cache = Path(omh_home) / "codegraph" / key
-        if cache.is_symlink() or cache.parent.is_symlink():
-            return ""
-        record = _read_record(cache, root, target)
+        cache = _cache_dir(omh_home, root)
+        record = _read_record(cache, root, target) if cache else None
         return _render(root, target, record) if record else ""
     except (OSError, ValueError, RuntimeError, OverflowError):  # Includes JSON nesting RecursionError.
         return ""
