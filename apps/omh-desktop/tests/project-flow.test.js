@@ -10,10 +10,14 @@ test("a new chat can send directly or opt into a folder before its first send", 
     handlers[name] = fn
   }
   const app = { addEventListener, innerHTML: "" }
-  const popup = {}
+  let menuHtml = "", menuWrites = 0
+  const popup = {
+    get innerHTML() { return menuHtml },
+    set innerHTML(value) { menuWrites++; menuHtml = value },
+  }
   const calls = []
   const released = []
-  let finishInstall
+  let finishInstall, holdActivity, resumeActivity, holdPrompt, resumePrompt
   let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
@@ -45,6 +49,14 @@ test("a new chat can send directly or opt into a folder before its first send", 
         }
         const { id, method, params } = args.request
         calls.push(args.request)
+        if (method === "subagent.list" && holdActivity) {
+          holdActivity = false
+          await new Promise(resolve => { resumeActivity = resolve })
+        }
+        if (method === "prompt.submit" && holdPrompt) {
+          holdPrompt = false
+          await new Promise(resolve => { resumePrompt = resolve })
+        }
         const replies = {
           environment: { profile: profile.name, profiles: [profile], hermes: true, version: "7.0.2", cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
@@ -365,6 +377,13 @@ test("a new chat can send directly or opt into a folder before its first send", 
   handlers.keydown({ key: "Tab", target: draft, preventDefault() {} })
   assert.equal(draftText(), "Review the output")
   assert.equal(paramsFor("prompt.submit").length, priorCalls)
+  const idleWrites = menuWrites
+  type("normal draft")
+  assert.equal(menuWrites, idleWrites)
+  type("$do")
+  assert.match(popup.innerHTML,/\$docs/)
+  type("plain text again")
+  assert.equal(popup.innerHTML, "")
   type("$do")
   assert.match(popup.innerHTML,/\$docs/)
   await enter()
@@ -387,7 +406,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await new Promise(resolve => setTimeout(resolve, 710))
   finishRestart()
   await new Promise(resolve => setTimeout(resolve, 790))
-  assert.equal(paramsFor("connect").length,2)
+  assert.deepEqual(paramsFor("connect"), [{ profile: "default" }, { profile: "default", recovering: true }])
   assert.equal(restarts,1)
   assert.ok(paramsFor("session.resume").some(p => p.session_id === "s1"))
   assert.doesNotMatch(app.innerHTML, /Reconnecting/)
@@ -411,4 +430,32 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.equal(paramsFor("prompt.submit").length,4)
   assert.equal(paramsFor("slash").length,1)
   assert.equal(paramsFor("session.create").length,4)
+
+  const before = paramsFor("subagent.list").length
+  holdActivity = true
+  await command("overview")
+  for (let i = 0; i < 6; i++) await click("activityRefresh")
+  assert.equal(paramsFor("subagent.list").length, before + 1)
+  resumeActivity()
+  await settle()
+  assert.equal(paramsFor("subagent.list").length, before + 2)
+  await command("overview")
+
+  // A new draft typed during acknowledgement survives a restart, even when
+  // the separate preference for retaining interrupted submissions is off.
+  await click("settings")
+  await click("versions")
+  await click("toggleDrafts")
+  await click("backToChat")
+  const record = () => store.get("omh.desktop.reopen.v1.default")
+  holdPrompt = true
+  type("awaiting acknowledgement")
+  await enter()
+  assert.doesNotMatch(record(), /awaiting acknowledgement/)
+  type("edited during submission")
+  assert.match(record(), /edited during submission/)
+  resumePrompt()
+  await settle()
+  assert.equal(draftText(), "edited during submission")
+  assert.match(record(), /edited during submission/)
 })

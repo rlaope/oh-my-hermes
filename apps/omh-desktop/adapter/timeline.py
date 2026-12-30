@@ -7,13 +7,12 @@ import math
 import sqlite3
 from pathlib import Path
 
-from omh.plugin_bundle.omh import delegation_graph, persistent_evidence, persistent_input
+from omh.plugin_bundle.omh import persistent_input
 from omh.plugin_bundle.omh.awareness_delivery import (
     LOCK_MECHANISM_NONE,
     _awareness_delivery_lock,
     _write_delivery_record,
 )
-from omh.plugin_bundle.omh.tools import dag_tool
 
 _SCHEMA = "omh_desktop_timeline/v1"
 _STATES = {"armed", "active", "waiting", "paused", "done", "stopped"}
@@ -22,6 +21,9 @@ _MAX_EVENTS = 96
 
 def session_cost(home: Path, omh: Path, stored: str) -> dict:
     """Use the same parent and delegated sessions as the foreground spend guard."""
+    from omh.plugin_bundle.omh import delegation_graph, persistent_evidence
+    from omh.plugin_bundle.omh.tools import dag_tool
+
     try:
         sessions = persistent_evidence._segments(home, stored)
         children = dag_tool._children(omh, sessions, home)
