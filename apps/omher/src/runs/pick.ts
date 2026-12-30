@@ -11,9 +11,10 @@ export const sameThread = (runs: Pick<AgentRunSummary, "origin">[], a: string | 
 
 /** The run `runId` names, or the runs it could mean when it names no single one (none: it is not listed).
  *  A full id matches exactly. A short name is looked up in the conversation it was linked from: `thread` (null = the
- *  main chat) or any session Hermes compressed it into. `main` is the main chat's session, for a run whose origin the
- *  bridge does not say: its id still names the session it was made in. Found in no such run, a name is opened by
- *  itself only on a bridge that names no origins at all and lists one run of that name. */
+ *  main chat) or any session Hermes compressed it into. A run whose origin the bridge does not say still names in its
+ *  id the session it was made in. `main` is the main chat's session as the bridge gave it, which can be Hermes'
+ *  runtime id that no run carries: only a run made in it shows it is the saved one. Until then, on a bridge that names
+ *  no origins, the main chat's link opens the only run of its name; every other link asks. */
 export function pickRun<T extends Pick<AgentRunSummary, "id" | "origin">>(
   runs: T[],
   runId: string,
@@ -29,6 +30,7 @@ export function pickRun<T extends Pick<AgentRunSummary, "id" | "origin">>(
     return thread ? o.session === thread || !!o.lineage?.includes(thread) : o.kind === "main";
   });
   const matches = here.length ? here : named;
-  const sure = here.length > 0 || !runs.some((r) => r.origin);
+  const known = !!thread || (!!main && runs.some((r) => r.id.startsWith(`dag:${main}/`)));
+  const sure = here.length > 0 || (!known && !runs.some((r) => r.origin));
   return matches.length === 1 && sure ? { run: matches[0], matches: [] } : { run: null, matches };
 }

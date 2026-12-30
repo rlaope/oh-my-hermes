@@ -565,6 +565,24 @@ describe("PanelTabs and Plans reconnect recovery (#4224)", () => {
       }
     });
 
+    it("offers another thread's only run of the name on a bridge that names no origins, and opens it for the main chat", async () => {
+      const { h, run, see, list, on, open } = await setup("link-older");
+      try {
+        await list(run("s2", { origin: undefined }));
+        on("s1");
+        open("build", "s1");
+        const asked = await see();
+        expect([asked.shown, asked.offered.length, asked.missing]).toEqual([null, 1, 0]);
+        (asked.offered[0].props.onClick as () => void)();
+        expect(await see()).toMatchObject({ shown: "dag:s2/build", offered: [] });
+        on(null);
+        open("build", null);
+        expect(await see()).toMatchObject({ shown: "dag:s2/build", offered: [] });
+      } finally {
+        h.unmount();
+      }
+    });
+
     it("keeps a selection to the conversation it was made in, across All, a CLI run and an auto-open", async () => {
       const { f, h, run, see, list, on, open } = await setup("link-switch");
       try {

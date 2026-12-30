@@ -41,9 +41,22 @@ describe("pickRun", () => {
     expect(got(pickRun([other], "deploy", "s1"))).toEqual([null, []]);
   });
 
-  it("with no origins at all, opens the only run of a name and asks between several", () => {
+  it("with no origins at all, never opens another session's run for a thread's link, even the only one of its name", () => {
     const older = [run("dag:s2/build"), run("dag:s2/test"), run("dag:s3/test")];
-    expect(got(pickRun(older, "build", "s1"))).toEqual(["dag:s2/build", []]);
+    expect(got(pickRun(older, "build", "s1"))).toEqual([null, ["dag:s2/build"]]);
     expect(got(pickRun(older, "test", "s1"))).toEqual([null, ["dag:s2/test", "dag:s3/test"]]);
+    expect(got(pickRun(older, "build", "s2"))).toEqual(["dag:s2/build", []]);
+    expect(got(pickRun(older, "dag:s2/build", "s1"))).toEqual(["dag:s2/build", []]);
+  });
+
+  it("with no origins at all, opens the main chat's only run of a name until a run shows the main chat's saved session", () => {
+    const older = [run("dag:s2/build"), run("dag:s2/test"), run("dag:s3/test")];
+    for (const main of [undefined, null, "runtime-1"]) {
+      expect(got(pickRun(older, "build", null, main))).toEqual(["dag:s2/build", []]);
+      expect(got(pickRun(older, "test", null, main))).toEqual([null, ["dag:s2/test", "dag:s3/test"]]);
+    }
+    const shown = [...older, run("dag:m1/lint")];
+    expect(got(pickRun(shown, "lint", null, "m1"))).toEqual(["dag:m1/lint", []]);
+    expect(got(pickRun(shown, "build", null, "m1"))).toEqual([null, ["dag:s2/build"]]);
   });
 });
