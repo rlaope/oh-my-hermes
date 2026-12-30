@@ -2244,13 +2244,17 @@ def _raw_tool_input_text(tool_input: object) -> str:
     return json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
 
 
+# A repo test file carries the store's name inside its own: it starts `test_` and ends `.py`, the store never does.
+_TEST_FILE: Final = re.compile(r"\btest_[a-z0-9_*]*\.py\b")
+
+
 def _code_names_grant_change(code: str) -> bool:
     folded = code.replace("\\", "/").lower()
     plain = _LEXER_MARKS.sub("", code.lower())
     return (
         _STORE_PATH.search(folded) is not None
         or "pr_delivery/" in folded
-        or _STORE_DIR in plain
+        or _STORE_DIR in _TEST_FILE.sub(" ", plain)
         or _GRANT_GROUP in plain
     )
 
