@@ -659,7 +659,9 @@ them.
 In `/dag`, `h` opens Runs. The history reader checks local DAG records across
 verified segments of the current conversation on a background thread. Selecting
 a run pins its owner segment and run ID. If the record is missing or unreadable,
-the pager does not substitute another run. Saved graphs remain browsable after
+the pager does not substitute another run. Each row opens with the run's own
+state as a glyph and a word: `● running`, `▪ paused`, `! needs repair`,
+`✓ done`, `✗ stopped`, `⊘ cancelled` or `? unavailable`. Saved graphs remain browsable after
 the live HUD entry expires; missing child telemetry is labeled separately.
 The highlight in Runs stays on the screen and on its owner segment and run ID
 while the list is refreshed or a live run appears. If that run leaves the list,

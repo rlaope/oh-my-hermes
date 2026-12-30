@@ -28,7 +28,6 @@
         "met": 1,
         "total": 3
       },
-      "ended": 21.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/mixed",
       "kind": "dag",
@@ -95,7 +94,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "mixed",
       "updated": 1.0
     },
@@ -495,7 +494,6 @@
         "met": 1,
         "total": 2
       },
-      "ended": 41.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/newest-check",
       "kind": "dag",
@@ -590,7 +588,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "newest-check",
       "updated": 1.0
     },
@@ -615,7 +613,6 @@
         "met": 1,
         "total": 2
       },
-      "ended": 21.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/same-time",
       "kind": "dag",
@@ -710,7 +707,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "same-time",
       "updated": 1.0
     },
@@ -922,7 +919,6 @@
         "met": 1,
         "total": 2
       },
-      "ended": 41.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/before-roles",
       "kind": "dag",
@@ -1004,7 +1000,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "before-roles",
       "updated": 1.0
     },
@@ -1080,7 +1076,6 @@
         "met": 0,
         "total": 1
       },
-      "ended": 21.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/checked-failed",
       "kind": "dag",
@@ -1139,7 +1134,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "checked-failed",
       "updated": 1.0
     },
@@ -1157,7 +1152,6 @@
         "met": 0,
         "total": 1
       },
-      "ended": 21.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/checked-blocked",
       "kind": "dag",
@@ -1216,7 +1210,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "checked-blocked",
       "updated": 1.0
     },
@@ -1513,7 +1507,6 @@
         "met": 0,
         "total": 2
       },
-      "ended": 21.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/remote-read",
       "kind": "dag",
@@ -1576,7 +1569,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "remote-read",
       "updated": 1.0
     },
@@ -1594,7 +1587,6 @@
         "met": 0,
         "total": 1
       },
-      "ended": 31.0,
       "goal": "Ship the export API with docs",
       "id": "dag:20261020_140200_parent/newer-failed",
       "kind": "dag",
@@ -1681,7 +1673,7 @@
         "type": "bot"
       },
       "started": 1.0,
-      "state": "failed",
+      "state": "needs_repair",
       "title": "newer-failed",
       "updated": 1.0
     }

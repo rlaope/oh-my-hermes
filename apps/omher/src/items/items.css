@@ -198,6 +198,8 @@ button.it-chip:hover {
 .it-pdot.done {
   background: var(--ok);
 }
+.it-pdot.needs_repair,
+.it-pdot.stopped,
 .it-pdot.failed {
   background: var(--danger);
 }
