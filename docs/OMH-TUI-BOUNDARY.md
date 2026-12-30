@@ -8,6 +8,123 @@ behaviour change moves the code, this page and its test together. Glossary
 terms (OMH TUI, Hermes gateway protocol, Modern TUI) are in `CONTEXT.md`;
 what a user sees is in [Installation](INSTALLATION.md).
 
+## Antigravity agent mode
+
+`omh --antigravity`, or `/antigravity` in the OMH TUI, is a separate
+foreground client for Google's unmodified agent, not the Hermes launch
+described below. It requires an interactive terminal and a trusted `agy` on
+PATH. It does not change providers, read login files, rotate accounts, or
+claim a dropped Hermes session. It accepts `--resume`, `-p` and the optional
+`--agy-account` selection below.
+
+Before any child starts, the terminal shows the working directory, executable
+and data homes and asks whether to offer OMH tools. Esc cancels. On Y or N,
+`src/tui/antigravity.py` runs `agy acp --process-per-session` directly, with
+an allowlist of OS, path, locale, desktop, proxy, certificate and SSH agent
+variables (`PASSED_ENV`), not the parent's provider keys or Hermes'
+environment. The installed agent owns authentication, network access,
+model calls, tools, permission policy, its own configuration and history.
+OMH does not sandbox it. The terminal speaks Agent Client Protocol (ACP)
+over stdio; no listener, prompt file, automatic retry or fallback. Leaving
+closes the pipes and waits for the child, terminating it if needed.
+
+`antigravity_session.py` initializes ACP v1 with no client file or terminal
+capabilities. It requests `session/new` or, only for the ID given or linked,
+`session/load` with the working directory. History is for display, never
+resubmitted. A Hermes ID never reaches agy. Y supplies this installation's `omh mcp serve` for that request
+only, scoped to the homes shown. It offers status, recommendations, probes,
+planning, worktree and evidence queries, and governed memory lookup and
+capture. Offering a server doesn't prove the agent connected. N supplies an
+empty list, not a request to disable the agent's existing customizations.
+Neither choice writes a global MCP entry or installs skills.
+
+The terminal renders streamed text, tool activity and reported context use.
+The person's submitted text goes to `session/prompt`; stop sends
+`session/cancel`. No queued draft is sent on completion. Tab searches local
+and advertised commands and inserts a choice without running it. Ctrl+G
+(model) and Ctrl+T (thinking level) preserve the draft. They filter labels
+and IDs locally and use `session/set_config_option` with the original agent
+value, never alter approval mode, and show the confirmed settings. `/omh <task>`
+stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
+not Hermes DAG execution. `/usage`, `/session` and `/help` are local too.
+
+Only a `session/request_permission` for the active turn can open an approval.
+`antigravity_view.py` shows the escaped tool call, defaults to denial and
+requires a visible, explicit **Allow once** selection after scrolling to the
+end. There is no persistent grant. A request that can't be presented safely,
+including one larger than the review limit, is cancelled. The client never
+executes an agent tool call itself. For the user's controls see
+[Installation](INSTALLATION.md#chat-with-antigravity-in-the-omh-terminal).
+
+### Named Antigravity accounts
+
+`/antigravity work` and `--antigravity --agy-account work` select one local
+folder for this visit, not a provider, quota pool or verified Google identity.
+`/antigravity accounts` lists names without starting a process or checking any
+login. Omitting the name always selects `main`, the normal unmanaged CLI login.
+There is no automatic switch on resume, sign-in failure or quota exhaustion.
+
+On Linux, `antigravity_accounts.py` requires owner-only directories (0700)
+under `~/.omh-antigravity/<name>` and holds a lock for one visit at a time.
+Only a confirmed sign-in creates a folder. `agy` gets `--gemini-dir` pointing
+to its `.gemini` there and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`: the
+directory alone does not separate desktop keyring lookups. This is file
+storage, not keyring protection or an OS sandbox. A chat retains the normal
+HOME and workspace for tools. OMH checks the login file's presence, type,
+owner, mode (0600) and link count, never its contents. The account directory
+is outside the OMH installation and survives removal of OMH.
+
+The storage switch is undocumented. After the person's choice, before each
+named action, OMH starts a disposable `agy` with an empty home and working
+directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5 or
+1.6.6, an authentication refusal from `session/new` and a positive file-storage
+diagnostic in that temporary worker's log. Only the check requests diagnostic
+logging. The real connection must report the same agent and version before
+any session or account request. A missing signal stops the visit; this is a
+compatibility check, not a way to trust an unknown executable.
+
+**L** (sign in) and **O** (sign out) require a separate Enter on the review
+screen. Each uses its own connection, `authenticate` with `oauth-personal` or
+`logout`, without a chat or tools. A success reply must agree with the change
+in file presence. Signing out does not erase history or links. Keep a name
+for the same Google account; a new identity needs a new name. Stopping the
+wait does not undo an action already sent to Google.
+
+### Switching between Hermes and Antigravity
+
+`agent_switch.py` links two chats and nothing else: not their tools,
+permissions, histories or settings. The link is a pair of IDs in
+`<omh_home>/tui/agent-links-<scope>.json`, written 0600, at most 512 per file,
+the oldest dropped first. The scope is a hash of the OMH home, Hermes home,
+workspace and, for named logins only, the account folder. A Hermes chat
+continued under a new ID by a compression keeps its link
+(`live_session.conversation_segments`). A pair is replaced only when the person
+picks a new chat (F), or its Hermes chat no longer opens. A link that cannot be
+saved never holds a message back: the chat goes on, and the notice, `/session`
+and the exit line name its own ID.
+
+`--resume <hermes-id>` reads that exact chat from its `state.db`, read-only,
+in the home Hermes' own launcher would open or the TUI's own. It refuses a
+hidden, archived or worker chat, matches no title or prefix, and never picks
+between two matches. It takes the chat's folder and its last visible messages.
+
+`/antigravity` in the OMH TUI is refused, never queued, unless Hermes is idle at the
+main prompt with nothing queued, drafted or attached, and when the session's
+folder is not on this machine (a sandbox or remote backend). The TUI then lends
+agy its terminal. The gateway child keeps running, and what it says is shown on
+return. From the shell, `/hermes` ends agy first and opens the TUI on the
+linked chat's own home, or on a new chat. If that home or the OMH TUI
+cannot open, it says so and exits 1: no other home, no plain Hermes terminal.
+
+Neither agent sees the other's messages unless the person sends them.
+`/hermes context`, or `/antigravity context` in Hermes, fills the composer
+with a quoted draft of visible dialogue, at most 8,000 characters: no tool output, hidden or model-only message, and no
+earlier handoff inside it. The input behind the command is dropped, so a
+buffered Enter cannot send it. Between two processes the draft crosses in a
+0600 `agent-handoff` file inside the launch's private directory, read once and
+removed, and taken only by the chat, folder and homes it was staged for. It is
+never an argument, an environment variable or a saved transcript.
+
 ## Launch and the gateway child
 
 The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
@@ -456,7 +573,8 @@ record only opaque IDs, `message_uid`, and `display_identity` (no message
 text), advance monotonically on a background worker only after foreground
 paint, and fail closed for remote gateways or unverified layouts.
 Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
-its gateway-only scope. Both pickers search loaded rows case-insensitively.
+its gateway-only scope. Both pickers search loaded rows case-insensitively,
+and composed and decomposed forms of the same text (NFC and NFD) match each other.
 An exact title comes first, followed by title prefixes, other title substrings,
 literal preview or ID matches, then scattered characters in a single field.
 The usual profile or day ordering applies within each match level. A better
@@ -658,8 +776,14 @@ them.
 In `/dag`, `h` opens Runs. The history reader checks local DAG records across
 verified segments of the current conversation on a background thread. Selecting
 a run pins its owner segment and run ID. If the record is missing or unreadable,
-the pager does not substitute another run. Saved graphs remain browsable after
+the pager does not substitute another run. Each row opens with the run's own
+state as a glyph and a word: `● running`, `▪ paused`, `! needs repair`,
+`✓ done`, `✗ stopped`, `⊘ cancelled` or `? unavailable`. Saved graphs remain browsable after
 the live HUD entry expires; missing child telemetry is labeled separately.
+The highlight in Runs stays on the screen and on its owner segment and run ID
+while the list is refreshed or a live run appears. If that run leaves the list,
+nothing is highlighted, the footer names it, and Enter opens nothing until the
+person moves the highlight.
 
 On main-session resume, switch, or rewind, a bounded background reader
 (`src/tui/dag_resume_reader.py`) checks the same local DAG records and Hermes

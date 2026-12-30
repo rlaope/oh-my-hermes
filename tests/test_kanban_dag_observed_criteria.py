@@ -208,6 +208,26 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(blocked_stale["action"], "block")
         self.assertIn("criteria_evidence_stale", blocked_stale["message"])
 
+    def test_a_change_git_reports_in_any_encoding_ends_the_pass(self) -> None:
+        """git writes a name in UTF-8 and a line as the file has it; Korean Windows reads neither as such by default."""
+        fixture = self.repo / "test_fixture.py"
+        passing = b"import unittest\n\nclass T(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(2, 2)\n"
+        _commit_file(self.repo, "test_fixture.py", passing.decode(), "pass")
+        self._define_observed(prose=False)
+        handoff(self.home, "obs", "build")
+        self.assertEqual(call(action="settle", run="obs", node="build", outcome="accepted")["status"], "ok")
+        handoff(self.home, "obs", "verify", text=f"CRITERION suite #{self._token('obs')}: met - passed")
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        self.assertEqual(call(action="settle", run="obs", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+        committed = fixture.read_bytes()
+        for path, content in ((self.repo / "자.txt", b""), (fixture, committed + "# 자".encode()), (fixture, committed + "# 자".encode("cp949"))):
+            with self.subTest(path=path.name, content=content[-6:]):
+                path.write_bytes(content)
+                self.assertIn("criteria_evidence_stale", (self._complete() or {}).get("message", "completed"))
+                self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (False, "dirty_worktree"))
+            fixture.write_bytes(committed) if path == fixture else path.unlink()
+
     def test_non_git_directory_link_retarget_invalidates_observed_pass(self) -> None:
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.addCleanup(os.chdir, self.prev_cwd)

@@ -1,6 +1,6 @@
 import { conversation } from "./state.js"
 import { projectArgs } from "./project.js"
-import { allChats } from "./tabs.js"
+import { activeChat, allChats } from "./tabs.js"
 import { commandSnapshot, historyEntries } from "./commandHistory.js"
 import { readRecovery, savedRecovery } from "./turnJournal.js"
 
@@ -50,7 +50,7 @@ export function rememberTabs(s, storage) {
   const start = Math.max(0, s.tabs.indexOf(s.c) - 11)
   const tabs = s.tabs.slice(start, start + 24).map(c => ({
     id: c.stored || "",
-    ...(s.saveDrafts && c.draft && !c.pending && { draft: c.draft }),
+    ...(s.saveDrafts && c.draft && c.draft !== c.submittedDraft && { draft: c.draft }),
     ...(s.saveRecovery && { recovery: savedRecovery(c) }),
   }))
   const value = JSON.stringify({ active: s.tabs.indexOf(s.c) - start, tabs })
@@ -58,7 +58,10 @@ export function rememberTabs(s, storage) {
   try {
     storage.setItem(storeKey(s), value)
     s.lastTabs = value
-  } catch { /* Live reconnection still keeps the tabs. */ }
+  } catch {
+    // Leave the previous record intact and retry on the next edit or paint.
+    return false
+  }
 }
 
 export function reopenTabs(s, storage) {
@@ -93,8 +96,9 @@ export function reopenTabs(s, storage) {
 // Only resume after the new adapter has listed the ID for this profile.
 // Restore the focused chat last so it owns the adapter's single task watcher.
 export async function restoreSessions(s, rpc, context, current) {
-  const chats = allChats(s).filter(c => c.stored && (s.tabs.includes(c) || c.running ||
-    c.restoreDecisions || c.decisions.length || c.draft || c.files.length || c.checkpoint || c.interruption))
+  const tabs = new Set(s.tabs)
+  const chats = allChats(s).filter(c => c.stored && (tabs.has(c) || activeChat(c) ||
+    c.restoreDecisions || c.draft || c.files.length || c.checkpoint || c.interruption))
   const rows = new Map()
   const pages = new Set()
   let page

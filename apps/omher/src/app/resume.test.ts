@@ -43,6 +43,15 @@ describe("resume snapshot", () => {
     expect(back.sessions[0].messages).toEqual([{ id: "m1", role: "user", text: "fix the 502s", ts: 1 }]);
   });
 
+  it("keeps where the open plan was asked for, none for a TERMINALS session's, and drops one it cannot read", () => {
+    const runLink = { from: { bot: "kami", thread: null }, on: { bot: "kami", thread: "s1" } };
+    const snap = buildResume(input({ runId: "build", runLink }), T);
+    expect(parseResume(JSON.stringify(snap))).toMatchObject({ runId: "build", runLink });
+    expect(parseResume(JSON.stringify(buildResume(input({ runLink: null }), T)))!.runLink).toBeNull();
+    for (const bad of [undefined, "kami", { from: runLink.from }, { ...runLink, on: { bot: "kami" } }])
+      expect(parseResume(JSON.stringify({ ...snap, runLink: bad }))).not.toHaveProperty("runLink");
+  });
+
   it("keeps every session, however many; only the newest 20 keep their chat's messages", () => {
     const many = Array.from({ length: 25 }, (_, n) => ({ id: `s${n + 1}`, agent: "claude" as const, cwd: "/w", startedAt: T, view: "terminal" as const, running: true, agentSession: `1111111${n % 10}-2222-4333-8444-555555555555` }));
     const msgs = (id: string) => [{ id: `m-${id}`, role: "user" as const, text: `hi ${id}`, ts: 1 }];

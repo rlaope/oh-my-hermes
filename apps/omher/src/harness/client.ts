@@ -128,7 +128,7 @@ export function subscribeNodeSession(
         sub.buffered = null;
         for (const event of pending) receive(event);
         // A newly started CLI may create the file just after the read. Check once if the stream stays silent.
-        if (!snapshot.session && !checkedEmpty && active === sub && !sub.last) {
+        if (!snapshot.session && !snapshot.why && !checkedEmpty && active === sub && !sub.last) {
           recheck = setTimeout(() => {
             recheck = null;
             if (active !== sub || sub.last) return;

@@ -144,7 +144,10 @@ def _hermes_version(source: Path) -> str:
 def _model(home):
     try:
         from omh.tui.bot_board import _configured_model
-        with (home / "config.yaml").open(encoding="utf-8") as config:
+        path = home / "config.yaml"
+        if not path.is_file():
+            return "", ""
+        with path.open(encoding="utf-8") as config:
             data = config.read(1024 * 1024)
         if data.lstrip().startswith("{"):
             # JSON is a valid YAML configuration used by generated profiles.
@@ -193,9 +196,12 @@ class Environment:
             }
         if not explicit_home:
             with suppress(OSError, UnicodeError):
-                active = (root / "active_profile").read_text(encoding="utf-8-sig").strip()
-                if active in self.profiles:
-                    self.profile = active
+                marker = root / "active_profile"
+                if marker.is_file() and marker.stat().st_size <= 4096:
+                    with marker.open(encoding="utf-8-sig") as stream:
+                        active = stream.read(4096).strip()
+                    if active in self.profiles:
+                        self.profile = active
 
     def describe(self):
         version = ""
@@ -240,35 +246,62 @@ class Environment:
         return env, gateway_spawn(env), result
 
 
+_SCAN_LIMIT = 20_000
+_SKIP_DIRS = {"node_modules", "target", "__pycache__", "venv", "vendor"}
+
+
 def files(root: Path, query: str) -> dict:
-    found = []
-    inspected = 0
     if root == Path(root.anchor) or root == Path.home():
         raise ValueError("Choose a project folder before browsing its files.")
-    for folder, dirs, names in os.walk(root, followlinks=False):
-        here = Path(folder)
-        dirs[:] = sorted(name for name in dirs if not name.startswith(".")
-                         and name not in {"node_modules", "target", "__pycache__", "venv", "vendor"}
-                         and not (here / name).is_symlink())
-        inspected += len(names) + 1
-        for name in sorted(names):
-            path = here / name
-            relative = path.relative_to(root).as_posix()
-            if query.casefold() not in relative.casefold() or not _visible(path):
-                continue
+    found = []
+    needle = query.casefold()
+    remaining = _SCAN_LIMIT
+    stack = [root]
+    while stack:
+        here = stack.pop()
+        if here.is_symlink():
+            continue
+        dirs, matches = [], []
+        # os.walk materializes the entire directory before yielding. Count
+        # entries as they arrive so one large directory cannot bypass the cap.
+        try:
+            with os.scandir(here) as entries:
+                for entry in entries:
+                    remaining -= 1
+                    if remaining < 0:
+                        break
+                    if entry.name.startswith("."):
+                        continue
+                    with suppress(OSError):
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in _SKIP_DIRS:
+                                dirs.append(entry.name)
+                            continue
+                        path = here / entry.name
+                        relative = path.relative_to(root).as_posix()
+                        if (needle in relative.casefold() and _visible_name(path)
+                                and entry.is_file(follow_symlinks=False)):
+                            matches.append((relative, entry))
+        except OSError:
+            continue
+        for relative, entry in sorted(matches):
             with suppress(OSError):
-                found.append({"path": relative, "size": path.stat().st_size})
+                found.append({"path": relative, "size": entry.stat(follow_symlinks=False).st_size})
             if len(found) >= 200:
                 return {"files": found, "truncated": True}
-        if inspected > 20000:
+        if remaining < 0:
             return {"files": found, "truncated": True}
+        stack.extend(here / name for name in sorted(dirs, reverse=True))
     return {"files": found, "truncated": False}
 
 
-def _visible(path):
+def _visible_name(path):
     return (not path.name.startswith(".") and path.name not in {"id_rsa", "id_ed25519"}
-            and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".keystore"}
-            and not path.is_symlink() and path.is_file())
+            and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".keystore"})
+
+
+def _visible(path):
+    return _visible_name(path) and not path.is_symlink() and path.is_file()
 
 
 def preview(root: Path, relative: str) -> dict:

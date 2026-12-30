@@ -143,6 +143,9 @@ button.ac-crumb:hover {
 .ac-none.bad {
   color: var(--danger);
 }
+.ac-none + .ac-tl {
+  margin-top: 8px;
+}
 /* the whole view: one centred chat column, the width of the main chat */
 .ac.full .ac-head,
 .ac.full .ac-body {
@@ -460,4 +463,42 @@ button.ac-crumb:hover {
 }
 :root[data-narrow="true"] .ac-think {
   margin-left: 0;
+}
+
+/* TermChat's own conversation timeline (`AgentChat own`): fills the pane above Composer and scrolls independently,
+   aligning its column width with `.thread` and `.cw` on both desktop (24px side margin) and phone (`--side-pad: 12px`). */
+.ac.own {
+  flex: 1;
+  min-height: 0;
+}
+.ac.own > .ac-head {
+  flex: none;
+  width: min(var(--thread-w), calc(100% - 2 * var(--side-pad, 24px)));
+  margin-inline: auto;
+  padding: 10px 0 6px;
+}
+.ac.own > .ac-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 0 20px;
+}
+.ac.own > .ac-body > * {
+  width: min(var(--thread-w), calc(100% - 2 * var(--side-pad, 24px)));
+  margin-inline: auto;
+  flex: none;
+}
+.ac.own > .ac-body > .ac-none {
+  flex: 1;
+  justify-content: center;
+}
+.ac.own .ac-tl {
+  gap: 18px;
+}
+:root[data-narrow="true"] .ac.own .msg.a .b.md {
+  margin-bottom: 14px;
 }

@@ -14,7 +14,7 @@ type Held = "hello" | "bots.list" | "reading";
 
 /** A store whose start waits at `held` (its first bot list) until `finish`; the app was closed in friren's thread
  *  `t-last` or in session `s-last`. A bot list asked for later is answered at once. */
-function starting(last: { thread?: string; session?: string }, held: Held = "bots.list") {
+function starting(last: { thread?: string; session?: string }, held: Held = "bots.list", saved: Partial<ResumeSnap> = {}) {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const waits = new Set<Held>([held]);
@@ -44,7 +44,7 @@ function starting(last: { thread?: string; session?: string }, held: Held = "bot
   };
   const snap = {
     bot: "friren", view: "chat", thread: last.thread ?? null, session: last.session ?? null,
-    panelOpen: true, panelTab: "schedule", runsFull: false, runId: null, drafts: {}, sessions: [],
+    panelOpen: true, panelTab: "schedule", runsFull: false, runId: null, drafts: {}, sessions: [], ...saved,
   } as unknown as ResumeSnap;
   const store = createStore(bridge, { resume: () => snap, ...(held === "reading" ? { readingReady: gate } : {}) });
   const init = store.actions.init();
@@ -221,4 +221,18 @@ describe("a view opened while the app is starting", () => {
     await t.finish();
     expect(t.ui().view).toBe("settings");
   });
+});
+
+it("a saved plan comes back as the restored conversation's, also from a snapshot that did not say whose it was", async () => {
+  const last = { bot: "friren", thread: "t-last" };
+  const main = { bot: "friren", thread: null };
+  const back = async (saved: Partial<ResumeSnap>, where: Parameters<typeof starting>[0] = { thread: "t-last" }) => {
+    const s = starting(where, "bots.list", { runId: "dag:gone/build", ...saved });
+    await s.finish();
+    return s.ui();
+  };
+  expect(await back({})).toMatchObject({ thread: "t-last", runId: "dag:gone/build", runLink: { from: last, on: last } });
+  const runLink = { from: main, on: last };
+  expect((await back({ runLink })).runLink).toEqual(runLink);
+  expect((await back({ view: "session" }, { session: "s-last" })).runLink).toBeNull();
 });

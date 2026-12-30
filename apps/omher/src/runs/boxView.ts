@@ -29,7 +29,7 @@
 // above the first node that waits on it; a dependency on a failed node that has repairs is an edge from those
 // repairs, which is what the dependent waits on; a duration reads as everywhere else in the app (`span`).
 import type { AgentRun, RunNode } from "../lib/runs";
-import { cliName, firstUnitOf, isRepaired, isWorking, lengthOf, nodeModel, span, type CliAgent, type NodePr } from "../lib/runs";
+import { cliName, firstUnitOf, isFlowing, isRepaired, lengthOf, nodeModel, span, type CliAgent, type NodePr } from "../lib/runs";
 import { prLabel } from "./pr";
 import { t } from "../i18n";
 import { markFor } from "../ui/ModelIcon";
@@ -766,7 +766,7 @@ export interface LayoutOpts {
   stretch?: number;
 }
 
-type Run = Pick<AgentRun, "kind" | "nodes"> & { agent?: CliAgent };
+type Run = Pick<AgentRun, "kind" | "nodes"> & { agent?: CliAgent; state?: AgentRun["state"] };
 const RANK: Record<RunNode["state"], number> = { running: 0, failed: 1, blocked: 1, waiting: 2, parked: 2, done: 3, cancelled: 4 };
 /** Lines sit on half pixels, so a thin stroke stays crisp. */
 const snap = (v: number) => Math.round(v) + 0.5;
@@ -1459,7 +1459,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     }
   }
   const drawnLines = drawLines(routes.map((rt) => ({ ...rt, key: `${rt.net}:${rt.from}>${rt.to}`, tone: tone(rt.from) })));
-  const flows = flowsOf(routes, (id) => isWorking(byId.get(id)!));
+  const flows = flowsOf(routes, (id) => isFlowing(run, byId.get(id)!));
   return {
     inner,
     perRow,

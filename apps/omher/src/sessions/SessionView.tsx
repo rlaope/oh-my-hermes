@@ -135,15 +135,15 @@ function TerminalPane({ rec, splits, aside, noKeys }: { rec: SessionRec; splits?
   const [scrolledUp, setScrolledUp] = useState(false);
   useEffect(() => {
     if (!box.current) return;
-    const stopAttach = getSessions().attach(rec.id, box.current, mode);
-    const stopScroll = getSessions().watchScrollUp(rec.id, setScrolledUp);
+    const stopAttach = getSessions().attach(rec.id, box.current, mode, aside);
+    const stopScroll = aside ? () => undefined : getSessions().watchScrollUp(rec.id, setScrolledUp);
     return () => {
       stopScroll();
       stopAttach();
     };
-    // re-attach only when the session changes; theme changes go through setLook below
+    // re-attach only when the session or hidden-hold mode changes; theme changes go through setLook below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rec.id]);
+  }, [rec.id, aside]);
   // the colour set too: omher's own terminal theme follows it
   const palette = ui.look.palette;
   const narrow = useNarrow();

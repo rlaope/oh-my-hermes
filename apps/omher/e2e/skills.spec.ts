@@ -312,7 +312,7 @@ test("the mirror lays out the textarea's own text: same lines, same places, at e
   // rasterise a little differently (anti-aliasing), so compare each line's ink and its horizontal centre: a
   // glyph or a line break in another place moves them by whole pixels.
   const style = await page.addStyleTag({
-    content: ".cm-field textarea { caret-color: transparent; } .cm-tok { background: none !important; box-shadow: none !important; }",
+    content: ".cm-field textarea { caret-color: transparent !important; color: var(--ink) !important; } .cm-mirror, .cm-mirror * { color: transparent !important; } .cm-tok { background: none !important; box-shadow: none !important; } .cm-skill-label { display: none !important; }",
   });
   for (const width of [1440, 1180, 980, 860, 760]) {
     await page.setViewportSize({ width, height: 900 });
@@ -326,7 +326,7 @@ test("the mirror lays out the textarea's own text: same lines, same places, at e
       expect(boxes[0], `width ${width}, scroll ${scroll}: mirror vs textarea box`).toEqual(boxes[1]);
       const a = await inkLines(page, await field.screenshot());
       const swap = await page.addStyleTag({
-        content: ".cm-field textarea { color: transparent !important; } .cm-mirror, .cm-tok { color: var(--ink) !important; }",
+        content: ".cm-field textarea { color: transparent !important; } .cm-mirror, .cm-mirror * { color: var(--ink) !important; }",
       });
       const b = await inkLines(page, await field.screenshot());
       await swap.evaluate((el) => el.remove());
@@ -340,6 +340,54 @@ test("the mirror lays out the textarea's own text: same lines, same places, at e
     }
   }
   await style.evaluate((el) => el.remove());
+});
+
+test("desktop draft syntax reveals raw text for editing and preserves the wire text", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openFriren(page);
+  const box = page.getByTestId("composer");
+  const mirror = page.getByTestId("composer-mirror");
+  await box.fill("/help");
+  await expect(mirror.locator('[data-kind="command"]')).toHaveText("/help");
+  const path = '@"docs/review notes.md"';
+  const draft = `Run $deep-interview on ${path} and @src/main.ts, see https://example.test. Not \`@code\`.`;
+  await box.fill(draft);
+  const skill = mirror.locator('[data-kind="skill"]');
+  await expect(mirror).toHaveAttribute("aria-hidden", "true");
+  await expect(mirror.locator('[data-kind="mention"]')).toHaveText([path, "@src/main.ts"]);
+  await expect(mirror.locator('[data-kind="link"]')).toHaveText("https://example.test");
+  const label = mirror.locator(".cm-skill-label");
+  await expect(label).toBeVisible();
+  const token = (await skill.boundingBox())!;
+  const chip = (await label.boundingBox())!;
+  expect(Math.abs(token.x + token.width / 2 - (chip.x + chip.width / 2))).toBeLessThan(1);
+  await page.locator(".composer").screenshot({ path: info.outputPath("omher-composer-dark.png") });
+
+  await box.evaluate((el, caret) => {
+    const input = el as HTMLTextAreaElement;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+  }, draft.indexOf("interview"));
+  await expect(label).toBeHidden();
+  await expect(box).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await box.evaluate((el) => {
+    const input = el as HTMLTextAreaElement;
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  await expect(label).toBeVisible();
+  await box.dispatchEvent("compositionstart");
+  await expect(label).toBeHidden();
+  await box.dispatchEvent("keydown", { key: "Enter" });
+  expect(await sends()).toEqual([]);
+  await box.dispatchEvent("compositionend");
+  await expect(label).toBeVisible();
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(mirror).toBeHidden();
+  await expect(box).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await page.emulateMedia({ forcedColors: "none" });
+
+  await box.press("Enter");
+  await expect.poll(sends).toEqual([`/deep-interview Run on ${path} and @src/main.ts, see https://example.test. Not \`@code\`.`]);
 });
 
 test("screenshots: the $ picker mid-message, a sent bubble, / as plain text and the / hint, dark and light", async ({ page }) => {

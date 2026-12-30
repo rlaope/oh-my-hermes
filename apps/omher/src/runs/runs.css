@@ -117,6 +117,20 @@
 .rn-dot.failed {
   background: var(--danger);
 }
+/* the shape says it too: a square is paused, a ring needs a repair, a full dot is over */
+.rn-dot.paused,
+.ph-dot.paused {
+  background: var(--rn-amber);
+  border-radius: 1px;
+}
+.rn-dot.needs_repair,
+.ph-dot.needs_repair {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+.rn-dot.stopped {
+  background: var(--danger);
+}
 .rn-dot.cancelled {
   background: var(--quiet);
   opacity: 0.6;
@@ -325,6 +339,7 @@
 .ph-dot.done {
   background: rgb(var(--rn-green));
 }
+.ph-dot.stopped,
 .ph-dot.failed {
   background: var(--danger);
 }
@@ -340,9 +355,12 @@
 .ph-w.done {
   color: rgb(var(--rn-green));
 }
+.ph-w.needs_repair,
+.ph-w.stopped,
 .ph-w.failed {
   color: var(--danger);
 }
+.ph-w.paused,
 .ph-w.repaired {
   color: var(--rn-amber);
 }

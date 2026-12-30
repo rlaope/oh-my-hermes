@@ -13,7 +13,6 @@ from chat_media import scrub, visible_text
 from prompt_hints import split_reply
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
-from omh.tui.model_picker import model_rows, provider_entries
 from omh.tui.session_picker import session_rows
 from omh.tui.slash import catalog_pairs, catalog_skill_names
 
@@ -51,6 +50,15 @@ class DesktopClient(GatewayClient):
     The TUI rejects additional desktop verbs before writing the frame.
     Register only these calls with the same serialized writer and reader.
     """
+
+    wake = None
+
+    def _signal_wake(self):
+        # GatewayClient calls this under its inbox condition. Only notify on
+        # the first event of a batch, never on ordinary blocking RPC replies.
+        super()._signal_wake()
+        if self.wake and len(self._inbox) == 1:
+            self.wake()
 
     def _send_call(self, method, params, waiting):
         if method == "model.options" and "picker_usage" in params:
@@ -431,6 +439,8 @@ def _model_option(row, provider):
 
 
 def models(call, sid, refresh):
+    from omh.tui.model_picker import model_rows, provider_entries
+
     params = {"session_id": sid} if sid else {}
     if refresh:
         params["refresh"] = True

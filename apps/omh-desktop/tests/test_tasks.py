@@ -53,6 +53,16 @@ class TaskTests(unittest.TestCase):
     def prompts(self):
         return [r for method, r in self.calls if method == "prompt.submit"]
 
+    def test_stored_id_change_keeps_the_live_task_pump_attached(self):
+        previous = self.tasks.sessions["live"].controller
+        self.tasks.open("live", "compacted", [])
+        replacement = self.tasks.sessions["live"].controller
+        self.assertIsNot(replacement, previous)
+        self.assertEqual(replacement.stored, "compacted")
+        with patch.object(replacement, "tick") as tick:
+            self.tasks.tick()
+            tick.assert_called_once_with()
+
     def test_authoritative_todos_ignore_partial_updates_stale_revisions_and_foreign_events(self):
         items = [{"id": "1", "content": "Read", "status": "completed"},
                  {"id": "2", "content": "Build", "status": "in_progress", "parent": "1"}]

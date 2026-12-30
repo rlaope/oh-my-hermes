@@ -98,7 +98,9 @@ it("routes only valid navigation for the active guest to the main panel and unsu
   close();
   send("https://example.org/late");
   expect(navigate).toHaveBeenCalledTimes(1);
-  await vi.waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1));
+  // Removing the listener precedes the async close. Finish this guest before the next test resets the spy.
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("web_preview", { id, url: null, visible: false, bounds: null }));
+  expect(unlisten).toHaveBeenCalledTimes(1);
 });
 
 it("unsubscribes if disposed while the listener is registering", async () => {

@@ -49,7 +49,7 @@ export interface NodeSession {
 
 export interface NodeSessionResult {
   session: NodeSession | null;
-  /** Why there is none: `no_cli_session` (the fanout's CLI session is not on this computer). */
+  /** Why there is none: `no_cli_session` (the fanout's CLI session is not on this computer) or `linked` (the conversation's folder or file is a link and not read). */
   why?: string;
   executor?: string;
 }

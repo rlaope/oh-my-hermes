@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
+from functools import partial
 import json
 import logging
 from pathlib import Path
@@ -17,7 +18,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths
+from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths, stewardship
 from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -343,6 +344,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         return None
     from agent.delegation_context import owned_kanban_task
     from gateway import session_context
+    from hermes_cli import plugin_session as host
     from hermes_cli.plugin_session import turn_origin
     from hermes_cli.profiles import current_profile_name
 
@@ -353,7 +355,15 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         why, brief = _safe(open_goals.mute, None, card, str(kwargs.get("session_id") or ""), home, failed=("", open_goals.WORKER))
         return {"action": "block", "message": why} if why else {"context": f"{_REPORT}\n{brief}"}
     message = _flatten(kwargs.get("user_message"))[0]
-    if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
+    session = str(kwargs.get("session_id") or "")
+    origin = turn_origin()
+    if origin == "kanban_wake" and not host.in_delegated_child() and not host.fork_origin():
+        wake_platform = session_context.bound_session_env("HERMES_SESSION_PLATFORM")
+        wake_chat = session_context.bound_session_env("HERMES_SESSION_CHAT_ID")
+        if found := _safe(partial(stewardship.brief, session_id=session, chat_id=wake_chat, platform=wake_platform,
+                                  require_subscriber=True), home, str(kwargs["turn_id"]), message):
+            return found
+    if (chat := _chat(home, session)) is None:
         return None
     key, user, other, profile, scope = (session_context.bound_session_env(f"HERMES_SESSION_{name}") for name in (
         "KEY", "USER_ID", "USER_ID_ALT", "PROFILE", "SCOPE_ID"))
@@ -361,7 +371,6 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     place = ":".join(filter(None, chat[1:]))
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
     profile = profile or current_profile_name("default")
-    origin = turn_origin()
     persons, order, words, bot = _who(kwargs, chat[0], origin)
     relay = None
     if message.startswith(thread_handover.PREFIX):
@@ -537,6 +546,8 @@ def _own(text: str) -> str:
 
 
 def answered(**kwargs: Any) -> None:
+    _safe(stewardship.answered, str(kwargs.get("turn_id")), str(kwargs.get("session_id") or ""),
+          str(kwargs.get("assistant_response") or ""))
     turn = _turns.get(str(kwargs.get("turn_id")))
     if turn and turn.marks:
         _safe(_mark, turn.marks)
@@ -572,7 +583,11 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
 
 
 def _key(turn: _Turn, board: str, task: str) -> str:
-    return "|".join((*turn.chat, board, task))
+    return _chat_key(turn.chat, board, task)
+
+
+def _chat_key(chat: tuple[str, str, str], board: str, task: str) -> str:
+    return "|".join((*chat, board, task))
 
 
 def told_path() -> Path:

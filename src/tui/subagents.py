@@ -60,8 +60,9 @@ The fold. An agent is keyed by `subagent_id`; a frame without a usable one
 changes nothing. The id is stored as it arrived and is never drawn: rows show
 the goal and `Agent.name`. A frame that shows life (`start`, `tool`, `thinking`,
 `progress`) makes the agent when it is new, so one whose `start` was missed,
-or which `clear` dropped while it was still running, comes back the next time
-it reports. `complete` never makes one: a verdict on an agent that was never
+or which left the roster while it was still running (a new turn, the cap, its
+dag run leaving the view), comes back the next time it reports, on the clock it
+left with (`_let_go`). `complete` never makes one: a verdict on an agent that was never
 shown has no row to land on. A finished agent is frozen, so a repeated
 `complete` or a late frame cannot change its verdict, its time or its log,
 and a late `subagent.tail` can only fill a log that is still empty. `apply`
@@ -81,7 +82,8 @@ nothing about tokens until it has one.
 Bounds. The roster holds `ROSTER_CAP` agents; one more pushes out a finished
 agent, or the one seen longest ago when none has finished (every frame that
 names an agent counts as seeing it, so a busy agent stays however early it
-first reported), and `evicted` counts them until `clear`. A log holds `LOG_ROW_CAP` rows; `dropped` counts
+first reported), and `evicted` counts them until `clear`. The starts of the
+running agents it let go are kept for `LEFT_CAP` of them. A log holds `LOG_ROW_CAP` rows; `dropped` counts
 the ones pushed out, and the log view says so on its first row. Every stored
 string is cut to a fixed length when it is read.
 
@@ -121,6 +123,7 @@ FINISHED_STATUSES = FAILED_STATUSES | {COMPLETED, INTERRUPTED, ENDED}
 MAIN_ID = ""  # the main agent's row: `apply` ignores an empty `subagent_id`, so no agent has it
 
 ROSTER_CAP = 64
+LEFT_CAP = 256  # running agents no longer held whose start is kept, the one let go longest ago forgotten first
 LOG_ROW_CAP = 400
 ID_CHARS = 128
 GOAL_CHARS = 500
@@ -469,6 +472,7 @@ class Roster:
         self.evicted = 0  # agents the cap pushed out since the last `clear`
         self.kept: frozenset[str] = frozenset()  # the agents the last `clear` kept for an open dag run
         self._frames = 0  # frames that named a held agent, for `Agent.seen`
+        self._left: dict[str, float] = {}  # when each running agent the roster let go had started (`_let_go`)
         # Each agent's log rows as `log_lines` last wrapped them, with the agent, log generation, width and theme
         # they were wrapped for: a log view repaints every tick, and its log changes far less often.
         self._wrapped: dict[str, tuple[Agent, int, int, Theme, list[Line]]] = {}
@@ -537,6 +541,7 @@ class Roster:
 
     def lose_unfinished(self, now: float) -> None:
         """Mark every agent that has not finished interrupted at `now`: the gateway that ran it is gone (a respawn)."""
+        self._left.clear()
         for agent in self.agents.values():
             if agent.status not in FINISHED_STATUSES:
                 agent.status, agent.finished_at = INTERRUPTED, now
@@ -546,8 +551,7 @@ class Roster:
         the lanes of the dag run still open (they outlive the turn that sent them), and when it leaves a session,
         keeping none. The agents kept are noted in `kept` until `drop_kept` lets them go."""
         for key in [key for key, agent in self.agents.items() if not (agent.dag_node and agent.dag_node in keep)]:
-            del self.agents[key]
-            self._wrapped.pop(key, None)
+            self._let_go(key)
         self.kept = frozenset(self.agents)
         self.evicted = 0
 
@@ -566,10 +570,20 @@ class Roster:
 
     def _drop(self, dropped: frozenset[str]) -> frozenset[str]:
         for key in dropped:
-            del self.agents[key]
-            self._wrapped.pop(key, None)
+            self._let_go(key)
         self.kept -= dropped
         return dropped
+
+    def _let_go(self, subagent_id: str) -> None:
+        """Take an agent off the roster. One still running outlives that, so its start is kept for when it reports
+        again (`_live`): a worker an hour in must not read as one just sent."""
+        agent = self.agents.pop(subagent_id)
+        self._wrapped.pop(subagent_id, None)
+        self._left.pop(subagent_id, None)
+        if agent.status == RUNNING:
+            self._left[subagent_id] = agent.started_at
+            if len(self._left) > LEFT_CAP:
+                del self._left[next(iter(self._left))]
 
     def ingest_tail(self, subagent_id: str, text: str, truncated: bool = False) -> None:
         """Replace an agent's log with the `text` of a `subagent.tail` reply; `truncated` is the reply's own flag.
@@ -602,8 +616,7 @@ class Roster:
             return
         finished = next((key for key, agent in self.agents.items() if agent.status in FINISHED_STATUSES), None)
         evicted = finished if finished is not None else min(self.agents, key=lambda key: self.agents[key].seen)
-        del self.agents[evicted]
-        self._wrapped.pop(evicted, None)
+        self._let_go(evicted)
         self.evicted += 1
 
     def _live(self, subagent_id: str, payload: dict[str, Any], now: float, status: str) -> Agent | None:
@@ -612,7 +625,7 @@ class Roster:
         if agent is None:
             self._make_room()
             newest = max((held.enters_at for held in self.agents.values() if held.enters_at is not None), default=None)
-            agent = self.agents[subagent_id] = Agent(subagent_id, status, now)
+            agent = self.agents[subagent_id] = Agent(subagent_id, status, self._left.pop(subagent_id, now))
             agent.enters_at = now if newest is None else min(max(now, newest + ENTER_STAGGER), now + ENTER_SPREAD)
         elif agent.status in FINISHED_STATUSES:
             return None
@@ -650,6 +663,7 @@ class Roster:
         agent.last_call = agent.log[-1]
 
     def _on_complete(self, subagent_id: str, payload: dict[str, Any], now: float) -> None:
+        self._left.pop(subagent_id, None)  # its run is over: a later one under this id is timed from its own start
         agent = self.agents.get(subagent_id)
         if agent is None or agent.status in FINISHED_STATUSES:
             return

@@ -38,6 +38,8 @@ import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { useMruTracker } from "./mru";
 import { GotoPicker } from "./GotoPicker";
+import { NewSessionMenuHost } from "../sessions/SessionsSection";
+import { SESSIONS_ENTRY } from "../sessions/entry";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
 import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
@@ -469,6 +471,7 @@ export function App() {
         </Region>
       </aside>
       <GotoPicker />
+      {SESSIONS_ENTRY && <NewSessionMenuHost />}
     </div>
     </MentionContext.Provider>
     </LeadContext.Provider>

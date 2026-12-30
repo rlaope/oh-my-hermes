@@ -703,6 +703,26 @@ body.side-resizing * {
 :root[data-term-backdrop] .ss-split :is(.ss-ended, .ss-paused, .ss-termchat-host) {
   background: var(--bg);
 }
+/* A TERMINALS row shown as a chat (SessionView.tsx `TermChat`): the host fills the column under the header and
+   keeps the terminal mounted out of layout/paint so its program keeps running at its existing size. */
+.ss-termchat-host {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.ss-termchat-hold {
+  display: none;
+}
+.ss-termchat > .ss-termask,
+.ss-termchat > .tshare-cards {
+  flex: none;
+  width: min(var(--thread-w), calc(100% - 2 * var(--side-pad, 24px)));
+  margin: 6px auto 0;
+}
 .term-box {
   flex: 1;
   min-width: 0;

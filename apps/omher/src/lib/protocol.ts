@@ -204,7 +204,8 @@ export interface WorkLog {
 }
 
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
-export interface MessageReply { id: string; stamp: string; request: string }
+export const MAX_REPLY_EXCERPT = 4000;
+export interface MessageReply { id: string; stamp: string; request: string; excerpt?: string }
 
 export interface Msg {
   reply_stamp?: string;

@@ -97,6 +97,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("whats-new", LOCAL, "Show what changed in this version of OMH (also said once after an update)",
                  ("whatsnew",)),
     SlashCommand("quit", LOCAL, "Leave the OMH TUI", ("exit",)),
+    SlashCommand("antigravity", LOCAL, "Switch to Google's agent [name]; /antigravity accounts lists names; context quotes messages"),
     SlashCommand("new", LOCAL, "Start a new session", ("clear", "reset")),
     SlashCommand("sessions", LOCAL, "Browse local profiles' sessions (an id or exact title asks the gateway to switch)",
                  ("switch", "session", "resume"), echo_bare=False, menu_aliases=("resume",)),
@@ -286,6 +287,7 @@ def parse_slash(text: str) -> SlashInvocation | None:
 # waits in the TUI's queue for the turn's end and runs then, in order, as a queued prompt goes (`App._run_slash`).
 # Closed: each name is here for the reason beside it, measured from what the command does.
 RUNS_DURING_TURN = frozenset({
+    "antigravity",  # refuse immediately while busy; a change of input owner must never be queued
     "persistent",  # pause, stop or inspect immediately, even during a turn
     "stop",  # Hermes' /stop: interrupts the running turn, which is what it is for
     "steer",  # puts text into the running turn (Ctrl+Enter's command)
@@ -439,9 +441,9 @@ def completions(prefix: str, catalog_pairs: Iterable[tuple[str, str]] = ()) -> l
     offered = local + gateway
     leading = [completion for completion in offered if completion.name.lower().startswith(key)]
     if key == "a":
-        # Keep the one-key approvals shortcut ahead of the new local entry.
+        # Keep the one-key approvals shortcut ahead of the new local entries.
         # Typing /ag is specific enough to prefer Agents.
-        leading.sort(key=lambda row: row.name in ("agents", "artifacts"))
+        leading.sort(key=lambda row: row.name in ("agents", "antigravity", "artifacts"))
     inner = [
         completion for completion in offered if key in completion.name.lower() and not completion.name.lower().startswith(key)
     ]

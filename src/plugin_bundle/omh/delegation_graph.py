@@ -29,7 +29,9 @@ Every field without evidence is ``?``:
   not consulted.
 * **model** is what Hermes recorded for the child, never the configured route.
 * **state** comes from `subagent_stop`, a recorded model call, or the team's
-  own lifecycle. A child whose session closed for compaction is read through
+  own lifecycle. A gateway restart ends a background child with neither a stop
+  nor a session end: once Hermes closes the unit the child ran in, that close
+  is its stop (`_with_unit_close`). A child whose session closed for compaction is read through
   the continuation Hermes recorded for it: its state, model calls and output
   tokens are those of every segment it ran in. With no continuation recorded
   it is ``unknown``, never done and never running.
@@ -661,8 +663,9 @@ def state_facts(
                 # Hermes 0.22.5+ keeps each finished child's result, `route` included, in `result_json`.
                 results = (f"CASE WHEN length(result_json) <= {RESULT_JSON_BYTES} THEN result_json END"
                            if "result_json" in columns else "NULL")
+                closed = "state, completed_at" if {"state", "completed_at"} <= columns else "NULL, NULL"
                 for row in connection.execute(
-                    f"SELECT delegation_id, task_json, {results} FROM async_delegations WHERE delegation_id IN ("
+                    f"SELECT delegation_id, task_json, {results}, {closed} FROM async_delegations WHERE delegation_id IN ("
                     + ",".join("?" for _ in delegations) + ")",
                     delegations,
                 ):
@@ -673,10 +676,15 @@ def state_facts(
                     if not isinstance(task, dict):
                         continue
                     goals = task.get("goals") if isinstance(task.get("goals"), list) else []
+                    result, entries = _result_entries(row[2], batch=bool(task.get("is_batch")) or len(goals) > 1)
                     facts["delegations"][str(row[0])] = {
                         "goals": [title_from_goal(goal) for goal in goals[:64]],
                         "model": _text(task.get("model")),
-                        "routes": _result_routes(row[2]),
+                        "routes": _result_routes(entries),
+                        "state": _text(row[3], 40),
+                        "closed_at": _valid_timestamp(row[4]),  # None while the unit is open
+                        "results": {index: _outcome(entry) for index, entry in entries.items()},
+                        "resuming": _resuming(result, entries),
                     }
             except sqlite3.Error:
                 pass
@@ -781,7 +789,11 @@ def _child_state(
     if isinstance(stop, Mapping):
         status = _text(stop.get("status"), 40) or "unknown"
         duration = stop.get("duration_ms")
-        elapsed = duration / 1000.0 if isinstance(duration, int) else max(0.0, float(stop["observed_at"]) - started)
+        elapsed: float | None = max(0.0, float(stop["observed_at"]) - started)
+        if isinstance(duration, int):
+            elapsed = duration / 1000.0
+        elif stop.get("unit_close"):
+            elapsed = None  # when Hermes closed the unit, not when this child ended
         if status == "completed":
             # A completed child with no model call did no work: Hermes delivers a provider's error text as a normal
             # result (the native HUD rows' rule, `hermes_delegation`). Only a usage table that was read says "none".
@@ -805,26 +817,70 @@ def _child_state(
     return "dispatched", "dispatched", None
 
 
-def _result_routes(raw: object) -> dict[int, dict[str, Any]]:
-    """Per-task ``route`` from a background unit's stored result (a single task's own result is task 0)."""
+def _result_entries(raw: object, *, batch: bool) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    """A background unit's stored result, and its entry for each task (a single task's own result is task 0)."""
     try:
         result = json.loads(raw) if isinstance(raw, str) else None
     except (ValueError, RecursionError):
-        return {}
+        return {}, {}
     if not isinstance(result, dict):
-        return {}
+        return {}, {}
     listed = result.get("results")
-    entries: list[Any] = listed if isinstance(listed, list) else [result]
-    routes: dict[int, dict[str, Any]] = {}
-    for position, entry in enumerate(entries[:64]):
-        if not isinstance(entry, dict):
-            continue
-        index = entry.get("task_index")
-        index = index if isinstance(index, int) and not isinstance(index, bool) else position
-        route = valid_observed_route(entry.get("route"))
-        if route:
-            routes[index] = route
-    return routes
+    entries: dict[int, dict[str, Any]] = {}
+    if not isinstance(listed, list):
+        listed = [] if batch else [result]  # a batch's overall verdict is not task 0's result
+    for position, entry in enumerate(listed[:64]):
+        if isinstance(entry, dict):
+            index = entry.get("task_index")
+            entries[index if isinstance(index, int) and not isinstance(index, bool) else position] = entry
+    return result, entries
+
+
+def _result_routes(entries: Mapping[int, Mapping[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Per-task ``route`` from the entries of a background unit's stored result."""
+    routes = {index: valid_observed_route(entry.get("route")) for index, entry in entries.items()}
+    return {index: route for index, route in routes.items() if route}
+
+
+def _outcome(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep only the stop metadata, not the child's reply. Ignore invalid or out-of-range milliseconds."""
+    seconds = entry.get("duration_seconds")
+    duration = None
+    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < 2**63 // 1000:
+        duration = int(seconds * 1000)
+    return {"status": _text(entry.get("status"), 40), "duration_ms": duration}
+
+
+def _resuming(result: Mapping[str, Any], entries: Mapping[int, Mapping[str, Any]]) -> frozenset[str]:
+    """The children of a closed unit Hermes promised to resume itself (`delegation.auto_resume`), by subagent id: it
+    names them all on the result, or each on its own task (`auto_resume.waiting_on_resume`)."""
+    named = result.get("waiting_to_resume")
+    waiting = [entry.get("subagent_id") for entry in entries.values()
+               if entry.get("waiting_to_resume") or entry.get("unstarted_auto") or isinstance(entry.get("auto_resume"), dict)]
+    return frozenset(item for item in [*(named if isinstance(named, list) else []), *waiting] if isinstance(item, str))
+
+
+def _with_unit_close(child: dict[str, Any], facts: Mapping[str, Any]) -> dict[str, Any]:
+    """``child`` with the close of the background unit it ran in as its stop, where no `subagent_stop` told of one.
+
+    A gateway restart ends its background children without a stop and leaves their sessions open; Hermes' next start
+    closes the unit as ``unknown``. The unit's state speaks for several children (it is ``completed`` when any of
+    them completed), so a child's own stored result says how it ended, and with none a completed unit says only that
+    it ``ended``. A child with a sign of life after the close runs again, since Hermes can continue one on its own
+    conversation, and one Hermes promised to resume is not over either.
+    """
+    unit = facts["delegations"].get(child.get("delegation_id", "")) or {}
+    closed_at = unit.get("closed_at")
+    if isinstance(child.get("stop"), Mapping) or closed_at is None or child["subagent_id"] in unit["resuming"]:
+        return child
+    seen = (child["started_at"], child.get("resumed_at"), facts["usage"].get(child["child_session_id"], {}).get("last_seen"))
+    if any(isinstance(moment, (int, float)) and moment > closed_at for moment in seen):
+        return child
+    result = unit["results"].get(child.get("task_index"), {})
+    return {**child, "stop": {
+        "status": result.get("status") or ("ended" if unit["state"] == "completed" else unit["state"]),
+        "observed_at": closed_at, "duration_ms": result.get("duration_ms"), "unit_close": True,
+    }}
 
 
 def _observed_model(session: str, facts: Mapping[str, Any]) -> str:
@@ -951,6 +1007,7 @@ def _build(
     stops = [stop for ledger in ledgers.values() if ledger for stop in ledger["unjoined_stops"]]
     if stops:
         children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ())) for child in children]
+    children = [_with_unit_close(child, facts) for child in children]
     ledger_pruned = False
     if dag is not None:
         dag_children = ([with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
@@ -1016,6 +1073,8 @@ def _build(
             wave_start[key] = child["started_at"]
 
     def facts_for(child: Mapping[str, Any], parent_model: str) -> dict[str, Any]:
+        # `derive` reads a dag node's child without this: the run's own rules hand a lost child back (`omh_dag`).
+        child = _with_unit_close(dict(child), facts)
         session = child["child_session_id"]
         observed = _observed_model(session, facts)
         delegation = facts["delegations"].get(child.get("delegation_id", ""), {})

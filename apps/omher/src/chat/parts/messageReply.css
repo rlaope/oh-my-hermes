@@ -54,6 +54,13 @@
   max-width: 50%;
   flex-shrink: 0;
 }
+.mr-tag[data-excerpt] {
+  border: 1px solid var(--line-strong);
+}
+.mr-tag[data-excerpt] strong {
+  max-width: none;
+  flex-shrink: 1;
+}
 .mr-tag button span:first-child {
   color: var(--accent);
 }

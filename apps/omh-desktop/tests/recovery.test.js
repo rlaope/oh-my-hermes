@@ -84,3 +84,34 @@ test("late profile results are ignored and read-only rows never gain resume auth
   await restoreSessions(s, rpc, assert.fail, () => true)
   assert.equal(s.c.readOnly, true)
 })
+
+test("failed draft writes report failure and retry without destroying the last saved copy", () => {
+  const { s, storage, values } = fixture()
+  toggleDrafts(s, storage)
+  const before = new Map(values)
+  s.c.draft = "the next draft"
+  const full = { ...storage, setItem: () => { throw Error("quota") } }
+  assert.equal(rememberTabs(s, full), false)
+  assert.deepEqual(values, before)
+  rememberTabs(s, storage)
+  reopenTabs(s, storage)
+  assert.equal(s.c.draft, "the next draft")
+})
+
+test("reconnect keeps a closed chat with background work without resubmitting it", async () => {
+  const { s } = fixture()
+  const live = s.c
+  live.files = []
+  live.draft = ""
+  live.tasks = { background: [{ kanban_status: "running" }] }
+  s.tabs.pop()
+  s.c = s.tabs[0]
+  const methods = []
+  await restoreSessions(s, async method => {
+    methods.push(method)
+    return method === "session.list" ? {sessions:[{id:"saved"}]} : {session_id:"new"}
+  }, () => {}, () => true)
+  assert.deepEqual(methods, ["session.list", "session.resume"])
+  assert.equal(s.open[0], live)
+  assert.equal(live.id, "new")
+})

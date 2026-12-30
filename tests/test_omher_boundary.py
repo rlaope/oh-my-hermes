@@ -818,6 +818,7 @@ RULES = (
     "an opened card shows the run's goal criteria (OMH's `criteria`, each an id and one clipped line with token-like text"
     " masked) and its nodes' pull requests through the same `runs.get` and `runs.prs`",
     "A repaired verifier keeps the plan running until it checks the work again. A failed recheck remains an open failure.",
+    "A plan's state follows OMH's `run_state` in its order: cancelled, done, paused, running, needs repair (a failure has a repair cycle left), stopped.",
     # rule 14: each criterion's recorded status (the verify node's own words, OMH's rule; no verdict, no receipt)
     "From those same records omher also reads what each verify node's attempts recorded for the run's criteria (an"
     " attempt's `criteria`: the status words `met`, `unmet` and `unobserved`, never the evidence text or anything else of"
@@ -1998,12 +1999,12 @@ class DocPins(unittest.TestCase):
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
         # 129: local desktop bot chat renders top-level GenUI task_card records read-only via genui.component.
-        # 130: one version-checked answer in this main chat, never an external destination.
+        # 130: one version-checked answer in this Bot Chat or recorded thread, never an external destination.
         # 131: Local delegated Fast preferences.
         # 132: Display the local installer package version without authorizing release checks.
         self.assertEqual(numbers, [n for n in range(1, 133) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
-        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
+        self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -2670,12 +2671,12 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def setUp(self) -> None:
         self.source, self.tree, self.fns = _bridge_ast()
 
-    def test_bot_chat_reply_is_main_history_context_only(self) -> None:
-        self.assertIn("130. Reply to one Bot Chat answer", DOC.read_text(encoding="utf-8"))
+    def test_reply_is_same_chat_history_context_only(self) -> None:
+        self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         fns = _bridge_ast()[2]
         fn = fns["_message_reply"]
         body = ast.unparse(fn)
-        self.assertIn("self._bot_chat_history(conn)", body)
+        self.assertIn("self._bot_chat_history(conn, chat)", body)
         self.assertIn("_reply_stamp(conn", body)
         self.assertIn("self._submit_input(conn, main, text, request, True", body)
         for op in ("session.steer", "approval.respond", "clarify.answer", "kanban.", "send_message"):
@@ -2694,7 +2695,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_elsewhere_sessions_are_listed_and_never_read(self) -> None:
         """Rule 2: an elsewhere session is listed and linked, nothing else. The op table has `elsewhere.list` and no
         op that reads such a session's messages (`elsewhere.peek` was removed), and the bridge's one `session.history`
-        read takes the main chat's id, never an id from the client or the elsewhere list."""
+        read takes the attached Bot Chat or recorded thread id, never an id from the client or elsewhere list."""
         tables = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.Dict)
                   and any(isinstance(k, ast.Constant) and k.value == "elsewhere.list" for k in n.keys)]
         self.assertEqual(len(tables), 1)
@@ -2706,7 +2707,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         reads = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Call)
                  and any(isinstance(a, ast.Constant) and a.value == "session.history" for a in c.args)]
         self.assertEqual([ast.unparse(k.value) for c in reads for k in c.keywords if k.arg == "session_id"],
-                         ["conn.main_id"])
+                         ["chat.runtime_id if chat else conn.main_id"])
+        history = ast.unparse(self.fns["_bot_chat_history"])
+        self.assertIn("conn.folders.get(chat.id) is not chat", history)
+        self.assertIn("not self._is_thread(conn, chat.id)", history)
 
     def test_that_call_takes_the_main_chat_id_variable(self) -> None:
         calls = []

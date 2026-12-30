@@ -47,6 +47,53 @@ const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcom
 const answer = (id: string, text: string) => mock("mock.emit", { events: [
   { event: "message", bot: "kami", id, text, reply_stamp: id.padStart(64, "a") },
 ] });
+
+test("thread replies quote the selected answer, survive reopen, and leave drafts behind on switch", async ({ page }) => {
+  const stamp = "a".repeat(64);
+  const { threads: [one, two] } = await mock("mock.threads", { bot: "kami", threads: [
+    { title: "Gateway", messages: [["user", "Check the gateway"], ["assistant", "Keep the retry limit", stamp],
+      ["user", "Anything else?"], ["assistant", "Keep the timeout too", "b".repeat(64)]] },
+    { title: "Unrelated" },
+  ] });
+  await page.goto("/");
+  const open = (id: string) => page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();
+  await open(one);
+  const thread = page.getByTestId("thread-chat");
+  const source = thread.locator(`[data-answer="seed-${one}-1"]`);
+  const pick = source.getByTestId("message-reply");
+  const tag = thread.getByTestId("reply-tag");
+  const box = thread.getByTestId("composer");
+  await expect(source).toContainText("Keep the retry limit");
+  await source.hover();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await thread.screenshot({ path: join(SHOTS, "thread-actions.png"), animations: "disabled" });
+  }
+  await expect(pick).toBeVisible({ timeout: 2000 });
+  await pick.click();
+  await expect(box).toBeFocused();
+  await expect(tag).toContainText("Kami · Keep the retry limit");
+  if (SHOTS) await thread.screenshot({ path: join(SHOTS, "thread-quote.png"), animations: "disabled" });
+  await say(page, "Keep that limit");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
+  expect((await calls("chat.send"))[0].params).toMatchObject({ bot: "kami", session: one, text: "Keep that limit",
+    message_reply: { id: `seed-${one}-1`, stamp } });
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+
+  await pick.click();
+  await box.fill("Draft stays in Gateway");
+  await open(two);
+  await expect(thread).toHaveAttribute("data-thread", two);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("");
+  await open(one);
+  await expect(thread).toHaveAttribute("data-thread", one);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("Draft stays in Gateway");
+  await page.reload();
+  await open(one);
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+});
 for (const first of [true, false]) test(`reply to A across B: select first ${first}`, async ({ page }) => {
   await running(page);
   const box = page.getByTestId("composer");
@@ -65,9 +112,15 @@ for (const first of [true, false]) test(`reply to A across B: select first ${fir
   await expect(held(page, "진행해 주세요")).toBeVisible();
   await expect(page.getByTestId("reply-tag")).toHaveCount(0);
   expect(await calls("chat.steer")).toHaveLength(0);
+  if (first) {
+    await page.getByTestId("bot-friren").click();
+    await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+  }
   await endTurn();
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "진행해 주세요"]);
-  expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
+  expect((await calls("chat.send"))[1].params).toMatchObject({ bot: "kami", message_reply: { id: "101" } });
+  if (first) await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("sent-reply")).toContainText("저장 화면 개선");
 });
 
@@ -100,6 +153,135 @@ test("a pending Bot Chat reply stays separate from a direct thread handover", as
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it"]);
   expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
   expect(await calls("chat.steer")).toHaveLength(0);
+});
+
+test("switching bot chats discards an unsent reply but keeps the text draft", async ({ page }) => {
+  await running(page);
+  await answer("101", "Only in Kami's chat");
+  await page.getByTestId("message-reply").first().click();
+  const tag = page.getByTestId("reply-tag");
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await expect(tag).toContainText("Only in Kami's chat");
+  await box.fill(text);
+
+  await page.getByTestId("bot-friren").click();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await expect(box).toBeEditable();
+  await expect(tag).toHaveCount(0);
+  await say(page, text);
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(2);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "friren", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+
+  await page.getByTestId("bot-kami").click();
+  await expect(box).toHaveValue(text);
+  await expect(tag).toHaveCount(0);
+});
+
+test("canceling a reply sends the unchanged draft without the reference", async ({ page }) => {
+  await running(page);
+  await answer("101", "Answer to quote");
+  await endTurn();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await page.getByTestId("message-reply").first().click();
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await box.fill(text);
+  await expect(page.getByTestId("reply-tag")).toContainText("Answer to quote");
+  await page.getByTestId("reply-remove").click();
+  await expect(page.getByTestId("reply-tag")).toHaveCount(0);
+  await expect(box).toHaveValue(text);
+  await box.press("Enter");
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", text]);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "kami", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+});
+
+test("stages a removable excerpt chip without changing the current draft or sending", async ({ page }) => {
+  await running(page);
+  await answer("101", "Before **selected words** after.\n\nAnother paragraph.");
+  await endTurn();
+  const box = page.getByTestId("composer");
+  await box.fill("Can you clarify?");
+  const bold = page.locator('[data-answer="101"] strong', { hasText: "selected words" });
+  const selectWords = () => bold.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await selectWords();
+  const quote = page.getByRole("button", { name: "Quote selection" });
+  await expect(quote).toBeInViewport();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, "quote-selection.png") });
+  }
+  const rect = await bold.boundingBox();
+  expect((await quote.boundingBox())!.y).toBeLessThan(rect!.y);
+  await quote.click();
+  await expect(box).toBeFocused();
+  const chip = page.getByTestId("reply-tag");
+  await expect(chip.getByRole("button", { name: "1 quote" })).toBeVisible();
+  expect(await chip.locator("strong").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(chip.getByRole("tooltip", { includeHidden: true })).toHaveText("selected words");
+  await expect(box).toHaveValue("Can you clarify?");
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "quote-composer.png") });
+  await expect(quote).toHaveCount(0);
+  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
+
+  await page.getByTestId("reply-remove").click();
+  await expect(chip).toHaveCount(0);
+  await expect(box).toHaveValue("Can you clarify?");
+  await selectWords();
+  await quote.click();
+  await page.getByTestId("bot-friren").click();
+  await expect(box).toHaveValue("");
+  await expect(chip).toHaveCount(0);
+  await page.getByTestId("bot-kami").click();
+  await expect(box).toHaveValue("Can you clarify?");
+  await expect(chip).toHaveCount(0);
+  await selectWords();
+  await quote.click();
+  await box.press("Enter");
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Can you clarify?"]);
+  expect((await calls("chat.send"))[1].params).toMatchObject({ bot: "kami", message_reply: { id: "101", excerpt: "selected words" } });
+  await expect(chip).toHaveCount(0);
+  await expect(page.getByTestId("sent-reply")).toContainText("selected words");
+  await expect(page.getByTestId("sent-reply")).not.toContainText("Another paragraph");
+});
+
+test("selection across answers has no quote action, and Escape dismisses a single-answer selection", async ({ page }) => {
+  await running(page);
+  await answer("101", "First eligible answer");
+  await answer("102", "Second eligible answer");
+  await endTurn();
+  const first = page.locator('[data-answer="101"] [data-quotable-answer] p');
+  const last = page.locator('[data-answer="102"] [data-quotable-answer] p');
+  await expect(last).toBeVisible();
+  const quote = page.getByRole("button", { name: "Quote selection" });
+  await first.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const s = window.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(range);
+  });
+  await expect(quote).toBeVisible();
+  await last.evaluate(el => window.getSelection()!.extend(el, el.childNodes.length));
+  await expect(quote).toHaveCount(0);
+  await last.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const s = window.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(range);
+  });
+  await quote.press("Escape");
+  await expect(quote).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("");
 });
 
 for (const theme of ["dark", "light"]) test(`reply keys, files and preview in ${theme}`, async ({ page }) => {

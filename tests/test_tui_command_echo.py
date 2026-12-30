@@ -21,7 +21,7 @@ QUIET = ("keys", "history", "rewind", "sessions", "logs", "dag", "diff", "bots",
          "theme")
 ECHOED = ("help", "todos", "persistent", "queue", "copy", "details", "export", "effort", "omh-model", "reload-skills", "image",
           "paste", "new", "quit", "steer", "topup", "wallpaper", "whats-new", "gateway", "reasoning", "yolo",
-          "timestamps")
+          "timestamps", "antigravity")
 
 
 class EchoTests(unittest.TestCase):

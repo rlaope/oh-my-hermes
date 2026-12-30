@@ -19,25 +19,20 @@ phrases, seeded geometry and quiet holds are options, not a required effect list
 
 ## Hero-frame acceptance before the full render
 
-A film that passes every lint, layout and contact-sheet check can still be
-rejected on sight. Judge the hero frame (usually the first, which is also the
-thumbnail) as a launch frame before rendering the whole film. Ask whether a top
-product team could open its launch film on that frame. Then name each element
-that reads as template or cheap, with the change that fixes it:
+Name the first thing the viewer should recognize and the detail they must
+read before the next beat. Check the hero frame in context, including a
+thumbnail when relevant. Keep a deliberate flat illustration flat. For a
+photoreal object, check silhouette, occlusion, contact shadows and reflections
+at more than one angle before committing to the treatment.
 
-- A product shown in 3D is a lit model with real materials (a GLTF device, for
-  example, with the product screen as a live texture), not stacked CSS layers
-  or flat cards. A stacked-layer object reads as cardboard however it is
-  animated.
-- Materials are measured, not eyeballed: crop the product region from a
+- For a lit model, crop the product region from a
   rendered frame and read its mean luminance and clipped share. A light-coloured
   surface whose bulk sits near white with a radial hotspot reads as a glowing
   panel, so raise roughness, lower clearcoat or dim the key light until its
   tonal range opens.
-- The title is set in the brand's own face and colour (see
-  `references/storyboard-and-evidence.md`), the background carries the brand's
-  own art or a deliberate material, and on-screen product UI reads as a
-  shipped app rather than bare boxes.
+- For a branded title, check the approved face and colour (see
+  `references/storyboard-and-evidence.md`). Remove background treatments
+  that compete with the actual product or change the apparent contrast.
 
 When the first frame is the thumbnail, a value it shows is already at its final
 state there: a counter caught at zero or mid-roll puts the wrong number on the
@@ -51,20 +46,18 @@ the frame that serves as the still instead and passes its time to
 Run these on the storyboard, then again on the rendered style frame. Each is a
 measurement with a stated number, not an impression.
 
-- `frame_fill`: the area a product shot fills depends on the subtitle mode,
-  using the zones `references/craft-design.md` (Layout and safe areas)
-  defines. With no subtitles, a product-led shot is full-bleed: it uses the
-  full frame minus the 46 px edge inset, so a 1080p product shot is at least
-  about 988 px tall (1920x1080: at least 1828x988), and in 9:16 it still keeps
-  the top 250 px and bottom 420 px clear. With subtitles, it fills at least 90%
-  of the width and height of the body safe area (16:9: x 120-1800, y 120-900)
-  and the subtitle band y 940-1040 stays clear. A shot that is not
-  product-led, such as a title or a quote, follows the safe areas instead.
-  Text rows are at least 3% of the frame's shorter side (32 px at 1080), the
-  minimum `references/craft-design.md` sets for text that must be read. Choose terminal columns and
-  rows, or the viewport, from that area and row height; never keep a default
-  size and letterbox it. Record the area used, the measured fractions and the
-  row height.
+- `frame_fill`: measure the actual player bounds, crop and controls, then
+  reserve any subtitle band. Record assumed bounds when the player is unknown.
+  Fill the available area with the working surface for a straight demo.
+  For a side-by-side comparison, align the same detail at the same scale.
+  Measure the resulting product bounds, fractions of the usable width and
+  height, and smallest essential text row. The 46 px inset and 32 px type
+  in `references/craft-design.md` are starting points for its 1920x1080
+  example. Apply the target placement and brief first. At a 360 px preview
+  width that 32 px row would scale to just 6 px. Check a real string and its
+  unit at that size. If either is unreadable, reduce terminal columns, change
+  the captured viewport or recompose the comparison in sequence. Avoid
+  letterboxing, stretching and cutting off the result.
 - `clear_space`: a logo or identity mark (one the product renders, such as an
   ASCII logo) keeps clear space of at least one of its own text rows (one
   terminal row for an ASCII logo) from the frame edge and the window edge.
@@ -84,8 +77,8 @@ measurement with a stated number, not an impression.
   4.5:1, or 3:1 for large type. Competing cues or missing contrast mean REVISE.
 
 In an authored 9:16 frame, run these checks on a layout composed for that
-frame: content stacked down the height between the top and bottom zones that
-`references/craft-design.md` (Layout and safe areas) keeps clear. With
+frame. Use the target's measured overlay zones, or mark the 9:16 zones in
+`references/craft-design.md` as assumptions until checked. With
 `frame_fill`, record the y of the highest and the lowest content edge. A shrunk
 landscape layout, the 16:9 arrangement scaled to the narrow width with unused
 height under it that the storyboard does not name as intended space, is REVISE:
@@ -146,8 +139,10 @@ additions bind that pass to the record:
 `artistic_verdict` binds that SAME revision to actual delivery-size style, story,
 material/motion/cut critique, source fidelity, anti-slide decision and the
 weakest scene's disposition. `playback_verdict` binds the final file to checks an
-agent can make without watching it: `qa_check.py` and `motion_check.py` over every
-frame, plus viewed frames at 1 s steps and three frames either side of each cut.
+agent can make without watching it. Record full decode with `qa_check.py`,
+`motion_check.py` diagnostics at the reported rate (60 fps cap) and native
+cadence checks when required by `references/render-qa-delivery.md`. View frames
+at 1 s steps and three frames either side of each cut.
 Watching at full speed is the owner-watch item. List it in the delivery with the
 file path and what to look and listen for, as pending until the person says they
 watched; pending alone does not block PASS, and it is never reported as observed.

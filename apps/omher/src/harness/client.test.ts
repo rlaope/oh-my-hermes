@@ -154,3 +154,12 @@ it("rechecks an empty first read once, without a perpetual second reader", async
   expect(seen).toEqual(["snapshot", "snapshot"]);
   stop();
 });
+
+it("passes why='linked' through without scheduling the empty-file recheck", async () => {
+  rpc.mockImplementationOnce(async (_op, p) => ({ subscribed: true, sub_id: p.sub_id, session: null, why: "linked" }));
+  const { stop, seen } = watch();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(requests()).toHaveLength(1);
+  expect(seen).toEqual(["linked"]);
+  stop();
+});

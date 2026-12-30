@@ -13,7 +13,7 @@ and runs the switch with the id it gets back.
 
 Keys: Up/Down move one session, PageUp/PageDown one page, past the headings;
 printable text filters (exact titles, title prefixes, other title substrings,
-first prompt or id, then fuzzy matches, ignoring case), keeping groups
+first prompt or id, then fuzzy matches, compared by `search_key`), keeping groups
 within each match level, and Backspace takes a filter
 character back; Enter picks the highlighted row; Esc or Ctrl+C closes.
 Ctrl+G loads older conversations when offered; the filter applies to all loaded rows.
@@ -52,13 +52,13 @@ import math
 
 from .composer import PROMPT
 from .frame import RULE, rule_line
-from .fuzzy import subsequence_tail
+from .fuzzy import is_subsequence, search_key, subsequence_tail
 from .keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, PAGE_DOWN, PAGE_UP, TAB, UP, Key, Paste, list_nav_step
 from .prompts import CHOICE_MARK
 from .session_projects import Project, Projects
 from .style import Line, Span, Style
 from .theme import Theme, profile_style
-from .width import cell_width, truncate, truncate_line, wrap
+from .width import cell_width, truncate, truncate_left, truncate_line, without_last_cluster, wrap
 
 PICK = "pick"
 LOCAL_HISTORY = "local_history"
@@ -404,35 +404,21 @@ def _messages(count: int, digits: int) -> str:
     return f"{count:>{digits}} message{' ' if count == 1 else 's'}"
 
 
-def _matches(needle: str, value: str) -> bool:
-    """Check for scattered characters after literal matches have already been ranked."""
-    value = value.casefold()
-    if len(needle) > len(value):
-        return False
-    start = 0
-    for char in needle:
-        at = value.find(char, start)
-        if at < 0:
-            return False
-        start = at + 1
-    return True
-
-
 _FUZZY = 4
 
 
 def _match_rank(needle: str, row: SessionRow, *, table: bool) -> int:
     """Rank literal matches first. Callers verify scattered matches separately."""
-    title = row.title.strip().casefold()
+    title = search_key(row.title.strip())
     if title == needle:
         return 0
     if title.startswith(needle):
         return 1
     if needle in title:
         return 2
-    if needle in row.preview.casefold() or needle in row.id.casefold():
+    if needle in search_key(row.preview) or needle in search_key(row.id):
         return 3
-    if table and any(needle in name.casefold() for name in row.lineage if name != row.id):
+    if table and any(needle in search_key(name) for name in row.lineage if name != row.id):
         return 3
     return _FUZZY
 
@@ -447,7 +433,7 @@ def _match_groups(rows: list[SessionRow], needle: str, *, table: bool) -> list[l
     if table:
         # Thousands of local rows: check for a subsequence without building a score matrix.
         groups[_FUZZY] = [row for row in groups[_FUZZY] if any(
-            _matches(needle, value) for value in (row.title, row.preview, row.id, *row.lineage))]
+            is_subsequence(needle, search_key(value)) for value in (row.title, row.preview, row.id, *row.lineage))]
     else:
         groups[_FUZZY] = subsequence_tail(groups[_FUZZY], needle, lambda row: (row.title, row.preview, row.id))
     return [group for group in groups if group]
@@ -527,7 +513,7 @@ class SessionPicker:
             row.key == selected.key or self.same_lineage(row, selected))), 0)
         if self._focus_on_arrival and self.query and self.index:
             # A stronger match may arrive with the other half of the inventory.
-            needle, table = self.query.casefold(), self.profiles is not None
+            needle, table = search_key(self.query), self.profiles is not None
             if _match_rank(needle, shown[0], table=table) < _match_rank(needle, shown[self.index], table=table):
                 self.index = 0
 
@@ -632,7 +618,7 @@ class SessionPicker:
         """Filtered rows in table order, or in day groups for the gateway-only picker."""
         scope = self.scoped_profile
         if self.profiles is not None:
-            cache_key = (scope, self.query.casefold(), self.current)
+            cache_key = (scope, search_key(self.query), self.current)
             if self._table_cache is not None and self._table_cache[0] == cache_key:
                 return self._table_cache[1]
             rows = [row for row in self.rows if row.profile == scope] if scope else self.rows
@@ -640,7 +626,7 @@ class SessionPicker:
                      for row in self._table_order(group, scope)]
             self._table_cache = cache_key, shown
             return shown
-        groups = _match_groups(self.rows, self.query.casefold(), table=False)
+        groups = _match_groups(self.rows, search_key(self.query), table=False)
         return [row for group in groups for row in (sorted(group, key=self._rank) if self.now > 0 else group)]
 
     def _table_order(self, rows: list[SessionRow], scope: str) -> list[SessionRow]:
@@ -742,7 +728,7 @@ class SessionPicker:
             if shown:
                 self.index = min(max(self.index + step, 0), len(shown) - 1)
         elif event.name == BACKSPACE:
-            self._filter(self.query[:-1])
+            self._filter(without_last_cluster(self.query))
         elif event.name == CHAR and not event.ctrl and not event.alt:
             self._filter(self.query + event.char)
         return None
@@ -782,7 +768,7 @@ class SessionPicker:
             self.out[target] = RENAMING
             return PickerAction(RENAME, target, title)
         elif event.name == BACKSPACE:
-            self.title = self.title[:-1]
+            self.title = without_last_cluster(self.title)
         elif event.name == CHAR and not event.ctrl and not event.alt:
             self.title += event.char
         return None
@@ -794,13 +780,13 @@ class SessionPicker:
         """What Ctrl+E offers, filtered as typed: the live projects, then None (remove) for a row that has one."""
         if self.projects is None:
             return []
-        needle = self.choice_query.casefold()
+        needle = search_key(self.choice_query)
         row = next((row for row in self.rows if row.id == self.choosing), None)
         if not row or row.read_only or (row.profile and row.profile != self.projects.profile):
             return []
         ids = (self.choosing, *sorted(row.lineage))
-        found: list[Project | None] = [p for p in self.projects.offered(ids) if needle in p.name.casefold()]
-        if self.project_name(row) and needle in REMOVE_PROJECT.casefold():
+        found: list[Project | None] = [p for p in self.projects.offered(ids) if needle in search_key(p.name)]
+        if self.project_name(row) and needle in search_key(REMOVE_PROJECT):
             found.append(None)
         return found
 
@@ -827,7 +813,7 @@ class SessionPicker:
                 target, self.choosing = self.choosing, ""
                 return PickerAction(SET_PROJECT, target, project_id=picked.id if picked else "", folder=folder)
         elif event.name == BACKSPACE:
-            self.choice_query, self.choice = self.choice_query[:-1], 0
+            self.choice_query, self.choice = without_last_cluster(self.choice_query), 0
         elif step := list_nav_step(event) or {UP: -1, DOWN: 1, PAGE_UP: -self.page, PAGE_DOWN: self.page}.get(event.name, 0):
             self.choice = min(max(self.choice + step, 0), max(len(options) - 1, 0))
         elif event.name == CHAR and not event.ctrl and not event.alt:
@@ -1264,11 +1250,7 @@ class SessionPicker:
         typed = self.title if renaming else self.query
         placeholder = RENAME_PLACEHOLDER if renaming else (WAITING_PLACEHOLDER if self.waiting else SEARCH_PLACEHOLDER)
         room = max(inner - 2 - cell_width(glyph), 1)  # a space inside either edge
-        text = typed
-        while text and cell_width(text) > room - 1:  # the caret's cell stays inside the box
-            text = text[1:]
-        if text != typed:
-            text = "…" + text[1:] if len(text) > 1 else "…"
+        text = truncate_left(typed, room - 1)  # the caret's cell stays inside the box
         words = Span(text, theme.text) if typed else Span(truncate(placeholder, room), theme.muted)
         fill = " " * max(inner - 2 - cell_width(glyph) - cell_width(words.text), 0)
         top = (Span(CARD_INDENT), Span("╭" + "─" * inner + "╮", edge))

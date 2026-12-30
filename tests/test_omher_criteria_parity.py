@@ -265,11 +265,10 @@ class CriteriaStatusParity(unittest.TestCase):
                     derived = dag_run.derive(record, [], 50.0)
                     self.assertEqual(dag_run.run_state(record, derived), state)
                     run = self.bridge.dag_to_run(record, "kami")
-                    expected = "failed" if state == "needs_repair" else state
-                    self.assertEqual(run["state"], expected)
+                    self.assertEqual(run["state"], state)
                     counts = self.bridge.run_summary(run)["counts"]
                     self.assertNotIn("repaired", counts)
-                    self.assertEqual(counts["failed"], int(expected == "failed"))
+                    self.assertEqual(counts["failed"], int(state == "needs_repair"))
                     if state == "running":
                         self.assertEqual(run["nodes"][1]["state"], "waiting")
                         self.assertNotIn("ended", run)

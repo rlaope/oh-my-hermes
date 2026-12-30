@@ -18,6 +18,8 @@ metadata:
 
 Required: lifecycle objective, audience/events, consent, budget, and owner. Output: a brief, audience/safety policy, experiment, readout, and handoff.
 
+For visible onboarding, test the promised result and an equally usable way to decline. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **HOLD:** Missing inputs or failed contract gates. Prepared OMH routing is not execution or approval. **Completion:** Follow the full-contract checklist.
 
 Shared product, routing, compatibility, and evidence rules: `skill_view(name='omh-routing', file_path='references/skill-common-rail.md')`.

@@ -16,9 +16,9 @@ test("the Live Ops show_component directive mounts a card and updates it in plac
       const msg = JSON.parse(String(raw));
       if (msg.op !== "genui.component") return server.send(raw);
       reads.push({ bot: msg.bot, key: msg.key });
-      const status = rev === 1 ? "running" : "done";
-      ws.send(JSON.stringify({ id: msg.id, ok: true, result: { card: { rev, title: "Live Ops board read", status,
-        status_text: "", explanation: "", steps: [{ label: "Trace the failed board read", state: status, detail: "" }] } } }));
+      const status = rev === 1 ? "running" : rev === 2 ? "done" : "failed";
+      ws.send(JSON.stringify({ id: msg.id, ok: true, result: { card: rev ? { rev, title: "Live Ops board read", status,
+        status_text: "", explanation: "", steps: [{ label: "Trace the failed board read", state: status, detail: "" }] } : null } }));
     });
   });
   await page.goto("/");
@@ -44,6 +44,12 @@ test("the Live Ops show_component directive mounts a card and updates it in plac
   await expect(card).toHaveCount(0);
   await page.getByTestId("bot-kami").click();
   await expect(card).toHaveAttribute("data-status", "done");
+  const beforeMissing = reads.length;
+  rev = 0;
+  await expect.poll(() => reads.length).toBeGreaterThan(beforeMissing);
+  await expect(card).toHaveAttribute("data-status", "done");
+  rev = 3;
+  await expect(card).toHaveAttribute("data-status", "failed", { timeout: 8_000 });
   expect(reads.length).toBeGreaterThanOrEqual(2);
   expect(reads.every((read) => read.bot === "kami" && read.key === key)).toBe(true);
 });

@@ -7,13 +7,15 @@ import time
 
 from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
 
-from task_persistent import Foreground
-from timeline import Timeline
 from task_views import Checklist, read_dag, text
 
 
 class Session:
     def __init__(self, call, env: dict, sid: str, stored: str, info: dict):
+        # The task pump starts at connect, before any conversation needs a controller.
+        from task_persistent import Foreground
+        from timeline import Timeline
+
         self.sid, self.stored = sid, stored
         self.omh = Path(env["OMH_HOME"]) if env.get("OMH_HOME") else None
         self.home = Path(env["HERMES_HOME"]) if env.get("HERMES_HOME") else None
@@ -47,13 +49,15 @@ class Tasks:
     def open(self, session_id, stored_id, history, todo_state=None, info=None) -> dict:
         if self.current and self.current != session_id:
             self._leave(self.sessions[self.current])
-        self.current = session_id
         state = self.sessions.get(session_id)
         if not state or state.stored != stored_id:
             if state:
                 self._leave(state)
             state = Session(self.call, self.env, session_id, stored_id, info or {})
             self.sessions[session_id] = state
+        # Rebinding the same live handle leaves its previous stored session.
+        # That clears current, so claim the new controller only after the swap.
+        self.current = session_id
         state.info = dict(info or {})
         state.checklist.restore(history or [], todo_state)
         state.refresh()

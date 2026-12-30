@@ -5,12 +5,15 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from omh.plugin_bundle.omh import persistent_input
-from omh.plugin_bundle.omh.persistent import Persistent
 from omh.tui.kanban_actions import KanbanClient, KanbanError
 
 from task_views import payload, text
+
+if TYPE_CHECKING:
+    from omh.plugin_bundle.omh.persistent import Persistent
 
 _LIVE = ("active", "armed", "waiting")
 _RECEIPT = re.compile(r"Hermes Kanban task (t_[0-9a-f]{4,64}) · ([a-z]+)\. ")
@@ -45,7 +48,13 @@ class Foreground:
         self.home = env.get("HERMES_HOME")
         self.omh = env.get("OMH_HOME")
         if self.omh and self.home and stored and persistent_input.state_path(self.omh, self.home, stored).is_file():
-            self.mode = Persistent(self.omh, self.home, stored)
+            self.mode = self._checkpoint()
+
+    def _checkpoint(self) -> Persistent:
+        # Ordinary chats have no checkpoint and need none of the evidence engine.
+        from omh.plugin_bundle.omh.persistent import Persistent
+
+        return Persistent(self.omh, self.home, self.stored)
 
     def view(self) -> dict | None:
         if not self.mode or self.mode.state == "idle":
@@ -155,7 +164,7 @@ class Foreground:
         if not self.omh or not self.home or not self.stored:
             raise ValueError("Persistent needs a stored local OMH session.")
         if not self.mode:
-            self.mode = Persistent(self.omh, self.home, self.stored)
+            self.mode = self._checkpoint()
         if action in ("start", "resume"):
             self.ready()
         prompt = self.mode.command(action, objective)

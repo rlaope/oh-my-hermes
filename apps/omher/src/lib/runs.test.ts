@@ -59,7 +59,7 @@ describe("fromDag on real (redacted) runs", () => {
     expect(countsOf(waiting)).toEqual({ nodes: 2, done: 1, failed: 0, running: 0 });
     attempts.push({ outcome: "blocked", settled_at: 3 });
     const failed = fromDag(record, "kami");
-    expect(failed.state).toBe("failed");
+    expect(failed.state).toBe("needs_repair");
     expect(countsOf(failed)).toEqual({ nodes: 2, done: 1, failed: 1, running: 0 });
     attempts[1].outcome = "accepted";
     expect(fromDag(record, "kami").state).toBe("done");

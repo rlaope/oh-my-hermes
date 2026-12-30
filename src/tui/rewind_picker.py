@@ -11,7 +11,7 @@ would be cut. Enter only brings it back into the composer; sending it
 truncates before that row.
 
 Keys: Up/Down move one row, PageUp/PageDown one page; printable text filters
-(ignoring case) and Backspace takes a filter character back; Enter picks the
+(`fuzzy.search_key`) and Backspace takes a filter character back; Enter picks the
 highlighted row; Esc or Ctrl+C closes.
 """
 
@@ -26,7 +26,7 @@ from .keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, PAGE_DOWN, PAGE_UP, UP, 
 from .session_picker import age_text, picker_frame, picker_row
 from .style import Line, Span
 from .theme import Theme
-from .width import cell_width, truncate, wrap
+from .width import cell_width, truncate, without_last_cluster, wrap
 
 PICK = "pick"
 CLOSE = "close"
@@ -105,7 +105,7 @@ class RewindPicker:
         elif event.name in steps and shown:
             self.index = min(max(self.index + steps[event.name], 0), len(shown) - 1)
         elif event.name == BACKSPACE:
-            self._filter(self.query[:-1])
+            self._filter(without_last_cluster(self.query))
         elif event.name == CHAR and not event.ctrl and not event.alt:
             self._filter(self.query + event.char)
         return None

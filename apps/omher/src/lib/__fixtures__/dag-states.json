@@ -1,0 +1,3225 @@
+[
+ {
+  "name": "ready",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "ready",
+   "nodes": [
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "ready",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 1.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/ready",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "ready",
+   "updated": 1.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "out",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "out",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "",
+       "provider_error": false,
+       "reason": "",
+       "settled_at": null,
+       "stage": "dispatched"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "out",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 1.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/out",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "n": 1,
+       "outcome": "open",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "running"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "out",
+   "updated": 1.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "paused-ready",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "paused-ready",
+   "nodes": [
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "paused_at": 10.0,
+   "repairs": {},
+   "run": "paused-ready",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 10.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/paused-ready",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "paused",
+   "title": "paused-ready",
+   "updated": 10.0
+  },
+  "state": "paused"
+ },
+ {
+  "name": "paused-out",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "paused-out",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "",
+       "provider_error": false,
+       "reason": "",
+       "settled_at": null,
+       "stage": "dispatched",
+       "stop_asked": {
+        "at": 20.0,
+        "children": []
+       }
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "paused_at": 20.0,
+   "repairs": {},
+   "run": "paused-out",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 20.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/paused-out",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "n": 1,
+       "outcome": "open",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "running"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "paused",
+   "title": "paused-out",
+   "updated": 20.0
+  },
+  "state": "paused"
+ },
+ {
+  "name": "paused-failed",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "paused-failed",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "paused_at": 20.0,
+   "repairs": {},
+   "run": "paused-failed",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 20.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/paused-failed",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "paused",
+   "title": "paused-failed",
+   "updated": 20.0
+  },
+  "state": "paused"
+ },
+ {
+  "name": "resumed",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "resumed",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "interrupted",
+       "provider_error": false,
+       "reason": "stopped by the person; runs again once they resume",
+       "settled_at": 30.0,
+       "stage": "dispatched",
+       "stop_asked": {
+        "at": 20.0,
+        "children": []
+       }
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "resumed",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 30.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/resumed",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 30.0,
+       "n": 1,
+       "outcome": "interrupted",
+       "reason": "stopped by the person; runs again once they resume",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "waiting"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "resumed",
+   "updated": 30.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "resumed-failed",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "resumed-failed",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "resumed-failed",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 30.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/resumed-failed",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "needs_repair",
+   "title": "resumed-failed",
+   "updated": 30.0
+  },
+  "state": "needs_repair"
+ },
+ {
+  "name": "escalated",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "escalated",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "escalated_from": "quick",
+       "escalated_to": "unspecified-low",
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "escalated",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "unspecified-low",
+     "cycle": 0,
+     "defined_category": "quick",
+     "depends_on": [],
+     "escalations": [
+      {
+       "at": 11.0,
+       "from": "quick",
+       "to": "unspecified-low"
+      }
+     ],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "escalated",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 11.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/escalated",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "escalated",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "unspecified-low",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "unspecified-low",
+     "started": 10.0,
+     "state": "waiting"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "escalated",
+   "updated": 11.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "carried",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "carried",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "carried",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "carried",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 11.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/carried",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "carried",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "done"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "carried",
+   "updated": 11.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "carried-done",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "carried-done",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "carried",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 20.0,
+       "n": 1,
+       "outcome": "accepted",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 21.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "carried-done",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 21.0
+  },
+  "run": {
+   "ended": 21.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/carried-done",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "carried",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "done"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 21.0,
+       "n": 1,
+       "outcome": "accepted",
+       "reason": "why",
+       "started": 20.0
+      }
+     ],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "ended": 21.0,
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "started": 20.0,
+     "state": "done"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "done",
+   "title": "carried-done",
+   "updated": 21.0
+  },
+  "state": "done"
+ },
+ {
+  "name": "cancelled",
+  "record": {
+   "cancelled_at": 20.0,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "cancelled",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "",
+       "provider_error": false,
+       "reason": "",
+       "settled_at": null,
+       "stage": "dispatched"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "cancelled",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 1.0
+  },
+  "run": {
+   "ended": 20.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/cancelled",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "n": 1,
+       "outcome": "open",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "cancelled"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "cancelled"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "cancelled",
+   "title": "cancelled",
+   "updated": 1.0
+  },
+  "state": "cancelled"
+ },
+ {
+  "name": "cancelled-paused",
+  "record": {
+   "cancelled_at": 30.0,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "cancelled-paused",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "",
+       "provider_error": false,
+       "reason": "",
+       "settled_at": null,
+       "stage": "dispatched",
+       "stop_asked": {
+        "at": 20.0,
+        "children": []
+       }
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "paused_at": 20.0,
+   "repairs": {},
+   "run": "cancelled-paused",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 20.0
+  },
+  "run": {
+   "ended": 30.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/cancelled-paused",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "n": 1,
+       "outcome": "open",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "cancelled"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "cancelled"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "cancelled",
+   "title": "cancelled-paused",
+   "updated": 20.0
+  },
+  "state": "cancelled"
+ },
+ {
+  "name": "cancelled-resumed",
+  "record": {
+   "cancelled_at": 40.0,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "cancelled-resumed",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "interrupted",
+       "provider_error": false,
+       "reason": "stopped by the person; runs again once they resume",
+       "settled_at": 30.0,
+       "stage": "dispatched",
+       "stop_asked": {
+        "at": 20.0,
+        "children": []
+       }
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "cancelled-resumed",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 30.0
+  },
+  "run": {
+   "ended": 40.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/cancelled-resumed",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 30.0,
+       "n": 1,
+       "outcome": "interrupted",
+       "reason": "stopped by the person; runs again once they resume",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "cancelled"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "cancelled"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "cancelled",
+   "title": "cancelled-resumed",
+   "updated": 30.0
+  },
+  "state": "cancelled"
+ },
+ {
+  "name": "failed",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build"
+   ],
+   "name": "failed",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "failed",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 11.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/failed",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "needs_repair",
+   "title": "failed",
+   "updated": 11.0
+  },
+  "state": "needs_repair"
+ },
+ {
+  "name": "failed-beside-work",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "58128cda0acc3b4a",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "verification_misses:other",
+    "no_review_focus:build",
+    "no_review_focus:other"
+   ],
+   "name": "failed-beside-work",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "",
+       "provider_error": false,
+       "reason": "",
+       "settled_at": null,
+       "stage": "dispatched"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "other",
+     "label": "Node other",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/other.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    }
+   ],
+   "repairs": {},
+   "run": "failed-beside-work",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "other"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 11.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/failed-beside-work",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [
+      {
+       "n": 1,
+       "outcome": "open",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "id": "other",
+     "label": "Node other",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "running"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "failed-beside-work",
+   "updated": 11.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "repairing",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build",
+    "no_review_focus:fix1"
+   ],
+   "name": "repairing",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    },
+    {
+     "answers": 1,
+     "attempts": [],
+     "category": "quick",
+     "cycle": 1,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix1",
+     "label": "Node fix1",
+     "origin": "repair:build",
+     "prompt": "TASK: fix1\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix1",
+     "strategy_fingerprint": "c996e4892498486b",
+     "write_scope": [
+      "src/api.py"
+     ]
+    }
+   ],
+   "repairs": {
+    "build": [
+     [
+      "fix1"
+     ]
+    ]
+   },
+   "run": "repairing",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "fix1"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 20.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/repairing",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [],
+     "id": "fix1",
+     "label": "Node fix1",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "state": "waiting"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "running",
+   "title": "repairing",
+   "updated": 20.0
+  },
+  "state": "running"
+ },
+ {
+  "name": "repaired",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build",
+    "no_review_focus:fix1"
+   ],
+   "name": "repaired",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 40.0,
+       "n": 1,
+       "outcome": "accepted",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 41.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 30.0,
+       "n": 1,
+       "outcome": "accepted",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 31.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 1,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix1",
+     "label": "Node fix1",
+     "origin": "repair:build",
+     "prompt": "TASK: fix1\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix1",
+     "strategy_fingerprint": "c996e4892498486b",
+     "write_scope": [
+      "src/api.py"
+     ]
+    }
+   ],
+   "repairs": {
+    "build": [
+     [
+      "fix1"
+     ]
+    ]
+   },
+   "run": "repaired",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "fix1"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 41.0
+  },
+  "run": {
+   "ended": 41.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/repaired",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 41.0,
+       "n": 1,
+       "outcome": "accepted",
+       "reason": "why",
+       "started": 40.0
+      }
+     ],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "ended": 41.0,
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "started": 40.0,
+     "state": "done"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 31.0,
+       "n": 1,
+       "outcome": "accepted",
+       "reason": "why",
+       "started": 30.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 31.0,
+     "id": "fix1",
+     "label": "Node fix1",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 30.0,
+     "state": "done"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "done",
+   "title": "repaired",
+   "updated": 41.0
+  },
+  "state": "done"
+ },
+ {
+  "name": "exhausted",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "e13fd709bdd7fb84",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build",
+    "no_review_focus:fix1",
+    "no_review_focus:fix2"
+   ],
+   "name": "exhausted",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 30.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 31.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 1,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix1",
+     "label": "Node fix1",
+     "origin": "repair:build",
+     "prompt": "TASK: fix1\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix1",
+     "strategy_fingerprint": "c996e4892498486b",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 50.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 51.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 2,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix2",
+     "label": "Node fix2",
+     "origin": "repair:build",
+     "prompt": "TASK: fix2\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix2",
+     "strategy_fingerprint": "9b6df8ae6afde8f1",
+     "write_scope": [
+      "src/api.py"
+     ]
+    }
+   ],
+   "repairs": {
+    "build": [
+     [
+      "fix1"
+     ],
+     [
+      "fix2"
+     ]
+    ]
+   },
+   "run": "exhausted",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "fix1",
+      "fix2"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 51.0
+  },
+  "run": {
+   "ended": 51.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/exhausted",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 31.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 30.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 31.0,
+     "id": "fix1",
+     "label": "Node fix1",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 30.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 51.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 50.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 51.0,
+     "id": "fix2",
+     "label": "Node fix2",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 50.0,
+     "state": "failed"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "stopped",
+   "title": "exhausted",
+   "updated": 51.0
+  },
+  "state": "stopped"
+ },
+ {
+  "name": "extended",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "33edaa01e31b3f7c",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build",
+    "no_review_focus:fix1",
+    "no_review_focus:fix2"
+   ],
+   "max_repair_cycles": 5,
+   "name": "extended",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 30.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 31.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 1,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix1",
+     "label": "Node fix1",
+     "origin": "repair:build",
+     "prompt": "TASK: fix1\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix1",
+     "strategy_fingerprint": "c996e4892498486b",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 50.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "return_observed": true,
+       "settled_at": 51.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 2,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix2",
+     "label": "Node fix2",
+     "origin": "repair:build",
+     "prompt": "TASK: fix2\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix2",
+     "strategy_fingerprint": "9b6df8ae6afde8f1",
+     "write_scope": [
+      "src/api.py"
+     ]
+    }
+   ],
+   "repairs": {
+    "build": [
+     [
+      "fix1"
+     ],
+     [
+      "fix2"
+     ]
+    ]
+   },
+   "run": "extended",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "fix1",
+      "fix2"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 51.0
+  },
+  "run": {
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/extended",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 31.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 30.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 31.0,
+     "id": "fix1",
+     "label": "Node fix1",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 30.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 51.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 50.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 51.0,
+     "id": "fix2",
+     "label": "Node fix2",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 50.0,
+     "state": "failed"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "needs_repair",
+   "title": "extended",
+   "updated": 51.0
+  },
+  "state": "needs_repair"
+ },
+ {
+  "name": "extended-unobserved",
+  "record": {
+   "cancelled_at": null,
+   "claim_boundary": "The plan a parent agent declared for a dag-ulw run and the outcomes it settled. A settled outcome is the parent's judgement; a child's status is Hermes' report. Not execution, verification, review, CI or merge evidence.",
+   "defined_at": 1.0,
+   "digest": "33edaa01e31b3f7c",
+   "goal": "Ship the export API",
+   "lint": [
+    "no_review_node",
+    "no_review_focus:build",
+    "no_review_focus:fix1",
+    "no_review_focus:fix2"
+   ],
+   "max_repair_cycles": 5,
+   "name": "extended-unobserved",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 10.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 11.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [],
+     "found_by": "",
+     "id": "build",
+     "label": "Node build",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "build",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "cycle": 0,
+     "depends_on": [
+      "build"
+     ],
+     "found_by": "",
+     "id": "check",
+     "label": "Node check",
+     "origin": "define",
+     "prompt": "TASK: do it\nDELIVERABLE: a change\nSCOPE: only its files\nVERIFY: run `make test`, exit 0\nSTOP WHEN: green",
+     "repairs": "",
+     "role": "verify",
+     "write_scope": []
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 30.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 31.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 1,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix1",
+     "label": "Node fix1",
+     "origin": "repair:build",
+     "prompt": "TASK: fix1\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix1",
+     "strategy_fingerprint": "c996e4892498486b",
+     "write_scope": [
+      "src/api.py"
+     ]
+    },
+    {
+     "answers": 1,
+     "attempts": [
+      {
+       "fallback": false,
+       "handed_out_at": 50.0,
+       "n": 1,
+       "outcome": "failed",
+       "provider_error": false,
+       "reason": "why",
+       "settled_at": 51.0,
+       "stage": "settled"
+      }
+     ],
+     "category": "quick",
+     "cycle": 2,
+     "depends_on": [],
+     "found_by": "",
+     "id": "fix2",
+     "label": "Node fix2",
+     "origin": "repair:build",
+     "prompt": "TASK: fix2\nDELIVERABLE: updated implementation and test\nSCOPE: only declared files\nVERIFY: run targeted unit test\nSTOP WHEN: verified",
+     "repairs": "build",
+     "role": "build",
+     "strategy": "approach fix2",
+     "strategy_fingerprint": "9b6df8ae6afde8f1",
+     "write_scope": [
+      "src/api.py"
+     ]
+    }
+   ],
+   "repairs": {
+    "build": [
+     [
+      "fix1"
+     ],
+     [
+      "fix2"
+     ]
+    ]
+   },
+   "run": "extended-unobserved",
+   "schema_version": "omh_dag/v1",
+   "session_id": "20261020_140200_parent",
+   "topology": {
+    "bottlenecks": [
+     {
+      "blocks": 1,
+      "node": "build"
+     }
+    ],
+    "critical_path": [
+     "build",
+     "check"
+    ],
+    "layers": [
+     [
+      "build",
+      "fix1",
+      "fix2"
+     ],
+     [
+      "check"
+     ]
+    ]
+   },
+   "updated_at": 51.0
+  },
+  "run": {
+   "ended": 51.0,
+   "goal": "Ship the export API",
+   "id": "dag:20261020_140200_parent/extended-unobserved",
+   "kind": "dag",
+   "nodes": [
+    {
+     "attempts": [
+      {
+       "ended": 11.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 10.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 11.0,
+     "id": "build",
+     "label": "Node build",
+     "layer": 0,
+     "role": "build",
+     "route": "quick",
+     "started": 10.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [],
+     "category": "quick",
+     "deps": [
+      "build"
+     ],
+     "id": "check",
+     "label": "Node check",
+     "layer": 1,
+     "role": "verify",
+     "route": "quick",
+     "state": "waiting"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 31.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 30.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 31.0,
+     "id": "fix1",
+     "label": "Node fix1",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 30.0,
+     "state": "failed"
+    },
+    {
+     "attempts": [
+      {
+       "ended": 51.0,
+       "n": 1,
+       "outcome": "failed",
+       "reason": "why",
+       "started": 50.0
+      }
+     ],
+     "category": "quick",
+     "deps": [],
+     "ended": 51.0,
+     "id": "fix2",
+     "label": "Node fix2",
+     "layer": 1,
+     "repairOf": "build",
+     "role": "build",
+     "route": "quick",
+     "started": 50.0,
+     "state": "failed"
+    }
+   ],
+   "owner": {
+    "id": "kami",
+    "type": "bot"
+   },
+   "started": 1.0,
+   "state": "stopped",
+   "title": "extended-unobserved",
+   "updated": 51.0
+  },
+  "state": "stopped"
+ }
+]

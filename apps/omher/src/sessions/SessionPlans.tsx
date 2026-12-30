@@ -561,7 +561,7 @@ export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Ch
                         setListOpen(false);
                       }}
                     >
-                      <i className={rowLive ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}`} aria-label={r.state} />
+                      <i className={rowLive ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}`} aria-label={t(`graph.run.${r.state}`)} />
                       <span className="rn-title" data-testid="run-row-text">
                         {r.title || r.goal}
                       </span>

@@ -163,6 +163,23 @@ class Service:
             self.assertEqual(rebuilt_bad, expected)
             self.assertEqual(rebuilt_bad["warnings"], [])
 
+    def test_missing_required_fields_reparse_only_the_damaged_entry(self) -> None:
+        with temporary_root(resolve=True) as repo:
+            _sample_repo(repo)
+            expected = build_codegraph(repo, generated_at="fixed")
+            cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
+            for group, fields in (("imports", ("module", "kind", "line")),
+                                  ("symbols", ("path", "line", "kind", "name", "qualified_name"))):
+                for field in fields:
+                    with self.subTest(group=group, field=field):
+                        payload = json.loads(cache_file.read_bytes())
+                        del payload["entries"]["pkg/util.py"][group][0][field]
+                        cache_file.write_text(json.dumps(payload), encoding="utf-8")
+                        with patch.object(scanner_module, "_scan_python_file", wraps=scanner_module._scan_python_file) as scan:
+                            actual = build_codegraph(repo, generated_at="fixed")
+                        self.assertEqual(actual, expected)
+                        self.assertEqual([call.kwargs["rel_path"] for call in scan.call_args_list], ["pkg/util.py"])
+
     def test_invalid_definitions_or_call_lines_invalidate_a_hit(self) -> None:
         with temporary_root(resolve=True) as repo:
             _sample_repo(repo)

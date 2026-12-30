@@ -85,12 +85,14 @@ class GoalCase(chats.BoardCase):
         self.addCleanup(open_goals._sent_back.clear)
         main_session._mark({open_goals._SAID: 0})  # as after the person's first message
 
-    def goal(self, title: str = "Issues of shop-app below 10", body: str = GOAL, mode: str = "wake", folder: Path | None = None) -> str:
+    def goal(self, title: str = "Issues of shop-app below 10", body: str = GOAL, mode: str = "wake", folder: Path | None = None,
+             platform: str = "discord", thread: str = "", profile: str = "") -> str:
         place = {"workspace_kind": "dir", "workspace_path": str(folder)} if folder else {}
         with kbc.connect_closing() as conn:
             tid = kb.create_task(conn, title=title, body=body, assignee="default", created_by="default", max_runtime_seconds=HOUR, **place)
             self.mark(conn, tid, self.home)
-            kbn.add_notify_sub(conn, task_id=tid, platform="discord", chat_id="chat-1", delivery_mode=mode)
+            kbn.add_notify_sub(conn, task_id=tid, platform=platform, chat_id="chat-1", delivery_mode=mode,
+                               thread_id=thread or None, notifier_profile=profile or None)
         return tid
 
     def mark(self, conn, tid: str, home: Path) -> None:
@@ -606,6 +608,84 @@ class QuestionTests(GoalCase):
         self.assertIn("on its way", self.look(HOUR))
         self.assertEqual(main_session._told()[open_goals._SAID], 0)
         self.assertEqual((self.told(), self.told()), ([tid], []))
+
+    def test_the_loop_recovers_a_claim_without_another_person_turn(self) -> None:
+        self.person("hello")  # installs the real no-model script
+        self.clock.now = datetime.now().timestamp() - HOUR
+        tid = self.asked_one(platform="local", thread="one", mode="notify+wake")
+        self.assertEqual(self.fetched(), [tid])  # Hermes exited after collecting, before delivery
+        self.notice(tid, platform="local", thread="one")  # a local ping does not reach the person
+        self.look()
+        self.assertEqual(self.fetched(), [], "give the running delivery time")
+        script = self.home / "scripts" / open_goals._FILE
+        done = subprocess.run([sys.executable, "-B", str(script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("on its way", done.stdout)
+        self.assertEqual(self.collect(thread="one"), [tid])
+        self.assertIn("Which login page?", self.wake(tid, thread="one")["message"])
+        self.assertEqual(self.status(tid), "blocked")
+        self.look(DAY)
+        self.assertEqual(self.fetched(), [])
+
+    def test_the_loop_retries_a_lost_question_once_even_if_nobody_records_a_delivery(self) -> None:
+        tid = self.asked_one()
+        self.clock.now += DAY  # the gateway was down before it could claim
+        self.assertEqual(self.fetched(), [tid])
+        self.look()
+        self.look(open_goals._EVERY - 1)
+        self.assertEqual(self.fetched(), [])
+        self.look(1)
+        self.assertEqual(self.fetched(), [tid])
+        for _ in range(3):
+            self.look(DAY)
+            self.assertEqual(self.fetched(), [])
+        self.assertEqual(self.status(tid), "blocked")
+
+    def test_a_second_question_in_triage_has_its_own_retry(self) -> None:
+        tid = self.asked_one()
+        self.assertEqual(self.told(), [tid])
+        self.answers(tid, "the new one")
+        self.run_of(tid)
+        self.asks(tid, "And which button?")
+        self.assertEqual(self.status(tid), "triage")
+        self.assertEqual(self.fetched(), [tid])
+        self.look()
+        self.look(HOUR)
+        self.assertEqual(self.fetched(), [tid])
+        self.assertIn("And which button?", self.wake(tid, platform="discord")["message"])
+
+    def test_a_claim_is_left_alone_for_a_plain_notice_another_profile_or_an_answer(self) -> None:
+        for reason in ("ping", "notify", "machine", "other profile", "stopped", "in flight", "told"):
+            with self.subTest(reason=reason):
+                tid = self.asked_one(mode="notify" if reason == "notify" else "wake", platform="api_server" if reason == "machine" else "discord",
+                                     profile="other" if reason == "other profile" else "")
+                self.assertEqual(self.fetched(), [tid])
+                self.look()
+                if reason == "ping":
+                    self.notice(tid)
+                if reason in ("stopped", "in flight", "told"):
+                    with kbc.connect_closing() as conn:
+                        event = kbn.list_notify_subs(conn, tid)[0]["last_event_id"]
+                    mark = {"stopped": -event, "in flight": event - main_session._BEGUN, "told": event}[reason]
+                    main_session._mark({f"discord|chat-1||default|{tid}": mark})
+                self.look(HOUR)
+                self.assertEqual(self.fetched(), [])
+
+    def test_a_newer_claim_wins_the_recovery_race(self) -> None:
+        tid = self.asked_one()
+        self.assertEqual(self.fetched(), [tid])
+        self.look()
+        rewind = kbn.rewind_notify_cursor
+
+        def advance(conn, *, claimed_cursor, old_cursor, **where):
+            kbn.advance_notify_cursor(conn, **where, new_cursor=claimed_cursor + 1)
+            return rewind(conn, **where, claimed_cursor=claimed_cursor, old_cursor=old_cursor)
+
+        with mock.patch.object(kbn, "rewind_notify_cursor", side_effect=advance) as called:
+            self.assertNotIn("on its way", self.look(HOUR))
+            called.assert_called_once()
+        self.look(DAY)
+        self.assertEqual(self.fetched(), [])
 
     def test_the_board_alone_says_what_was_told(self) -> None:
         for mode in ("wake", "notify"):

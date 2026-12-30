@@ -98,7 +98,7 @@ STUDIES = {
             "For repeated work, keep the selection and primary control in a stable rail. Preserve filter, focus and scroll on return from detail. Expose empty, pending, failure and retry in the same region.",
             "For a reusable block, let the containing column trigger a layout change. Put it in a sidebar and main column at the same viewport width. Choose a breakpoint where real content starts to collide.",
         ),
-        "Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.",
+        "Use the longest real content and hide decoration on a copy. For dense tools, also try a populated row with an inline failure. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.",
         (
             Probe("pixels", "Inspect both sides of the wrap breakpoint with fallback fonts and the longest label. Check crop, baseline and the next action."),
             Probe("interaction", "Complete the primary action by keyboard, induce a recoverable failure and retry. Check the resulting state and restored focus."),
@@ -134,6 +134,7 @@ STUDIES = {
         "What must remain reachable when platform settings or available space change?",
         (
             "Use platform text roles and semantic colors. Let adjacent labels stack as type grows and preserve source order through the size change.",
+            "For an expanding window, keep an unsaved draft and its insertion point when a destination moves from a sheet into a pane. Test the return to compact width.",
             "For navigation across panes, carry selection into detail and back. Use depth only to explain placement. Provide a stationary change of emphasis under Reduce Motion.",
             "For a hardware keyboard, group related controls by task. Test directional travel inside each group and traversal between groups. Watch for a focus move that accidentally commits a selection.",
         ),
@@ -170,6 +171,21 @@ STUDIES = {
         (
             Probe("pixels", "Inspect the whole image and native-resolution crops of edges, highlights and contact points. Compare protected areas against the aligned original for edits."),
             Probe("export", "Confirm target crop, profile and dimensions. For cutouts, inspect the exported alpha over light and dark backgrounds."),
+        ),
+    ),
+    "feed": Study(
+        "What can a stranger establish about the product from this placement, before opening the link?",
+        (
+            "For a visible outcome, compare a legible still with a short demonstration using the same claim and source. Prefer the still if movement contributes nothing.",
+            "For a change over time, keep the triggering action and its consequence in the same recognizable view. Disclose sped-up waits. Preserve real time when speed is the claim.",
+            "For a sequence, let the first item stand alone. Use later items for the edge case, source or next action. Give each a meaningful text equivalent where supported.",
+        ),
+        "Preview a crop without surrounding post text, then restore the post. Ask what changed, what is proven and what happens on tap. Check an interrupted replay as well as the start.",
+        (
+            Probe("pixels", "Inspect the actual placement at reading size with controls visible. Check the subject, qualification and next action against the source. Verify in-feed and expanded crops separately."),
+            Probe("playback", "For video, watch once muted without scrubbing. Locate the action, result and any hidden wait. Check the delivery encode separately from a platform transcode."),
+            Probe("interaction", "For a destination, use an authorized preview in the target in-app browser. Check the promised state, sign-in boundary and back path without posting or completing a transaction."),
+            Probe("assistive-tech", "Where available, read the post with its media alternative in sequence. Check that the important difference survives without the image or sound."),
         ),
     ),
     "motion": Study(

@@ -8,9 +8,11 @@ HERMES_HOME; nothing here reads or writes the person's own.
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 import stat
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +32,7 @@ from omh.tui.history import (
 )
 from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key, Paste
 from omh.tui.theme import DEFAULT_THEME
+from omh.tui.width import cell_width
 from _tui_lines import lines_text
 
 POSIX = os.name == "posix"
@@ -229,6 +232,70 @@ class SearchTests(unittest.TestCase):
         empty = HistorySearch(self.ENTRIES, "")
         self.typed(empty, "nothing like it")
         self.assertEqual(lines_text(empty.lines(80, DEFAULT_THEME, 4))[0], "  no earlier prompt holds it")
+
+    def test_canonically_equivalent_text_matches_both_ways_and_enter_gives_the_original(self) -> None:
+        for text, query in (("한글 검색을 고쳐줘", "한글"), ("ガイドを書く", "ガイド"), ("open the Café list", "CAFÉ"),
+                            ("cheer 👨‍👩‍👧 on", "👨‍👩‍👧")):
+            for stored, asked in itertools.product(("NFC", "NFD"), repeat=2):
+                with self.subTest(text=text, stored=stored, asked=asked):
+                    entry = unicodedata.normalize(stored, text)
+                    search = HistorySearch(["other", entry], "")
+                    search.handle_key(Paste(unicodedata.normalize(asked, query)))
+                    self.assertEqual(search.matches(), [entry])
+                    self.assertEqual(search.handle_key(Key(ENTER)), SEARCH_ACCEPT)
+                    self.assertEqual(search.current(), entry)
+
+    def test_a_base_letter_does_not_find_its_accented_or_longer_form(self) -> None:
+        for text, query in (("café", "cafe"), ("각", "가"), ("ガ", "カ")):
+            for form in ("NFC", "NFD"):
+                with self.subTest(text=text, form=form):
+                    search = HistorySearch([unicodedata.normalize(form, text)], "")
+                    self.typed(search, query)
+                    self.assertEqual(search.matches(), [])
+
+    def test_backspace_takes_one_whole_glyph(self) -> None:
+        for glyph in ("한", "ガ", "é", "👨‍👩‍👧", "👍🏽", "🇰🇷", "❤️"):
+            with self.subTest(glyph=glyph):
+                search = self.search()
+                search.handle_key(Paste("a" + unicodedata.normalize("NFD", glyph)))
+                search.handle_key(Key(BACKSPACE))
+                self.assertEqual(search.query, "a")
+
+    def test_a_prompt_of_several_lines_shows_the_line_that_matches(self) -> None:
+        entry = "fix the flaky test\n  then " + unicodedata.normalize("NFD", "한글") + " search\nand rerun it"
+        for query, shown in (("", "fix the flaky test"), ("flaky", "fix the flaky test"), ("한글", "  then 한글 search"),
+                             ("RERUN", "and rerun it")):
+            with self.subTest(query=query):
+                search = HistorySearch([entry], "")
+                self.typed(search, query)
+                self.assertEqual(lines_text(search.lines(80, DEFAULT_THEME, 4))[0], f"❯ {shown}  1/1")
+                self.assertEqual(search.current(), entry)
+
+    def test_a_match_past_a_narrow_row_is_cut_to_from_the_left(self) -> None:
+        line = "가나다 라마바 " * 8 + "needle 👨‍👩‍👧 끝 " + "tail " * 10
+        search = HistorySearch(["first line\n" + line], "")
+        self.typed(search, "needle 👨‍👩‍👧 끝")
+        for width in range(1, 90):
+            with self.subTest(width=width):
+                rows = lines_text(search.lines(width, DEFAULT_THEME, 4))
+                self.assertTrue(all(cell_width(row) <= width for row in rows), rows)
+                if width >= 16:  # the pointer, `…` on either side and the match's 12 cells
+                    self.assertIn("needle 👨‍👩‍👧 끝", rows[0])
+                self.assertLess(search.caret[1], width)
+        single = HistorySearch([line], "")  # one line: from its start, as it always was
+        self.typed(single, "needle")
+        self.assertTrue(lines_text(single.lines(30, DEFAULT_THEME, 4))[0].startswith("❯ 가나다 라마바"))
+
+    def test_a_pasted_query_wider_than_the_row_keeps_its_end_and_the_caret_in_view(self) -> None:
+        search = HistorySearch(["x\n" + "한" * 200], "")
+        search.handle_key(Paste("한" * 40 + "끝\nignored"))
+        row = lines_text(search.lines(40, DEFAULT_THEME, 4))[1]
+        self.assertTrue(row.startswith("⌕ search history: …한") and row.rstrip().endswith("한끝"), row)
+        self.assertLessEqual(cell_width(row), 40)
+        self.assertEqual(search.caret, (1, cell_width(row.rstrip())))
+        search.handle_key(Key(BACKSPACE))
+        self.assertEqual(search.current(), "x\n" + "한" * 200)
+        self.assertEqual(lines_text(search.lines(40, DEFAULT_THEME, 4))[0].count("한"), 18)
 
 
 class AppHistoryTests(unittest.TestCase):

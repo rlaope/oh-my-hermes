@@ -1361,8 +1361,10 @@ function listThreads(p) {
 }
 
 const delegatedSpeed = new Map();
+let mockNodeSessions = new Map();
 function reset() {
   delegatedSpeed.clear();
+  mockNodeSessions.clear();
   kanbanReset();
   memoryReset();
   v1AdoptionReset();
@@ -1916,12 +1918,19 @@ const NS_SESSIONS = {
 };
 function nodeSessionOp(p) {
   nsClock = 0;
-  const b = needBot(p);
-  const pick = (k) => (NS_SESSIONS[k] ? { session: NS_SESSIONS[k]() } : { session: null });
+  const pick = (k) =>
+    mockNodeSessions.has(k)
+      ? { session: structuredClone(mockNodeSessions.get(k)) }
+      : NS_SESSIONS[k]
+        ? { session: NS_SESSIONS[k]() }
+        : { session: null };
   if (typeof p.ref === "string") {
-    if (!/^(hermes|claude|claude-sub|codex):[A-Za-z0-9_.:/@-]{1,300}$/.test(p.ref) || p.ref.includes("..")) throw new OpError("bad_request", "bad session ref");
+    if (p.bot !== undefined) needBot(p);
+    if (!/^(hermes|claude|claude-sub|codex|omh|agy|omo|opencode|pi|omp|gemini|qwen|grok|kimi|copilot|cline|dsh):[A-Za-z0-9_.:/@-]{1,300}$/.test(p.ref) || p.ref.includes(".."))
+      throw new OpError("bad_request", "bad session ref");
     return pick(p.ref);
   }
+  const b = needBot(p);
   if (typeof p.goal === "string") {
     const m = /^\[dag:([a-z0-9-]+)\/([a-z0-9-]+)\]$/.exec(p.goal.trim());
     if (m && m[1] === "codex-coexist-live") return pick("hermes:contrast");
@@ -2315,7 +2324,8 @@ const OPS = {
         herHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
       }
       if (f.thread) {
-        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text: shownText, ts: now(), ...(files.length ? { files } : {}) });
+        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text: shownText, ts: now(),
+          ...(p.message_reply ? { message_reply: p.message_reply } : {}), ...(files.length ? { files } : {}) });
         if (!f.title) {
           const one = text.split(/\s+/).filter(Boolean).join(" ");
           f.title = one.length <= 40 ? one : `${one.slice(0, 39).trimEnd()}…`;
@@ -3528,6 +3538,7 @@ const OPS = {
     return got ? { ...got } : { title: "", model: "" };
   },
   "runs.node_session": (p) => nodeSessionOp(p),
+  "term_queue.list": () => ({ items: [] }),
   "runs.get": (p) => {
     const id = needStr(p, "run");
     const cli = cliRuns.find((r) => r.id === id);
@@ -4172,7 +4183,9 @@ const OPS = {
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
         ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
         ...(typeof t.bg_waiting === "number" && t.bg_waiting > 0 ? { bg_waiting: t.bg_waiting } : {}) });
-      threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
+      threadHistory.set(thread, (t.messages ?? []).map(([role, text, stamp], i) => ({
+        id: `seed-${thread}-${i}`, role, text, ts: at(t) + i, ...(stamp ? { reply_stamp: stamp } : {}),
+      })));
       ids.push(thread);
     }
     setTimeout(() => broadcast({ event: "thread.added", bot: b.name, thread: ids[0] ?? "", title: "" }), 0);
@@ -4408,6 +4421,12 @@ const OPS = {
     if (p.omh === "missing" || p.omh === "unavailable") boardRead = { omh: p.omh, board: null };
     else if (p.board && typeof p.board === "object") boardRead = { omh: "ok", board: structuredClone(p.board) };
     for (const [id, d] of Object.entries(p.items ?? {})) kanban[id] = { parents: [], children: [], summary: null, comments: [], events: [], ...structuredClone(d), id };
+    return {};
+  },
+  "mock.nodeSession": (p) => {
+    const ref = needStr(p, "ref");
+    if (p.session == null) mockNodeSessions.delete(ref);
+    else mockNodeSessions.set(ref, structuredClone(p.session));
     return {};
   },
   "mock.reset": () => {

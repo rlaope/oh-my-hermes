@@ -4,7 +4,10 @@
 import { t as tr, type Key } from "../i18n";
 
 export type RunKind = "dag" | "delegate" | "claude-task" | "codex-sub" | "session";
-export type RunState = "running" | "done" | "failed" | "cancelled";
+/** A dag run's state is OMH's `run_state` word: `paused` (the person holds it), `needs_repair` (a failure has a repair
+ *  cycle left) and `stopped` (it has none) are the dag's alone. `failed` is a fan-out's or a CLI agent's, and what an
+ *  older bridge says for the last two. */
+export type RunState = "running" | "done" | "failed" | "cancelled" | "paused" | "needs_repair" | "stopped";
 export type NodeState = "waiting" | "running" | "done" | "failed" | "blocked" | "parked" | "cancelled";
 
 export interface RunAttempt {
@@ -68,6 +71,8 @@ export interface RunNode {
 
 /** A node somebody is working on now: running, and its helper has not ended. */
 export const isWorking = (n: Pick<RunNode, "state" | "returned">) => n.state === "running" && !n.returned;
+/** A node whose lines move in the graph: at work, in a run nobody paused. */
+export const isFlowing = (run: { state?: RunState }, n: Pick<RunNode, "state" | "returned">) => run.state !== "paused" && isWorking(n);
 
 /** A pull request's state as GitHub says it (`unknown`: no `gh`, no login, no network, or no repository). */
 export type PrState = "open" | "merged" | "closed" | "draft" | "unknown";
@@ -120,6 +125,20 @@ export interface RunOrigin {
   /** Every session id of that conversation when Hermes compressed it (bridge `thread_lineage`): a run started before
    *  the compression and one after it name different `session`s of one chat. */
   lineage?: string[];
+}
+
+/** One conversation of a bot: a thread or folder chat, or its main chat (`thread` null). */
+export interface ChatRef {
+  bot: string;
+  thread: string | null;
+}
+
+/** Where the open run was asked for. `from`: the conversation its short name is of. `on`: the conversation on screen
+ *  then, the only one it stays open in. They differ for a run opened over another chat (a main chat's fan-out while
+ *  one of its threads is open, a pinned lead chat's link). */
+export interface RunLink {
+  from: ChatRef;
+  on: ChatRef;
 }
 
 /** OMH's `criteria_view` for the run, not necessarily the verify attempt's own status. A remote check can be
@@ -246,6 +265,7 @@ interface DagAttempt {
   lane?: string;
   handed_out_at?: number;
   settled_at?: number;
+  return_observed?: boolean;
 }
 interface DagNode {
   id: string;
@@ -255,6 +275,8 @@ interface DagNode {
   role?: string;
   depends_on?: string[];
   category?: string;
+  repairs?: string;
+  write_scope?: string[];
   attempts?: DagAttempt[];
 }
 export interface DagRecord {
@@ -265,7 +287,9 @@ export interface DagRecord {
   nodes: DagNode[];
   criteria?: { id?: unknown; text?: unknown }[];
   repairs?: Record<string, string[][]>;
+  max_repair_cycles?: number;
   cancelled_at?: number | null;
+  paused_at?: number | null;
   defined_at?: number;
   updated_at?: number;
 }
@@ -273,11 +297,17 @@ export interface DagRecord {
 /** A dag attempt's settled outcome -> the node's state (the bridge's `_OUTCOME_STATE` is the same table). */
 export const OUTCOME_STATE: Record<string, NodeState> = {
   accepted: "done",
+  carried: "done",
   failed: "failed",
   blocked: "blocked",
   parked: "parked",
   retry: "waiting",
+  escalated: "waiting",
+  interrupted: "waiting",
 };
+/** OMH's MAX_REPAIR_CYCLES and MAX_REPAIR_CYCLES_LIMIT. */
+const REPAIR_CYCLES = 2;
+const REPAIR_CYCLES_MAX = 10;
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 /** The bridge's `_one_line`: whitespace folded to single spaces, clipped to `n` with an ellipsis. */
 const oneLine = (text: string, n: number) => {
@@ -300,6 +330,22 @@ function dagVerifies(n: DagNode): boolean {
   if (n.role && ["build", "baseline", "verify", "review"].includes(n.role)) return n.role === "verify";
   const text = `${n.id} ${n.label ?? ""}`.toLowerCase();
   return !/(?:^|[^a-z])baseline(?![a-z])/.test(text) && /(?:^|[^a-z])(verif|audit|validat|qa(?![a-z]))/.test(text);
+}
+
+/** Mirrors dag_run.repair_targets for one open failure: whether its root has a repair cycle left. */
+function repairable(rec: DagRecord, id: string, source: Map<string, DagNode>, byId: Map<string, RunNode>): boolean {
+  const target = source.get(id)!.repairs || id;
+  const cycles = rec.repairs?.[target] ?? [];
+  const asked = rec.max_repair_cycles;
+  const cap = Number.isInteger(asked) && asked! >= REPAIR_CYCLES && asked! <= REPAIR_CYCLES_MAX ? asked! : REPAIR_CYCLES;
+  if (cycles.length >= cap) return false;
+  const root = source.get(target)!;
+  if (cycles.length < REPAIR_CYCLES || !root.write_scope?.length || dagVerifies(root)) return true;
+  const latest = cycles[cycles.length - 1];
+  const answered = recheckDue(byId.get(target)!, latest.map((m) => source.get(m)!), cycles.length);
+  if (!(answered ? latest : [target]).includes(id)) return false;
+  const last = source.get(id)!.attempts?.slice(-1)[0];
+  return last?.lane === "fanout" || last?.lane === "parent" || last?.return_observed === true;
 }
 
 export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> = []): AgentRun {
@@ -376,9 +422,11 @@ export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> 
   let state: RunState;
   if (cancelled) state = "cancelled";
   else if (live.every(satisfied)) state = "done";
+  else if (rec.paused_at !== undefined && rec.paused_at !== null) state = "paused";
   else if (live.some((n) => n.state === "running" || n.state === "parked" || (n.state === "waiting" && n.deps.every((d) => satisfied(byId.get(d)!)))))
     state = "running";
-  else state = "failed";
+  else if (live.some((n) => (n.state === "failed" || n.state === "blocked") && !satisfied(n) && repairable(rec, n.id, source, byId))) state = "needs_repair";
+  else state = "stopped";
 
   const run: AgentRun = {
     id: `dag:${rec.session_id}/${rec.run}`,
@@ -399,7 +447,7 @@ export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> 
       : [],
   );
   if (criteria.length) run.criteria = criteria.slice(0, 12);
-  if (state !== "running") {
+  if (state === "done" || state === "cancelled" || state === "stopped") {
     const ends = nodes.flatMap((n) => n.attempts.map((a) => a.ended).filter((e): e is number => e !== undefined));
     const ended = cancelled ? num(rec.cancelled_at) : ends.length ? Math.max(...ends) : undefined;
     if (ended !== undefined) run.ended = ended;
@@ -455,6 +503,10 @@ export function liveSpan(seconds: number): string {
 /** A run's or node's length: ticking to the second while it runs (`ended` unset), coarse once it is over. */
 export const lengthOf = (started: number, ended: number | undefined, nowS: number) =>
   ended === undefined ? liveSpan(nowS - started) : span(ended - started);
+
+/** Where a run's clock stands: its end, or its record's last change for one that is neither over nor at work (paused,
+ *  needs a repair). Unset while it runs. */
+export const clockEnd = (r: Pick<AgentRun, "state" | "ended" | "updated">) => r.ended ?? (r.state === "running" ? undefined : r.updated);
 
 /** `lengthOf`'s first unit alone ("1h" for "1h 5m"), for a box with no room for the whole: words, not a split at a
  *  space (zh writes "1 小时 5 分"). */
