@@ -26,10 +26,22 @@ function updateBlock(s) {
   return ""
 }
 
+// Offline history and opted-out users retain explicit manual maintenance.
+// A failed online check, however, is never an invitation to reinstall.
+function updateCandidate(s, target) {
+  if (s.updateChecking) return null
+  if (target !== "desktop" && (s.offline || s.updateAvailable?.disabled)) return "manual"
+  if (target === "desktop" && manualDesktop(s)) return null
+  return availableUpdates(s).find(item => item.target === target)?.version || null
+}
+
 function versionRow(s, target, title, version, disabled) {
   const step = s.updateSteps?.find(item => item.target === target)
   const newer = availableUpdates(s).find(item => item.target === target)
   const manual = target === "desktop" && newer && manualDesktop(s)
+  const unavailable = s.updateCheckError || s.updateAvailable?.unavailable?.includes(target)
+  const state = s.updateChecking ? "Checking…" : unavailable ? "Check unavailable" :
+    s.updateAvailable && !s.updateAvailable.disabled ? "Up to date" : ""
   const status = s.updating === target ? spin + "Updating…" :
     step?.ok === true ? icon("tick", "green") + "Finished" :
     step?.activated ? icon("refresh", "amber") + "Needs repair" :
@@ -40,17 +52,19 @@ function versionRow(s, target, title, version, disabled) {
     (target === "desktop" ? btn("whatsNew", icon("spark") + "What’s new", "releaseLink") : "") +
     '<span class="updateState row" role="status">' + status + '</span>' +
     (manual ? btn("desktopDownloads", "Downloads" + icon("right"), "soft", "Get Desktop for this computer") :
-      target !== "desktop" || newer ? btn("update:" + target, labels[target], "soft", "", disabled) : '<span class="updateState">' + (s.updateAvailable?.unavailable?.includes("desktop") ? "Check unavailable" : s.updateAvailable && !s.updateAvailable.disabled && !s.updateCheckError ? "Up to date" : "") + "</span>") + "</div>"
+      updateCandidate(s, target) ? btn("update:" + target, labels[target], "soft", "", disabled) :
+        '<span class="updateState">' + state + "</span>") + "</div>"
 }
 
 export function versionsPage(s) {
   const block = updateBlock(s)
+  const both = updateCandidate(s, "hermes") && updateCandidate(s, "omh")
   const drafts = !!s.saveDrafts
   const recovery = !!s.saveRecovery
   return '<div class="generalPane scroll versionsPane">' +
     '<div class="row"><h2 class="space">Updates &amp; recovery</h2>' +
     btn("checkUpdates", (s.updateChecking ? spin : icon("refresh")) + "Check for updates", "soft", "", !!(s.updateChecking || s.updating || s.offline || s.restoring)) +
-    btn("update:both", labels.both, "primary", "", !!block) + "</div>" +
+    (both ? btn("update:both", labels.both, "primary", "", !!block) : "") + "</div>" +
     '<h3>Installed versions</h3><div class="versionList">' +
     versionRow(s, "hermes", "Hermes Agent", s.env?.hermes_version, !!block) +
     versionRow(s, "omh", "Oh-My-Hermes", s.env?.version, !!block) +
@@ -58,7 +72,8 @@ export function versionsPage(s) {
     updateProgress(s) + checkStatus(s) +
     (s.updateError ? '<p class="updateError" role="alert">' + esc(s.updateError) + "</p>" : "") +
     (block && !s.updating ? '<p class="updateHold" role="status">' + block + "</p>" : "") +
-    '<p>Choose <b>Update both</b> to run <code>hermes update</code> followed by <code>omh update</code>. ' + (s.offline ? offlineNotice : reconnect) + "</p>" +
+    "<p>" + (both ? 'Choose <b>Update both</b> to run <code>hermes update</code> followed by <code>omh update</code>. ' : "") +
+    (s.offline ? offlineNotice : reconnect) + "</p>" +
     '<h3>Recovery</h3>' +
     '<div class="restartRow row"><span class="space">' + (s.restartReady ? "Updates are ready. Restart when convenient." : "Reopen your saved conversations after restarting.") + "</span>" +
     btn("restart", icon("refresh") + "Restart Desktop…", "soft", "", !!restartBlock(s)) + "</div>" +
@@ -85,12 +100,12 @@ export function requestUpdate(s, target, { confirmAction, render, notify, invoke
   if (typeof target !== "string" || !Object.hasOwn(labels, target)) return notify("Choose Hermes, OMH, both, or Desktop.")
   const block = updateBlock(s)
   if (block) return notify(block)
-  if (target === "desktop" && !availableUpdates(s).some(item => item.target === "desktop"))
-    return notify("Check for a newer Desktop version first.")
   const offline = !!s.offline
   const epoch = s.epoch
   const profile = s.profile
   const order = target === "both" ? ["hermes", "omh"] : [target]
+  const versions = order.map(tool => updateCandidate(s, tool))
+  if (versions.includes(null)) return notify("Check for a newer version first.")
   const command = target === "desktop" ? "omh desktop install" : order.map(tool => tool + " update").join(", then ")
   const label = labels[target]
   let used = false
@@ -102,6 +117,8 @@ export function requestUpdate(s, target, { confirmAction, render, notify, invoke
       if (epoch !== s.epoch || profile !== s.profile || offline !== !!s.offline) return notify("The connection changed. Review the update again.")
       const blocked = updateBlock(s)
       if (blocked) return notify(blocked)
+      if (order.some((tool, i) => updateCandidate(s, tool) !== versions[i]))
+        return notify("Available updates changed. Review the update again.")
       s.updating = order[0]
       s.updateSteps = []
       s.updateError = ""
@@ -136,7 +153,7 @@ export function requestUpdate(s, target, { confirmAction, render, notify, invoke
           else {
             s.restartReady = true
             s.restartRuntime = target !== "desktop"
-            s.updateAvailable = null
+            if (!s.updateAvailable?.disabled) s.updateAvailable = null
             s.updateChecked = 0
           }
         }

@@ -45,6 +45,8 @@ impl Target {
             Self::Omh => &[
                 "-I",
                 "-B",
+                "-X",
+                "utf8",
                 "-m",
                 "omh.cli",
                 "update",
@@ -205,6 +207,11 @@ impl Installation {
                 .ok_or("OMH interpreter not found. Run OMH setup and retry.")?,
         };
         let mut cmd = self.base(exe);
+        // Redirected output can use a legacy Windows code page. -I ignores
+        // PYTHONUTF8, so use -X for this process and the env for staged re-entry.
+        if target == Target::Omh {
+            cmd.env("PYTHONUTF8", "1");
+        }
         cmd.args(target.args());
         Ok(cmd)
     }
@@ -461,6 +468,27 @@ pub async fn desktop_marketplace() -> Result<(), String> {
     Err("Could not open Aside. Visit https://hermesagent.com/marketplace in Aside.".into())
 }
 
+#[test]
+fn omh_uses_utf8_for_isolated_and_reentered_updates() {
+    let install = Installation {
+        home: PathBuf::from("home"),
+        hermes: None,
+        python: Some(PathBuf::from("python")),
+        path: Default::default(),
+        settings: vec![],
+    };
+    let cmd = install.command(Target::Omh).unwrap();
+    assert!(cmd
+        .get_envs()
+        .any(|(key, value)| key == "PYTHONUTF8" && value == Some("1".as_ref())));
+    assert!(cmd
+        .get_args()
+        .take_while(|arg| *arg != "-m")
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair == ["-X", "utf8"]));
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -546,7 +574,7 @@ printf '%s\n' "$*" >> "$HOME/calls"
     #[test]
     fn each_target_runs_only_the_selected_clis_in_order_without_gateway_restarts() {
         let hermes = "update --yes --no-gateway-restart\n";
-        let omh = "-I -B -m omh.cli update --yes --no-restart-gateway\n";
+        let omh = "-I -B -X utf8 -m omh.cli update --yes --no-restart-gateway\n";
         for (target, args, labels) in [
             ("hermes", hermes.to_string(), vec!["hermes"]),
             ("omh", omh.to_string(), vec!["omh"]),
