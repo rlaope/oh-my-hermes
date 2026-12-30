@@ -585,8 +585,24 @@ def response(card, answer):
     return {"result": {"answers": answers}}
 
 
-def send(call, sid, prompt, queued, paths, media=None, *, display_name=None):
+def send(
+    call,
+    sid,
+    prompt,
+    queued,
+    paths,
+    media=None,
+    *,
+    display_name=None,
+    truncate_before_row_id=None,
+    confirm_truncate=False,
+):
     body = text(prompt)
+    if truncate_before_row_id is not None:
+        if confirm_truncate is not True or not _row_id(truncate_before_row_id):
+            raise ValueError("Confirm rewinding to a valid message row before editing.")
+        if queued:
+            raise ValueError("Cannot rewind a conversation while queuing a follow-up.")
     note = None
     if display_name is not None and not queued and not body.lstrip().startswith("/"):
         note = _name_context(display_name)
@@ -616,6 +632,9 @@ def send(call, sid, prompt, queued, paths, media=None, *, display_name=None):
         params = {"session_id": sid, "text": text("\n".join([body, *refs]))}
         if queued:
             params["queued"] = True
+        if truncate_before_row_id is not None:
+            params["truncate_before_row_id"] = truncate_before_row_id
+            params["confirm_truncate"] = True
         response = call("prompt.submit", params)
         if note:
             response = {**response, "name_context": note}

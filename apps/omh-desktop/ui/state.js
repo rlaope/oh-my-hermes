@@ -24,6 +24,8 @@ export function conversation(data = {}) {
       { interruption: interruptedPrompt(null, data.inflight) }),
     decisions: [],
     files: [],
+    queue: [],
+    queuePaused: false,
     catalog: null,
     catalogRequest: null,
     pasting: false,

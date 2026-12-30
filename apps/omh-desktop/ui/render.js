@@ -15,6 +15,7 @@ import { screenToolTitle } from "./computerActivity.js"
 import { fileReview, reviewRow } from "./fileReview.js"
 import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
+import { highlightCode, normalizeLanguage } from "./highlight.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -53,17 +54,23 @@ export function mark(model, provider = "") {
 }
 
 function renderInline(line, rich, plain) {
-  const tokens = /`([^`\n]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
+  const tokens =
+    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
   let text = "", cursor = 0
   for (const match of line.matchAll(tokens)) {
-    const [raw, code, bold, label, url, shared, caption, bare] = match
+    const [raw, code, bold, strike, italic, label, url, shared, caption, bare] = match
     text += plain(line.slice(cursor, match.index))
     if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
     else if (bold) {
-      const inner = renderInline(bold, false, plain)
+      const inner = renderInline(bold, rich, plain)
       text += rich ? "<strong>" + inner + "</strong>" : "**" + inner + "**"
-    }
-    else if (url) text += chatLink(url, label)
+    } else if (strike) {
+      const inner = renderInline(strike, rich, plain)
+      text += rich ? "<del>" + inner + "</del>" : "~~" + inner + "~~"
+    } else if (italic) {
+      const inner = renderInline(italic, rich, plain)
+      text += rich ? "<em>" + inner + "</em>" : "*" + inner + "*"
+    } else if (url) text += chatLink(url, label)
     else if (shared) text += chatLink(shared, caption)
     else {
       let address = bare.replace(/[.,;:!?。，、！？]+$/u, "")
@@ -79,6 +86,62 @@ function renderInline(line, rich, plain) {
   return text + plain(line.slice(cursor))
 }
 
+function splitTableCells(line) {
+  const trimmed = line.trim().slice(1, -1)
+  const cells = []
+  let current = ""
+  let inCode = false
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (ch === "\\" && trimmed[i + 1] === "|" && !inCode) {
+      current += "|"
+      i++
+    } else if (ch === "`") {
+      inCode = !inCode
+      current += ch
+    } else if (ch === "|" && !inCode) {
+      cells.push(current.trim())
+      current = ""
+    } else {
+      current += ch
+    }
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+function splitFences(source) {
+  const segments = []
+  const lines = source.split("\n")
+  let prose = []
+  let fence = null
+  for (const line of lines) {
+    if (!fence) {
+      const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
+      if (open) {
+        if (prose.length) {
+          segments.push({ type: "prose", text: prose.join("\n") })
+          prose = []
+        }
+        fence = { marker: open[1][0], len: open[1].length, lang: open[2].trim(), lines: [] }
+        continue
+      }
+      prose.push(line)
+    } else {
+      const close = line.match(/^(`{3,}|~{3,})\s*$/)
+      if (close && close[1][0] === fence.marker && close[1].length >= fence.len) {
+        segments.push({ type: "code", lang: fence.lang, text: fence.lines.join("\n") })
+        fence = null
+        continue
+      }
+      fence.lines.push(line)
+    }
+  }
+  if (prose.length) segments.push({ type: "prose", text: prose.join("\n") })
+  if (fence) segments.push({ type: "code", lang: fence.lang, text: fence.lines.join("\n"), open: true })
+  return segments
+}
+
 function userMessage(message, catalog, plain) {
   const format = text => renderInline(text, false, plain)
   // User messages keep their literal fences. Neither links nor skill tokens
@@ -87,64 +150,93 @@ function userMessage(message, catalog, plain) {
     .map((part, i) => i % 2 ? esc(part) : highlight(part, catalog, format) || format(part)).join("```")
 }
 
-// Tokenize a small Markdown subset. All model, terminal and file text is inert.
+// Tokenize GFM Markdown with syntax highlighting. All model, terminal and file text is inert.
 export function markdown(text, key = "", images = [], chat = undefined, index = undefined) {
   const plain = idFormatter(chat, index)
   const inline = line => renderInline(line, true, plain)
   const photos = [...images]
-  return String(text)
-    .split(/^```/gm)
-    .map((block, i) => {
-      if (i % 2) {
-        const nl = block.indexOf("\n")
-        const lang = nl >= 0 ? block.slice(0, nl) : ""
+  return splitFences(String(text))
+    .map((segment) => {
+      if (segment.type === "code") {
+        const lang = segment.lang
+        const norm = normalizeLanguage(lang)
+        const cls = norm ? ' class="lang-' + norm + '"' : ""
         return (
           '<div class="codeblock"><div class="row">' +
           esc(lang) +
           ic("copyCode", "stack", "Copy code", "end") +
-          "</div><pre><code>" +
-          esc(block.slice(nl + 1)) +
+          "</div><pre><code" + cls + ">" +
+          highlightCode(segment.text, lang) +
           "</code></pre></div>"
         )
       }
+      let block = segment.text
       const out = []
-      let table = false
       if (key && block.includes("![")) {
         const parts = imageMarkdown(block)
         photos.push(...parts.images)
         block = parts.text
       }
-      for (const line of block.split("\n")) {
+      const lines = block.split("\n")
+      for (let idx = 0; idx < lines.length; idx++) {
+        const line = lines[idx]
         if (/^\s*\|.*\|\s*$/.test(line)) {
-          if (!table) {
-            out.push('<div class="table"><table>')
-            table = true
+          const tableLines = []
+          while (idx < lines.length && /^\s*\|.*\|\s*$/.test(lines[idx])) {
+            tableLines.push(lines[idx])
+            idx++
           }
-          if (!/^\s*\|[:|\s-]+\|\s*$/.test(line))
-            out.push(
-              "<tr>" +
-                line
-                  .trim()
-                  .slice(1, -1)
-                  .split("|")
-                  .map((c) => "<td>" + inline(c.trim()) + "</td>")
-                  .join("") +
-                "</tr>",
-            )
+          idx--
+          const isSep = row => /^\s*\|[:|\s-]+\|\s*$/.test(row)
+          const hasHeader = tableLines.length >= 2 && !isSep(tableLines[0]) && isSep(tableLines[1])
+          let html = '<div class="table"><table>'
+          if (hasHeader) {
+            html += "<thead><tr>" + splitTableCells(tableLines[0]).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
+            for (const row of tableLines.slice(2)) {
+              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
+            }
+            html += "</tbody>"
+          } else {
+            for (const row of tableLines) {
+              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
+            }
+          }
+          out.push(html + "</table></div>")
           continue
         }
-        if (table) {
-          out.push("</table></div>")
-          table = false
+        const heading = line.match(/^(#{1,6}) (.+)$/)
+        if (heading) {
+          const level = Math.min(heading[1].length, 4)
+          out.push("<h" + level + ">" + inline(heading[2]) + "</h" + level + ">")
+          continue
         }
-        if (/^#{1,6} /.test(line)) out.push("<h3>" + inline(line.replace(/^#+ /, "")) + "</h3>")
-        else if (/^\s*[-*+] /.test(line))
+        if (/^ {0,3}(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+          out.push('<hr class="mdRule">')
+          continue
+        }
+        const task = line.match(/^\s*[-*+] \[([ xX])\] (.*)$/)
+        if (task) {
+          const done = task[1].toLowerCase() === "x"
+          out.push(
+            '<div class="bullet taskItem"><span class="taskBox' + (done ? " checked" : "") +
+            '" aria-hidden="true">' + (done ? "✓" : "") + "</span><span>" + inline(task[2]) + "</span></div>",
+          )
+          continue
+        }
+        const ordered = line.match(/^\s*(\d+)[.)] (.*)$/)
+        if (ordered) {
+          out.push(
+            '<div class="orderedItem"><span class="orderedNum">' + esc(ordered[1]) +
+            '.</span><span>' + inline(ordered[2]) + "</span></div>",
+          )
+          continue
+        }
+        if (/^\s*[-*+] /.test(line))
           out.push('<div class="bullet">' + inline(line.replace(/^\s*[-*+] /, "")) + "</div>")
         else if (line.startsWith("> ")) out.push("<blockquote>" + inline(line.slice(2)) + "</blockquote>")
         else if (line.trim()) out.push("<div>" + inline(line) + "</div>")
         else if (out.length) out.push('<div class="breath"></div>')
       }
-      if (table) out.push("</table></div>")
       return out.join("")
     })
     .join("") + gallery(photos, key)
@@ -154,10 +246,24 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
 // tables, possible fence markers and indented/blank continuations together.
 // Use the same multiline fence rule as markdown, which splits lines on LF.
 function proseBoundary(text) {
-  let fenced = false, cut = 0
-  for (const match of text.matchAll(/^```|^[^\s|`]/gm)) {
-    if (match[0] === "```") fenced = !fenced
-    else if (!fenced && text[match.index - 1] === "\n") cut = match.index
+  let fence = null, cut = 0, offset = 0
+  const lines = text.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!fence) {
+      const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
+      if (open) {
+        fence = { marker: open[1][0], len: open[1].length }
+      } else if (i > 0 && /^[^\s|`~]/.test(line)) {
+        cut = offset
+      }
+    } else {
+      const close = line.match(/^(`{3,}|~{3,})\s*$/)
+      if (close && close[1][0] === fence.marker && close[1].length >= fence.len) {
+        fence = null
+      }
+    }
+    offset += line.length + 1
   }
   return cut
 }
@@ -293,8 +399,13 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       const files = sentFiles(r, i)
       const context = r.context ? '<details class="log omhContext" data-row="context-' + i +
         '"><summary>' + icon("right") + "OMH context</summary><pre>" + esc(r.context) + "</pre></details>" : ""
-      const bubble = files + (message ? '<div class="user">' +
-        userMessage(message, catalog, idFormatter(c, i)) + "</div>" : "") + context
+      const canRewind = !!(c.id && !c.readOnly && !c.gap && !c.running && !c.pending &&
+        Number.isSafeInteger(r.row_id) && r.row_id > 0 && message && !workflow)
+      const rewind = canRewind
+        ? '<div class="userActions">' + btn("rewindTurn:" + i, icon("refresh") + "Rewind & edit", "", "Rewind conversation to this turn and edit") + "</div>"
+        : ""
+      const bubble = files + (message ? (canRewind ? '<div class="userTurn">' : "") + '<div class="user">' +
+        userMessage(message, catalog, idFormatter(c, i)) + "</div>" + rewind + (canRewind ? "</div>" : "") : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
@@ -302,7 +413,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       return '<div class="noticeRow">' + esc(r.text) + "</div>"
     if (r.role === "side")
       return (
-        '<details class="log sideAnswer" open><summary>' +
+        '<details class="log sideAnswer" data-row="side-' + i + '" open><summary>' +
         icon("chat") +
         esc(r.name) +
         " · " +

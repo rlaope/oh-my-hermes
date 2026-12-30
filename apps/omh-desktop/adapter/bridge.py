@@ -33,7 +33,7 @@ from plugin_shop import plugin_shop  # noqa: E402
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
-    "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
+    "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
     "model.context", "session.window", "providers.usage", "providers.spend",
 }
@@ -162,6 +162,15 @@ class Connection:
                 if value in allowed:
                     defaults[field] = value
             return defaults
+        if method == "session.search":
+            from search import search_sessions
+
+            return search_sessions(
+                Path(self.env["HERMES_HOME"]),
+                self.env,
+                p.get("query"),
+                limit=p.get("limit", 30),
+            )
         if method == "session.list":
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
             missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
@@ -454,6 +463,64 @@ class Connection:
             if result.get("success") is False or result.get("error"):
                 raise ValueError("Hermes refused the automation change.")
             return rpc.pick(result, "success job_id name")
+        if method == "session.title":
+            requested = rpc.text(p.get("session_id"), 512)
+            new_title = rpc.text(p.get("title"), 160).strip()
+            with self._lock:
+                live = next((s_id for s_id, s in self.sessions.items() if requested in (s_id, s["stored_id"])), None)
+                known = live is not None or requested in self.listed
+            if not known:
+                raise ValueError("Select a conversation from this profile.")
+            target_sid = live or requested
+            self.call("session.title", {"session_id": target_sid, "title": new_title})
+            with self._lock:
+                if live and live in self.sessions:
+                    self.sessions[live]["info"]["title"] = new_title
+                    stored_key = self.sessions[live]["stored_id"]
+                    if stored_key in self.listed:
+                        self.listed[stored_key]["title"] = new_title
+                if requested in self.listed:
+                    self.listed[requested]["title"] = new_title
+            return {"session_id": requested, "title": new_title}
+        if method == "session.delete":
+            if p.get("confirmed") is not True:
+                raise ValueError("Confirm deleting this conversation.")
+            requested = rpc.text(p.get("session_id"), 512)
+            with self._lock:
+                live = next((s_id for s_id, s in self.sessions.items() if requested in (s_id, s["stored_id"])), None)
+                stored_id = self.sessions[live]["stored_id"] if live else requested
+                listed_row = self.listed.get(stored_id) or self.listed.get(requested)
+                known = live is not None or listed_row is not None
+                if not known:
+                    raise ValueError("Select a conversation from this profile.")
+                live_busy = bool(live and (
+                    self.sessions[live]["info"].get("running")
+                    or any(item["session_id"] == live for item in self.pending.values())
+                ))
+                listed_busy = bool(listed_row and (
+                    listed_row.get("running")
+                    or listed_row.get("needs_you")
+                    or listed_row.get("status") in ("working", "starting", "waiting")
+                ))
+            if live_busy or listed_busy:
+                raise ValueError("Finish active work and pending requests before deleting this conversation.")
+            if live:
+                if self.tasks.current == live:
+                    self.tasks.handle("tasks.leave", {"session_id": live})
+                try:
+                    self.call("session.close", {"session_id": live})
+                except (GatewayCallError, ValueError):
+                    pass
+                with self._lock:
+                    self.sessions.pop(live, None)
+            delete_params = {"session_id": stored_id}
+            if p.get("discard_lost_turn") is True:
+                delete_params["discard_lost_turn"] = True
+            self.call("session.delete", delete_params)
+            with self._lock:
+                self.listed.pop(stored_id, None)
+                self.listed.pop(requested, None)
+            return {"deleted": True, "session_id": stored_id}
         sid = self._live(p)
         params = {"session_id": sid}
         if method == "message.react":
@@ -490,6 +557,15 @@ class Connection:
             self.tasks.event("input", params)
         if method == "session.interrupt":
             return self.call(method, params)
+        if method == "subagent.interrupt":
+            if p.get("confirmed") is not True:
+                raise ValueError("Confirm interrupting this subagent.")
+            return self.call(method, {**params, "subagent_id": rpc.text(p.get("subagent_id"), 512)})
+        if method == "subagent.steer":
+            return self.call(
+                method,
+                {**params, "subagent_id": rpc.text(p.get("subagent_id"), 512), "text": rpc.text(p.get("text"))},
+            )
         if method in ("session.steer", "prompt.btw"):
             return self.call(method, {**params, "text": rpc.text(p.get("text"))})
         if method == "session.fork":
@@ -498,8 +574,25 @@ class Connection:
         if method == "slash":
             return self._slash(sid, p)
         if method == "prompt.submit":
-            return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True,
-                            p.get("attachments", []), self.media, display_name=p.get("display_name"))
+            truncate_id = p.get("truncate_before_row_id")
+            if truncate_id is not None:
+                if p.get("confirmed") is not True:
+                    raise ValueError("Confirm rewinding this conversation before submitting.")
+                with self._lock:
+                    busy = bool(self.sessions[sid]["info"].get("running") or has_pending)
+                if busy:
+                    raise ValueError("Wait for the active turn and pending decisions to finish before rewinding.")
+            return rpc.send(
+                self.call,
+                sid,
+                p.get("text"),
+                p.get("queued") is True,
+                p.get("attachments", []),
+                self.media,
+                display_name=p.get("display_name"),
+                truncate_before_row_id=truncate_id,
+                confirm_truncate=p.get("confirmed") is True,
+            )
         raise ValueError("Unsupported desktop action.")
 
     def poll(self):

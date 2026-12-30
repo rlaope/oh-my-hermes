@@ -38,6 +38,8 @@ test("a new chat can send directly or opt into a folder before its first send", 
           return new Promise(resolve => { finishInstall = resolve })
         if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
         if (name === "desktop_close_window") return ++windowCloses
+        if (name === "desktop_diagnostics")
+          return { version: "0.1.25", os: "macos", arch: "aarch64", adapterRunning: true, log: "adapter ready\n", logBytes: 14, truncated: false }
         if (name === "select_paths") {
           if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
           return picks.shift()
@@ -69,6 +71,8 @@ test("a new chat can send directly or opt into a folder before its first send", 
               {role:"assistant",content:"Resumed from Hermes"},
             ]},
           "commands.catalog": {commands: [{name:"/docs", description:"Find docs", skill:true}]},
+          "workspace.files": { files: [{ path: "src/app.js" }, { path: "README.md" }] },
+          "session.search": { query: params.query || "", results: [{ session_id: "s1", title: "Matched thread", snippet: "found target" }] },
           "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
             .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
           "model.options": { models: [model] },
@@ -470,4 +474,56 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await settle()
   assert.equal(draftText(), "edited during submission")
   assert.match(record(), /edited during submission/)
+  type("")
+
+  // Phase 1 workbench flows: @ mention, FIFO prompt queue auto-drain & error pause, Cmd+F search, diagnostics log
+  type("check @app")
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.match(popup.innerHTML, /src\/app\.js/)
+  await enter()
+  assert.equal(draftText(), "check @src/app.js ")
+  type("")
+
+  const beforeQueue = paramsFor("prompt.submit").length
+  incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-1" })
+  type("follow up one")
+  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.equal(draftText(), "")
+  assert.match(app.innerHTML, /Queued · 1/)
+  type("follow up two")
+  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.match(app.innerHTML, /Queued · 2/)
+  incoming("message.complete", { session_id: "new-s1", turn_id: "q-turn-1", text: "Done one" })
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(paramsFor("prompt.submit").length, beforeQueue + 1)
+  assert.equal(paramsFor("prompt.submit").at(-1).text, "follow up one")
+  incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-2" })
+  incoming("error", { session_id: "new-s1", turn_id: "q-turn-2", error: "Provider error" })
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(paramsFor("prompt.submit").length, beforeQueue + 1)
+  assert.match(app.innerHTML, /Queue paused/)
+  await click("queueRemove:0")
+  assert.doesNotMatch(app.innerHTML, /promptQueue/)
+
+  // Cmd+F opens in-conversation search bar and Escape closes it
+  handlers.keydown({ key: "f", code: "KeyF", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.match(app.innerHTML, /id="chatSearchInput"/)
+  handlers.keydown({ key: "Escape", target: draft, preventDefault() {} })
+  await settle()
+  assert.doesNotMatch(app.innerHTML, /id="chatSearchInput"/)
+
+  // Settings -> Updates exposes Diagnostics modal
+  await click("settings")
+  await click("versions")
+  await click("showDiagnostics")
+  assert.match(app.innerHTML, /Diagnostics log/)
+  assert.match(app.innerHTML, /adapter ready/)
+  await click("close")
+
+  assert.equal(paramsFor("prompt.submit").length, 6)
+  assert.equal(paramsFor("slash").length, 1)
+  assert.equal(paramsFor("session.create").length, 4)
 })

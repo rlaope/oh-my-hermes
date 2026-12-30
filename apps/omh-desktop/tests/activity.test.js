@@ -42,7 +42,7 @@ test("the interim frame settles a held Markdown fence before a tool without dupl
   observe(c, "message.complete", { text: "Finished" })
   assert.equal(c.messages[0].text, text)
   assert.equal(c.messages[0].streaming, false)
-  assert.equal((transcript(c).match(/work\(\)/g) || []).length, 1)
+  assert.equal((transcript(c).replace(/<[^>]+>/g, "").match(/work\(\)/g) || []).length, 1)
   assert.deepEqual(c.messages.map(row => row.role), ["assistant", "tool", "assistant"])
 })
 

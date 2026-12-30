@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import os
 from pathlib import Path
 import re
 import stat
@@ -39,7 +40,16 @@ def _local(path: Path) -> Path:
     # Finder and tempfile can return either spelling of these macOS system aliases.
     if sys.platform == "darwin" and path.parts[1:2] in (("var",), ("tmp",)):
         path = Path("/private", *path.parts[1:])
-    if path.resolve(strict=True) != path or not stat.S_ISREG(path.lstat().st_mode):
+    resolved = path.resolve(strict=True)
+    if sys.platform == "win32":
+        if any(p.is_symlink() for p in (path, *path.parents)):
+            raise ValueError("Select regular files without symbolic links.")
+        same = (os.path.normcase(str(resolved)) == os.path.normcase(str(path))
+                or resolved.samefile(path))
+        if not same or not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("Select regular files without symbolic links.")
+        return resolved
+    if resolved != path or not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("Select regular files without symbolic links.")
     return path
 
