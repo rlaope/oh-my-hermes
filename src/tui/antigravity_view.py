@@ -378,9 +378,9 @@ class View:
                            placeholder="Ask Antigravity   /hermes  /model  /effort  /usage  /omh  /dag  /help")
 
 
-def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool) -> None:
+def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked_version: str | None = None) -> None:
     named = link.account if link.account != MAIN else None
-    chat = Session(wire.send, link.paths, link.agy, tools, named_account=named)
+    chat = Session(wire.send, link.paths, link.agy, tools, named_account=named, checked_version=checked_version)
     chat.transcript.cwd = str(link.cwd)
     view = View(chat, link.paths, _theme(link.paths), link=link)
     region, decoder = LiveRegion(terminal.write), KeyDecoder()

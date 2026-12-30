@@ -74,8 +74,8 @@ is outside the OMH installation and survives removal of OMH.
 
 The storage switch is undocumented. After the person's choice, before each
 named action, OMH starts a disposable `agy` with an empty home and working
-directory, no desktop bus and no MCP servers. It requires the tested 1.6.5
-agent, an authentication refusal from `session/new` and a positive file-storage
+directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5 or
+1.6.6, an authentication refusal from `session/new` and a positive file-storage
 diagnostic in that temporary worker's log. Only the check requests diagnostic
 logging. The real connection must report the same agent and version before
 any session or account request. A missing signal stops the visit; this is a

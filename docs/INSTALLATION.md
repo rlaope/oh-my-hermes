@@ -616,7 +616,7 @@ contents and tool results can reach Google. **Esc** goes back before it starts.
 
 **Choose a separate login (optional, Linux)**
 
-With `agy` 1.6.5, type `/antigravity work` in Hermes or run
+With `agy` 1.6.5 or 1.6.6, type `/antigravity work` in Hermes or run
 `omh --antigravity --agy-account work`. Pick a short name starting with a
 lowercase letter, up to 32 lowercase letters, digits or hyphens. `main` is
 the usual CLI login; `accounts` and `context` are commands.
