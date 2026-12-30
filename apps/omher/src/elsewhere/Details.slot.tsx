@@ -29,6 +29,7 @@ import { SubagentsTab } from "./SubagentsTab";
 import { BotDesktopCard } from "./BotDesktopCard";
 import { DetailsOverview, type DetailsToolKind } from "./DetailsOverview";
 import { FilesTab } from "../files/FilesTab";
+import { CodeGraphTab } from "../codegraph/CodeGraphTab";
 import { PullRequestTab } from "./PullRequestTab";
 import { useNarrow } from "../app/narrow";
 import { SessionToolsBar } from "../chat/parts/SessionToolsBar";
@@ -223,7 +224,7 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
     return (
       <div ref={panelRef} className="details-in ew-panel pn-wide" data-testid="details-panel" data-tab={tab} data-mode="sidebar">
         {head}
-        <div className="pn-scroll">
+        <div className={`pn-scroll${tab === "codegraph" ? " pn-scroll-fill" : ""}`}>
           {shown && tab === "terminal" && <TerminalTab bot={bot} />}
           {shown && tab === "schedule" && <ScheduleTab bot={bot} />}
           {/* keyed: what was created or removed here, and a create still running, belong to that bot's list alone */}
@@ -231,6 +232,7 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           {shown && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
           {shown && narrow && tab === "pr" && <PullRequestTab bot={bot} path={diffPath} />}
           {shown && narrow && tab === "files" && <FilesTab bot={bot} />}
+          {shown && tab === "codegraph" && <CodeGraphTab bot={bot} onOpenDiff={openDiff} />}
           {shown && tab === "runs" && <RunsTab bot={bot} />}
           {shown && tab === "needs" && <NeedsTab bot={bot} />}
           {shown && tab === "her" && !her.hidden && (

@@ -428,6 +428,26 @@ export function DetailsOverview({
             className="ov-row"
             onClick={() => {
               onMorphStart?.();
+              s.setPanelTab("codegraph");
+            }}
+            data-testid="overview-codegraph"
+          >
+            <svg {...I}>
+              <circle cx="12" cy="12" r="2.75" />
+              <circle cx="5" cy="6" r="2" />
+              <circle cx="19" cy="6" r="2" />
+              <circle cx="5.5" cy="18.5" r="2" />
+              <circle cx="18.5" cy="18.5" r="2" />
+              <path d="M6.7 7.4 10 10.2M17.3 7.4 14 10.2M7.1 17 10.1 14M16.9 17 13.9 14" />
+            </svg>
+            <span className="ov-label">{tr("cg.tab")}</span>
+            <span className="ov-chev" aria-hidden="true">›</span>
+          </button>
+          <button
+            type="button"
+            className="ov-row"
+            onClick={() => {
+              onMorphStart?.();
               s.setPanelTab("terminal");
             }}
             data-testid="overview-terminal"

@@ -2,7 +2,7 @@ import type { LeadConfig } from "../layout/layoutConfig";
 import { shouldNotify } from "../lead/model";
 import { enabledUnlessOff, readPreference, saveIfAvailable, saveSwitch } from "../lib/localPrefs";
 import type { ChatPreview } from "../preview/chatPreview";
-import type { GenuiTaskCard } from "../lib/protocol";
+import type { GenuiTaskCard, CodeGraphResult } from "../lib/protocol";
 import { MAX_REPLY_EXCERPT } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
 // its actions; they never edit this file.
@@ -134,9 +134,9 @@ import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDe
 
 export const botHostKey = (bot: Bot) => (bot.host ? JSON.stringify([bot.host.peer, bot.host.host]) : "local");
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
-export type SessionPanelTabId = "details" | "terminal" | "worktrees" | "diff" | "pr" | "files" | "runs";
-const SESSION_PANEL_TABS: readonly SessionPanelTabId[] = ["details", "terminal", "worktrees", "diff", "pr", "files", "runs"];
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "codegraph" | "runs" | "needs" | "her";
+export type SessionPanelTabId = "details" | "terminal" | "worktrees" | "diff" | "pr" | "files" | "codegraph" | "runs";
+const SESSION_PANEL_TABS: readonly SessionPanelTabId[] = ["details", "terminal", "worktrees", "diff", "pr", "files", "codegraph", "runs"];
 export function normalizeSessionTab(tab: PanelTabId): SessionPanelTabId {
   return (SESSION_PANEL_TABS as readonly string[]).includes(tab) ? (tab as SessionPanelTabId) : "runs";
 }
@@ -4626,6 +4626,7 @@ export interface Actions {
   filesTree(params: OpMap["files.tree"]["params"]): Promise<FilesTreeResult>;
   filesSearch(params: OpMap["files.search"]["params"]): Promise<FilesSearchResult>;
   filesRead(params: OpMap["files.read"]["params"]): Promise<FilesReadResult>;
+  filesCodegraph(params: OpMap["files.codegraph"]["params"]): Promise<CodeGraphResult>;
   /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
   shipState(bot: string, path: string): Promise<ShipState>;
   shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
@@ -7322,6 +7323,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     filesTree: (params) => bridge.request("files.tree", params),
     filesSearch: (params) => bridge.request("files.search", params),
     filesRead: (params) => bridge.request("files.read", params),
+    filesCodegraph: (params) => bridge.request("files.codegraph", params, { immediate: true, timeoutMs: 30_000 }),
     shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
     shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
     shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),

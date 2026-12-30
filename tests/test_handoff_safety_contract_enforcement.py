@@ -651,6 +651,13 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "project trust, structure, lint, security and stable write policy against private staged "
         "bytes; it accepts no caller command, executes no skill body, and starts no coding agent."
     ),
+    "src/codegraph/cochange.py": (
+        "read-only local git status and recent-commit co-change reader reached only by explicit "
+        "`omh codegraph view` and the desktop Code Graph tab (`files.codegraph`, BOUNDARY rule 132); "
+        "runs only the two literal local verbs in GIT_ARGV_ALLOWLIST (`status` and `log`) with "
+        "`core.fsmonitor=false`, `--no-optional-locks`, and `GIT_NO_LAZY_FETCH=1`, bounded timeout, "
+        "and never imported by prepared-handoff paths."
+    ),
 }
 
 # Alternative spawn routes. No allowlist: `subprocess` is the only sanctioned
@@ -2201,6 +2208,14 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
     ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain` in the checkout the person named, "
         "to report whether the claimed work is all committed; read-only, local, names no remote"
+    ),
+    ("src/codegraph/cochange.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 -z` for explicit "
+        "`omh codegraph view` and desktop `files.codegraph`; read-only, local, names no remote"
+    ),
+    ("src/codegraph/cochange.py", ("core.fsmonitor=false", "log")): (
+        "`git -c core.fsmonitor=false --no-optional-locks log --no-merges -n <cap> --name-only` for "
+        "explicit `omh codegraph view` and desktop `files.codegraph` co-change coupling; read-only, local, names no remote"
     ),
     ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "rev-parse", "HEAD^{commit}")): (
         "`git rev-parse --verify HEAD^{commit}` reads the local head the claim is checked against; read-only, local"

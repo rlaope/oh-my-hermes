@@ -2002,9 +2002,13 @@ class DocPins(unittest.TestCase):
         # 130: one version-checked answer in this Bot Chat or recorded thread, never an external destination.
         # 131: Local delegated Fast preferences.
         # 132: Display the local installer package version without authorizing release checks.
-        self.assertEqual(numbers, [n for n in range(1, 133) if n != 125 or 125 in numbers])
+        # 133: desktop Code Graph tab (files.codegraph), read-only local static graph + draft fill only.
+        self.assertEqual(numbers, [n for n in range(1, 134) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
+        self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
+        self.assertIn("132. When the default OMH plugin manifest is absent", DOC.read_text(encoding="utf-8"))
+        self.assertIn("133. The desktop Code Graph tab (`files.codegraph`)", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -2060,6 +2064,22 @@ class DocPins(unittest.TestCase):
         card_src = (UI_SRC / "chat" / "parts" / "GenuiCard.tsx").read_text(encoding="utf-8")
         for forbidden in ("dangerouslySetInnerHTML", "<iframe", "eval(", "new Function"):
             self.assertNotIn(forbidden, card_src)
+
+    def test_codegraph_is_local_read_only_and_desktop_only(self) -> None:
+        self.assertIn("133. The desktop Code Graph tab (`files.codegraph`)", DOC.read_text(encoding="utf-8"))
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("files.codegraph", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text, _tree, fns = _bridge_ast()
+        phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"files.codegraph"', phone_ops)
+        guarded = bridge_text.split("GUARDED_READ_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertIn('"files.codegraph"', guarded)
+        op_src = ast.unparse(fns["op_files_codegraph"])
+        self.assertIn("self._files_resolve_root", op_src)
+        self.assertIn("use_cache=not self.read_only", op_src)
+        self.assertNotIn("_call(", op_src)
+        remote_ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"files.codegraph": { send: "never"', remote_ops)
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")

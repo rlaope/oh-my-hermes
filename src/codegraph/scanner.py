@@ -47,6 +47,21 @@ EXCLUDED_DIR_NAMES = {
     "build",
     "target",
     "vendor",
+    "coverage",
+    ".next",
+    ".worktrees",
+    ".codegraph",
+    ".omc",
+    ".omo",
+    ".hermes",
+    ".claude",
+    ".codex",
+    ".cursor",
+    ".openclaw",
+    ".opencode",
+    ".pi",
+    ".antigravity",
+    ".agents",
 }
 EXCLUDED_RELATIVE_DIRS = {(".omh", "codegraph")}
 

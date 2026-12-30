@@ -589,7 +589,7 @@ GUARDED_READ_OPS = frozenset({
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get", "clarify.limit",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
-    "agents.catalog", "files.tree", "files.search", "files.read",
+    "agents.catalog", "files.tree", "files.search", "files.read", "files.codegraph",
     "panel.session_terminal", "panel.session_worktrees", "panel.session_diff",
     "panel.diff_ext", "panel.git_log", "panel.session_diff_ext", "panel.session_git_log",
     "panel.pr_view", "panel.pr_check_log", "panel.pr_threads",
@@ -21327,6 +21327,7 @@ class Bridge:
             "runs.cli": self.op_runs_cli, "runs.prs": self.op_runs_prs, "runs.node_session": self.op_runs_node_session, "cli.title": self.op_cli_title,
             "agents.catalog": self.op_agents_catalog,
             "files.tree": self.op_files_tree, "files.search": self.op_files_search, "files.read": self.op_files_read,
+            "files.codegraph": self.op_files_codegraph,
             "panel.session_terminal": self.op_panel_session_terminal, "panel.session_worktrees": self.op_panel_session_worktrees,
             "panel.session_diff": self.op_panel_session_diff,
             "panel.diff_ext": self.op_panel_diff_ext, "panel.git_log": self.op_panel_git_log,
@@ -28500,6 +28501,31 @@ class Bridge:
         return await asyncio.to_thread(
             files_read_entry, root, rel, offset, length, self.omher_home, self.home
         )
+
+    async def op_files_codegraph(self, p) -> dict:
+        root = await asyncio.to_thread(self._files_resolve_root, p)
+        max_nodes = p.get("max_nodes", 180)
+        if not isinstance(max_nodes, int) or isinstance(max_nodes, bool) or max_nodes < 10 or max_nodes > 400:
+            raise BridgeError("bad_request", "invalid max_nodes")
+        include_cochange = p.get("include_cochange", True)
+        if not isinstance(include_cochange, bool):
+            raise BridgeError("bad_request", "include_cochange must be boolean")
+        force = p.get("force") is True
+        try:
+            from omh.codegraph.view import build_codegraph_view
+        except ImportError as exc:
+            raise BridgeError("unavailable", f"omh codegraph is not available: {exc}") from exc
+        try:
+            return await asyncio.to_thread(
+                build_codegraph_view,
+                root,
+                max_nodes=max_nodes,
+                include_cochange=include_cochange,
+                force=force,
+                use_cache=not self.read_only,
+            )
+        except (OSError, ValueError) as exc:
+            raise BridgeError("internal", f"codegraph scan failed: {exc}") from exc
 
 
     async def op_runs_session_list(self, p) -> dict:
