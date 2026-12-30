@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher can show the OMH version even without a default plugin record.**
+  Settings checks the installer's local package when the default Hermes profile
+  has no plugin manifest. If the version is unclear, Settings explains how to
+  check it in a terminal. (#4317)
+
 ## 7.0.3 - 2026-12-30
 
 - **Check the current edit before finishing.** OMH can flag stale test runs,

@@ -14,6 +14,7 @@ export function lastCheck(at: number | null) {
 type Props = { id: ComponentId; row: ComponentRow };
 
 function nextStep({ id, row }: Props) {
+  if (row.source === "standalone") return null;
   if (row.status === "unsupported") return t(row.source === "bundled" ? "upd.bundled" : "upd.unknown");
   if (row.status !== "available" || row.stale || !row.installed) return null;
   const command = id === "omh" && (row.source === "npm" || row.source === "installer") ? "omh update"
@@ -26,15 +27,22 @@ const statusKey: Record<Exclude<ComponentRow["status"], "available" | "unchecked
   unsupported: "upd.unsupported", failed: "upd.failedCheck",
 };
 
+function statusText(id: ComponentId, row: ComponentRow) {
+  if (row.checking) return t("upd.checking");
+  if (row.status === "available" || row.status === "unchecked") return null;
+  if (id === "omh" && row.status === "missing") return t("upd.omhUnverified");
+  if (row.source === "standalone" && row.status === "unsupported") return t("upd.omhStandalone");
+  return t(statusKey[row.status]);
+}
+
 export function ComponentDetails({ id, row }: Props) {
+  const status = statusText(id, row);
   const step = nextStep({ id, row });
   return (
     <div className="upd-component-detail" aria-live="polite">
       {row.installed && <span>{t("upd.installed", { version: row.installed })}</span>}
       {row.available && row.status !== "current" && <span>{t(row.stale ? "upd.previous" : "upd.available", { version: row.available })}</span>}
-      {row.checking ? <span>{t("upd.checking")}</span> : row.status !== "available" && row.status !== "unchecked" && (
-        <span className={row.status === "failed" ? "upd-component-error" : undefined}>{t(statusKey[row.status])}</span>
-      )}
+      {status && <span className={row.status === "failed" && !row.checking ? "upd-component-error" : undefined}>{status}</span>}
       {row.stale && <span>{t("upd.stale")}</span>}
       {step && <span>{step}</span>}
     </div>
