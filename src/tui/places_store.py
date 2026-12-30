@@ -531,7 +531,7 @@ def parse_inbox_rpc_result(
         if not session_id:
             continue
         job_id = sanitize_inline(raw.get("job_id"), max_chars=160)
-        job_name = sanitize_inline(raw.get("job_name") or job_id or session_id, max_chars=160)
+        job_name = sanitize_inline(raw.get("job_name") or "Unnamed cron job", max_chars=160)
         delivered_at = parse_strict_iso_timestamp(raw.get("delivered_at"))
         preview, _ = sanitize_inert_text(raw.get("preview"), max_chars=MAX_TEXT, max_lines=MAX_LINES)
         unread = bool(raw.get("unread"))
@@ -686,7 +686,7 @@ def read_inbox_sqlite(
 
         delivered_ts = parse_strict_iso_timestamp(marker.get("delivered_at"))
         job_id = sanitize_inline(marker.get("job_id"), max_chars=160)
-        job_name = sanitize_inline(marker.get("job_name") or job_id or session_id, max_chars=160)
+        job_name = sanitize_inline(marker.get("job_name") or "Unnamed cron job", max_chars=160)
         preview, _ = sanitize_inert_text(marker.get("preview"), max_chars=MAX_TEXT, max_lines=MAX_LINES)
         running = ended_raw is None and not continued
 
