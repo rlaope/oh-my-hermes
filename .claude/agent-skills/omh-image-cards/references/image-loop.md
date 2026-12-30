@@ -18,9 +18,25 @@ prompt. A prepared prompt card is where the loop starts, not the result.
     the change.
   - `reference_image_urls` has a stated maximum. Some models count `image_url`
     toward it.
-- `aspect_ratio` accepts only landscape (16:9), portrait (9:16) and square. For
-  4:5 or a long page, generate the nearest shape with room to crop, or set the
-  page in HTML and generate only the artwork.
+- Check the available `aspect_ratio` values. If the requested shape is absent,
+  allow room to crop a supported shape or set the page in HTML and generate
+  only the artwork.
+
+## A product image in a feed such as X
+
+Decide what the picture must prove before generating anything. A new invoice
+layout can use the actual export with private details removed and the total,
+unit and column labels still in context. Keep product evidence in a separate
+unchanged layer from any illustration. Use an approved local capture at a
+named revision. Never redraw the UI or send private files to a generator.
+A still cannot prove interaction speed. For a static brief, show the resulting
+state and narrow the claim. For a concept, label it visibly.
+
+Inspect the intended crop and expanded view. Without the surrounding post,
+can a reader identify what changed and read the decisive detail? If the unit
+or qualifier disappears in the small view, reframe or reduce the claim.
+Supply an accurate image description when requested. Mark an estimated crop
+as such. A local preview establishes neither publication nor engagement.
 
 ## Each round
 
@@ -52,12 +68,16 @@ and copy the user may edit later.
 
 ## A set of images
 
-- Finish one image first and get it accepted. It is the reference for the rest.
-- Pass it as a reference in every later call and change only the subject. Without
-  reference support, repeat the same written description of palette, line,
-  lighting and framing, and expect more drift.
-- Judge the set on one sheet, side by side. The image that does not belong is
-  visible there and not when opened alone. Redo that one.
+- For a matched series, lock only the traits that must carry over. Use the
+  accepted reference where supported and permitted. Otherwise repeat those
+  traits in writing. For a comparison, hold scale, pose and lighting constant
+  so the subject difference is visible.
+- For independent concepts, start each from the shared brief. Let a product
+  detail, an editorial illustration and a type study use different framing.
+  Do not pass the first candidate as a style reference to its alternatives.
+- Compare the set on one sheet at the intended size. Check continuity in a
+  sequence and useful differences among alternatives. Keep the strongest
+  valid version of each within the agreed budget.
 
 ## What you may claim
 

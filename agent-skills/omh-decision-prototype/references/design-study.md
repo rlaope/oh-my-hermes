@@ -16,6 +16,27 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
+
+Compare a first attempt with a repeat after interruption. A helpful explanation can become friction. Hold content and task constant when testing the mechanism.
+
+## Check timing when it matters
+
+Keep input, callback, presentation and encoded timestamps separate. Record
+device, refresh mode, power setting, capture overhead and the active window.
+Separate cold start and resume from steady motion. Compare the worst interval
+with the action at that time and check a slower device or reduced motion.
+At 120 Hz a fixed slot lasts about 8.33 ms. A 60 fps recording cannot show
+every such presentation. A callback alone cannot prove a visible frame.
+
+For one active trace, OMH can summarize supplied intervals offline with
+`omh design cadence --source callback --fps 120 --intervals-ms 8.3 8.4 25 8.3 --json`.
+Use the real source and target. For variable displays use `--variable-refresh`.
+Treat a timing outlier as a lead. Confirm it in the relevant trace or playback
+and preserve intentional holds.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
@@ -142,6 +163,11 @@ Include a minimal-brief run at equal budget with the same evidence checks.
 Track whether unrelated briefs converge on one appearance or a change helps
 only one model. Remove advice that adds cost without fixing a recurring
 failure. Recheck the comparison when the model or renderer changes.
+
+To flag repeated choices with OMH, use opaque IDs, one decision at a time.
+`omh design repetition --axis layout --sample checkout centered --sample ops centered --locked brand centered --missing onboarding --json`
+Group related samples under the same family. Count required matches separately.
+Inspect each flag against the brief. Shared conventions can serve distinct tasks.
 
 Judge required facts and functional outcomes separately. For preference, hide
 revision labels, swap order and treat disagreement as unresolved. Ask people

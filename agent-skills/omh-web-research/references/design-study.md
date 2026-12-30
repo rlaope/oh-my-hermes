@@ -16,10 +16,22 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
 
-For each reference, record its source, usage limits, observed behavior
-and the inference it supports. Include a different solution to the same
-task and an example that challenges the emerging direction.
+Compare a current shipped interaction with the announcement. Date both observations and record device, placement, access limits and any intervening change.
+
+When recency matters, compare a dated primary release with the current
+implementation and a different solution to the same task. Record URL,
+revision or capture date, usage limits, what was visible and what is
+inferred. Recheck on a renderer, platform or release change. If access
+is stale or missing, label the gap. Do not call a cached example current.
+Compare growth over the same window and population. Separate reach,
+retention and completed tasks. Keep ads and organic distribution apart.
+Transfer one mechanism with a counterexample and a fallback. Do not
+import another product's assets, copy or tokens without authorization.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
@@ -58,6 +70,11 @@ Include a minimal-brief run at equal budget with the same evidence checks.
 Track whether unrelated briefs converge on one appearance or a change helps
 only one model. Remove advice that adds cost without fixing a recurring
 failure. Recheck the comparison when the model or renderer changes.
+
+To flag repeated choices with OMH, use opaque IDs, one decision at a time.
+`omh design repetition --axis layout --sample checkout centered --sample ops centered --locked brand centered --missing onboarding --json`
+Group related samples under the same family. Count required matches separately.
+Inspect each flag against the brief. Shared conventions can serve distinct tasks.
 
 Judge required facts and functional outcomes separately. For preference, hide
 revision labels, swap order and treat disagreement as unresolved. Ask people

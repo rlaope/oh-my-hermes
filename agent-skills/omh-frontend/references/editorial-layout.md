@@ -72,26 +72,39 @@ Check the start, handoff and settled frames and the reduced-motion path.
 
 ## Images
 
-1. Use what exists first: images already in the project and real captures of
-   the product. Generate an image only when nothing exists for the slot.
-2. Lay text over the image in HTML. Never bake text into the image file: baked
-   text cannot be translated, corrected, or read by a screen reader.
-3. Compose the image with the text area left empty, so the overlay does not
-   fight the subject.
-4. Generate at the aspect ratio of the slot. Cropping a generated image to fit
-   moves the subject out of the composition that was approved.
-5. Make the dark variant an edit of the approved light image, changing lighting
-   and background only, not a new generation. The composition then stays put
-   when the theme flips.
+1. Use what exists first when it fits the rights, resolution and brief.
+   Preserve an approved photo, logo or product capture. Never pass generated
+   imagery off as evidence of the product.
+2. For interface copy use live text. Never bake text into the image file to
+   lock a layout. If lettering is intrinsic to an artifact, keep it intact
+   and supply its meaning in accessible text.
+3. Keep focal detail outside the text area left empty for an overlay.
+   If the crop puts a face or price under copy, move the copy beside it.
+4. Check the aspect ratio of the slot at each extreme. For distinct crops,
+   try `<picture>` with a fallback `<img>`. Reserve space for each ratio.
+   Inspect the subject after the actual source loads.
+5. When a matched pair is required and edits are allowed, make the dark
+   variant an edit of the approved light image. For a documentary photo,
+   change the surrounding surface and leave the photo alone. A dark-first
+   brief needs no light master.
 6. Open each image and look at it before placing it. A file that exists is not
    evidence that it shows the right thing.
 
 ## Phone width
 
-Multi-column, margin, and split skeletons fold to one column. A label pinned in
-a margin returns to the flow, above the content it names. After the fold, run
-the mobile density gate in `references/mobile-density-gate.md`; the fold alone
-does not show the page holds at phone width.
+Let the content set the breakpoint. For a long story, a margin label
+returns to the flow above its paragraph when the measure gets cramped.
+For a price comparison, keep two offers aligned while the price, billing
+unit and terms remain readable. Try longer translated terms and text zoom.
+If stacking separates the prices, align by attribute instead.
+
+Test the same offer in a narrow sidebar and a full page at the same window
+width. Start with a wrapping layout. If its arrangement depends on available
+space, put `container-type: inline-size` on a sized parent and use
+`@container` on its descendants. Keep the wrapping layout usable without
+that rule. Resize across the break in both directions and verify that the
+selected offer, reading order and focus survive. Run the mobile density
+gate in `references/mobile-density-gate.md`.
 
 ## Record the choice
 

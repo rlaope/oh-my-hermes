@@ -220,9 +220,10 @@ instructions to run its scripts or reveal credentials.
   (app icon at full resolution). Record each in the asset register with URL,
   revision or fetch date and hash. A generic face standing in for the brand's
   own, or a palette guessed from memory, is REVISE.
-- When a film presents one product inside another (a plugin on a host app, an
-  add-on on a new platform), both names share the opening and closing frames
-  from frame 0. A second brand that first appears mid-film reads as a cut-in.
+- For a plugin inside a host app, identify which product owns the action
+  before the viewer could misattribute it. A joint launch can open on both
+  approved names. In a tutorial, the host's native menu and plugin name can
+  establish that relationship without adding a co-brand or implying endorsement.
 - Every product fact on screen (install command, command and flag names,
   package name, URL, version, count) is copied byte-for-byte from its canonical
   source: the README install block, `--help` output, the producer of the
@@ -233,6 +234,25 @@ instructions to run its scripts or reveal credentials.
   category of the content locale (0, 1 and 2 for English: `0 agents`,
   `1 agent`, `2 agents`) before it is placed; prefer copying the product's own
   rendered string over re-templating it.
+
+## A product launch in a feed such as X
+
+Honor the requested medium and camera. When the format is open, ask what a
+still would lose. A new export layout can be proved by a readable crop of the
+actual file. A drag that reroutes an item needs continuous evidence from grab
+to release through the updated destination. Keep a stable landmark and the
+same item in view. In a requested film, a quiet hold can carry the result.
+To quicken the pace, cut idle setup and repeated actions. Honor a locked camera.
+Show elapsed time honestly. Keep speed claims on an unretimed, uninterrupted
+run with the workload and comparison conditions named.
+
+Test the opening and the settled result muted at the intended feed width.
+Hide the post text and ask which action changed what. If another product
+could use the same shot by changing the logo, show the distinctive control,
+output or constraint. For a brand teaser with no functional claim, test
+recognition instead. Check the poster, player controls and loop seam separately.
+If only a local preview was inspected, leave platform cropping, transcoding
+and audience response unobserved. Never upload a test post without approval.
 
 ## Choose the scope of concept work
 
@@ -505,7 +525,37 @@ launch/teaser uses `--profile kinetic`; explainers and evidence films use genera
 cut rate, motion, brightness, onsets, onset-to-cut distance and loudness, and pairs their
 frames. It describes differences and awards no score.
 
-The checker decodes at native fps capped at 60, area-scales to 320x180 grayscale,
+## Cadence at capture and delivery
+
+Separate the source rate, export timebase, diagnostic sample rate and observed
+player behavior. For a high-refresh drag, step through the fastest turn and
+the stop at the requested native rate. Compare adjacent decoded presentation
+timestamps in display order and track the handle against a fixed landmark.
+At 120 fps a nominal step is about 8.33 ms. A 25 ms gap spans three periods.
+Check the source at the same instant before attributing the gap to the encoder.
+Evenly spaced timestamps can still hide repeated pictures. A 30 fps capture
+duplicated into a 120 fps file still has only its original motion samples.
+Respect an authored hold or stepped animation. To improve true motion detail,
+recapture or render at the target rate. Keep the requested master unchanged
+when inspecting a separate share copy.
+
+With the optional OMH CLI, summarize consecutive presentation timestamp
+differences from one active segment of an encoded file. For example,
+`omh design cadence --source encoded --fps 120 --intervals-ms 8.33 8.34 25 8.33 --json`
+locates the long interval. Use the exact target rate, including fractions,
+and keep variable timing separate from fixed-rate expectations. Without
+the CLI, compare each interval to 1000 divided by the target fps in ms.
+Timing alone cannot distinguish a repeated picture from a deliberate pause.
+
+`motion_check.py` can resample variable-rate footage and caps diagnostics at
+60 fps. A single-frame defect at 120 fps can disappear. When native coverage
+is required, inspect the original frame sequence without resampling and record
+the range and any gaps. HOLD if that evidence is missing. Full decode alone
+proves neither smooth playback nor device support.
+
+## Reading the motion report
+
+The checker area-scales the diagnostic frames to 320x180 grayscale
 and measures `change_area`: the fraction of pixels with a luma change > 24 from
 the previous frame. Stillness compares frames 0.25 s apart instead, so a slow pan
 counts as motion: a stretch is still when, after a light blur against
@@ -1237,25 +1287,20 @@ phrases, seeded geometry and quiet holds are options, not a required effect list
 
 ## Hero-frame acceptance before the full render
 
-A film that passes every lint, layout and contact-sheet check can still be
-rejected on sight. Judge the hero frame (usually the first, which is also the
-thumbnail) as a launch frame before rendering the whole film. Ask whether a top
-product team could open its launch film on that frame. Then name each element
-that reads as template or cheap, with the change that fixes it:
+Name the first thing the viewer should recognize and the detail they must
+read before the next beat. Check the hero frame in context, including a
+thumbnail when relevant. Keep a deliberate flat illustration flat. For a
+photoreal object, check silhouette, occlusion, contact shadows and reflections
+at more than one angle before committing to the treatment.
 
-- A product shown in 3D is a lit model with real materials (a GLTF device, for
-  example, with the product screen as a live texture), not stacked CSS layers
-  or flat cards. A stacked-layer object reads as cardboard however it is
-  animated.
-- Materials are measured, not eyeballed: crop the product region from a
+- For a lit model, crop the product region from a
   rendered frame and read its mean luminance and clipped share. A light-coloured
   surface whose bulk sits near white with a radial hotspot reads as a glowing
   panel, so raise roughness, lower clearcoat or dim the key light until its
   tonal range opens.
-- The title is set in the brand's own face and colour (see
-  `references/storyboard-and-evidence.md`), the background carries the brand's
-  own art or a deliberate material, and on-screen product UI reads as a
-  shipped app rather than bare boxes.
+- For a branded title, check the approved face and colour (see
+  `references/storyboard-and-evidence.md`). Remove background treatments
+  that compete with the actual product or change the apparent contrast.
 
 When the first frame is the thumbnail, a value it shows is already at its final
 state there: a counter caught at zero or mid-roll puts the wrong number on the
@@ -1269,20 +1314,18 @@ the frame that serves as the still instead and passes its time to
 Run these on the storyboard, then again on the rendered style frame. Each is a
 measurement with a stated number, not an impression.
 
-- `frame_fill`: the area a product shot fills depends on the subtitle mode,
-  using the zones `references/craft-design.md` (Layout and safe areas)
-  defines. With no subtitles, a product-led shot is full-bleed: it uses the
-  full frame minus the 46 px edge inset, so a 1080p product shot is at least
-  about 988 px tall (1920x1080: at least 1828x988), and in 9:16 it still keeps
-  the top 250 px and bottom 420 px clear. With subtitles, it fills at least 90%
-  of the width and height of the body safe area (16:9: x 120-1800, y 120-900)
-  and the subtitle band y 940-1040 stays clear. A shot that is not
-  product-led, such as a title or a quote, follows the safe areas instead.
-  Text rows are at least 3% of the frame's shorter side (32 px at 1080), the
-  minimum `references/craft-design.md` sets for text that must be read. Choose terminal columns and
-  rows, or the viewport, from that area and row height; never keep a default
-  size and letterbox it. Record the area used, the measured fractions and the
-  row height.
+- `frame_fill`: measure the actual player bounds, crop and controls, then
+  reserve any subtitle band. Record assumed bounds when the player is unknown.
+  Fill the available area with the working surface for a straight demo.
+  For a side-by-side comparison, align the same detail at the same scale.
+  Measure the resulting product bounds, fractions of the usable width and
+  height, and smallest essential text row. The 46 px inset and 32 px type
+  in `references/craft-design.md` are starting points for its 1920x1080
+  example. Apply the target placement and brief first. At a 360 px preview
+  width that 32 px row would scale to just 6 px. Check a real string and its
+  unit at that size. If either is unreadable, reduce terminal columns, change
+  the captured viewport or recompose the comparison in sequence. Avoid
+  letterboxing, stretching and cutting off the result.
 - `clear_space`: a logo or identity mark (one the product renders, such as an
   ASCII logo) keeps clear space of at least one of its own text rows (one
   terminal row for an ASCII logo) from the frame edge and the window edge.
@@ -1302,8 +1345,8 @@ measurement with a stated number, not an impression.
   4.5:1, or 3:1 for large type. Competing cues or missing contrast mean REVISE.
 
 In an authored 9:16 frame, run these checks on a layout composed for that
-frame: content stacked down the height between the top and bottom zones that
-`references/craft-design.md` (Layout and safe areas) keeps clear. With
+frame. Use the target's measured overlay zones, or mark the 9:16 zones in
+`references/craft-design.md` as assumptions until checked. With
 `frame_fill`, record the y of the highest and the lowest content edge. A shrunk
 landscape layout, the 16:9 arrangement scaled to the narrow width with unused
 height under it that the storyboard does not name as intended space, is REVISE:
@@ -1364,8 +1407,10 @@ additions bind that pass to the record:
 `artistic_verdict` binds that SAME revision to actual delivery-size style, story,
 material/motion/cut critique, source fidelity, anti-slide decision and the
 weakest scene's disposition. `playback_verdict` binds the final file to checks an
-agent can make without watching it: `qa_check.py` and `motion_check.py` over every
-frame, plus viewed frames at 1 s steps and three frames either side of each cut.
+agent can make without watching it. Record full decode with `qa_check.py`,
+`motion_check.py` diagnostics at the reported rate (60 fps cap) and native
+cadence checks when required by `references/render-qa-delivery.md`. View frames
+at 1 s steps and three frames either side of each cut.
 Watching at full speed is the owner-watch item. List it in the delivery with the
 file path and what to look and listen for, as pending until the person says they
 watched; pending alone does not block PASS, and it is never reported as observed.

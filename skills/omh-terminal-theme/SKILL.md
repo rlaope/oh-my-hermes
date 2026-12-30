@@ -18,6 +18,8 @@ metadata:
 
 Required: the wish, in the person's words, a shell on the computer where omher runs. Output: one theme folder that `omher theme check` passes, what the theme looks like, from its preview, whether it shows now, and how to undo it.
 
+Check text, cursor and selection over the actual background at different window sizes. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `terminal-theme` exists because a theme written from a mood tends to be hard to read, to look like any other purple gradient, and to be reported as done unseen. `omher theme check` measures every colour over the real background and names a value that passes, and `preview` lets you look before the person does.
