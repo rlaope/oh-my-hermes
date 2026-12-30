@@ -19,7 +19,7 @@ from _assertions import assert_contains, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
-from _delegation_state import PARENT, homes, start, stop  # noqa: E402
+from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph, dag_run_choices, graph_fingerprint  # noqa: E402
 from omh.plugin_bundle.omh.delegation_view import render_delegation_view  # noqa: E402
@@ -582,6 +582,23 @@ class MessengerTests(unittest.TestCase):
         self.assertEqual({node["status"] for node in lanes}, {"ended"}, lanes)
         self.assertTrue(graph["dag_open"])
         self.assertNotIn("ended", quiet or "")
+
+    def test_a_node_whose_child_a_restart_ended_is_not_running_and_the_run_stays_open(self) -> None:
+        with homes() as home:
+            defined(home)
+            now = time.time()
+            started(home, "api", now=now)
+            home.session("child-api", "glm-5.3-flash", parent=PARENT, effort="low")
+            home.usage("child-api", "glm-5.3-flash", last_seen=now + 1)
+            home.delegation("deleg-api", ["api"])
+            dispatched(home, ["sa-api"], delegation_id="deleg-api", now=now + 1)
+            before = next(node for node in build_delegation_graph(home.omh, home.hermes, PARENT)["nodes"]
+                          if node.get("dag_node") == "api")
+            home.close_delegation("deleg-api", "unknown", at=now + 2)
+            graph = build_delegation_graph(home.omh, home.hermes, PARENT)
+            after = next(node for node in graph["nodes"] if node.get("dag_node") == "api")
+        self.assertEqual((before["state"], after["state"], after["status"]), ("running", "unknown", "unknown"))
+        self.assertTrue(graph["dag_open"])
 
     def test_a_run_left_waiting_on_a_repair_ends_on_that_reply(self) -> None:
         # The parent reports instead of repairing: nothing will move, so the end block goes now, not after the

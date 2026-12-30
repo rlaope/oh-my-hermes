@@ -110,6 +110,20 @@ class Homes:
             (delegation_id, PARENT, json.dumps({"goals": goals, "model": model})),
         )
 
+    def close_delegation(self, delegation_id: str, state: str, *, at: float, result: dict | None = None) -> None:
+        """Hermes closing a background unit (`DELEGATION_COMPLETION_STATUSES`), in the columns it keeps for that."""
+        connection = sqlite3.connect(self.hermes / "state.db")
+        held = {row[1] for row in connection.execute('PRAGMA table_info("async_delegations")')}
+        for column, kind in (("completed_at", "REAL"), ("result_json", "TEXT")):
+            if column not in held:
+                connection.execute(f"ALTER TABLE async_delegations ADD COLUMN {column} {kind}")
+        connection.execute(
+            "UPDATE async_delegations SET state = ?, completed_at = ?, result_json = ? WHERE delegation_id = ?",
+            (state, at, json.dumps(result if result is not None else {"status": state, "summary": None}), delegation_id),
+        )
+        connection.commit()
+        connection.close()
+
     def hooks(self) -> dict:
         return {"omh_home": str(self.omh), "hermes_home": str(self.hermes)}
 
