@@ -461,8 +461,9 @@ class WorkspaceTests(unittest.TestCase):
                 children.clear()  # the runner starts more: the listing of what the command started
                 with self.subTest(fd=fd), patch.object(subprocess, "Popen", side_effect=observe) as spawn:
                     script = f"import os,time; os.write({fd}, b'x'*131072); time.sleep(10)" if fd else "import time; time.sleep(10)"
+                    # Only the silent case tests the one-second deadline. Allow a cold interpreter to reach os.write.
                     result = evidence_tool.run_verification_command(
-                        [sys.executable, "-c", script], workdir=home.omh.parent, timeout=1, max_output_bytes=1024)
+                        [sys.executable, "-c", script], workdir=home.omh.parent, timeout=5 if fd else 1, max_output_bytes=1024)
                     self.assertEqual(result["outcome"], "output_limit" if fd else "timeout")
                     self.assertEqual(result["output"], "")
                     child = children[0]
