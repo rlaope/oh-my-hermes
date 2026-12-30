@@ -4468,7 +4468,7 @@ const messages = {
   ],
   "ab.templateSkillMissing": [
     "omher did not find the {skill} skill for {name}. If you haven't enabled oh-my-hermes for this bot, run {cmd}. If it is already enabled, restore the full skill pack with {update}. Then press Apply template again.",
-    "{name}에서 {skill} 스킬을 찾지 못했어요. 이 봇에 oh-my-hermes를 아직 활성화하지 않았다면 {cmd}를 실행해요. 이미 활성화했다면 {update}로 전체 스킬 팩을 복원한 뒤 템플릿 적용을 다시 눌러요.",
+    "{name}에서 {skill} 스킬을 찾지 못했어요. 이 봇에 oh-my-hermes를 아직 활성화하지 않았다면 다음 명령을 실행해요: {cmd}. 이미 활성화했다면 다음 명령으로 전체 스킬 팩을 복원해요: {update}. 그런 다음 템플릿 적용을 다시 눌러요.",
     "{name} の {skill} スキルが見つかりませんでした。このボットで oh-my-hermes をまだ有効にしていなければ {cmd} を実行してください。有効なら {update} でスキルパック全体を復元し、もう一度「テンプレートを適用」を押してください。",
     "未找到 {name} 的 {skill} 技能。如果尚未为此机器人启用 oh-my-hermes，请运行 {cmd}；如果已经启用，请运行 {update} 恢复完整技能包。然后再次点击“应用模板”。",
   ],
@@ -4486,7 +4486,7 @@ const messages = {
   ],
   "ab.omhSetupFailed": [
     "omher could not enable oh-my-hermes for {name}. To retry setup, run {cmd} in a terminal.",
-    "{name}에 oh-my-hermes를 활성화하지 못했어요. 다시 설정하려면 터미널에서 {cmd}를 실행해요.",
+    "{name}에 oh-my-hermes를 활성화하지 못했어요. 다시 설정하려면 터미널에서 다음 명령을 실행해요: {cmd}.",
     "{name} で oh-my-hermes を有効にできませんでした。設定をやり直すには、ターミナルで {cmd} を実行してください。",
     "无法为 {name} 启用 oh-my-hermes。要重试设置，请在终端运行 {cmd}。",
   ],

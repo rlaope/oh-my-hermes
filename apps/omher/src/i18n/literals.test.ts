@@ -26,6 +26,7 @@ const ALLOWED = new Set([
   "/dag",
   "/v1/responses",
   "ssh-copy-id",
+  "omh update --full",
   "user@host",
   // protocol & unit names
   "SSH",
