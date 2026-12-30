@@ -198,6 +198,92 @@ test("canceling a reply sends the unchanged draft without the reference", async 
   await expect(page.getByTestId("sent-reply")).toHaveCount(0);
 });
 
+test("stages a removable excerpt chip without changing the current draft or sending", async ({ page }) => {
+  await running(page);
+  await answer("101", "Before **selected words** after.\n\nAnother paragraph.");
+  await endTurn();
+  const box = page.getByTestId("composer");
+  await box.fill("Can you clarify?");
+  const bold = page.locator('[data-answer="101"] strong', { hasText: "selected words" });
+  const selectWords = () => bold.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await selectWords();
+  const quote = page.getByRole("button", { name: "Quote selection" });
+  await expect(quote).toBeInViewport();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, "quote-selection.png") });
+  }
+  const rect = await bold.boundingBox();
+  expect((await quote.boundingBox())!.y).toBeLessThan(rect!.y);
+  await quote.click();
+  await expect(box).toBeFocused();
+  const chip = page.getByTestId("reply-tag");
+  await expect(chip.getByRole("button", { name: "1 quote" })).toBeVisible();
+  expect(await chip.locator("strong").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(chip.getByRole("tooltip", { includeHidden: true })).toHaveText("selected words");
+  await expect(box).toHaveValue("Can you clarify?");
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "quote-composer.png") });
+  await expect(quote).toHaveCount(0);
+  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
+
+  await page.getByTestId("reply-remove").click();
+  await expect(chip).toHaveCount(0);
+  await expect(box).toHaveValue("Can you clarify?");
+  await selectWords();
+  await quote.click();
+  await page.getByTestId("bot-friren").click();
+  await expect(box).toHaveValue("");
+  await expect(chip).toHaveCount(0);
+  await page.getByTestId("bot-kami").click();
+  await expect(box).toHaveValue("Can you clarify?");
+  await expect(chip).toHaveCount(0);
+  await selectWords();
+  await quote.click();
+  await box.press("Enter");
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Can you clarify?"]);
+  expect((await calls("chat.send"))[1].params).toMatchObject({ bot: "kami", message_reply: { id: "101", excerpt: "selected words" } });
+  await expect(chip).toHaveCount(0);
+  await expect(page.getByTestId("sent-reply")).toContainText("selected words");
+  await expect(page.getByTestId("sent-reply")).not.toContainText("Another paragraph");
+});
+
+test("selection across answers has no quote action, and Escape dismisses a single-answer selection", async ({ page }) => {
+  await running(page);
+  await answer("101", "First eligible answer");
+  await answer("102", "Second eligible answer");
+  await endTurn();
+  const first = page.locator('[data-answer="101"] [data-quotable-answer] p');
+  const last = page.locator('[data-answer="102"] [data-quotable-answer] p');
+  await expect(last).toBeVisible();
+  const quote = page.getByRole("button", { name: "Quote selection" });
+  await first.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const s = window.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(range);
+  });
+  await expect(quote).toBeVisible();
+  await last.evaluate(el => window.getSelection()!.extend(el, el.childNodes.length));
+  await expect(quote).toHaveCount(0);
+  await last.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const s = window.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(range);
+  });
+  await quote.press("Escape");
+  await expect(quote).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("");
+});
+
 for (const theme of ["dark", "light"]) test(`reply keys, files and preview in ${theme}`, async ({ page }) => {
   await page.addInitScript(t => {
     localStorage.setItem("omher.theme", t);
