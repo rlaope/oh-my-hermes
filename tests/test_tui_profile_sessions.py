@@ -251,7 +251,7 @@ class ProfileSessionsTests(unittest.TestCase):
                 for n in range(10_000)]
         picker = SessionPicker(rows, current="", profiles=("default", "night"), query="rtn")
         self.assertEqual(len(picker.visible()), 10_000)  # non-contiguous match
-        with patch("omh.tui.session_picker._matches", side_effect=AssertionError("repeated filter")):
+        with patch("omh.tui.session_picker.is_subsequence", side_effect=AssertionError("repeated filter")):
             picker.handle_key(Key(DOWN))
             picker.lines(80, DEFAULT_THEME, 20, 12_000)
             self.assertIn("Enter switches", picker.keys()[0])

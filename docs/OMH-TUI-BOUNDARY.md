@@ -456,7 +456,8 @@ record only opaque IDs, `message_uid`, and `display_identity` (no message
 text), advance monotonically on a background worker only after foreground
 paint, and fail closed for remote gateways or unverified layouts.
 Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
-its gateway-only scope. Both pickers search loaded rows case-insensitively.
+its gateway-only scope. Both pickers search loaded rows case-insensitively,
+and composed and decomposed forms of the same text (NFC and NFD) match each other.
 An exact title comes first, followed by title prefixes, other title substrings,
 literal preview or ID matches, then scattered characters in a single field.
 The usual profile or day ordering applies within each match level. A better

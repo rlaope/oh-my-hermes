@@ -28,6 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -58,7 +59,7 @@ from omh.tui.bot_board import (
     process_facts,
 )
 from omh.tui.history import HistorySearch
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key
+from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key
 from omh.skin_pack import default_theme
 from omh.tui.theme import (
     DEFAULT_THEME, EDGE_CONTRAST, LAUNCH_PRESETS, TEXT_CONTRAST, build_theme, contrast_ratio, is_light,
@@ -807,6 +808,22 @@ def bots() -> tuple:
                                                       NOW - 12, 48, "kimi-k3.1-pro"),
                           hourly=tuple(range(24)), memory=memory, omh_records=139),
     )
+
+
+class FilterTests(unittest.TestCase):
+    def test_a_filter_finds_equivalent_text_and_backspace_takes_a_whole_glyph(self) -> None:
+        for stored, asked in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(stored=stored, asked=asked):
+                name, query = unicodedata.normalize(stored, "한글 봇"), unicodedata.normalize(asked, "봇")
+                bot = bot_board.Profile(name, Path("/h"), bot_board.Gateway("", False))
+                self.assertEqual(bot_board._filtered_profiles([*bots(), bot], query), [bot])
+                jobs = {"groups": {"needs_action": [{"name": name}, {"name": "other"}]}}
+                self.assertEqual(bot_board._ordered_watches(jobs, query), [{"name": name}])
+                board = bot_board.BotBoard("bots")
+                board._filter_active = True
+                board._paste("a" + query)
+                board._handle_filter_key(Key(BACKSPACE))
+                self.assertEqual(board._active_filter(), "a")
 
 
 class LayoutTests(unittest.TestCase):

@@ -125,6 +125,7 @@ from ..skin_pack import TUI_PROFILE, hex_to_rgb
 from ..plugin_bundle.omh.hud_text import compact_count
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .fuzzy import search_key
 from .history import history_path
 from .launch_card import _pad
 from .keys import (
@@ -138,7 +139,8 @@ from .session_picker import age_text, pointer
 from .style import Line, Span, Style
 from .theme import BLACK, EDGE_CONTRAST, WHITE, Theme, contrast_ratio, profile_style
 from .width import (
-    cell_width, cluster_width, clusters, clusters_as_written, line_width, truncate, truncate_line, wrap_line,
+    cell_width, cluster_width, clusters, clusters_as_written, line_width, truncate, truncate_line,
+    without_last_cluster, wrap_line,
 )
 
 BOARD_TITLE = "Hermes bots"
@@ -2075,12 +2077,12 @@ def _find_watch(
 
 
 def _filtered_profiles(profiles: Sequence[Profile], query: str) -> list[Profile]:
-    q = query.strip().lower()
+    q = search_key(query.strip())
     if not q:
         return list(profiles)
     matched: list[Profile] = []
     for p in profiles:
-        haystack = " ".join(
+        haystack = search_key(" ".join(
             part for part in (
                 p.name,
                 p.display,
@@ -2089,7 +2091,7 @@ def _filtered_profiles(profiles: Sequence[Profile], query: str) -> list[Profile]
                 p.newest.title if p.newest else "",
                 p.newest.source if p.newest else "",
             ) if part
-        ).lower()
+        ))
         if q in haystack:
             matched.append(p)
     return matched
@@ -2101,17 +2103,17 @@ def _ordered_watches(watches_view: Mapping[str, Any] | None, query: str = "") ->
     if not watches_view:
         return []
     groups = watches_view.get("groups") or {}
-    q = query.strip().lower()
+    q = search_key(query.strip())
     items: list[dict[str, Any]] = []
     for state in CONSUMER_HEALTH_STATES:
         for job in groups.get(state) or ():
             if not isinstance(job, Mapping):
                 continue
             if q:
-                haystack = " ".join(
+                haystack = search_key(" ".join(
                     str(job.get(k) or "")
                     for k in ("profile", "name", "id", "subtext", "inferred_source", "schedule", "consumer_health")
-                ).lower()
+                ))
                 if q not in haystack:
                     continue
             items.append(dict(job))
@@ -2628,7 +2630,7 @@ class BotBoard(Pager):
             self._filter_active = False
             return True
         if event.name == BACKSPACE:
-            self._set_active_filter(self._active_filter()[:-1])
+            self._set_active_filter(without_last_cluster(self._active_filter()))
             self.top = 0
             self._follow = True
             return True

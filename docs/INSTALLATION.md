@@ -1707,7 +1707,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | `?` | On an empty composer, shows this list; `/keys` does too |
 | ↑ / ↓ | Move between the composer's rows, walk the input history at its first and last row (earlier sessions' too, shared with `hermes --tui`), or move through an open completion menu (Ctrl+J / Ctrl+K and Ctrl+N / Ctrl+P move through the menu too). Sending a recalled line puts the draft you left back |
 | Ctrl+N / Ctrl+P | Move down / up in lists, menus, pickers and prompts; scroll one line in pagers, including /dag. Also work in CLI theme, model-chain and setup pickers |
-| Ctrl+R | Searches the input history; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, Esc leaves the composer as it was |
+| Ctrl+R | Searches the input history, showing the matching line of a prompt with several; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, Esc leaves the composer as it was |
 | Ctrl+X | Opens the all-profile sessions table |
 | Alt+P | Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends |
 | Ctrl+S | Opens Places (Inbox, Signals, Artifacts, Board, Bots; `/places`, `/inbox`, `/signals`, `/artifacts` also open it); lands on the most urgent unread signal or Inbox item, else last Place or Bots |

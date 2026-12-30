@@ -51,7 +51,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
               "draft you left back"),
     ("Ctrl+N / Ctrl+P", "Move down / up in lists, menus, pickers and prompts; scroll one line in pagers, including /dag. "
                          "Also work in CLI theme, model-chain and setup pickers"),
-    ("Ctrl+R", "Searches the input history; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, "
+    ("Ctrl+R", "Searches the input history, showing the matching line of a prompt with several; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, "
                "Esc leaves the composer as it was"),
     ("Ctrl+X", "Opens the all-profile sessions table"),
     ("Alt+P", "Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends"),
