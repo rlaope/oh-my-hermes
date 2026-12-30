@@ -174,12 +174,16 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         ),
         (
             "pre_tool_call", "hooks/tool_hooks.py", 1000,
-            "user-authored toolcall-rule block directives, the refusal of a "
+            "opt-in source policy and user-authored toolcall-rule block directives, the refusal of a "
             "skill_manage edit to an OMH-managed skill, the refusal of a "
             "write_file or patch into OMH's own evidence stores or outside a "
             "dag-ulw node's write scope, the OMH "
             "repeat-call guard and its human-approval escalation, before "
             "a Hermes tool call",
+        ),
+        (
+            "api_request_error", "hooks/verify_hooks.py", 1000,
+            "classifying interrupted responses for bounded recovery guidance without replaying actions",
         ),
         (
             "post_api_request", "hooks/verify_hooks.py", 1000,
@@ -235,7 +239,7 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         ),
         (
             "pre_verify", "hooks/verify_hooks.py", 1000,
-            "the OMH served-surface verification nudge and the open-plan "
+            "test freshness, behavior checks, recovery, the served-surface verification nudge and the open-plan "
             "continuation directive before a Hermes coding verification",
         ),
         (
@@ -284,7 +288,7 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "transform_tool_result", "hooks/result_transforms.py", 1000,
             "once-per-session code-mode discipline annotation of execute_code "
             "results, bounded self-latching plan and delegation nudges on "
-            "file-mutating and search/read results, plus full-width diff band "
+            "file-mutating and search/read results, edit and runner checks, recovery and full-width diff band "
             "padding of tool-result diffs (non-matching results pass through "
             "untouched)",
         ),

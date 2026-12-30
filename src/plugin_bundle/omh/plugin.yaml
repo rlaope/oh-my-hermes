@@ -33,6 +33,7 @@ provides_middleware:
   - tool_execution
   - tool_request
 provides_hooks:
+  - api_request_error
   - kanban_task_blocked
   - kanban_task_claimed
   - kanban_task_completed

@@ -33,7 +33,7 @@ from ..awareness import (
 from ..memory_admission import read_project_memory_policy
 from ..metadata import MEMORY_PROVIDER_NAME
 from ..codegraph_hint import pre_edit_hint
-from .. import card_contract, codegraph_context
+from .. import card_contract, change_checks, codegraph_context, run_reliability
 from ..work_resume import resume_hint
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
@@ -1364,6 +1364,15 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, decided, decided=len(decided)):
             context_parts.append(decided_skill_line(decided, decided_workflows))
+    # Only a person's active turn can receive edit or recovery guidance.
+    active = include_awareness and not capability_off_context and not (delegated or fork_of or worker)
+    change_checks.start(session_id, str(kwargs.get("turn_id") or ""), request_message if active else "")
+    if active and request_message:
+        recovery = run_reliability.begin_turn(session_id, kwargs.get("model"), kwargs.get("turn_id"), omh_home)
+        if recovery:
+            context_parts.append(recovery)
+    else:
+        run_reliability.end_tracking(session_id)
     # A request to fix a code defect gets the debugging and verification
     # method itself, once per session: Hermes' skills index tells the model
     # not to open process skills, so app-debugging stays closed on exactly
@@ -1492,11 +1501,13 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
             if not todo_reminder.text and not workflow_context and len(request_message) <= 128:
                 if prior := resume_hint(request_message, omh_home=omh_home, hermes_home=hermes_home, session=session_id):
                     context_parts.append(prior)
-            if impact := pre_edit_hint(request_message, omh_home=omh_home):
-                context_parts.append(impact)
             if card_contract.setting(Path(hermes_home), "codegraph_context") == "true":
                 if summary := codegraph_context.cached_summary(omh_home):
                     optional_graph.append(summary)
+        if (active and request_message and str(kwargs.get("platform") or "").strip().casefold()
+                in LOCAL_ATTENDED_PLATFORMS | {"oneshot"}):
+            if impact := pre_edit_hint(request_message, omh_home=omh_home):
+                context_parts.append(impact)
         # In a console session, a choice the reply stops on goes through
         # Hermes' `clarify` picker rather than a prose list: on the session's
         # first turn, and on the person's next turn after a clarify timed out
