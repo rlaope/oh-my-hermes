@@ -5217,7 +5217,10 @@ chats, but not Hermes' own terminal chat (`hermes`).
   for you, over the limit of 6 runs in 24 hours, or failed. The lines are kept
   with the schedule's runs (`hermes cron`).
 - A goal that cannot go on without you asks you at once, one question at a time,
-  and waits for your answer. Other news of goals and Outcomes is one message in 24
+  and waits for your answer. If Hermes collects the question for a single chat
+  wake but no delivery is recorded, the schedule gives it at least 30 minutes
+  from when it sees the claim, then lets Hermes try once more. The goal stays
+  paused until you answer. Other news of goals and Outcomes is one message in 24
   hours for all of them together, and none for 7 days after one you did not
   answer. In between, ask the chat how it stands. A worker's other known ways to
   message you are refused; a script it writes itself is not looked into.
