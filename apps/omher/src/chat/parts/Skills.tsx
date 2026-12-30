@@ -4,7 +4,8 @@ import { t } from "../../i18n";
 import { useMentions, withMentions } from "./Mention";
 import type { Skill } from "../../lib/protocol";
 import type { AgentCommand } from "./commands";
-import { sentTokens, type SkillToken } from "./skillTokens";
+import { sentTokens } from "./skillTokens";
+import type { ComposerToken } from "./composerSyntax";
 import { withLinks } from "./LinkChip";
 import "./skills.css";
 
@@ -115,14 +116,14 @@ export function CommandPicker({
   );
 }
 
-/** What the composer's mirror layer draws under the textarea: the same text, transparent, with each token's
- * gray pill and a zero-width mark at `anchor` (where the `$` being typed starts) to place the picker. */
-export function mirrorText(text: string, tokens: SkillToken[], anchor: number | null, anchorRef: Ref<HTMLSpanElement>): ReactNode[] {
+/** Paint spans with the same geometry as the textarea, including the skill picker's zero-width anchor. */
+export function mirrorText(text: string, tokens: ComposerToken[], anchor: number | null, anchorRef: Ref<HTMLSpanElement>): ReactNode[] {
   const out: ReactNode[] = [];
+  const labels: ReactNode[] = [];
   let at = 0;
   let marked = anchor === null;
   const upTo = (to: number) => {
-    if (!marked && anchor! <= to) {
+    if (!marked && anchor! >= at && anchor! <= to) {
       out.push(text.slice(at, anchor!), <span key="anchor" ref={anchorRef} />);
       at = anchor!;
       marked = true;
@@ -130,17 +131,33 @@ export function mirrorText(text: string, tokens: SkillToken[], anchor: number | 
     out.push(text.slice(at, to));
     at = to;
   };
-  tokens.forEach((tok, i) => {
+  for (const tok of tokens) {
     upTo(tok.start);
+    const literal = text.slice(tok.start, tok.end);
+    const pickerAnchor = !marked && anchor! < tok.end;
+    const label = !pickerAnchor && tok.label;
     out.push(
-      <mark key={i} className="cm-tok">
-        {text.slice(tok.start, tok.end)}
+      <mark key={tok.start} className={tok.kind === "skill" || tok.kind === "thread" ? "cm-tok" : "cm-syntax"} data-kind={tok.kind} data-label={label || undefined}>
+        {pickerAnchor ? (
+          <>{text.slice(tok.start, anchor!)}<span ref={anchorRef} />{text.slice(anchor!, tok.end)}</>
+        ) : literal}
       </mark>,
     );
+    if (label) {
+      labels.push(
+        <span key={`label-${tok.start}`} className="cm-skill-label" data-label={label}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 18h6m-5 3h4M9 15a6 6 0 1 1 6 0" />
+          </svg>
+        </span>,
+      );
+    }
+    if (pickerAnchor) marked = true;
     at = tok.end;
-  });
+  }
   upTo(text.length);
-  out.push(" "); // a trailing line break still makes a line, as it does in the textarea
+  // Keep labels outside the text runs so absolute children cannot interrupt text shaping.
+  out.push(" ", ...labels);
   return out;
 }
 
