@@ -95,6 +95,14 @@ test("a new chat can send directly or opt into a folder before its first send", 
   globalThis.cancelAnimationFrame = () => {}
 
   const draft = Object.assign(new HTMLElement(), { id: "draft" })
+  const draftText = () => app.innerHTML.match(/id="draft"[^>]*>([^<]*)<\/textarea>/)?.[1]
+  function expectLocation(name) {
+    const strip = app.innerHTML.match(/class="draftLocation">(.*?)<\/div>/s)?.[1]
+    assert.match(strip, />This Computer</)
+    assert.equal(strip.match(/data-action="project"[^>]*><span[^>]*>([^<]*)</)?.[1], name)
+    assert.equal(app.innerHTML.match(/data-action="project"/g)?.length, 1)
+    assert.doesNotMatch(app.innerHTML, /class="subject clip"|projectChoice/)
+  }
   function type(value) {
     draft.value = value
     handlers.input({ target: draft })
@@ -146,9 +154,10 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await click("backToChat")
   assert.doesNotMatch(app.innerHTML, /role="dialog"|class="versionsPane"/)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
-  assert.doesNotMatch(app.innerHTML, /class="subject clip"|data-action="project"|Choose project/)
+  expectLocation("No Project")
   await click("add")
-  assert.match(app.innerHTML, /data-action="project"[^>]*>.*Add folder…/)
+  assert.equal(app.innerHTML.match(/data-action="project"/g)?.length, 2)
+  assert.match(app.innerHTML, /data-action="project"[^>]*>(?:(?!<\/button>).)*Add folder…/s)
   await click("add")
   assert.match(app.innerHTML, /data-action="mic"/)
   assert.match(app.innerHTML, /Reasoning effort · Medium/)
@@ -184,6 +193,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.deepEqual(paramsFor("session.yolo"), [])
   assert.deepEqual(paramsFor("session.create"), [])
   await enter()
+  assert.doesNotMatch(app.innerHTML, /draftLocation|projectChoice|\/private\/chat/)
   assert.equal(paramsFor("model.reasoning")[0].effort, "high")
   assert.deepEqual(paramsFor("session.yolo"), [{ enabled: true, confirmed: true, session_id: "s1" }])
   assert.ok(calls.findIndex((r) => r.method === "session.yolo") < calls.findIndex((r) => r.method === "prompt.submit"))
@@ -203,18 +213,25 @@ test("a new chat can send directly or opt into a folder before its first send", 
 
   for (const [i, action] of ["browseProject", "recentProject:0"].entries()) {
     await click("new")
+    expectLocation("No Project")
     assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
     type("folder chat")
-    await click("add")
+    if (i) await click("add")
     await click("project")
     assert.match(app.innerHTML, /class="pop scroll projectPop"/)
-    await click(action)
-    assert.match(app.innerHTML, /projectChoice.*selected/)
-    assert.doesNotMatch(app.innerHTML, /class="subject clip"/)
     assert.equal(paramsFor("session.create").length, i + 1)
+    assert.equal(draftText(), "folder chat")
+    await click(action)
+    expectLocation("selected")
+    assert.equal(draftText(), "folder chat")
+    assert.equal(paramsFor("session.create").length, i + 1)
+    assert.equal(paramsFor("prompt.submit").length, i + 1)
     await enter()
+    assert.doesNotMatch(app.innerHTML, /draftLocation/)
+    assert.match(app.innerHTML, /projectChoice.*?>selected</s)
     assert.deepEqual(paramsFor("session.create")[i + 1], { project: "folder", cwd: "/work/selected" })
     assert.equal(paramsFor("prompt.submit").length, i + 2)
+    assert.equal(paramsFor("prompt.submit").at(-1).text, "folder chat")
   }
   await click("grouping")
   handlers.keydown({ key: "Escape" })
@@ -226,16 +243,27 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /No project/)
   assert.match(app.innerHTML, /New chat in \/work\/selected/)
   await click("newHere:0")
-  assert.match(app.innerHTML, /aria-label="\/work\/selected"/)
+  expectLocation("selected")
+  type("change my workspace")
+  await click("project")
+  await click("noProject")
+  expectLocation("No Project")
+  assert.equal(draftText(), "change my workspace")
+  type("")
   assert.equal(paramsFor("session.create").length, 3)
   await click("grouping")
   await click("groupBy:status")
   await click("new")
   type("/dag new task")
   await command("project")
+  assert.match(app.innerHTML, /class="pop scroll projectPop"/)
+  await click("project")
+  assert.doesNotMatch(app.innerHTML, /class="pop scroll projectPop"/)
+  handlers.keydown({ key: "o", code: "KeyO", metaKey: true, preventDefault() {} })
+  await settle()
   await click("browseProject")
-  assert.match(app.innerHTML, /\/dag new task/)
-  assert.doesNotMatch(app.innerHTML, /projectChoice/)
+  assert.equal(draftText(), "/dag new task")
+  expectLocation("No Project")
   assert.deepEqual(paramsFor("tasks.command"), [])
   assert.equal(paramsFor("session.create").length, 3)
   assert.equal(paramsFor("connect").length, 1)
@@ -255,6 +283,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /Pasted-1.png/)
   assert.match(app.innerHTML, /Please review the attached files/)
   await enter()
+  assert.deepEqual(paramsFor("session.create").at(-1), { project: "none" })
   assert.deepEqual(paramsFor("prompt.submit").at(-1), {
     session_id: "s4", text: "Please review the attached files.",
     attachments: ["/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"],
@@ -270,10 +299,9 @@ test("a new chat can send directly or opt into a folder before its first send", 
     handlers["desktop-shortcut"]({ payload })
     await settle()
   }
-  const draftText = () => app.innerHTML.match(/id="draft"[^>]*>([^<]*)<\/textarea>/)?.[1]
   await command("newTab")
   assert.doesNotMatch(app.innerHTML, /chatTabs|Conversation tabs|class="icon addTab"/)
-  assert.doesNotMatch(app.innerHTML, /class="subject clip"|projectChoice/)
+  expectLocation("No Project")
   assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
   type("first draft")
   let prevented = false
@@ -366,6 +394,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.doesNotMatch(app.innerHTML, /class="releaseNotes"/)
   await click("backToChat")
   assert.match(app.innerHTML,/Resumed from Hermes/)
+  assert.doesNotMatch(app.innerHTML, /draftLocation/)
   assert.equal(draftText(),"keep through the restart")
   handlers.compositionstart({target:draft})
   type("한글 입력")

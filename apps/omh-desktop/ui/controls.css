@@ -4,7 +4,69 @@
 .top .projectChoice:hover { color: var(--ink); background: var(--raise); }
 .top .projectChoice > .i { width: 14px; height: 14px; }
 .top .projectChoice + .subject { border-left: 1px solid var(--edge); padding-left: 12px; }
-.pop.projectPop { left: 10px; width: min(362px, calc(100% - 20px)); }
+.pop.projectPop {
+  left: 10px;
+  width: min(268px, calc(100% - 20px));
+  padding: 6px;
+  border-radius: 12px;
+}
+.projectPop .projects {
+  display: flex;
+  flex-direction: column;
+  max-height: min(100dvh - 200px, 392px);
+}
+.projectPop .projects > :not(.projectRecents) { flex: none; }
+.projectRecents { max-height: 173px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.projects .listitem { padding: 7px 9px; gap: 10px; color: var(--subtle-ink); }
+.projects .listitem:is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--ink); }
+.projects .listitem .i:first-child { color: inherit; }
+.projects .listitem .i:last-child { width: 15px; height: 15px; }
+.projects hr { margin: 4px -6px; }
+.projectRecents button:focus-visible { outline-offset: -2px; }
+/* Keep the launch context attached to a draft until Hermes creates its session. */
+.draftComposer {
+  container-type: inline-size;
+  padding: 0 4px 4px;
+  background: color-mix(in srgb, var(--tile) 68%, var(--bg));
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--shadow) 35%, transparent);
+}
+.draftComposer .composer {
+  border-radius: 17px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.draftLocation {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  font-size: 13px;
+  color: var(--subtle-ink);
+}
+.draftLocation > button {
+  gap: 5px;
+  min-width: 0;
+  height: 29px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+.draftLocation .localProfiles { flex: none; }
+.draftLocation .localProfiles > .i { width: 15px; height: 15px; }
+.draftLocation > button[aria-expanded="true"] { color: var(--ink); background: var(--hover-fill); }
+.draftLocation .projectPop {
+  bottom: calc(100% + 3px);
+  left: clamp(4px, 100% - 276px, 148px);
+  width: min(268px, 100% - 8px);
+  max-height: none;
+}
+.draftLocation .projectPop .projects {
+  max-height: clamp(137px, 44dvh - 66px, 392px);
+}
+@container (max-width: 320px) {
+  .draftLocation .localProfiles > span:not(.mini) { display: none; }
+}
 .tools {
   container-type: inline-size;
   container-name: composerBar;

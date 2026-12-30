@@ -9,10 +9,10 @@ import { draftFiles } from "./media.js"
 import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
-import { projectArgs } from "./project.js"
+import { projectArgs, projectFolders } from "./project.js"
 import { keys } from "./shortcuts.js"
 import { recoveryBar } from "./turnRecovery.js"
-import { sidebar, title } from "./sidebar.js"
+import { sidebar, title, projectLabels } from "./sidebar.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -74,34 +74,45 @@ function projectButton(c) {
   const folder = projectArgs(c)
   if (folder?.project !== "folder") return ""
   return btn("project", icon("folder") + '<span class="clip">' + esc(base(folder.cwd)) + "</span>",
-    "crumb projectChoice", c.id ? folder.cwd + " · Start a new conversation elsewhere" : folder.cwd)
+    "crumb projectChoice", folder.cwd + " · Start a new conversation elsewhere")
+}
+
+function draftLocation(s) {
+  const target = projectArgs(s.c)
+  const path = target?.cwd
+  const name = path ? base(path) : target ? "No Project" : "Choose Project"
+  const busy = !!(s.c.creating || s.restoring || s.updating)
+  return (
+    '<div class="draftLocation">' +
+    btn("profiles", icon("computer") + '<span>This Computer</span>' + mini(), "localProfiles",
+      "This Computer · Hermes profiles" + (s.profile ? " · " + s.profile : ""), busy) +
+    '<button type="button" data-action="project" aria-haspopup="dialog" aria-expanded="' + (s.menu === "projects") +
+    '" title="' + esc((path || "Choose project") + " · " + keys.project) + '"' + (busy ? " disabled" : "") + '>' +
+    '<span class="clip">' + esc(name) + "</span>" + mini() + "</button>" +
+    (s.menu === "projects" ? menu(s) : "") +
+    "</div>"
+  )
 }
 
 export function projectMenu(s) {
   const c = s.c
   const selected = projectArgs(c)
-  const tick = (yes) => (yes && !c.id ? icon("tick", "pink") : "")
-  const folders = s.recents || []
+  const folders = s.projectChoices || projectFolders(s)
+  const labels = projectLabels(folders)
+  const choice = (action, glyph, label, hint, active) => {
+    const checked = active == null || c.id ? null : active
+    return btn(action, icon(glyph) + '<span class="space clip">' + esc(label) + "</span>" +
+      (checked ? icon("tick") : ""), "wide listitem", hint, false, checked)
+  }
   return (
     '<div class="projects">' +
-    caption(c.id ? "Start a new conversation" : "Choose a project") +
-    item("browseProject", "folder", "Open folder…") +
-    item(
-      "noProject",
-      "chat",
-      "No project",
-      "Use a separate folder for this chat",
-      tick(selected?.project === "none"),
-    ) +
-    (folders.length
-      ? "<hr>" +
-        caption("Recent projects") +
-        folders
-          .map((path, i) =>
-            item("recentProject:" + i, "clock", base(path), path, tick(selected?.cwd === path)),
-          )
-          .join("")
-      : "") +
+    (c.id ? caption("Start a new conversation") : "") +
+    (folders.length ? '<div class="projectRecents scroll">' + folders.map((path, i) =>
+      choice("recentProject:" + i, "folder", labels[i], path, selected?.cwd === path),
+    ).join("") + "</div><hr>" : "") +
+    choice("browseProject", "folderPlus", "New Project", "New Project · Open or create a folder") +
+    "<hr>" +
+    choice("noProject", "folderOff", "No Project", "No Project · Use a separate folder for this chat", selected?.project === "none") +
     "</div>"
   )
 }
@@ -118,7 +129,7 @@ function topbar(s) {
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
     (s.page ? ic("backToChat", "left", "Back to conversation") :
-      !s.offline ? projectButton(c) : "") +
+      !s.offline && c.id ? projectButton(c) : "") +
     (name ? '<span class="subject clip" title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
     '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
@@ -288,6 +299,7 @@ function composer(s, home) {
       btn("reloadSession", "Reopen", "soft") +
       "</div>"
     )
+  const showLocation = home && !c.id && !c.stored
   return (
     '<div class="wrap ' +
     (home ? "" : "bottom") +
@@ -295,6 +307,7 @@ function composer(s, home) {
     decision(c) +
     (s.restoring ? "" : recoveryBar(c)) +
     persistent(c) +
+    (showLocation ? '<div class="draftComposer">' + draftLocation(s) : "") +
     (s.snow === false
       ? '<div class="composer">'
       : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
@@ -329,8 +342,10 @@ function composer(s, home) {
       s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
-    menu(s) +
-    "</div></div></div>"
+    (showLocation && s.menu === "projects" ? "" : menu(s)) +
+    "</div></div>" +
+    (showLocation ? "</div>" : "") +
+    "</div>"
   )
 }
 

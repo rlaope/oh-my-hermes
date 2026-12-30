@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -137,6 +138,37 @@ class GatewayArchiveTest(unittest.TestCase):
         self.assertNotIn("secret", json.dumps([result, page]))
         self.assertEqual([m["text"] for m in page["messages"]],
                          ["Picture\n[image]", "Public", "New question", "Earlier", "Final"])
+
+    def test_older_omh_without_visible_session_filters_and_revalidates_continuations(self):
+        # The remote reader runs under the host's installed OMH, not Desktop's version.
+        legacy = SimpleNamespace(_store=archive.stores._store, _columns=archive.stores._columns)
+        for sid, attrs in (("open", {"model_config": "legacy non-JSON"}),
+                           ("hidden", {"hidden": 1}), ("archived", {"archived": 1}),
+                           ("child", {"model_config": '{"_delegate_from":"parent"}'})):
+            self.session(sid, session_key="one-route", **attrs)
+            self.message(sid, 1 if sid == "open" else 2, sid)
+        with patch.object(archive, "stores", legacy):
+            result = self.client.snapshot()
+            self.assertEqual(result["issues"], 0)
+            thread, = result["threads"]
+            self.assertEqual((thread["preview"], thread["count"]), ("open", 1))
+            page = self.client.history(thread["id"])
+            self.assertEqual([m["text"] for m in page["messages"]], ["open"])
+            with self.db:
+                self.db.execute("UPDATE sessions SET archived=1 WHERE id='open'")
+            with self.assertRaises(ValueError):
+                self.client.history(thread["id"])
+            self.assertEqual(self.client.snapshot()["threads"], [])
+
+    def test_installed_visibility_filter_remains_authoritative_when_present(self):
+        self.session("filtered")
+        self.message("filtered", 1, "Invisible")
+        with patch.object(archive.stores, "visible_session", create=True,
+                          return_value=" AND s.id != 'filtered'") as visibility:
+            result = self.client.snapshot()
+            visibility.assert_called_once()
+            self.assertEqual(result["issues"], 0)
+            self.assertEqual(result["threads"], [])
 
     def test_wal_reads_changed_profile_only_and_refuses_hidden_or_replaced_store(self):
         self.db.execute("PRAGMA journal_mode=WAL")

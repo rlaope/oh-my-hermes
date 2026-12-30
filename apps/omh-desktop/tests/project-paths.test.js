@@ -1,9 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { chooseProject, projectArgs, recentProjects } from "../ui/project.js"
+import { chooseProject, projectArgs, projectFolders, recentProjects } from "../ui/project.js"
 import { createInbox } from "../ui/inbox.js"
 import { sessionGroups, sidebar } from "../ui/sidebar.js"
 import { conversation } from "../ui/state.js"
+import { projectMenu } from "../ui/views.js"
 import { newChat } from "../ui/tabs.js"
 
 test("native project selections survive send, recent folders and new tabs", () => {
@@ -34,4 +35,44 @@ test("Windows project groups keep drive and network identities, and expose New c
   assert.ok(html.includes("New chat in C:\\dev\\app"))
   assert.ok(html.includes("New chat in \\\\server\\share\\design"))
   assert.doesNotMatch(html, /Unknown folder|chat-only/)
+})
+
+test("the project menu places recent folders first and checks the exact selection", () => {
+  const s = {
+    c: conversation(),
+    recents: ["/work/oh-my-hermes", "/one/CLI Project", "/work/oh-my-hermes"],
+    sessions: [
+      { project: "none", cwd: "/private/chat-a" },
+      { project: "folder", cwd: "/older/dev.ohmyhermes.desktop/Workspaces/chat-private" },
+      { project: "folder", cwd: "/history/read-only", resumable: false },
+      { project: "folder", cwd: "/two/CLI Project" },
+      { project: "folder", cwd: "/path/New Project" },
+      { project: "folder", cwd: "/tmp/<img>" },
+    ],
+  }
+  const html = projectMenu(s)
+  assert.match(html, />oh-my-hermes<.*>one\/CLI Project<.*>two\/CLI Project<.*>\/path\/New Project<.*>&lt;img&gt;<.*<hr>.*>New Project<.*<hr>.*>No Project</s)
+  assert.doesNotMatch(html, /private|read-only|<img>|undefined|No project|Recent projects/)
+  assert.equal(html.match(/>oh-my-hermes</g)?.length, 1)
+  assert.equal(html.match(/aria-pressed="true"/g)?.length, 1)
+  assert.match(html, /data-action="noProject"[^>]*aria-pressed="true"/)
+  chooseProject(s.c, {project: "folder", cwd: "/two/CLI Project"})
+  const changed = projectMenu(s)
+  assert.equal(changed.match(/aria-pressed="true"/g)?.length, 1)
+  assert.match(changed, /data-action="recentProject:0"[^>]*aria-pressed="true"[^>]*title="\/two\/CLI Project"/)
+  assert.match(changed, /data-action="noProject"[^>]*aria-pressed="false"/)
+})
+
+test("empty and long project menus always offer both workspace actions", () => {
+  const s = {c: conversation(), sessions: [], recents: []}
+  const empty = projectMenu(s)
+  assert.doesNotMatch(empty, /recentProject|^<hr>/)
+  assert.match(empty, /data-action="browseProject".*>New Project<.*data-action="noProject".*>No Project</s)
+  s.recents = Array.from({length: 12}, (_, i) => "/folders/" + i)
+  s.projectChoices = projectFolders(s)
+  s.recents.unshift("/folders/later")
+  const full = projectMenu(s)
+  assert.equal(full.match(/data-action="recentProject:/g)?.length, 8)
+  assert.doesNotMatch(full, /later/)
+  assert.match(full, /data-action="noProject"/)
 })
