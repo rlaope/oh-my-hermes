@@ -69,20 +69,21 @@ test("Create with a template makes the bot, opens its chat and sends exactly the
   await expect(page.getByTestId("addbot")).toHaveCount(0);
 });
 
-test("a new bot without oh-my-hermes' skills waits for Apply template, here or on its page, and sends nothing until it can", async ({ page }) => {
+test("a new bot without the template skill waits for Apply template, here or on its page, and sends nothing until it can", async ({ page }) => {
   await openNewBot(page);
   await page.getByTestId("addbot-template-inbox-triage").click();
   await page.getByTestId("addbot-name").fill("mail-bot");
   await page.getByTestId("addbot-create").click();
   const waiting = page.getByTestId("addbot-waiting");
-  await expect(waiting).toContainText("mail-bot is made, but it does not have oh-my-hermes' skills yet.");
+  await expect(waiting).toContainText("omher did not find the omh-bot-template skill for mail-bot.");
   // the one command that turns oh-my-hermes on in this bot (`omh update` never does)
-  await expect(waiting.locator("code").first()).toHaveText("omh apply --profile mail-bot");
-  await expect(waiting).toContainText("It sets up only this bot, and Hermes needs no restart.");
+  await expect(waiting.locator("code", { hasText: "omh apply --profile mail-bot" })).toBeVisible();
+  await expect(waiting).toContainText("omh update --full");
   await expect(waiting).toContainText("/omh-bot-template Apply the bot template `inbox-triage` to this bot.");
   await expect(page.getByTestId("bot-mail-bot")).toBeVisible();
   await page.getByTestId("addbot-apply").click();
-  await expect(waiting).toContainText("mail-bot still has no oh-my-hermes skills.");
+  await expect(page.getByTestId("addbot-apply")).toBeEnabled();
+  await expect(waiting).toContainText("omher did not find the omh-bot-template skill for mail-bot.");
   expect(await calls("chat.send")).toEqual([]);
   // close it and come back later from the bot's page
   await page.keyboard.press("Escape");
@@ -91,15 +92,41 @@ test("a new bot without oh-my-hermes' skills waits for Apply template, here or o
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
   const pending = page.getByTestId("bp-template");
   await expect(pending).toContainText("Bot template inbox-triage waits to be applied.");
-  await expect(pending.locator("code").nth(1)).toHaveText("omh apply --profile mail-bot");
+  await expect(pending.locator("code", { hasText: "omh apply --profile mail-bot" })).toBeVisible();
   await page.getByTestId("bp-template-apply").click();
-  await expect(pending).toContainText("mail-bot still has no oh-my-hermes skills.");
+  await expect(page.getByTestId("bp-template-apply")).toBeEnabled();
+  await expect(pending).toContainText("omher did not find the omh-bot-template skill for mail-bot.");
   expect(await calls("chat.send")).toEqual([]);
   await mock("mock.skills", { add: [APPLY], after: 0 });
   await page.getByTestId("bp-template-apply").click();
   await expect(page.getByTestId("bp-template")).toHaveCount(0);
   await expect.poll(async () => (await calls("chat.send")).map((c) => [c.params.bot, c.params.text])).toEqual([
     ["mail-bot", "/omh-bot-template Apply the bot template `inbox-triage` to this bot."],
+  ]);
+});
+
+test("an existing bot with OMH skills but no template skill gets a specific repair hint and never sends on open", async ({ page }) => {
+  await mock("mock.skills", { add: [{ name: "omh-doctor", description: "Check OMH health." }], after: 0 });
+  await page.addInitScript(() => localStorage.setItem("omher.pendingTemplates", JSON.stringify({ kami: "pr-review" })));
+  await openKami(page);
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
+  const pending = page.getByTestId("bp-template");
+  await expect(pending).toContainText("omher did not find the omh-bot-template skill for kami.");
+  await expect(pending).toContainText("omh update");
+  expect(await calls("chat.send")).toEqual([]);
+
+  await page.getByTestId("bp-template-apply").click();
+  await expect(page.getByTestId("bp-template-apply")).toBeEnabled();
+  await expect(pending).not.toContainText("has no oh-my-hermes skills");
+  expect(await calls("chat.send")).toEqual([]);
+
+  // The skill becomes available after setup; the explicit retry reads the bot again instead of using stale UI state.
+  await mock("mock.skills", { add: [APPLY], after: 0 });
+  await page.getByTestId("bp-template-apply").click();
+  await expect(pending).toHaveCount(0);
+  await expect.poll(async () => (await calls("chat.send")).map((c) => [c.params.bot, c.params.text])).toEqual([
+    ["kami", "/omh-bot-template Apply the bot template `pr-review` to this bot."],
   ]);
 });
 
@@ -125,7 +152,7 @@ test("a plain bot oh-my-hermes could not be turned on in names the one command t
   await page.getByTestId("addbot-create").click();
   const done = page.getByTestId("addbot-done");
   await expect(done).toContainText("off-bot is made and its chat is open.");
-  await expect(done).toContainText("off-bot still has no oh-my-hermes skills.");
+  await expect(done).toContainText("omher could not enable oh-my-hermes for off-bot.");
   await expect(done.locator("code").first()).toHaveText("omh apply --profile off-bot");
 });
 

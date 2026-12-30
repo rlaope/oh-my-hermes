@@ -34,7 +34,8 @@ import {
   type NameCheck,
   type Style,
 } from "./templates";
-import { applyTemplate, hasApplySkill, sendOnce, setPendingTemplate } from "./pending";
+import { applyTemplate, sendOnce, setPendingTemplate, type TemplateIssue } from "./pending";
+import { TemplateIssueLine } from "./TemplateIssueLine";
 import { defaultFace, facePicture, facesInUse, nextFace } from "./faces";
 import { addPendingStep, type PendingStep } from "../bots/spec";
 
@@ -51,7 +52,7 @@ type Step =
   | { kind: "creating" }
   | { kind: "done"; bot: string; applied: boolean; sent?: boolean; notes: string[]; held?: boolean; picture?: string; omhOff?: boolean }
   | { kind: "unconfirmed"; line: string }
-  | { kind: "waiting"; bot: string; template: string; again?: boolean };
+  | { kind: "waiting"; bot: string; template: string; issue: TemplateIssue };
 
 const NAME_LINE: Record<Exclude<NameCheck, "ok" | "empty">, Key> = {
   rule: "ab.nameRule",
@@ -213,20 +214,14 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         setStep({ kind: "done", bot, applied: false, notes, held: true, picture, omhOff: r.omh_off });
         return;
       }
-      const skill = !!template && (await hasApplySkill(bot).catch(() => false));
-      await addToList(getStore(), bot, { open: !again && (!template || skill) });
-      // exactly one first message: the apply line with the role and style after it, or the role and style alone (a
-      // template the bot cannot see yet waits for Apply template, which sends its line by itself later)
-      let sent = false;
-      if (template && skill) sent = await applyTemplate(bot, template, text);
-      else {
-        if (template) setPendingTemplate(bot, template);
-        if (text) sent = await sendOnce(bot, text);
-      }
+      await addToList(getStore(), bot, { open: !again && !template });
+      // The send opens the chat. Send the role by itself only if no template message was attempted.
+      const result = template ? await applyTemplate(bot, template, text) : null;
+      const applied = result === "sent";
+      const sent = applied || (!!text && result !== "sendFailed" && await sendOnce(bot, text));
       if (text && !sent) addPendingStep(bot, message);
-      const applied = skill && sent;
-      if (template && !applied && !again) {
-        setStep({ kind: "waiting", bot, template });
+      if (result && result !== "sent" && !again) {
+        setStep({ kind: "waiting", bot, template, issue: result });
         return;
       }
       if (again && !r.omh_off && !r.incomplete) return reset(bot); // a warning about this bot shows before the next one
@@ -258,8 +253,9 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
     applyingRef.current = true;
     setApplying(true);
     try {
-      if (await applyTemplate(bot, template)) onDone();
-      else setStep({ kind: "waiting", bot, template, again: true });
+      const result = await applyTemplate(bot, template);
+      if (result === "sent") onDone();
+      else setStep({ kind: "waiting", bot, template, issue: result });
     } finally {
       applyingRef.current = false;
       setApplying(false);
@@ -311,7 +307,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
           </div>
         )}
         {step.picture && <div className="ab-err">{step.picture}</div>}
-        {step.omhOff && <div className="ab-err">{tx("ab.stillNoSkill", { name: step.bot, cmd: <code>{skillSyncCmd(step.bot)}</code> })}</div>}
+        {step.omhOff && <div className="ab-err">{tx("ab.omhSetupFailed", { name: step.bot, cmd: <code>{skillSyncCmd(step.bot)}</code> })}</div>}
         <div className="ab-hint" data-testid="addbot-reply-note">
           {t("nb.connectLater")}
         </div>
@@ -331,7 +327,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
       <div className="ab-new" data-testid="addbot-waiting">
         <div className="ab-h">{t("ab.new")}</div>
         <div className="ab-line">
-          {tx(step.again ? "ab.stillNoSkill" : "ab.needOmh", { name: bot, cmd: <code>{skillSyncCmd(bot)}</code> })}
+          <TemplateIssueLine bot={bot} issue={step.issue} />
         </div>
         <div className="ab-hint">{t("ab.later")}</div>
         <div className="ab-hint">{tx("ab.orSend", { msg: <code>{applyMessage(template)}</code> })}</div>

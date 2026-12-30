@@ -751,7 +751,8 @@ RULES = (
     " bot-templates --json` (`bots.templates`), run only through `run_omh_read` under rule 43's limits, only when the"
     " person opens New bot;",
     "built from the template id alone, and only once rule 19's skill read shows that bot has the `omh-bot-template` skill;",
-    "the page says so and sends nothing until the person presses Apply template, which the bot's page also offers later.",
+    "A pending template on a local bot's page checks that same read on open without changing the bot or sending anything.",
+    "Apply template rechecks before sending and leaves the template pending if the check or the send fails.",
     "A confirmed create still shows Hermes' own `⚠` lines; when one says a setup step failed (skills not seeded, keys"
     " or model not copied), the template waits on the bot's page and nothing is sent.",
     "The bot first shows its plan for the template and changes nothing until the person says yes in that chat, then"
@@ -7964,13 +7965,22 @@ class NewBotThroughHermesOwnCreate(_BridgeTest):
         self.assertIn('b.request("skills.list", { bot })', pending)
         self.assertIn("skills.some((s) => s.name === APPLY_SKILL)", pending)
         # the skill check first, then the send, and the pending offer cleared only after a send that went out
-        at = [pending.index(x) for x in ("if (!(await hasApplySkill(bot)", "if (!(await sendOnce(bot, text)))", "clearPendingTemplate(bot);\n  return true;")]
+        at = [pending.index(x) for x in ('if (readiness !== "ready")', "if (!(await sendOnce(bot, text)))",
+                                         'clearPendingTemplate(bot);\n  return "sent";')]
         self.assertEqual(at, sorted(at))
         # New bot sends at most one first message: the template's line with the role and style after it, or the role
         # and style alone, built from fixed sentences with the person's text quoted (roleMessage)
         self.assertEqual(newbot.count("applyTemplate(bot, template, text)"), 1)
         self.assertEqual(newbot.count("sendOnce(bot, text)"), 1)
-        self.assertIn("if (template && skill) sent = await applyTemplate(bot, template, text);\n      else {", newbot)
+        self.assertIn('const applied = result === "sent";', newbot)
+        self.assertIn('applied || (!!text && result !== "sendFailed" && await sendOnce(bot, text))', newbot)
+        # Page open only reads; Apply template is local, bound to the selected profile, and sends on click.
+        panel = (self.ADDBOT / "PendingTemplate.tsx").read_text(encoding="utf-8")
+        self.assertIn("void checkTemplateSkill(bot).then", panel)
+        self.assertEqual(panel.count("await applyTemplate(bot, template)"), 1)
+        self.assertIn("onClick={() => void apply()}", panel)
+        sections = self.ADDBOT.parent / "settings" / "BotSections.tsx"
+        self.assertIn("{!remote && <PendingTemplate key={bot.name} bot={bot.name} />}", sections.read_text(encoding="utf-8"))
         ts = (self.ADDBOT / "templates.ts").read_text(encoding="utf-8")
         self.assertIn("parts.push(`Your role: ${quoted(r)}.`);", ts)
         # bots.create carries the name and the role line only
